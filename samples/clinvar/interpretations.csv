@@ -1,0 +1,32 @@
+rcv_accession,rcv_version,variation_id,classification,review_status
+RCV000007620,19,7199,Uncertain significance,"criteria provided, multiple submitters, no conflicts"
+RCV000029494,36,35839,Conflicting classifications of pathogenicity,"criteria provided, conflicting classifications"
+RCV000056382,44,48688,Pathogenic,reviewed by expert panel
+RCV000078506,63,92731,Pathogenic,"criteria provided, multiple submitters, no conflicts"
+RCV000106364,20,120283,Pathogenic/Likely pathogenic,"criteria provided, multiple submitters, no conflicts"
+RCV000116686,34,35839,Benign/Likely benign,"criteria provided, multiple submitters, no conflicts"
+RCV000119039,18,35839,Likely benign,"criteria provided, single submitter"
+RCV000150075,78,92731,Pathogenic,reviewed by expert panel
+RCV000178066,43,92741,Likely pathogenic,reviewed by expert panel
+RCV000513754,60,35839,Conflicting classifications of pathogenicity,"criteria provided, conflicting classifications"
+RCV000582582,9,35839,Uncertain significance,no assertion criteria provided
+RCV000622360,13,92731,Pathogenic,"criteria provided, single submitter"
+RCV000727627,36,48688,Pathogenic,"criteria provided, multiple submitters, no conflicts"
+RCV000763150,13,48688,Pathogenic,"criteria provided, multiple submitters, no conflicts"
+RCV000790751,31,92741,Pathogenic/Likely pathogenic,"criteria provided, multiple submitters, no conflicts"
+RCV001004428,9,48688,Pathogenic,"criteria provided, single submitter"
+RCV001009394,11,48688,Pathogenic,"criteria provided, single submitter"
+RCV001095213,15,35839,Likely benign,"criteria provided, single submitter"
+RCV001249413,10,35839,not provided,no classification provided
+RCV001753408,14,7199,Uncertain significance,"criteria provided, multiple submitters, no conflicts"
+RCV001826603,17,48688,Pathogenic,"criteria provided, multiple submitters, no conflicts"
+RCV001831548,9,7199,Uncertain significance,no assertion criteria provided
+RCV002281699,10,7199,Uncertain significance,"criteria provided, single submitter"
+RCV003227627,10,48688,drug response,reviewed by expert panel
+RCV003473295,2,48688,Pathogenic,"criteria provided, single submitter"
+RCV003915048,4,92731,Pathogenic,"criteria provided, single submitter"
+RCV004019527,1,92741,Pathogenic,"criteria provided, single submitter"
+RCV006695547,1,92731,Pathogenic,"criteria provided, single submitter"
+RCV006742274,1,48688,Pathogenic,"criteria provided, single submitter"
+RCV006820267,1,92741,Likely pathogenic,"criteria provided, single submitter"
+RCV006820346,1,120283,Likely pathogenic,"criteria provided, single submitter"

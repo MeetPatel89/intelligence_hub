@@ -1,0 +1,134 @@
+scv_accession,scv_version,rcv_accession,submitter,classification,review_status
+SCV000027821,2,RCV000007620,OMIM,Pathogenic,no assertion criteria provided
+SCV000052145,2,RCV000029494,"Women's Health and Genetics/Laboratory Corporation of America, LabCorp",Benign,no assertion criteria provided
+SCV000071518,4,RCV000056382,CFTR2,Pathogenic,reviewed by expert panel
+SCV000074928,11,RCV000056382,"Labcorp Genetics (formerly Invitae), Labcorp",Pathogenic,"criteria provided, single submitter"
+SCV000110362,9,RCV000078506,Eurofins Ntd Llc (ga),Pathogenic,"criteria provided, single submitter"
+SCV000110853,9,RCV000116686,Eurofins Ntd Llc (ga),Likely benign,"criteria provided, single submitter"
+SCV000119389,1,RCV000078506,"DeBelle Laboratory for Biochemical Genetics, MUHC/MCH RESEARCH INSTITUTE",not provided,no classification provided
+SCV000143864,2,RCV000106364,"Inserm U 954, Faculté de Médecine de Nancy",Likely pathogenic,no assertion criteria provided
+SCV000150650,2,RCV000116686,"Genetic Services Laboratory, University of Chicago",Likely benign,"criteria provided, single submitter"
+SCV000153745,3,RCV000119039,GeneReviews,not provided,no classification provided
+SCV000204215,4,RCV000116686,"Laboratory for Molecular Medicine, Mass General Brigham Personalized Medicine",Benign,"criteria provided, single submitter"
+SCV000230056,6,RCV000790751,Eurofins Ntd Llc (ga),Likely pathogenic,"criteria provided, single submitter"
+SCV000239092,12,RCV000078506,GeneDx,Pathogenic,"criteria provided, single submitter"
+SCV000245646,3,RCV000150075,"Laboratory for Molecular Medicine, Mass General Brigham Personalized Medicine",Pathogenic,"criteria provided, single submitter"
+SCV000304479,1,RCV000116686,"PreventionGenetics, part of Exact Sciences",Likely benign,"criteria provided, single submitter"
+SCV000466502,3,RCV001095213,"Illumina Laboratory Services, Illumina",Likely benign,"criteria provided, single submitter"
+SCV000485264,3,RCV000056382,Counsyl,Pathogenic,no assertion criteria provided
+SCV000494231,1,RCV000150075,"Knight Diagnostic Laboratories, Oregon Health and Sciences University",Pathogenic,"criteria provided, single submitter"
+SCV000536715,1,RCV000150075,"Division of Human Genetics, Children's Hospital of Philadelphia",Pathogenic,no assertion criteria provided
+SCV000562313,10,RCV000029494,"Labcorp Genetics (formerly Invitae), Labcorp",Benign,"criteria provided, single submitter"
+SCV000601071,7,RCV000513754,Quest Diagnostics Nichols Institute San Juan Capistrano,likely benign,"criteria provided, single submitter"
+SCV000602979,10,RCV000513754,"ARUP Laboratories, Molecular Genetics and Genomics, ARUP Laboratories",Likely Benign,"criteria provided, single submitter"
+SCV000609754,1,RCV000513754,"Center for Pediatric Genomic Medicine, Children's Mercy Hospital and Clinics",Uncertain significance,"criteria provided, single submitter"
+SCV000629180,11,RCV000150075,"Labcorp Genetics (formerly Invitae), Labcorp",Pathogenic,"criteria provided, single submitter"
+SCV000629204,9,RCV000106364,"Labcorp Genetics (formerly Invitae), Labcorp",Pathogenic,"criteria provided, single submitter"
+SCV000692319,1,RCV000582582,"Clinical Molecular Genetics Laboratory, Johns Hopkins All Children's Hospital",Uncertain significance,no assertion criteria provided
+SCV000696431,2,RCV000150075,"Women's Health and Genetics/Laboratory Corporation of America, LabCorp",Pathogenic,"criteria provided, single submitter"
+SCV000733122,1,RCV000150075,"Diagnostic Laboratory, Department of Genetics, University Medical Center Groningen",Pathogenic,no assertion criteria provided
+SCV000742984,6,RCV000622360,Ambry Genetics,Pathogenic,"criteria provided, single submitter"
+SCV000744091,1,RCV000150075,"Genome Diagnostics Laboratory, University Medical Center Utrecht",Pathogenic,"criteria provided, single submitter"
+SCV000798689,2,RCV000106364,Counsyl,Likely pathogenic,no assertion criteria provided
+SCV000800700,2,RCV000178066,Counsyl,Uncertain significance,no assertion criteria provided
+SCV000827282,9,RCV000178066,"Labcorp Genetics (formerly Invitae), Labcorp",Pathogenic,"criteria provided, single submitter"
+SCV000852096,4,RCV000150075,ClinGen PAH Variant Curation Expert Panel,Pathogenic,reviewed by expert panel
+SCV000852139,4,RCV000178066,ClinGen PAH Variant Curation Expert Panel,Likely pathogenic,reviewed by expert panel
+SCV000854903,2,RCV000727627,Eurofins Ntd Llc (ga),Pathogenic,"criteria provided, single submitter"
+SCV000883564,6,RCV000763150,"ARUP Laboratories, Molecular Genetics and Genomics, ARUP Laboratories",Pathogenic,"criteria provided, single submitter"
+SCV000886205,2,RCV000056382,Mendelics,Pathogenic,"criteria provided, single submitter"
+SCV000888087,3,RCV000727627,Quest Diagnostics Nichols Institute San Juan Capistrano,Pathogenic,"criteria provided, single submitter"
+SCV000893265,1,RCV000150075,"Fulgent Genetics, Fulgent Genetics",Pathogenic,"criteria provided, single submitter"
+SCV000893737,3,RCV000763150,"Fulgent Genetics, Fulgent Genetics",Pathogenic,"criteria provided, single submitter"
+SCV000914553,1,RCV000150075,"Illumina Laboratory Services, Illumina",Pathogenic,"criteria provided, single submitter"
+SCV000916175,1,RCV000056382,"Illumina Laboratory Services, Illumina",Pathogenic,"criteria provided, single submitter"
+SCV001138797,1,RCV000150075,Mendelics,Pathogenic,"criteria provided, single submitter"
+SCV001155236,40,RCV000513754,CeGaT Center for Human Genetics Tuebingen,Benign,"criteria provided, single submitter"
+SCV001163472,1,RCV001004428,Baylor Genetics,Pathogenic,"criteria provided, single submitter"
+SCV001169171,1,RCV000029494,CFTR-France,Benign,"criteria provided, single submitter"
+SCV001169247,2,RCV001009394,CFTR-France,Pathogenic,"criteria provided, single submitter"
+SCV001175697,4,RCV000029494,Ambry Genetics,Benign,"criteria provided, single submitter"
+SCV001193782,2,RCV000150075,"Myriad Genetics, Inc.",Pathogenic,"criteria provided, single submitter"
+SCV001247321,39,RCV000078506,CeGaT Center for Human Genetics Tuebingen,Pathogenic,"criteria provided, single submitter"
+SCV001251845,1,RCV000056382,"Genomic Research Center, Shahid Beheshti University of Medical Sciences",Pathogenic,"criteria provided, single submitter"
+SCV001361332,1,RCV000106364,"Women's Health and Genetics/Laboratory Corporation of America, LabCorp",Likely pathogenic,"criteria provided, single submitter"
+SCV001362288,2,RCV000178066,"Women's Health and Genetics/Laboratory Corporation of America, LabCorp",Pathogenic,"criteria provided, single submitter"
+SCV001423365,3,RCV000056382,"GenomeConnect, ClinGen",not provided,no classification provided
+SCV001423414,2,RCV001249413,"GenomeConnect, ClinGen",not provided,no classification provided
+SCV001425430,1,RCV000007620,"Johns Hopkins Genomics, Johns Hopkins University",Uncertain significance,"criteria provided, single submitter"
+SCV001439914,2,RCV000150075,"Institute of Human Genetics, University of Leipzig Medical Center",Pathogenic,"criteria provided, single submitter"
+SCV001450239,1,RCV000727627,"Clinical Genetics and Genomics, Karolinska University Hospital",Pathogenic,"criteria provided, single submitter"
+SCV001453945,1,RCV000029494,"Natera, Inc.",Benign,no assertion criteria provided
+SCV001463114,2,RCV000150075,"Natera, Inc.",Pathogenic,"criteria provided, single submitter"
+SCV001473199,1,RCV001753408,"ARUP Laboratories, Molecular Genetics and Genomics, ARUP Laboratories",Uncertain significance,"criteria provided, single submitter"
+SCV001552550,1,RCV000078506,"Department of Pathology and Laboratory Medicine, Sinai Health System",Pathogenic,no assertion criteria provided
+SCV001653444,2,RCV000029494,Genome-Nilou Lab,Uncertain significance,"criteria provided, single submitter"
+SCV001741074,3,RCV000727627,"Diagnostic Laboratory, Department of Genetics, University Medical Center Groningen",Pathogenic,no assertion criteria provided
+SCV001808837,1,RCV000078506,"Genome Diagnostics Laboratory, Amsterdam University Medical Center",Pathogenic,no assertion criteria provided
+SCV001810330,2,RCV000056382,Genome-Nilou Lab,Pathogenic,"criteria provided, single submitter"
+SCV001810541,2,RCV000150075,Genome-Nilou Lab,Pathogenic,"criteria provided, single submitter"
+SCV001952249,2,RCV000727627,"Joint Genome Diagnostic Labs from Nijmegen and Maastricht, Radboudumc and MUMC+",Likely pathogenic,no assertion criteria provided
+SCV001967315,1,RCV000078506,"Clinical Genetics DNA and cytogenetics Diagnostics Lab, Erasmus MC, Erasmus Medical Center",Pathogenic,no assertion criteria provided
+SCV001968100,1,RCV000727627,"Clinical Genetics DNA and cytogenetics Diagnostics Lab, Erasmus MC, Erasmus Medical Center",Pathogenic,no assertion criteria provided
+SCV001984578,1,RCV000150075,"Dubai Health Genomic Medicine Center, Dubai Health",Pathogenic,"criteria provided, single submitter"
+SCV001986036,2,RCV001753408,GeneDx,Uncertain significance,"criteria provided, single submitter"
+SCV002016505,4,RCV000150075,"Revvity Omics, Revvity",Pathogenic,"criteria provided, single submitter"
+SCV002020217,4,RCV000178066,"Revvity Omics, Revvity",Likely pathogenic,"criteria provided, single submitter"
+SCV002027342,1,RCV000007620,Genome-Nilou Lab,Uncertain significance,"criteria provided, single submitter"
+SCV002047296,3,RCV000078506,Quest Diagnostics Nichols Institute San Juan Capistrano,pathogenic,"criteria provided, single submitter"
+SCV002059738,1,RCV000150075,CENTOGENE GmbH and LLC - Guiding Precision Medicine,Pathogenic,"criteria provided, single submitter"
+SCV002080106,1,RCV001831548,"Natera, Inc.",Uncertain significance,no assertion criteria provided
+SCV002080124,2,RCV001826603,"Natera, Inc.",Pathogenic,"criteria provided, single submitter"
+SCV002088654,1,RCV000106364,"Natera, Inc.",Likely pathogenic,no assertion criteria provided
+SCV002501846,1,RCV000078506,"AiLife Diagnostics, AiLife Diagnostics",Pathogenic,"criteria provided, single submitter"
+SCV002507371,1,RCV000029494,"Genome Diagnostics Laboratory, The Hospital for Sick Children",Benign,"criteria provided, single submitter"
+SCV002507394,1,RCV000056382,"Genome Diagnostics Laboratory, The Hospital for Sick Children",Pathogenic,"criteria provided, single submitter"
+SCV002507458,1,RCV001095213,"Genome Diagnostics Laboratory, The Hospital for Sick Children",Uncertain significance,no assertion criteria provided
+SCV002507478,1,RCV001826603,"Genome Diagnostics Laboratory, The Hospital for Sick Children",Pathogenic,no assertion criteria provided
+SCV002512912,2,RCV000790751,GeneDx,Likely pathogenic,"criteria provided, single submitter"
+SCV002529690,1,RCV000119039,"Sema4, Sema4",Likely benign,"criteria provided, single submitter"
+SCV002548890,1,RCV000150075,New York Genome Center,Pathogenic,"criteria provided, single submitter"
+SCV002564213,1,RCV000178066,New York Genome Center,Likely pathogenic,"criteria provided, single submitter"
+SCV002572099,3,RCV002281699,"Women's Health and Genetics/Laboratory Corporation of America, LabCorp",Uncertain significance,"criteria provided, single submitter"
+SCV002612924,3,RCV000056382,Ambry Genetics,Pathogenic,"criteria provided, single submitter"
+SCV002741505,3,RCV000007620,Ambry Genetics,Uncertain significance,"criteria provided, single submitter"
+SCV002764816,1,RCV000150075,"Institute of Human Genetics Munich, TUM University Hospital",Pathogenic,"criteria provided, single submitter"
+SCV002767588,1,RCV000150075,"Victorian Clinical Genetics Services, Murdoch Childrens Research Institute",Pathogenic,"criteria provided, single submitter"
+SCV002804434,1,RCV000178066,"Fulgent Genetics, Fulgent Genetics",Pathogenic,"criteria provided, single submitter"
+SCV002822896,1,RCV000150075,"Institute of Human Genetics, Clinical Exome/Genome Diagnostics Group, University Hospital Bonn",Pathogenic,"criteria provided, single submitter"
+SCV003925514,1,RCV003227627,ClinPGx,drug response,reviewed by expert panel
+SCV003927830,1,RCV000150075,"Clinical Laboratory Sciences Program (CLSP), King Saud bin Abdulaziz University for Health Sciences (KSAU-HS)",Pathogenic,no assertion criteria provided
+SCV003930292,1,RCV000150075,Intergen Genetics and Rare Diseases Diagnosis Center,Pathogenic,"criteria provided, single submitter"
+SCV004171577,1,RCV000029494,"Zotz-Klimas Genetics Lab, MVZ Zotz Klimas",Uncertain significance,no assertion criteria provided
+SCV004209583,1,RCV000106364,Baylor Genetics,Likely pathogenic,"criteria provided, single submitter"
+SCV004213265,2,RCV003473295,Baylor Genetics,Pathogenic,"criteria provided, single submitter"
+SCV004222243,2,RCV000790751,Quest Diagnostics Nichols Institute San Juan Capistrano,likely pathogenic,"criteria provided, single submitter"
+SCV004226569,3,RCV000727627,"Mayo Clinic Laboratories, Mayo Clinic",Pathogenic,"criteria provided, single submitter"
+SCV004737344,2,RCV003915048,"PreventionGenetics, part of Exact Sciences",Pathogenic,no assertion criteria provided
+SCV004739793,2,RCV001826603,"PreventionGenetics, part of Exact Sciences",Pathogenic,no assertion criteria provided
+SCV004809680,1,RCV000150075,"Genomic Medicine Center of Excellence, King Faisal Specialist Hospital and Research Centre",Pathogenic,"criteria provided, single submitter"
+SCV004998569,1,RCV004019527,Ambry Genetics,Pathogenic,"criteria provided, single submitter"
+SCV005051905,1,RCV000150075,"Laboratory of Medical Genetics, National & Kapodistrian University of Athens",Pathogenic,"criteria provided, single submitter"
+SCV005196602,1,RCV000513754,"Clinical Genetics Laboratory, Skane University Hospital Lund",Likely benign,"criteria provided, single submitter"
+SCV005196777,1,RCV000078506,"Clinical Genetics Laboratory, Skane University Hospital Lund",Pathogenic,"criteria provided, single submitter"
+SCV005398470,1,RCV000178066,"Victorian Clinical Genetics Services, Murdoch Childrens Research Institute",Likely pathogenic,"criteria provided, single submitter"
+SCV005401056,1,RCV000178066,"Neuberg Centre For Genomic Medicine, NCGM",Likely Pathogenic,"criteria provided, single submitter"
+SCV005873673,2,RCV000178066,"Genetics and Genomic Medicine Centre, NeuroGen Healthcare, NeuroGen Healthcare",Pathogenic,"criteria provided, single submitter"
+SCV005893150,12,RCV000790751,CeGaT Center for Human Genetics Tuebingen,Pathogenic,"criteria provided, single submitter"
+SCV006313791,1,RCV000727627,"Revvity Omics, Revvity",Pathogenic,"criteria provided, single submitter"
+SCV006557212,1,RCV000029494,"Johns Hopkins Genomics, Johns Hopkins University",Benign,"criteria provided, single submitter"
+SCV006584139,1,RCV000056382,3billion,Pathogenic,"criteria provided, single submitter"
+SCV006586089,2,RCV000150075,3billion,Pathogenic,"criteria provided, single submitter"
+SCV007530782,1,RCV000178066,"Natera, Inc.",Pathogenic,"criteria provided, single submitter"
+SCV007540544,1,RCV000150075,"Department of Human Genetics, Hannover Medical School",Pathogenic,"criteria provided, single submitter"
+SCV007593877,1,RCV006695547,"Variantyx, Inc.",Pathogenic,"criteria provided, single submitter"
+SCV007596396,1,RCV000150075,Hadassah Hebrew University Medical Center,Pathogenic,"criteria provided, single submitter"
+SCV007598314,1,RCV000727627,Dasa,Pathogenic,"criteria provided, single submitter"
+SCV007655327,1,RCV000056382,"Victorian Clinical Genetics Services, Murdoch Childrens Research Institute",Pathogenic,"criteria provided, single submitter"
+SCV007656606,1,RCV006742274,NHS Central & South Genomic Laboratory Hub,Pathogenic,"criteria provided, single submitter"
+SCV007708337,1,RCV000116686,Blueprint Genetics,Benign,"criteria provided, single submitter"
+SCV007708351,1,RCV001826603,Blueprint Genetics,Pathogenic,"criteria provided, single submitter"
+SCV007780437,1,RCV003915048,Blueprint Genetics,Pathogenic,"criteria provided, single submitter"
+SCV007780496,1,RCV006820346,Blueprint Genetics,Likely pathogenic,"criteria provided, single submitter"
+SCV007780532,1,RCV006820267,Blueprint Genetics,Likely pathogenic,"criteria provided, single submitter"
+SCV007984074,1,RCV000150075,"Clinical Laboratory, Xuzhou Maternity and Child Health Care Hospital",Pathogenic,no assertion criteria provided

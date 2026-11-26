@@ -1,0 +1,301 @@
+# Semantic Catalog — end-to-end prototype
+
+A working prototype with two sample profiles and a **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The default **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](agentic_app_design_handoff.md)
+
+## Start the application locally
+
+Prerequisites: Python 3.12 or newer, `uv`, and Node.js with npm (Node.js 20 or newer).
+Run the following commands from the repository root (the directory containing this README and `main.py`).
+
+### First-time setup and start
+
+```bash
+# Install Python dependencies.
+uv sync
+
+# Install frontend dependencies and build the UI.
+cd frontend
+npm ci
+npm run build
+cd ..
+
+# Start the public-data walkthrough.
+CATALOG_PROFILE=clinvar uv run python main.py
+```
+
+Open **http://127.0.0.1:8000** in your browser. This single server serves both the built UI and the API.
+SQLite creates the sample tables and local catalog on first startup using the bundled data. The walkthrough works offline. Stop the server with **Ctrl+C**.
+
+### Start again after setup
+
+From the repository root, choose the profile you want to open.
+
+```bash
+CATALOG_PROFILE=clinvar uv run python main.py    # Public ClinVar sample
+uv run python main.py                          # Synthetic licensing walkthrough
+```
+
+After changing frontend code, run `npm run build` inside `frontend/` again and restart the server.
+
+## Producer licensing reference fixture
+
+The seven-table producer fixture targets the existing `dbo` schema from `data_reference_artefacts`. It includes loadable SQL, per-table CSVs and 17 agent evaluation questions with expected counts. The baseline covers 1,100 producer keys across eight jurisdictions. Use its dedicated SQL script to load an empty test copy of the seven tables. [Load instructions, data and evaluation examples](samples/producer_licensing/README.md)
+
+## Build your own catalog on Azure SQL
+
+The `blank` profile connects Query workbench and Technical catalog to an existing Azure SQL database and starts with an empty semantic catalog. Copy `.env.example` to `.env`, fill in the server, database and Entra tenant, then sign in with MFA and check the connection.
+
+```bash
+uv sync --extra azure-sql
+uv run --extra azure-sql python main.py login
+uv run --extra azure-sql python main.py check-source
+uv run --extra azure-sql python main.py
+```
+
+For a remote terminal, use `login --device-code` and complete the Microsoft sign-in in your browser. The backend reads connection settings from `.env` and obtains access tokens through the Azure CLI session. Build the frontend using the setup commands above. [Connection setup, MFA behavior and detailed UI authoring walkthrough](docs/azure_sql_workspace.md)
+
+## Public ClinVar sample
+
+The bundle contains six CFTR and PAH variants from NCBI's October 2026 archive. It includes each selected variant's current germline aggregate records (RCVs), their reported conditions and their germline submissions (SCVs). The data retains source spelling, accession versions and submitter names. The sample is for exploring catalog and query behavior. [Snapshot and checksums](samples/clinvar/manifest.json) · [NCBI ClinVar downloads](https://www.ncbi.nlm.nih.gov/clinvar/docs/downloads/)
+
+| Table | Rows | What one row represents |
+| --- | ---: | --- |
+| `variants` | 6 | A Variation ID and its versioned VCV record |
+| `conditions` | 15 | A reported condition, keyed by its MedGen ID or ClinVar trait ID |
+| `interpretations` | 31 | An aggregate RCV for one variant and its reported condition set |
+| `interpretation_conditions` | 36 | An RCV–condition pair, keyed by `(rcv_accession, condition_id)` |
+| `submissions` | 133 | A versioned SCV linked to its parent RCV |
+
+In **Verify / ask**, run **Which variants have conflicting classifications for cystic fibrosis?** The condition and classification must belong to the same RCV. Variation ID `35839` appears once. In **Query workbench**, compare the first two samples to see the nine submissions behind that result. The third sample shows four conditions listed together on RCV000763150. The catalog joins the existing tables to expose an interpretation-by-condition dataset for these questions.
+
+**Show P/LP interpretations** matches three source literals and returns 19 RCVs. **Show Likely pathogenic interpretations** matches that specific source literal and returns three. **Show one-star interpretations** matches two aggregate review statuses and returns 15 RCVs. **Show one-star submissions** uses the submission vocabulary and returns 100 SCVs. These counts apply to this snapshot. [NCBI review status definitions](https://www.ncbi.nlm.nih.gov/clinvar/docs/review_status/)
+
+The CSVs are ready to use. To reproduce them from the original ~6.1 GB archive, download the pinned file and run the extractor. It verifies the publisher's MD5 before reading the XML and emits deterministic CSVs plus a SHA-256 manifest. [Pinned NCBI release](https://ftp.ncbi.nlm.nih.gov/pub/clinvar/xml/RCV_release/ClinVarRCVRelease_2026-10.xml.gz) · [Rebuild script](samples/clinvar/rebuild.py) · [NCBI data use policies](https://www.ncbi.nlm.nih.gov/home/about/policies/)
+
+```bash
+uv run python samples/clinvar/rebuild.py /path/to/ClinVarRCVRelease_2026-10.xml.gz --output /tmp/clinvar-rebuilt
+```
+
+### Load and serve on Azure SQL
+
+Install Microsoft ODBC Driver 18 for SQL Server on the host running the loader or app. The `azure-sql` extra supplies the Python driver. Point both connection strings at the same database. The loader and the running application use separate database users. [ODBC installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server) · [Microsoft Entra authentication](https://learn.microsoft.com/en-us/sql/connect/odbc/using-azure-active-directory)
+
+An administrator can create the dedicated schema and grant these permissions to existing database users. Substitute your loader and reader user names.
+
+```sql
+CREATE SCHEMA clinvar_sample AUTHORIZATION dbo;
+GO
+GRANT CREATE TABLE TO [catalog_loader];
+GRANT ALTER, SELECT, INSERT, REFERENCES ON SCHEMA::clinvar_sample TO [catalog_loader];
+GRANT SELECT ON SCHEMA::clinvar_sample TO [catalog_reader];
+```
+
+Set `CATALOG_LOAD_DSN` in the loader's environment and `CATALOG_SOURCE_DSN` in the app's environment. Both accept a full ODBC connection string. For example, an Azure host with its own system-assigned managed identity can use the following template with its server and database names.
+
+```text
+Driver={ODBC Driver 18 for SQL Server};Server=tcp:<server>.database.windows.net,1433;Database=<database>;Authentication=ActiveDirectoryMsi;Encrypt=yes;TrustServerCertificate=no
+```
+
+```bash
+export CATALOG_PROFILE=clinvar CATALOG_SOURCE=azure-sql
+# In the loader environment, with CATALOG_LOAD_DSN set
+uv run --extra azure-sql python main.py load-sample
+# In the app environment, with CATALOG_SOURCE_DSN set
+uv run --extra azure-sql python main.py
+```
+
+`load-sample` creates and fills the five tables in a single transaction. A second run verifies the schema, keys and row contents and reports `verified`. Partial tables or conflicting data stop the load. App startup and reset use the reader to verify the snapshot. Authoring changes stay in `data/clinvar/catalog.db`. The local SQLite source lives at `data/clinvar/clinvar_source.db`. The licensing profile uses the original `data/catalog.db` and `data/demo_source.db` paths. Set `CATALOG_DATA_DIR` to choose a different base directory.
+
+### Adding another SQL vendor
+
+Implement `SqlSource` and register the vendor in `active_source()`. The adapter supplies the SQLAlchemy engines, SQLGlot dialect, schema, parameter marker, read timeout and transaction lock. The fixture definition, CSV importer, discovery, business model and query workflows are shared. The SQLite and Azure SQL implementations are working examples for a future PostgreSQL adapter. [Source adapters](backend/catalog_app/sources.py) · [Schema and loader](backend/catalog_app/clinvar_fixture.py)
+
+The cross-vendor test exercises the CLI, HTTP API, example questions, workbench and query limits. It runs on SQLite by default. To include SQL Server or Azure SQL, supply `CATALOG_TEST_LOAD_DSN` and `CATALOG_TEST_SOURCE_DSN` for a dedicated integration database, then run the following command.
+
+```bash
+uv run --extra azure-sql pytest backend/tests/test_clinvar.py
+```
+
+## Development
+
+### Development with hot reload
+
+After installing dependencies with the setup commands above, run these in two terminals.
+
+Terminal 1, from the repository root (API on port 8000):
+
+```bash
+uv run python main.py --reload
+```
+
+Terminal 2, from the repository root (React UI on port 5173):
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open **http://localhost:5173** for frontend development. Vite forwards `/api` requests to the API on port 8000.
+
+### Reset the demo and run tests
+
+To discard the active profile's local catalog edits, stop the server and start it with `--reset`. Set `CATALOG_PROFILE=clinvar` for the public sample.
+
+```bash
+uv run python main.py --reset
+```
+
+Run backend tests separately from the repository root:
+
+```bash
+uv run pytest
+```
+
+### Startup troubleshooting
+
+- **The UI returns 404:** build it with `cd frontend`, `npm ci`, and `npm run build`, then return to the repository root
+  and restart `uv run python main.py`. The API mounts `frontend/dist` when it starts.
+- **Port 8000 is already in use:** stop the existing app with Ctrl+C in its terminal before starting another copy.
+- **The development UI cannot reach the API:** keep both development terminals running; Vite expects the API on port 8000.
+
+### Optional LLM configuration
+
+Optional LLM (any OpenAI-compatible endpoint). Without it the planner and assistant use deterministic rules, so the whole
+demo works offline:
+
+```bash
+export LLM_BASE_URL=https://.../v1  LLM_API_KEY=...  LLM_MODEL=...
+```
+
+There is no login. The persona switcher in the header sends `X-User` / `X-Role` headers:
+`a.patel` business owner, `j.doe` developer, `r.kim` reviewer, `m.chen` viewer (read-only).
+
+## Assistant context, retrieval and evaluation
+
+The assistant assembles the selected element, certification, draft proposals/questions, required dependencies,
+element decisions, domain conventions, search candidates and conversation history in the design's priority order.
+`ASSISTANT_INPUT_TOKEN_BUDGET` defaults to `32768`. It uses a conservative UTF-8 byte estimate plus message/tool
+overhead, not a model-specific tokenizer. Required definitions are kept whole; an oversized request stops before
+calling the LLM and asks for a narrower selection. Recent messages stay verbatim when they fit, and older messages
+become explicitly abbreviated excerpts. The assistant's **What I looked at** panel shows the budget, omissions and
+retrieval mode. Explain mode is read-only, including when the model requests a write tool.
+
+Catalog retrieval ranks business names, aliases, definitions, examples and discovered technical objects, scoped to
+the active domain. It works offline. To combine lexical ranking with semantic vectors, configure an
+[OpenAI-compatible embeddings endpoint](https://developers.openai.com/api/reference/resources/embeddings/methods/create):
+
+```bash
+export EMBEDDING_MODEL=your-embedding-model
+# Optional overrides; otherwise these use LLM_BASE_URL and LLM_API_KEY.
+export EMBEDDING_BASE_URL=https://.../v1
+export EMBEDDING_API_KEY=...
+```
+
+Vectors are a disposable SQLite cache keyed by endpoint/model, element reference and content fingerprint.
+Changed draft definitions are re-embedded; deleted objects are excluded from results. Provider failures fall back
+to lexical search with an explicit note. Optional embeddings send catalog metadata to the configured endpoint.
+
+Run the five synthetic modeling workflow checks (explain, onboarding, description drafting, correction plus a
+regression example, and rejection memory) without changing the working catalog:
+
+```bash
+PYTHONPATH=backend uv run python -m catalog_app.evaluate --output /tmp/catalog-evaluation.json
+# Explicitly opt into the configured LLM for chat/interview/explain cases:
+PYTHONPATH=backend uv run python -m catalog_app.evaluate --llm --output /tmp/catalog-llm-evaluation.json
+```
+
+Each evaluation runs in a separate process with a temporary seeded database. A failed check returns a nonzero
+exit code. Reports include individual assertions and prompt, tool and dataset fingerprints; these synthetic
+fixtures are regression checks, not a measured production-quality benchmark. Fix mode still uses the deterministic
+correction workflow. The input/expected-output/metadata layout follows the
+[Langfuse dataset guidance](https://langfuse.com/academy/datasets); no Langfuse service is required.
+
+Home's **Assistant review outcomes**, also available through `GET /api/assistant/metrics?domain=...`, shows acceptance,
+pending work, rejection reasons and accepted proposals whose changed paths were edited in the draft before acceptance,
+grouped by mode and proposal kind. Questions are counted as open, answered or closed without an answer. Only the
+assigned role or a reviewer can close a non-blocking question, and its reason stays in the decision log.
+
+Confirmed ID renames now carry certifications, decision history and current question/issue pointers when the change
+set publishes. Historical traces and decision text retain their original evidence. Pure renames preserve valid
+certifications; substantive edits still invalidate their affected aspects, and already-stale certifications stay stale.
+
+## Licensing walkthrough (design sections 7.7 and 8)
+
+1. **Find the mistake.** As `m.chen`, open *Verify / ask* and run the first example question. Five licenses come back; three
+   have no product line. Click *Report…* on step 4 and choose "Wrong rows included".
+2. **Triage.** As `r.kim`, open *Issues* → *Draft fix with assistant*. It proposes adding Qualify to the relationship plus a
+   regression example.
+3. **Review and publish.** Open the change set: business-language diff, YAML diff, impact (5 rows → 2). Accept and publish.
+   The same question now returns 2 rows and the issue is resolved. As `m.chen`, Home says the report was fixed and in
+   which version.
+4. **Paste SQL.** As `j.doe`, open *Query workbench*, pick a sample, *Run* to preview it and *Extract*; *Accept all safe* takes
+   what needs no decision. The "Holder type as written by another team" sample conflicts with the published rule and shows
+   the crosstab evidence.
+5. **Compare variants.** *Query workbench* → *Compare variants* → *Compare*. The four licensing queries are compared on
+   structure and on every producer/state in the data; the cases that tell them apart (no key row, both key rows) become
+   counterexample tests for the semantics you pick.
+6. **Onboard a table.** *Technical catalog* → `PRODUCER_APPOINTMENTS` → *Publish as dataset*. The assistant interviews and
+   routes business questions to the owner.
+7. **Business owner.** As `a.patel`: answer questions on Home (an answer such as `A = Active, T = Terminated` becomes a
+   value-set proposal), map the unmapped status `S` in *Values*, certify meanings field by field.
+8. **Model as code.** A dataset's *Code* tab: edit YAML and save; it becomes proposals reviewed in business language.
+   Change a field `id` and the review asks whether it is a rename and updates the references.
+9. **Conflicts.** Edit the same attribute in two change sets and publish one: the other shows base / proposed / current
+   and cannot be published until you choose.
+10. **Second domain and session overrides.** Switch the header domain to *Agent Contracting*. In *Verify*, use
+    *For this session…* on a relationship step to change one answer without changing the model.
+
+## Architecture
+
+```text
+frontend/ (React + Vite + React Flow)          backend/catalog_app/ (FastAPI)
+  pages: Home, Domain, Model view,               main.py        HTTP API, role guard
+         Dataset editor, Query workbench,        store.py       change sets, proposals, publish, certification,
+         Verify, Change sets, Issues, Technical                 questions, corrections, decision log (SQLite)
+  panels: Assistant, Inspector                   diff.py        structural diff/patch keyed by id → atomic changes
+                                                 describe.py    change → business sentence
+  every channel ──► POST proposal ──►            models.py      pydantic schema (= JSON Schema), yaml_io.py round-trip, .sql files
+  draft change set ──► validate ──►              validation.py  schema, references, contracts, data checks
+  review ──► publish version                     extract.py     SQL (sqlglot) → findings with spans, evidence, options
+                                                 compare.py     several queries for one question → differences, test cases
+                                                 refs.py        element refs, certification aspects and dependencies
+                                                 rename.py      id rename detection and reference rewriting
+                                                 planner.py / compiler.py / runtime.py   question → typed plan → SQL + trace
+                                                 assistant.py   tools, interview / explain / fix
+                                                 assistant_context.py   priority-ordered input budget and history
+                                                 retrieval.py   lexical search and optional cached embeddings
+                                                 evaluate.py    isolated modeling workflow benchmark
+                                                 technical.py   schema, profiling, match statistics
+                                                 seed.py        profile selection and catalog initialization
+                                                 sources.py     SQLite and Azure SQL query adapters
+                                                 clinvar_fixture.py / clinvar_model.py   snapshot loading and public catalog
+```
+
+What is worth carrying into the main project:
+
+- **One edit pipeline.** `store.add_proposal` is the only way anything changes; UI, YAML, extraction and assistant all call it.
+- **Diff keyed by `id`** (`diff.py`) gives atomic, conflict-detectable changes and a three-way merge for uploads.
+- **Business sentences from changes** (`describe.py`) so owners review developers' YAML without reading YAML.
+- **Relationship uses compiled differently** (`compiler.py`): Qualify/Exclude → `EXISTS`, Enrich → guarded `LEFT JOIN`,
+  Expand → detail rows; each plan step carries its text and the element that produced it.
+- **Corrections fix the model and add a test** (`assistant.draft_fix`, `runtime.impact`), never a prompt memory.
+- **Extraction findings as options with evidence** (`extract.py`), including conflict detection against the published model.
+- **Comparing by behaviour, not text** (`compare.py`): question inputs become columns, every variant runs for every input
+  combination in the data, and the disagreements become tests.
+- **Certification with dependency fingerprints** (`refs.py`): a certification records what it relied on, so it turns Stale
+  when that changes instead of silently staying green.
+
+## Conformance to the design doc
+
+| Design section | In the prototype | Not implemented |
+|---|---|---|
+| 0 Single pipeline | Every channel (UI, YAML/upload, reference query, assistant, answers, renames) → proposals → change set → validate → review → publish | — |
+| 1 Principles | Consequence-first wording with mechanism alongside; technical detail behind toggles; issues and YAML errors link to the place they are fixed (line number + tab) | — |
+| 2 Roles, certification, questions | Role guard (viewer read-only); certification per dataset, field, relationship and value set, per aspect; states Draft / Uncertified / Certified / Stale (a dependency changed) / Failing (check or verified example fails); role inbox; answers become proposals; confirmed published renames carry certifications and decisions while preserving staleness | — |
+| 3 Screens | All nine screens, right panel (Assistant / Inspector with dependents), header search, change set selector, domain selector with a second seeded domain; review with approve / request changes; conflicts shown base / proposed / current with one-click resolution | — |
+| 4 Model as code | Code tab round-trip (YAML/JSON), zip export/import with base version and three-way merge, tombstones, unknown-key rejection, JSON Schema, long SQL in `sql/*.sql` files, rename detection with reference updates | Git sync; Ossie adapter |
+| 5 Reference query | Extraction with span linking both ways, evidence, conflicts; Run preview; "Accept all safe"; CTE, UNION, window (survivor rule) and pre-filtered derived-table findings; save as evidence, promote to a query-backed dataset or relationship; compare view for several variants with counterexample tests | Batch mode (many files / query history) |
+| 6 Assistant | Bounded context with full required dependencies and abbreviated older history; lexical + optional embedding retrieval; 10 tools; read-only explain; interview / fix; proposals with evidence and required confirmation; owner questions; review-outcome metrics; isolated synthetic evaluation CLI | Production-derived evaluation cases and model-specific token accounting |
+| 7 Memory | Published model, verified examples as publish gates, decision log incl. rejections with "element changed since recorded" flags, conventions, correction loop with reporter notification, session overrides (never saved), one-click counterexample from a rejection | — |
+
+The catalog store uses SQLite. The prototype also uses a rule-based planner for a small question grammar and header-based identity.

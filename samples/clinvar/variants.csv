@@ -1,0 +1,7 @@
+variation_id,vcv_accession,vcv_version,gene,preferred_name,variant_type
+7199,VCV000007199,19,CFTR,NM_000492.4(CFTR):c.273+4A>G,single nucleotide variant
+35839,VCV000035839,91,CFTR,NM_000492.4(CFTR):c.224G>A (p.Arg75Gln),single nucleotide variant
+48688,VCV000048688,67,CFTR,NM_000492.4(CFTR):c.349C>T (p.Arg117Cys),single nucleotide variant
+92731,VCV000092731,109,PAH,NM_000277.3(PAH):c.1208C>T (p.Ala403Val),single nucleotide variant
+92741,VCV000092741,48,PAH,NM_000277.3(PAH):c.355C>T (p.Pro119Ser),single nucleotide variant
+120283,VCV000120283,19,PAH,NM_000277.3(PAH):c.632C>T (p.Pro211Leu),single nucleotide variant

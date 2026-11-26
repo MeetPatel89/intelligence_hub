@@ -1,0 +1,155 @@
+[
+  {
+    "id": "terminated_lines",
+    "input": "How many license lines have exact status Terminated?",
+    "expectedOutput": 231,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LICENSES WHERE LIC_STATUS_C = 7011"
+    }
+  },
+  {
+    "id": "terminated_agent_contracts",
+    "input": "How many individual contracts have status Terminated?",
+    "expectedOutput": 128,
+    "metadata": {
+      "grain": "individual contract",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.AGENT_CONTRACTS WHERE INDIVIDUAL_CONTRACT_STATUS = '93874864'"
+    }
+  },
+  {
+    "id": "terminated_agency_contracts",
+    "input": "How many agency contract headers have status Terminated?",
+    "expectedOutput": 20,
+    "metadata": {
+      "grain": "agency contract header",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.AGENCY_CONTRACTS WHERE FIRM_CONTRACT_STATUS = '93874864'"
+    }
+  },
+  {
+    "id": "terminated_producers",
+    "input": "How many distinct producers have a terminated license line?",
+    "expectedOutput": 208,
+    "metadata": {
+      "grain": "producer",
+      "reference_sql": "SELECT COUNT(DISTINCT PRODUCER_USERID_C) FROM dbo.PRODUCER_LICENSES WHERE LIC_STATUS_C = 7011"
+    }
+  },
+  {
+    "id": "rejected_lines",
+    "input": "How many license lines have exact status Rejected?",
+    "expectedOutput": 53,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LICENSES WHERE LIC_STATUS_C = 7015"
+    }
+  },
+  {
+    "id": "rejected_agent_contracts",
+    "input": "How many individual contracts have status Rejected?",
+    "expectedOutput": 76,
+    "metadata": {
+      "grain": "individual contract",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.AGENT_CONTRACTS WHERE INDIVIDUAL_CONTRACT_STATUS = '9992142'"
+    }
+  },
+  {
+    "id": "rejected_agency_contracts",
+    "input": "How many agency contract headers have status Rejected?",
+    "expectedOutput": 11,
+    "metadata": {
+      "grain": "agency contract header",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.AGENCY_CONTRACTS WHERE FIRM_CONTRACT_STATUS = '9992142'"
+    }
+  },
+  {
+    "id": "authority_history",
+    "input": "How many AL Accident & Health LOA associations are recorded, including removed rows?",
+    "expectedOutput": 81,
+    "metadata": {
+      "grain": "LOA association",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LOA a JOIN dbo.PRODUCER_LICENSES l ON l.AGENT_AGENCY_LIC_ID_C = a.AGENT_AGENCY_LIC_ID_C WHERE l.LIC_JURIS_ID_C = 'AL' AND EXISTS (SELECT 1 FROM dbo.RegEd_LOA_Codes_Licenses m WHERE m.State = l.LIC_JURIS_ID_C AND m.RegEd_LOA_Codes = a.PROMPT_BUS_CODE AND m.RegEd_Line_Of_Authority = 'Accident & Health')"
+    }
+  },
+  {
+    "id": "authority_lines",
+    "input": "How many distinct AL license lines have an unremoved Accident & Health LOA?",
+    "expectedOutput": 72,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(DISTINCT a.AGENT_AGENCY_LIC_ID_C) FROM dbo.PRODUCER_LOA a JOIN dbo.PRODUCER_LICENSES l ON l.AGENT_AGENCY_LIC_ID_C = a.AGENT_AGENCY_LIC_ID_C WHERE l.LIC_JURIS_ID_C = 'AL' AND EXISTS (SELECT 1 FROM dbo.RegEd_LOA_Codes_Licenses m WHERE m.State = l.LIC_JURIS_ID_C AND m.RegEd_LOA_Codes = a.PROMPT_BUS_CODE AND m.RegEd_Line_Of_Authority = 'Accident & Health') AND a.END_DATE IS NULL"
+    }
+  },
+  {
+    "id": "no_loa",
+    "input": "How many license lines have no recorded LOA associations?",
+    "expectedOutput": 353,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LICENSES l WHERE NOT EXISTS (SELECT 1 FROM dbo.PRODUCER_LOA a WHERE a.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C)"
+    }
+  },
+  {
+    "id": "only_removed",
+    "input": "How many license lines have LOA records, all of them removed?",
+    "expectedOutput": 178,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LICENSES l WHERE EXISTS (SELECT 1 FROM dbo.PRODUCER_LOA a WHERE a.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C) AND NOT EXISTS (SELECT 1 FROM dbo.PRODUCER_LOA a WHERE a.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C AND a.END_DATE IS NULL)"
+    }
+  },
+  {
+    "id": "renewal_window",
+    "input": "How many license lines have a license renewal date from 2026-01-01 through 2026-01-31, inclusive?",
+    "expectedOutput": 182,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LICENSES WHERE RENEWAL_DATE_D BETWEEN '2026-01-01' AND '2026-01-31'"
+    }
+  },
+  {
+    "id": "active_do_not_renew",
+    "input": "How many undeleted license lines with exact status Active are marked Do Not Renew?",
+    "expectedOutput": 74,
+    "metadata": {
+      "grain": "license line",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_LICENSES WHERE LIC_STATUS_C = 7013 AND DO_NOT_RENEW_I = 'Y' AND END_Z IS NULL"
+    }
+  },
+  {
+    "id": "agency_individuals",
+    "input": "How many distinct individuals have a contract linked to any header of agency 10000643?",
+    "expectedOutput": 32,
+    "metadata": {
+      "grain": "individual producer",
+      "reference_sql": "SELECT COUNT(DISTINCT a.PRODUCER_USERID_C) FROM dbo.AGENT_CONTRACTS a JOIN dbo.AGENCY_CONTRACTS f ON f.AGENCY_CONTRACT_ID = a.AGENCY_CONTRACT_ID WHERE f.PRODUCER_USERID_C = '10000643'"
+    }
+  },
+  {
+    "id": "agency_contracts",
+    "input": "How many individual contracts are linked to any header of agency 10000643?",
+    "expectedOutput": 33,
+    "metadata": {
+      "grain": "individual contract",
+      "reference_sql": "SELECT COUNT(a.INDIVIDUAL_CONTRACT_ID) FROM dbo.AGENT_CONTRACTS a JOIN dbo.AGENCY_CONTRACTS f ON f.AGENCY_CONTRACT_ID = a.AGENCY_CONTRACT_ID WHERE f.PRODUCER_USERID_C = '10000643'"
+    }
+  },
+  {
+    "id": "empty_headers",
+    "input": "How many agency contract headers have no linked individual contracts?",
+    "expectedOutput": 1,
+    "metadata": {
+      "grain": "agency contract header",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.AGENCY_CONTRACTS f WHERE NOT EXISTS (SELECT 1 FROM dbo.AGENT_CONTRACTS a WHERE a.AGENCY_CONTRACT_ID = f.AGENCY_CONTRACT_ID)"
+    }
+  },
+  {
+    "id": "indicator_licensed_contracted",
+    "input": "How many agents have an undeleted AL license line with exact status Active and an unremoved Accident & Health LOA on that line, plus a Completed individual contract linked to an agency contract header?",
+    "expectedOutput": 23,
+    "metadata": {
+      "grain": "producer",
+      "reference_sql": "SELECT COUNT(*) FROM dbo.PRODUCER_KEY k JOIN dbo.PRODUCER_IND i ON i.PRODUCER_IND_ID = k.PRODUCER_IND_ID WHERE i.PRODUCER_IND_ID = 1001 AND EXISTS (SELECT 1 FROM dbo.PRODUCER_LOA a JOIN dbo.PRODUCER_LICENSES l ON l.AGENT_AGENCY_LIC_ID_C = a.AGENT_AGENCY_LIC_ID_C WHERE l.LIC_JURIS_ID_C = 'AL' AND EXISTS (SELECT 1 FROM dbo.RegEd_LOA_Codes_Licenses m WHERE m.State = l.LIC_JURIS_ID_C AND m.RegEd_LOA_Codes = a.PROMPT_BUS_CODE AND m.RegEd_Line_Of_Authority = 'Accident & Health') AND a.END_DATE IS NULL AND l.END_Z IS NULL AND l.LIC_STATUS_C = 7013 AND l.PRODUCER_USERID_C = k.PRODUCER_USERID_C) AND EXISTS (SELECT 1 FROM dbo.AGENT_CONTRACTS a JOIN dbo.AGENCY_CONTRACTS f ON f.AGENCY_CONTRACT_ID = a.AGENCY_CONTRACT_ID WHERE a.PRODUCER_USERID_C = k.PRODUCER_USERID_C AND a.INDIVIDUAL_CONTRACT_STATUS = '9992143')"
+    }
+  }
+]

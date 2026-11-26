@@ -1,0 +1,187 @@
+"""YAML/JSON projection of the model and parsing of uploaded files into element bodies."""
+
+from __future__ import annotations
+
+import copy
+import io
+import json
+import posixpath
+import re
+import zipfile
+
+import yaml
+from pydantic import ValidationError
+
+from .model import Model
+from .models import KIND_FOLDERS, KIND_MODELS, KIND_YAML_NAMES, YAML_NAME_KINDS
+
+
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+def _str_presenter(dumper, data):
+    if "\n" in data:
+        return dumper.represent_scalar("tag:yaml.org,2002:str", data, style="|")
+    return dumper.represent_scalar("tag:yaml.org,2002:str", data)
+
+
+_Dumper.add_representer(str, _str_presenter)
+
+
+def _compact(kind: str, body: dict) -> dict:
+    """Drop defaults so files only contain what an author decided."""
+    return KIND_MODELS[kind].model_validate(body).model_dump(mode="json", exclude_defaults=True)
+
+
+def element_doc(kind: str, body: dict) -> dict:
+    return {"apiVersion": "catalog/v1", "kind": KIND_YAML_NAMES[kind], **_compact(kind, body)}
+
+
+def to_yaml(kind: str, body: dict) -> str:
+    return yaml.dump(element_doc(kind, body), Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=110)
+
+
+def to_json(kind: str, body: dict) -> str:
+    return json.dumps(element_doc(kind, body), indent=2)
+
+
+SQL_FILE = re.compile(r"^(\.\./|\./)?sql/[\w\-./]+\.sql$")
+
+
+def _sql_slots(kind: str, doc: dict) -> list[tuple[dict, str]]:
+    """(container, suggested file stem) for every place a document can hold SQL."""
+    slots = []
+    if kind == "dataset":
+        if isinstance(doc.get("source"), dict):
+            slots.append((doc["source"], doc.get("id", "")))
+        for f in doc.get("fields") or []:
+            if isinstance(f, dict) and isinstance(f.get("calculated"), dict):
+                slots.append((f["calculated"], f"{doc.get('id', '')}.{f.get('id', '')}"))
+    elif kind == "reference_query":
+        slots.append((doc, doc.get("id", "")))
+    return slots
+
+
+def externalize_sql(kind: str, doc: dict) -> tuple[dict, dict[str, str]]:
+    """Move multi-line SQL out of a document into sql/<name>.sql files; short expressions stay inline."""
+    doc = copy.deepcopy(doc)
+    files = {}
+    for holder, stem in _sql_slots(kind, doc):
+        sql = holder.get("sql")
+        if isinstance(sql, str) and "\n" in sql.strip():
+            files[f"sql/{stem}.sql"] = sql.rstrip("\n") + "\n"
+            holder["sql"] = f"../sql/{stem}.sql"
+    return doc, files
+
+
+def resolve_sql_files(kind: str, doc: dict, sql_files: dict[str, str] | None, filename: str) -> list[dict]:
+    """Replace `sql: ../sql/x.sql` references with the file's text. Returns errors for missing files."""
+    errors = []
+    for holder, _ in _sql_slots(kind, doc):
+        sql = holder.get("sql")
+        if not isinstance(sql, str) or not SQL_FILE.match(sql.strip()):
+            continue
+        name = posixpath.normpath(sql.strip()).lstrip("./")
+        text = (sql_files or {}).get(name)
+        if text is None:
+            errors.append({"file": filename, "path": "sql", "message":
+                           f"SQL file {name} is referenced but was not uploaded; upload a zip that includes it "
+                           f"or inline the SQL"})
+        else:
+            holder["sql"] = text.rstrip("\n")
+    return errors
+
+
+class ParseIssue(Exception):
+    def __init__(self, errors: list[dict]):
+        super().__init__("; ".join(e["message"] for e in errors))
+        self.errors = errors
+
+
+def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str] | None = None) -> list[dict]:
+    """Returns [{kind, id, body | None (deleted)}]. Raises ParseIssue with line-aware errors."""
+    errors = []
+    out = []
+    try:
+        if filename.endswith(".json"):
+            raw = json.loads(text)
+            docs = raw if isinstance(raw, list) else [raw]
+        else:
+            docs = [d for d in yaml.safe_load_all(text) if d is not None]
+    except (yaml.YAMLError, json.JSONDecodeError) as e:
+        mark = getattr(e, "problem_mark", None)
+        line = mark.line + 1 if mark else getattr(e, "lineno", None)
+        raise ParseIssue([{"file": filename, "line": line, "message": f"Cannot parse: {getattr(e, 'problem', e)}"}])
+    for n, d in enumerate(docs):
+        if not isinstance(d, dict):
+            errors.append({"file": filename, "doc": n, "message": "Each document must be a mapping"})
+            continue
+        d = dict(d)
+        d.pop("apiVersion", None)
+        d.pop("_meta", None)
+        kind_name = d.pop("kind", None)
+        kind = YAML_NAME_KINDS.get(kind_name)
+        if not kind:
+            errors.append({"file": filename, "doc": n,
+                           "message": f"Unknown or missing kind '{kind_name}' (expected one of {', '.join(YAML_NAME_KINDS)})"})
+            continue
+        if d.pop("deleted", False):
+            out.append({"kind": kind, "id": d.get("id"), "body": None})
+            continue
+        d = copy.deepcopy(d)
+        missing = resolve_sql_files(kind, d, sql_files, filename)
+        if missing:
+            errors += [{**m, "doc": n} for m in missing]
+            continue
+        try:
+            body = KIND_MODELS[kind].model_validate(d).model_dump(mode="json")
+        except ValidationError as e:
+            for err in e.errors():
+                loc = ".".join(str(x) for x in err["loc"])
+                errors.append({"file": filename, "doc": n, "path": loc, "kind": kind,
+                               "line": _line_of(text, err["loc"]), "message": f"{loc}: {err['msg']}"})
+            continue
+        out.append({"kind": kind, "id": body["id"], "body": body})
+    if errors:
+        raise ParseIssue(errors)
+    return out
+
+
+def _line_of(text: str, loc: tuple) -> int | None:
+    """Best-effort line of a validation error: the last key of the path that appears in the text."""
+    for key in reversed([str(x) for x in loc if isinstance(x, str)]):
+        for n, line in enumerate(text.splitlines(), start=1):
+            if re.match(rf"\s*-?\s*\"?{re.escape(key)}\"?\s*:", line):
+                return n
+    return None
+
+
+def export_zip(model: Model) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("catalog/catalog.yaml", yaml.dump(
+            {"apiVersion": "catalog/v1", "kind": "Catalog", "_meta": {"base_version": model.version}},
+            Dumper=_Dumper, sort_keys=False))
+        for kind, items in model.elements.items():
+            for eid, body in sorted(items.items()):
+                doc, sql_files = externalize_sql(kind, element_doc(kind, body))
+                z.writestr(f"catalog/{KIND_FOLDERS[kind]}/{eid}.yaml",
+                           yaml.dump(doc, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=110))
+                for name, sql in sql_files.items():
+                    z.writestr(f"catalog/{name}", sql)
+    return buf.getvalue()
+
+
+def read_upload(filename: str, data: bytes) -> tuple[list[tuple[str, str]], dict[str, str]]:
+    """Expand a zip or single file into (name, text) pairs of YAML/JSON files plus {sql/<name>.sql: text}."""
+    if filename.endswith(".zip"):
+        docs, sql_files = [], {}
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for n in z.namelist():
+                if n.endswith(".sql") and "sql/" in n:
+                    sql_files["sql/" + n.split("sql/", 1)[1]] = z.read(n).decode("utf-8")
+                elif n.endswith((".yaml", ".yml", ".json")) and not n.endswith("catalog.yaml"):
+                    docs.append((n, z.read(n).decode("utf-8")))
+        return docs, sql_files
+    return [(filename, data.decode("utf-8"))], {}

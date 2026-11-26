@@ -1,0 +1,227 @@
+# Build a catalog from your Azure SQL queries
+
+The `blank` profile connects to an existing Azure SQL database and starts at catalog version 0. You create domains, datasets, relationships, value sets and examples through the UI. Its authoring history is stored in `data/blank/catalog.db` on the machine running the backend.
+
+## Configure the connection
+
+Run commands from the repository root. This workspace already has Microsoft ODBC Driver 18 and Azure CLI installed. Install the Python dependencies and copy the connection template.
+
+```bash
+uv sync --extra azure-sql
+cp .env.example .env
+```
+
+Edit `.env` with your actual server, database and tenant.
+
+```dotenv
+CATALOG_PROFILE=blank
+CATALOG_SOURCE=azure-sql
+CATALOG_SOURCE_SCHEMA=dbo
+CATALOG_AZURE_AUTH=cli
+CATALOG_AZURE_SERVER=tcp:your-server.database.windows.net,1433
+CATALOG_AZURE_DATABASE=your-database
+CATALOG_AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000
+```
+
+| Setting | Purpose |
+| --- | --- |
+| `CATALOG_PROFILE=blank` | Creates an empty authoring workspace for an existing database. |
+| `CATALOG_SOURCE=azure-sql` | Selects the SQL Server adapter and T-SQL execution. |
+| `CATALOG_SOURCE_SCHEMA` | Limits discovery and physical table references to one schema. The fixture uses `dbo`. |
+| `CATALOG_AZURE_AUTH=cli` | Uses the Entra identity signed in through Azure CLI. |
+| `CATALOG_AZURE_SERVER` | Azure SQL server address, including port 1433. |
+| `CATALOG_AZURE_DATABASE` | Database containing your loaded tables. |
+| `CATALOG_AZURE_TENANT_ID` | Entra directory issuing the SQL access token. Use the database's tenant when signing in as a guest. |
+| `CATALOG_DATA_DIR` | Optional base directory for local catalog files. The blank profile appends `/blank/catalog.db`. |
+
+The backend reads the repository-root `.env` automatically, including when started from another directory. Exported environment variables take precedence. Restart the backend after changing settings. `.env` is ignored by Git, and `.env.example` contains placeholders.
+
+The file holds connection settings. Microsoft handles your password and MFA during sign-in. Azure CLI manages its local token cache under its user configuration directory, normally `~/.azure`. The backend and CLI must run under the same OS user with the same `AZURE_CONFIG_DIR`, if you set one. Choose your account in the Microsoft sign-in window.
+
+Use a separate `CATALOG_DATA_DIR` for each target database so each database has its own semantic definitions and history.
+
+On another machine, install ODBC Driver 18 and Azure CLI using Microsoft's platform instructions. This machine uses a user-local Azure CLI installation managed by `uv tool`. Its executable is under `~/.local/bin`.
+
+```bash
+uv tool install --python 3.12 --prerelease=allow 'azure-cli>=2.75,<3'
+az version
+```
+
+Some Azure CLI dependencies use prerelease package versions, which is why that installation command enables them. [Microsoft Azure CLI installation](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) · [ODBC Driver 18 installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
+
+## Complete Microsoft sign-in and MFA
+
+On a desktop with a browser available to the backend's OS environment, run the login command.
+
+```bash
+uv run --extra azure-sql python main.py login
+```
+
+Azure CLI launches Microsoft sign-in in the browser. Select your account and complete the MFA challenge required by your organization. An existing Microsoft session can reduce the number of prompts. The command requests the Azure SQL scope and uses the tenant from `.env`. It permits identities that have database access without an Azure subscription. [Microsoft interactive sign-in documentation](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively)
+
+For an SSH session, remote workspace or a machine where a browser cannot open, use device-code sign-in.
+
+```bash
+uv run --extra azure-sql python main.py login --device-code
+```
+
+The terminal displays a Microsoft URL and a temporary code. Open that URL in your browser, enter the code, choose your account and complete MFA. Keep the terminal command running until it reports success. This associates the CLI session on the backend machine with the identity you authenticated in the browser. Your tenant's Conditional Access policy must allow this flow. If it requires browser sign-in from a compliant device, run the backend and CLI in that permitted environment.
+
+The `login` command initiates the browser flow. After sign-in, the app uses `AzureCliCredential` to request a SQL access token for each new physical database connection. The driver receives that token in its connection attributes. SQLAlchemy reuses established connections and requests another token when opening a replacement connection. If your Entra session requires fresh interaction, the app reports an authentication error with the login command to run again. [Azure CLI credential documentation](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential) · [SQLAlchemy access-token connections](https://docs.sqlalchemy.org/en/20/dialects/mssql.html#connecting-to-databases-with-access-tokens)
+
+## Confirm database access
+
+Your identity must exist as a database user, directly or through an Entra group, with SELECT permission on the seven tables. Schema discovery also uses metadata visibility. An administrator can adapt these statements for your user or group in the target database.
+
+```sql
+CREATE USER [your-entra-user-or-group] FROM EXTERNAL PROVIDER;
+GRANT SELECT ON OBJECT::dbo.PRODUCER_IND TO [your-entra-user-or-group];
+GRANT SELECT ON OBJECT::dbo.PRODUCER_KEY TO [your-entra-user-or-group];
+GRANT SELECT ON OBJECT::dbo.PRODUCER_LICENSES TO [your-entra-user-or-group];
+GRANT SELECT ON OBJECT::dbo.PRODUCER_LOA TO [your-entra-user-or-group];
+GRANT SELECT ON OBJECT::dbo.RegEd_LOA_Codes_Licenses TO [your-entra-user-or-group];
+GRANT SELECT ON OBJECT::dbo.AGENT_CONTRACTS TO [your-entra-user-or-group];
+GRANT SELECT ON OBJECT::dbo.AGENCY_CONTRACTS TO [your-entra-user-or-group];
+GRANT VIEW DEFINITION ON SCHEMA::dbo TO [your-entra-user-or-group];
+```
+
+Run `CREATE USER` for a principal that still needs to be provisioned. The backend machine also needs network access through your Azure SQL firewall, VPN or private endpoint. Then run the connection check.
+
+```bash
+uv run --extra azure-sql python main.py check-source
+```
+
+The result shows the connected database, database user and login name. A successful result confirms the network path and authenticated database session. Opening Technical catalog in the next step checks table access and discovery.
+
+## Open the empty workspace
+
+Build the frontend if needed, then start the backend.
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run build
+uv run --extra azure-sql python main.py
+```
+
+Open `http://127.0.0.1:8000`. The header should show published v0 and the Domain selector should offer **+ New domain…**. The authoring catalog is empty. Technical catalog discovers the tables already in the configured database and schema.
+
+The persona selector controls the prototype's authoring roles. The Azure SQL connection uses your signed-in Entra identity throughout. Changing from `j.doe` to `r.kim` in the UI changes review permissions within the local catalog.
+
+## Create your domain
+
+1. Select **j.doe — Developer** in the top-right persona selector.
+2. In the header's **Domain** selector, choose **+ New domain…**.
+3. Enter a business-area name, such as `Producer licensing`. The app derives its ID from the name.
+4. The app creates a change set and a domain proposal. Keep that change set active while building the domain.
+5. Open **Domain & values**, enter its purpose and save with **Save to change set**. You can add example questions as you decide which questions your model should support.
+
+The active change set gives you a draft view of proposed definitions. The header's published option lets you view the last published version. You can build and inspect the draft before accepting its proposals.
+
+## Run your SQL in Query workbench
+
+The UI calls the query lab **Query workbench**. Open it from the left navigation. The blank profile starts with an empty custom query and the `tsql` dialect selected.
+
+1. Paste a trusted SELECT query, including any CTEs or joins it needs.
+2. Keep **tsql** selected for Azure SQL syntax such as `TOP`, bracketed identifiers and T-SQL date functions.
+3. Enter the business question the query answers in the question input.
+4. Click **Run** and inspect the result preview. This works before you create datasets.
+5. Confirm the result grain and the values you expect before extracting definitions.
+
+Each run permits one read-only SELECT statement, has a five-second execution budget and returns up to 200 rows to the UI. The preview grid displays the first 50. A truncated preview requires a more selective query or an aggregate when checking counts. Write queries against the configured schema. `GO` batch separators belong in database scripts.
+
+For a connection and data check, you can paste this query yourself.
+
+```sql
+SELECT k.PRODUCER_IND_ID, COUNT(*) AS producer_count
+FROM dbo.PRODUCER_KEY AS k
+GROUP BY k.PRODUCER_IND_ID
+ORDER BY k.PRODUCER_IND_ID;
+```
+
+The supplied baseline returns 1,000 agents for 1001 and 100 agencies for 1002. Both types have digit-only user IDs stored as VARCHAR. The indicator field supplies the type distinction. Your own SELECT queries can replace this example at any point.
+
+## Extract datasets and relationships
+
+Click **Extract** to inspect findings derived from your SQL. Each finding identifies its SQL evidence and offers specific actions.
+
+1. On the first extraction, physical tables can appear as **is not published yet** findings. Choose **Publish as draft dataset** for the tables you want to model.
+2. Open each new dataset from the left navigation. In **Overview**, give it a business name, a description and a precise answer to **What does one row represent?**. Confirm the fields under **What identifies a row?** against the actual data.
+3. In **Fields**, give the useful columns business names and aliases, arrange default columns and retain the source-column bindings. Save your edits.
+4. Return to Query workbench, paste the same SQL and question again, and click **Extract** using the same active change set. The editor starts fresh when you leave and reopen this page. The extractor can now refer to the draft datasets when proposing relationships, filters and value mappings.
+5. Read the evidence and choose the action that represents the business rule. Use **Not needed** for findings you choose to leave out. **Accept all safe** adds eligible findings to the draft, and excludes decisions about onboarding a new dataset or findings requiring confirmation.
+
+The **Publish as draft dataset** action creates a local semantic definition. The final **Publish** action happens in Change sets after review.
+
+For the supplied schema, `PRODUCER_KEY` has one row per user ID, while `PRODUCER_LICENSES` has one row per producer and license-line ID. `PRODUCER_LOA` contains association history, including removal dates. Check the full key and intended population before treating multiple association rows as multiple license lines. [Fixture table meanings](../data_reference_artefacts/producer_synthetic_data_reference_pack/01_data_dictionary.md)
+
+Open a dataset's **Relationships** tab to inspect or create relationships manually. The dialog lets you select the target dataset, all matching field pairs, additional conditions, cardinality and allowed uses. Run its data check to inspect uniqueness and matches. **Qualify** keeps records with a match, **Enrich** adds one matching record's details, and **Expand** returns related detail rows. These choices determine the result grain.
+
+For conditions involving several tables together, review the extractor's query-backed dataset option. **Keep this query → Promote to a query-backed dataset** creates a semantic dataset backed by the reviewed SELECT. Give its outputs unique names and then set its row meaning and identity. Promotion can expose question filters as columns when the extractor recognizes them. Inspect the proposed SQL in the dataset's **Overview → Source (developer)** or **Code** tab before accepting it.
+
+## Create canonical value mappings
+
+The extractor can infer a value set from a simple CASE expression when its source table is already a draft or published dataset. For example, paste this query, run it and extract it after onboarding `PRODUCER_KEY`.
+
+```sql
+SELECT k.PRODUCER_USERID_C, k.PRODUCER_IND_ID,
+       CASE k.PRODUCER_IND_ID
+           WHEN 1001 THEN 'Agent'
+           WHEN 1002 THEN 'Agency'
+       END AS producer_type
+FROM dbo.PRODUCER_KEY AS k;
+```
+
+Inspect the **Value mappings** finding and choose its value-set action. Then open the dataset's **Values** tab to edit business values, source literals and aliases. The **Fields** tab shows which value set is bound to each field and lets you choose an existing set. Save the changes into your active change set.
+
+Use the same flow with your trusted status queries. For this fixture, license status `7011` means Terminated and `7013` means Active. Individual contract status `'93874864'` means Terminated and `'9992143'` means Completed in the baseline encoding. Each field needs the mapping for its own domain. The reference pack provides the full lists and their provenance. [Canonical values and literal mappings](../data_reference_artefacts/producer_synthetic_data_reference_pack/02_value_mappings.md)
+
+**Save as reference query (evidence)** records the SQL and its question as reviewed evidence. **Promote to a query-backed dataset** additionally makes its result usable as a dataset. Choose the action appropriate to the query you are modeling.
+
+## Validate, review and publish
+
+1. Open each dataset's **Checks** tab. Inspect missing definitions, identity uniqueness, unmapped values and relationship checks.
+2. Click **Review** beside the active change set in the header. Inspect **Business view**, **YAML diff**, **Impact** and **Validation**.
+3. Review and accept or reject each proposal. A finding action in Query workbench adds proposals, and the change-set review records their acceptance.
+4. Switch the persona to **a.patel — Business owner** when confirming meanings and vocabulary decisions. Switch to **r.kim — Reviewer** for review and publication. The reviewer can also resolve confirmation requirements.
+5. Fix validation errors and conflicts, and decide all pending proposals. Inspect any failing verified examples.
+6. As reviewer, click **Publish**. The first publication produces version 1, and the header returns to the published model.
+
+The dataset editor's **Code** tab offers YAML editing through the UI. Saving creates proposals. You can also download the catalog from **Domain & values → Download catalog (YAML zip)** to inspect or back up the definitions and SQL.
+
+## Check natural-language answers after modeling
+
+Open **Verify / ask**, choose the draft or published model, enter a question supported by the definitions you created and click **Ask**. Inspect the interpretation, generated SQL, relationships and result rows. Save a correct answer as a verified example, then review and publish that proposal.
+
+The SQL Run and Extract workflow works with the built-in rules. The optional LLM switch in Verify uses the LLM configuration documented in the root README. The rule planner recognizes a limited set of catalog-based question patterns. Complex questions can require an LLM or additional modeling. Start with the datasets, business labels and value sets you have reviewed. [LLM configuration](../README.md#optional-llm-configuration)
+
+**Compare variants** lets you paste two or more queries that should answer the same question. In a blank workspace, use **+ Add a query** to add the second variant. Comparisons against the semantic model become more informative after you define the base dataset and identity. Review differences in returned keys and multiplicity before creating counterexample tests.
+
+The fixture supplies 17 SQL reference questions with expected results. You can run each item's `metadata.reference_sql` in Query workbench and choose which questions to model. Their counts apply to the generated baseline. [Fixture evaluations](../samples/producer_licensing/baseline/evaluations.json)
+
+## Resume, reset and diagnose connection errors
+
+Restart with `uv run --extra azure-sql python main.py` to resume the local catalog. If Entra requests renewed authentication, run `login` again from the backend machine and retry the query. Stop and restart the backend after switching the Azure CLI account so pooled connections use the selected identity.
+
+**Home → Reset local catalog** asks for confirmation and clears this blank workspace's local authoring history. The command-line equivalent is `uv run --extra azure-sql python main.py --reset`. It returns the catalog to version 0.
+
+| Symptom | What to check |
+| --- | --- |
+| `az` executable unavailable | Ensure Azure CLI is installed and its executable directory is on the backend process's PATH. |
+| Could not obtain an Azure SQL token | Run `login`, complete MFA and confirm tenant and OS account. |
+| Device-code login blocked | Use browser login in an environment allowed by your tenant's Conditional Access policy. |
+| Browser reports AADSTS900144 with missing client_id | The bare authorization URL printed by Azure CLI lacks the query parameters used by automatic browser sign-in. Cancel that login with Ctrl+C and run `uv run --extra azure-sql python main.py login --device-code`. Open the device sign-in URL printed by this new command and enter its code. Azure CLI supplies its registered client ID. [Azure CLI maintainer explanation](https://github.com/Azure/azure-cli/issues/29364) |
+| Login failed for token-identified principal | Confirm the Entra identity or group is provisioned in this specific database with the required permissions. |
+| Connection timeout or server unavailable | Confirm hostname, port, firewall, VPN and private DNS resolution. |
+| SELECT or metadata permission denied | Check grants for your database user or Entra group on the configured schema and tables. |
+| Query references a different schema | Use `CATALOG_SOURCE_SCHEMA` and fully qualified names for that schema. |
+| Old tables, domains or changes appear | Check `CATALOG_PROFILE`, exported environment overrides, `CATALOG_DATA_DIR` and the selected change set. |
+| Empty preview | Check literal codes, join predicates and filters against Technical catalog samples. |
+
+For an existing full ODBC connection string, use `CATALOG_AZURE_AUTH=dsn` and set `CATALOG_SOURCE_DSN`.
+
+To open a local sample while `.env` selects Azure SQL, set both profile and source explicitly for that process.
+
+```bash
+CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run python main.py
+CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run python main.py
+```

@@ -1,0 +1,756 @@
+{
+  "config": {
+    "seed": 42,
+    "as_of": "2026-01-01",
+    "individuals": 1000,
+    "agencies": 100,
+    "states": [
+      "AL",
+      "CA",
+      "FL",
+      "GA",
+      "NC",
+      "NY",
+      "TX",
+      "VA"
+    ],
+    "profile": "baseline",
+    "agent_encoding": "id_string",
+    "firm_encoding": "id_string"
+  },
+  "row_counts": {
+    "PRODUCER_IND": 2,
+    "PRODUCER_KEY": 1100,
+    "RegEd_LOA_Codes_Licenses": 25,
+    "PRODUCER_LICENSES": 2026,
+    "PRODUCER_LOA": 2722,
+    "AGENCY_CONTRACTS": 159,
+    "AGENT_CONTRACTS": 1545
+  },
+  "load_order": [
+    "PRODUCER_IND",
+    "PRODUCER_KEY",
+    "RegEd_LOA_Codes_Licenses",
+    "PRODUCER_LICENSES",
+    "PRODUCER_LOA",
+    "AGENCY_CONTRACTS",
+    "AGENT_CONTRACTS"
+  ],
+  "scenarios": {
+    "S01": [
+      {
+        "condition": "Exact Active, undeleted with LOA",
+        "count": 765,
+        "witnesses": [
+          8000000001,
+          8000000010,
+          8000000024
+        ],
+        "applicable": true
+      }
+    ],
+    "S02": [
+      {
+        "condition": "Producer with both Terminated license and individual contract",
+        "count": 23,
+        "witnesses": [
+          "10000048",
+          "10000077",
+          "10000244"
+        ],
+        "applicable": true
+      }
+    ],
+    "S03": [
+      {
+        "condition": "Producer with both Rejected license and individual contract",
+        "count": 5,
+        "witnesses": [
+          "10000215",
+          "10000402",
+          "10000558"
+        ],
+        "applicable": true
+      }
+    ],
+    "S04": [
+      {
+        "condition": "Active - Renewing",
+        "count": 97,
+        "witnesses": [
+          8000000007,
+          8000000043,
+          8000000060
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Active-Perpetual",
+        "count": 41,
+        "witnesses": [
+          8000000008,
+          8000000205,
+          8000000227
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Pending Termination",
+        "count": 57,
+        "witnesses": [
+          8000000009,
+          8000000035,
+          8000000209
+        ],
+        "applicable": true
+      }
+    ],
+    "S05": [
+      {
+        "condition": "Multiple license lines per producer",
+        "count": 661,
+        "witnesses": [
+          "10000282",
+          "10000402",
+          "10000429"
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Multiple distinct LOA codes per license",
+        "count": 820,
+        "witnesses": [
+          8000000001,
+          8000000006,
+          8000000008
+        ],
+        "applicable": true
+      }
+    ],
+    "S06": [
+      {
+        "condition": "Shared license number within producer and state",
+        "count": 1,
+        "witnesses": [
+          [
+            8000000001,
+            8000000002
+          ]
+        ],
+        "applicable": true
+      }
+    ],
+    "S07": [
+      {
+        "condition": "License without LOA",
+        "count": 353,
+        "witnesses": [
+          8000000002,
+          8000000007,
+          8000000013
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Individual without licenses",
+        "count": 105,
+        "witnesses": [
+          "10000150",
+          "10000588",
+          "10000926"
+        ],
+        "applicable": true
+      }
+    ],
+    "S08": [
+      {
+        "condition": "Removed and open association for same code and line",
+        "count": 1,
+        "witnesses": [
+          [
+            8000000001,
+            "LOA_AL_A"
+          ]
+        ],
+        "applicable": true
+      }
+    ],
+    "S09": [
+      {
+        "condition": "Terminated, still on profile, with unremoved LOA",
+        "count": 148,
+        "witnesses": [
+          8000000003,
+          8000000005,
+          8000000034
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Deleted on a different day than termination",
+        "count": 25,
+        "witnesses": [
+          8000000004,
+          8000000018,
+          8000000183
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Exact Active marked do not renew",
+        "count": 74,
+        "witnesses": [
+          8000000001,
+          8000000010,
+          8000000058
+        ],
+        "applicable": true
+      }
+    ],
+    "S10": [
+      {
+        "condition": "Resident flag Y",
+        "count": 1239,
+        "witnesses": [
+          8000000001,
+          8000000002,
+          8000000004
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Resident flag N",
+        "count": 787,
+        "witnesses": [
+          8000000003,
+          8000000005,
+          8000000008
+        ],
+        "applicable": true
+      }
+    ],
+    "S11": [
+      {
+        "condition": "Renewal at as-of + 0 days",
+        "count": 17,
+        "witnesses": [
+          8000000001,
+          8000000071,
+          8000000219
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Renewal at as-of + 30 days",
+        "count": 6,
+        "witnesses": [
+          8000000002,
+          8000000555,
+          8000001566
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Renewal at as-of + 31 days",
+        "count": 3,
+        "witnesses": [
+          8000000010,
+          8000000039,
+          8000001062
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "CE renewal only",
+        "count": 97,
+        "witnesses": [
+          8000000008,
+          8000000040,
+          8000000094
+        ],
+        "applicable": true
+      }
+    ],
+    "S12": [
+      {
+        "condition": "Header with multiple distinct individuals",
+        "count": 158,
+        "witnesses": [
+          "SYN-FIRM-000001-001",
+          "SYN-FIRM-000001-002",
+          "SYN-FIRM-000061-003"
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Multiple individual contracts",
+        "count": 502,
+        "witnesses": [
+          "10000282",
+          "10000402",
+          "10000429"
+        ],
+        "applicable": true
+      }
+    ],
+    "S13": [
+      {
+        "condition": "Header without individual contracts",
+        "count": 1,
+        "witnesses": [
+          "SYN-FIRM-000100-002"
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Standalone individual contract",
+        "count": 199,
+        "witnesses": [
+          "SYN-CTR-000001-002",
+          "SYN-CTR-000008-001",
+          "SYN-CTR-000008-002"
+        ],
+        "applicable": true
+      }
+    ],
+    "S14": [
+      {
+        "condition": "Completed",
+        "count": 792,
+        "witnesses": [
+          "SYN-CTR-000001-001",
+          "SYN-CTR-000005-001",
+          "SYN-CTR-000006-001"
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Pending Signature",
+        "count": 113,
+        "witnesses": [
+          "SYN-CTR-000002-003",
+          "SYN-CTR-000019-003",
+          "SYN-CTR-000021-003"
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Terminated",
+        "count": 128,
+        "witnesses": [
+          "SYN-CTR-000002-001",
+          "SYN-CTR-000040-002",
+          "SYN-CTR-000042-002"
+        ],
+        "applicable": true
+      }
+    ],
+    "S15": [
+      {
+        "condition": "Missing LIC_STATUS_C",
+        "count": 69,
+        "witnesses": [
+          8000000013,
+          8000000049,
+          8000000062
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Missing HOME_STATE_C",
+        "count": 177,
+        "witnesses": [
+          8000000013,
+          8000000049,
+          8000000057
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Missing DO_NOT_RENEW_I",
+        "count": 177,
+        "witnesses": [
+          8000000013,
+          8000000049,
+          8000000057
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Numeric-looking license number with leading zeros",
+        "count": 2,
+        "witnesses": [
+          8000000001,
+          8000000002
+        ],
+        "applicable": true
+      },
+      {
+        "condition": "Apostrophe in note",
+        "count": 1,
+        "witnesses": [
+          8000000001
+        ],
+        "applicable": true
+      }
+    ],
+    "S16": [
+      {
+        "condition": "Documented AL license type and LOA on the same line",
+        "count": 27,
+        "witnesses": [
+          8000000001,
+          8000000038,
+          8000000238
+        ],
+        "applicable": true
+      }
+    ],
+    "S17": [
+      {
+        "condition": "Multiple mappings per state/code",
+        "count": 0,
+        "witnesses": [],
+        "applicable": false
+      }
+    ],
+    "S18": [
+      {
+        "condition": "Description-encoded INDIVIDUAL_CONTRACT_STATUS",
+        "count": 0,
+        "witnesses": [],
+        "applicable": false
+      },
+      {
+        "condition": "Description-encoded FIRM_CONTRACT_STATUS",
+        "count": 0,
+        "witnesses": [],
+        "applicable": false
+      }
+    ]
+  },
+  "source_sha256": {
+    "producer_licensing_ddl.sql": "7814d6026effca7fb5e901edc44c24baa4ad551ea79625dcc6b00712cdd82d44",
+    "02_value_mappings.json": "6e1526196d0ff72fe39931a381b226bdaff1829e5cd58c93576ddeb966a944f7"
+  },
+  "registry": {
+    "ltp": [
+      {
+        "state": "AL",
+        "code": "LTP_AL_B",
+        "description": "Agent",
+        "origin": "DOC"
+      },
+      {
+        "state": "AL",
+        "code": "LTP_AL_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "AL",
+        "code": "LTP_AL_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "CA",
+        "code": "LTP_CA_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "CA",
+        "code": "LTP_CA_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "FL",
+        "code": "LTP_FL_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "FL",
+        "code": "LTP_FL_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "GA",
+        "code": "LTP_GA_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "GA",
+        "code": "LTP_GA_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NC",
+        "code": "LTP_NC_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NC",
+        "code": "LTP_NC_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NY",
+        "code": "LTP_NY_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NY",
+        "code": "LTP_NY_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "TX",
+        "code": "LTP_TX_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "TX",
+        "code": "LTP_TX_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "VA",
+        "code": "LTP_VA_SYN_AGENT",
+        "description": "Synthetic agent",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "VA",
+        "code": "LTP_VA_SYN_ALT",
+        "description": "Synthetic alt",
+        "origin": "SYNTHETIC"
+      }
+    ],
+    "loa": [
+      {
+        "state": "AL",
+        "code": "LOA_AL_A",
+        "description": "Accident & Health",
+        "origin": "DOC"
+      },
+      {
+        "state": "AL",
+        "code": "LOA_AL_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "AL",
+        "code": "LOA_AL_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "AL",
+        "code": "LOA_AL_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "CA",
+        "code": "LOA_CA_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "CA",
+        "code": "LOA_CA_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "CA",
+        "code": "LOA_CA_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "FL",
+        "code": "LOA_FL_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "FL",
+        "code": "LOA_FL_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "FL",
+        "code": "LOA_FL_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "GA",
+        "code": "LOA_GA_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "GA",
+        "code": "LOA_GA_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "GA",
+        "code": "LOA_GA_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NC",
+        "code": "LOA_NC_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NC",
+        "code": "LOA_NC_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NC",
+        "code": "LOA_NC_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NY",
+        "code": "LOA_NY_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NY",
+        "code": "LOA_NY_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "NY",
+        "code": "LOA_NY_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "TX",
+        "code": "LOA_TX_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "TX",
+        "code": "LOA_TX_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "TX",
+        "code": "LOA_TX_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "VA",
+        "code": "LOA_VA_SYN_LIFE",
+        "description": "Synthetic life",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "VA",
+        "code": "LOA_VA_SYN_HEALTH",
+        "description": "Synthetic health",
+        "origin": "SYNTHETIC"
+      },
+      {
+        "state": "VA",
+        "code": "LOA_VA_SYN_PC",
+        "description": "Synthetic pc",
+        "origin": "SYNTHETIC"
+      }
+    ]
+  },
+  "synthetic_contract_vocabulary": {
+    "products": [
+      "SYN_LIFE",
+      "SYN_HEALTH",
+      "SYN_PROPERTY"
+    ],
+    "business_lines": [
+      "SYN_PERSONAL",
+      "SYN_COMMERCIAL",
+      "SYN_GROUP"
+    ],
+    "companies": [
+      "SYN_CARRIER_01",
+      "SYN_CARRIER_02",
+      "SYN_CARRIER_03"
+    ],
+    "contract_types": [
+      "SYN_STANDARD",
+      "SYN_LIMITED",
+      "SYN_SPECIALTY"
+    ],
+    "agent_types": [
+      "SYN_DIRECT",
+      "SYN_ASSOCIATE"
+    ],
+    "firm_types": [
+      "SYN_GENERAL",
+      "SYN_REGIONAL"
+    ],
+    "titles": [
+      "SYN_ADVISER",
+      "SYN_MANAGER",
+      "SYN_BROKER"
+    ],
+    "communication": [
+      "Email",
+      "Mail",
+      "Portal"
+    ]
+  },
+  "assumptions": [
+    "Appendix C supplies numeric license literals. The baseline license subset and weights are synthetic.",
+    "Appendix S supplies contract statuses. Storage encoding per column and use for firm headers are fixture choices.",
+    "Producer type is identified by PRODUCER_KEY.PRODUCER_IND_ID: 1001 Agent, 1002 Agency. Both use generated digit-only user IDs.",
+    "License line IDs and header IDs are globally unique here. LOAs join by line ID and then jurisdiction/code.",
+    "Individual contracts link to headers by agency contract ID. Agency internal codes come from the numeric agency user ID.",
+    "LOA product lines and producer types, date policies and all distributions are synthetic. Appointment IDs are NULL.",
+    "The loader preserves the two fixed indicator IDs with IDENTITY_INSERT. SQL Server allocates the other identities."
+  ],
+  "sha256": {
+    "PRODUCER_IND.csv": "fc1507b8fb840baec57b3cbb894eaf2490713ee54b050c8b8715d15a5ab0f29b",
+    "PRODUCER_KEY.csv": "b4dd49d80e353538c6e9ac29a379825a5a1acbca0eebb777ff6c5c1e9b45e2d1",
+    "RegEd_LOA_Codes_Licenses.csv": "31201759ad87020ab597400afed353cc9231844f814630fc60ba62f0115aa0c3",
+    "PRODUCER_LICENSES.csv": "15de2fc26692556759cdd61bc857883c2d8be3dcc56e9ae7b186160bf8ddcaf7",
+    "PRODUCER_LOA.csv": "d3f19694d91fec382dabe0a4a90867316d886797deaf825598f8f19a91f3cec7",
+    "AGENCY_CONTRACTS.csv": "9f03bff94f9f336fe5d7ae9b0fa8bce8c9c92de18e21c8b3d114a3854886fbc7",
+    "AGENT_CONTRACTS.csv": "f977df61d32bb347f37cc57ff19cac50d6cce817ca46516cabcb1c3ceb88e55a",
+    "load.sql": "6cae5f112e55fbaed32b55a535f11d7bb7f5eaa1d0da27241bbd5dc4ea7c4c6f",
+    "verify.sql": "d9b3f252fa9a8ad618bf5fb2422bfdabec929f8edd9bdf165cde9489688bf032",
+    "evaluations.json": "bb6628c0440fc586425d5fb983f189c952895c1c361a5797c0dca8cb3a9a25f7",
+    "validation.json": "0917a25381039c80633a3f9e9cc672693569e0cd0ea32a4e1e57410bd8afec51"
+  }
+}

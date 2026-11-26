@@ -1,0 +1,202 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { api, qs, setApiUser, type User } from "./api";
+
+export type Selection = { kind: string; id: string; sub?: string } | null;
+export type Route = { page: string; parts: string[]; query: URLSearchParams };
+
+type Ctx = {
+  user: User;
+  setUser: (u: User) => void;
+  users: User[];
+  status: any;
+  csId: string | null;
+  setCsId: (id: string | null) => void;
+  model: any;
+  reloadModel: () => Promise<void>;
+  selection: Selection;
+  setSelection: (s: Selection) => void;
+  route: Route;
+  go: (hash: string) => void;
+  /** Navigate to the exact place an element reference (e.g. dataset:licenses/fields/status) is edited. */
+  openRef: (ref: string, tab?: string) => void;
+  toast: (msg: string, kind?: "ok" | "err") => void;
+  toasts: { id: number; msg: string; kind: string }[];
+  edit: (kind: string, elementId: string, after: any, summary?: string, extra?: any) => Promise<any>;
+  bump: number;
+  refreshAll: () => void;
+  rightTab: string;
+  setRightTab: (t: string) => void;
+  assistantSeed: string | null;
+  setAssistantSeed: (s: string | null) => void;
+  /** The domain being worked on: datasets, examples, conventions and defaults are scoped to it. */
+  domain: string;
+  setDomain: (id: string) => void;
+  /** Element reference → what currently fails for it (validation errors, failing verified examples). */
+  failing: Record<string, string[]>;
+};
+
+const AppContext = createContext<Ctx>(null as any);
+export const useApp = () => useContext(AppContext);
+
+function parseHash(): Route {
+  const raw = window.location.hash.replace(/^#\/?/, "") || "home";
+  const [path, query] = raw.split("?");
+  const parts = path.split("/").filter(Boolean);
+  return { page: parts[0] || "home", parts, query: new URLSearchParams(query || "") };
+}
+
+let toastId = 0;
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [status, setStatus] = useState<any>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api.get("/api/status").then(s => active && setStatus(s), e => active && setError(e.message));
+    return () => { active = false; };
+  }, []);
+  if (!status) return <div className="page">{error || "Loading catalog…"}</div>;
+  return <CatalogProvider key={status.profile} status={status} setStatus={setStatus}>{children}</CatalogProvider>;
+}
+
+function CatalogProvider({ children, status, setStatus }: { children: ReactNode; status: any; setStatus: (s: any) => void }) {
+  const prefix = status.profile === "licensing" ? "" : status.profile + ".";
+  const [user, setUserState] = useState<User>(JSON.parse(localStorage.getItem("user") || "null") || { name: "j.doe", role: "developer" });
+  const [csId, setCsIdState] = useState<string | null>(localStorage.getItem(prefix + "csId"));
+  const [model, setModel] = useState<any>(null);
+  const [selection, setSelection] = useState<Selection>(null);
+  const [route, setRoute] = useState<Route>(parseHash());
+  const [toasts, setToasts] = useState<any[]>([]);
+  const [bump, setBump] = useState(0);
+  // On small screens the main area matters more; the panel starts collapsed and opens on demand.
+  const [rightTab, setRightTab] = useState(window.innerWidth < 1100 ? "hidden" : "assistant");
+  const [assistantSeed, setAssistantSeed] = useState<string | null>(null);
+  const [domainId, setDomainState] = useState<string>(localStorage.getItem(prefix + "domain") || "");
+  const [failing, setFailing] = useState<Record<string, string[]>>({});
+  const domains = Object.keys(model?.elements?.domain || {});
+  const domain = domains.includes(domainId) ? domainId : domains[0] || "";
+  const setDomain = (id: string) => {
+    localStorage.setItem(prefix + "domain", id);
+    setDomainState(id);
+  };
+
+  const toast = useCallback((msg: string, kind: "ok" | "err" = "ok") => {
+    const id = ++toastId;
+    setToasts((t) => [...t, { id, msg, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "err" ? 7000 : 3500);
+  }, []);
+
+  const setUser = (u: User) => {
+    setApiUser(u);
+    setUserState(u);
+    setBump((b) => b + 1);
+  };
+
+  const setCsId = (id: string | null) => {
+    if (id) localStorage.setItem(prefix + "csId", id);
+    else localStorage.removeItem(prefix + "csId");
+    setCsIdState(id);
+  };
+
+  const reloadModel = useCallback(async () => {
+    const m = await api.get(`/api/model${qs({ cs: csId })}`);
+    setModel(m);
+  }, [csId]);
+
+  useEffect(() => {
+    if (bump) api.get("/api/status").then(setStatus);
+  }, [bump, setStatus]);
+
+  useEffect(() => {
+    if (!csId) return;
+    api.get(`/api/changesets/${csId}?full=false`).then(
+      (r) => r.change_set.status !== "open" && setCsId(null),
+      () => setCsId(null),
+    );
+  }, [csId, bump]);
+
+  useEffect(() => {
+    reloadModel().catch((e) => toast(e.message, "err"));
+    // Health runs data checks and verified examples, so it loads after the model instead of blocking it.
+    let live = true;
+    api.get(`/api/health${qs({ cs: csId })}`).then((h) => live && setFailing(h.failing), () => {});
+    return () => {
+      live = false;
+    };
+  }, [reloadModel, bump]);
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const go = (hash: string) => {
+    window.location.hash = hash.startsWith("#") ? hash : `#/${hash}`;
+  };
+
+  const openRef = (ref: string, tab?: string) => {
+    const [kind, rest = ""] = ref.split(":");
+    const [id, section, subId] = rest.split("/");
+    const owner = kind === "domain" ? id : model?.elements?.[kind]?.[id]?.domain;
+    if (owner && owner !== domain && model?.elements?.domain?.[owner]) setDomain(owner);
+    if (kind === "dataset") {
+      const t = tab || (section === "fields" ? "Fields" : section === "relationships" ? "Relationships" : "Overview");
+      setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
+      go(`datasets/${id}?tab=${t}`);
+    } else if (kind === "verified_example") go("verify");
+    else if (kind === "reference_query") go("query");
+    else go("domain");
+  };
+
+  const edit = async (kind: string, elementId: string, after: any, summary?: string, extra: any = {}) => {
+    try {
+      const res = await api.post("/api/edit", { cs_id: csId, kind, element_id: elementId, after, summary, ...extra });
+      if (res.change_set_id !== csId) setCsId(res.change_set_id);
+      if (res.proposal) toast(`Added to ${res.change_set_id}: ${res.proposal.summary}`);
+      else toast("No change");
+      await reloadModelFor(res.change_set_id);
+      setBump((b) => b + 1);
+      return res;
+    } catch (e: any) {
+      toast(e.status === 409 ? "Conflict with the current draft — reload and retry" : e.message, "err");
+      throw e;
+    }
+  };
+
+  const reloadModelFor = async (cs: string | null) => {
+    setModel(await api.get(`/api/model${qs({ cs })}`));
+  };
+
+  return (
+    <AppContext.Provider
+      value={{
+        user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
+        route, go, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab,
+        assistantSeed, setAssistantSeed, domain, setDomain, failing,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+}
+
+export function useLoad<T = any>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, boolean] {
+  const { bump, toast } = useApp();
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    fn()
+      .then((d) => live && setData(d))
+      .catch((e) => toast(e.message, "err"))
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, bump, n]);
+  return [data, () => setN((x) => x + 1), loading];
+}

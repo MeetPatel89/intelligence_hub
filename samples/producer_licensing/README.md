@@ -1,0 +1,70 @@
+# Producer licensing test data
+
+The [baseline](baseline/) contains seven UTF-8 CSVs and a ready-to-run SQL Server / Azure SQL insert script for the supplied `dbo` tables. Seed 42 and an as-of date of **2026-01-01** produce the following counts across AL, CA, FL, GA, NC, NY, TX and VA. The 1,100 producer keys represent 1,000 fictional agents and 100 fictional agencies. [Reference pack](../../data_reference_artefacts/producer_synthetic_data_reference_pack/README.md)
+
+| Table | Rows | Grain |
+| --- | ---: | --- |
+| PRODUCER_IND | 2 | Producer type (1001 Agent, 1002 Agency) |
+| PRODUCER_KEY | 1,100 | Producer user ID |
+| RegEd_LOA_Codes_Licenses | 25 | Jurisdiction and line-of-authority (LOA) code in the baseline |
+| PRODUCER_LICENSES | 2,026 | License line |
+| PRODUCER_LOA | 2,722 | License-to-LOA association, including removals |
+| AGENCY_CONTRACTS | 159 | Agency contract header |
+| AGENT_CONTRACTS | 1,545 | Individual contract |
+
+## Load into the existing schema
+
+Select an isolated test database with the seven empty tables. The script checks all seven under transaction locks before inserting, inserts the fixed Agent and Agency indicator IDs and commits the whole fixture together. A populated target or repeat load stops with an error. Run the verification script independently as often as needed. The loader needs SELECT and INSERT on the seven tables and ALTER on dbo.PRODUCER_IND for IDENTITY_INSERT. The verifier needs SELECT.
+
+From the repository root, substitute your test server and database. These commands use ODBC `sqlcmd` and Microsoft Entra authentication. Use your usual client authentication for a local SQL Server.
+
+```bash
+sqlcmd -S "$SQL_SERVER" -d "$SQL_DATABASE" -G -b -i samples/producer_licensing/baseline/load.sql
+sqlcmd -S "$SQL_SERVER" -d "$SQL_DATABASE" -G -b -i samples/producer_licensing/baseline/verify.sql
+```
+
+Only for a fresh test database missing the seven tables, run the supplied DDL first with the same client. It contains `GO` batches, online indexes and the original writing-company mask. [Table definitions](../../data_reference_artefacts/producer_licensing_ddl.sql)
+
+```bash
+sqlcmd -S "$SQL_SERVER" -d "$SQL_DATABASE" -G -b -i data_reference_artefacts/producer_licensing_ddl.sql
+```
+
+The CSVs preserve leading zeros and use the literal `\N` for SQL NULL. Dates use ISO 8601. Agents and agencies draw system-generated, digit-only `PRODUCER_USERID_C` values from a common sequence stored as `VARCHAR(50)`. Identify the role through `PRODUCER_KEY.PRODUCER_IND_ID`. The loader preserves IDs 1001 and 1002 even if the database identity sequence has advanced.
+
+## Test the agent
+
+To start with an empty catalog and model your own SQL through the UI, select the blank Azure SQL workspace and follow the authoring walkthrough. [Entra sign-in and building a catalog from scratch](../../docs/azure_sql_workspace.md)
+
+Give the agent the natural-language `input` from an evaluation item and compare its numeric answer with `expectedOutput`. Each item includes the intended grain and a read-only reference query. Python calculates the expected counts from the generated records. Running `verify.sql` compares SQL results with those counts. [17 evaluation questions and answers](baseline/evaluations.json)
+
+| Question or distinction | Baseline answer |
+| --- | ---: |
+| How many license lines have status Terminated (`7011`)? | 231 |
+| How many distinct producers hold those lines? | 208 |
+| How many individual contracts have status Terminated (`'93874864'`)? | 128 |
+| How many Alabama Accident & Health association rows exist, including removals? | 81 |
+| How many distinct Alabama license lines have an unremoved Accident & Health association? | 72 |
+| How many license lines have zero LOA rows? | 353 |
+| How many have LOA rows, all removed? | 178 |
+| How many lines have license renewal dates from January 1 through January 31, 2026, inclusive? | 182 |
+| How many individual contracts and distinct individuals link to agency 10000643? | 33 contracts, 32 individuals |
+| How many agents have an undeleted Alabama license with exact status Active and an unremoved Accident & Health LOA on that line, plus a Completed individual contract linked to a header? | 23 |
+
+The manifest gives counts and sample business keys for every applicable scenario in the reference pack. Examples include a duplicated license number on separate lines, a leap-day effective date, renewals at 0/30/31 days, a terminated license with an open LOA, a header without contracts and a contract without a header. The report includes per-column NULL rates and status frequencies. [Scenario witnesses and checksums](baseline/manifest.json) · [Generator validation](baseline/validation.json)
+
+## Generate another fixture
+
+Run from the repository root. The generator uses the Python standard library and writes files offline.
+
+```bash
+uv run python -m samples.producer_licensing.generate --output /tmp/producer-baseline
+
+uv run python -m samples.producer_licensing.generate \
+  --scale smoke --seed 73 --as-of 2024-02-29 --jurisdictions AL,NC,TX \
+  --profile fanout --firm-encoding description --agent-encoding id_string \
+  --output /tmp/producer-fanout
+```
+
+Smoke uses 24 individuals and 10 agencies. Set `--individuals` and `--agencies` for a custom size. The minimum population of seven individuals and four agencies preserves the curated cases. Selecting one state omits the nonresident case. Excluding Alabama omits its documented examples. The optional fanout profile adds a second product-line mapping for one state/code pair. Each generated bundle has its own verification script and expected answers.
+
+The appendix supplies the license and contract domains and the Alabama examples `LTP_AL_B` and `LOA_AL_A`. The generator uses 12 license statuses and all nine contract statuses in the baseline. Contract ID strings are a fixture storage choice. The firm status binding, header join, global uniqueness of license-line IDs, other state codes and distributions are fixture assumptions. LOA appointment IDs are NULL because the schema has no appointment parent. [Mappings and provenance](../../data_reference_artefacts/producer_synthetic_data_reference_pack/02_value_mappings.md)

@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Prototype runtime data and frontend dependencies
+data/
+node_modules/
+*.tsbuildinfo
+
+# Local connection settings
+.env
+.env.*
+!.env.example

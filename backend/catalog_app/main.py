@@ -1,0 +1,826 @@
+"""HTTP API. The current user and role come from X-User / X-Role headers (a stand-in for real auth)."""
+
+from __future__ import annotations
+
+import difflib
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, PositiveInt
+
+from . import assistant, llm, refs, rename, seed, store, technical
+from . import config
+from .sources import active_source
+from .compiler import q
+from .compare import compare
+from .db import QueryRejected, ROOT, run_source_query
+from .describe import KIND_LABELS
+from .diff import apply as apply_changes
+from .extract import extract, Extractor
+from .model import Model
+from .models import json_schema
+from .runtime import ask, example_from_answer, impact, run_examples
+from .validation import validate
+from .yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
+
+app = FastAPI(title="Semantic Catalog Prototype")
+
+USERS = [
+    {"name": "a.patel", "role": "business_owner", "title": "Business owner — Producer Licensing"},
+    {"name": "j.doe", "role": "developer", "title": "Developer — licensing data"},
+    {"name": "r.kim", "role": "reviewer", "title": "Reviewer / steward"},
+    {"name": "m.chen", "role": "viewer", "title": "Licensing analyst (runtime user)"},
+]
+
+
+@app.on_event("startup")
+def _startup() -> None:
+    seed.ensure_seeded()
+
+
+def current_user(x_user: str | None = Header(default=None), x_role: str | None = Header(default=None)) -> dict:
+    return {"name": x_user or "j.doe", "role": x_role or "developer"}
+
+
+def editor(user: dict = Depends(current_user)) -> dict:
+    """Design 2.1: viewers can ask questions and report issues, but never change the model."""
+    if user["role"] == "viewer":
+        raise store.PermissionDenied("Viewers can ask questions and report issues, but cannot change the model. "
+                                     "Switch to a business owner, developer or reviewer.")
+    return user
+
+
+@app.exception_handler(store.ConflictError)
+def _conflict(_: Request, e: store.ConflictError):
+    return JSONResponse(status_code=409, content={"detail": str(e), "conflicts": e.conflicts})
+
+
+@app.exception_handler(store.PermissionDenied)
+def _denied(_: Request, e: store.PermissionDenied):
+    return JSONResponse(status_code=403, content={"detail": str(e)})
+
+
+@app.exception_handler(ParseIssue)
+def _parse(_: Request, e: ParseIssue):
+    return JSONResponse(status_code=422, content={"detail": str(e), "errors": e.errors})
+
+
+@app.exception_handler(ValueError)
+def _value(_: Request, e: ValueError):
+    return JSONResponse(status_code=400, content={"detail": str(e)})
+
+
+@app.exception_handler(QueryRejected)
+def _rejected(_: Request, e: QueryRejected):
+    return JSONResponse(status_code=400, content={"detail": str(e)})
+
+
+# ---------------------------------------------------------------- status, model, schema
+
+@app.get("/api/status")
+def status():
+    source = active_source()
+    result = {"version": store.published_version(), "llm": llm.info(), "users": USERS,
+              "profile": config.PROFILE, "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
+    if config.PROFILE == "clinvar":
+        from .clinvar_model import workbench_samples
+        result["workbench_samples"] = workbench_samples()
+        titles = ["Genetics catalog owner", "Genetics data developer", "Reviewer / steward", "Genetics analyst"]
+        result["users"] = [{**user, "title": title} for user, title in zip(USERS, titles)]
+    elif config.PROFILE == "blank":
+        result["workbench_samples"] = [{"name": "Custom query", "dialect": source.dialect,
+                                         "question": "", "sql": ""}]
+    return result
+
+
+@app.post("/api/admin/reset")
+def reset():
+    seed.reset()
+    return {"ok": True, "version": store.published_version()}
+
+
+@app.get("/api/model")
+def get_model(cs: str | None = None):
+    model, conflicts = store.draft_model(cs)
+    published = store.published_model()
+    drafted = [r for r in refs.all_refs(model) if refs.body_of(published, r) != refs.body_of(model, r)]
+    return {**model.to_json(), "published_version": published.version,
+            "certifications": store.certification_status(published), "drafted": sorted(drafted),
+            "conflicts": conflicts}
+
+
+@app.get("/api/health")
+def health(cs: str | None = None):
+    """What is currently failing, per element reference: validation errors and failing verified examples
+    (an example marks itself, its dataset and the relationships it uses)."""
+    model = store.get_model(cs)
+    failing: dict[str, list[str]] = {}
+    for i in validate(model):
+        if i["level"] == "error":
+            failing.setdefault(i["element"], []).append(i["message"])
+    for r in run_examples(model):
+        if r["passed"]:
+            continue
+        ex = model.get("verified_example", r["id"])
+        ds = ex["expects"]["dataset"]
+        targets = {f"verified_example:{r['id']}", f"dataset:{ds}"}
+        rels = [spec["relationship"] for op in ex["expects"].get("operations", [])
+                for kind, spec in op.items() if kind != "filter"]
+        rels += [x["relationship"] for x in (r.get("plan") or {}).get("relations", [])]
+        targets |= {f"dataset:{ds}/relationships/{x}" for x in rels}
+        for t in targets:
+            failing.setdefault(t, []).append(f"Verified example “{r['question']}” fails: {r['failures'][0]}")
+    return {"failing": failing}
+
+
+@app.get("/api/schema")
+def schema():
+    return json_schema()
+
+
+# ---------------------------------------------------------------- change sets and proposals
+
+class CSIn(BaseModel):
+    title: str = ""
+    description: str = ""
+
+
+class CSPatch(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    status: str | None = None
+
+
+@app.get("/api/changesets")
+def list_cs(status: str | None = None):
+    return store.list_change_sets(status)
+
+
+@app.post("/api/changesets")
+def create_cs(body: CSIn, user=Depends(editor)):
+    return store.create_change_set(body.title, user["name"], body.description)
+
+
+@app.patch("/api/changesets/{cs_id}")
+def patch_cs(cs_id: str, body: CSPatch, user=Depends(editor)):
+    store.update_change_set(cs_id, **{k: v for k, v in body.model_dump().items() if v is not None})
+    return store.get_change_set(cs_id)
+
+
+def _renames(cs_id: str, published: Model, draft: Model) -> list[dict]:
+    """Probable renames in this change set that nobody has decided on yet."""
+    out = []
+    for r in rename.detect(published, draft):
+        decided = any(d["ref"] == cs_id and d["type"] == "rename" for d in store.list_decisions(r["ref"]))
+        if not decided or r["dangling"]:
+            out.append({**r, "decided": decided})
+    return out
+
+
+def _yaml_diff(published: Model, draft: Model, kind: str, eid: str) -> str:
+    def text(m):
+        b = m.get(kind, eid)
+        return to_yaml(kind, b).splitlines(keepends=True) if b else []
+    return "".join(difflib.unified_diff(text(published), text(draft), f"published/{kind}/{eid}.yaml",
+                                        f"draft/{kind}/{eid}.yaml"))
+
+
+@app.get("/api/changesets/{cs_id}")
+def review_cs(cs_id: str, full: bool = True):
+    cs = store.get_change_set(cs_id)
+    if not cs:
+        raise HTTPException(404, "Change set not found")
+    proposals = store.list_proposals(cs_id)
+    out = {"change_set": cs, "proposals": proposals}
+    if not full:
+        return out
+    published = store.published_model()
+    draft, conflicts = store.draft_model(cs_id)
+    touched = sorted({(p["kind"], p["element_id"]) for p in proposals if p["status"] != "rejected"})
+    out["conflicts"] = conflicts
+    out["renames"] = _renames(cs_id, published, draft) if cs["status"] == "open" else []
+    out["yaml_diff"] = [{"kind": k, "id": i, "diff": _yaml_diff(published, draft, k, i)} for k, i in touched]
+    if cs["status"] == "open":
+        out["validation"] = validate(draft)
+        out["impact"] = impact(published, draft)
+    return out
+
+
+class ProposalIn(BaseModel):
+    cs_id: str | None = None
+    kind: str
+    element_id: str
+    after: dict | None = None
+    summary: str | None = None
+    channel: str = "ui"
+    evidence: list = []
+    needs_confirmation_by: str | None = None
+
+
+@app.post("/api/edit")
+def edit(body: ProposalIn, user=Depends(editor)):
+    """Every UI edit becomes a proposal in the active change set (created on first edit)."""
+    cs_id = body.cs_id or store.create_change_set(f"Edit {body.element_id}", user["name"])["id"]
+    p = store.add_proposal(cs_id, body.kind, body.element_id, after=body.after, summary=body.summary,
+                           channel=body.channel, author=user["name"], evidence=body.evidence,
+                           needs_confirmation_by=body.needs_confirmation_by)
+    return {"change_set_id": cs_id, "proposal": p}
+
+
+class DecideIn(BaseModel):
+    decision: str
+    reason: str = ""
+
+
+@app.post("/api/proposals/{pid}/decide")
+def decide(pid: str, body: DecideIn, user=Depends(editor)):
+    return store.decide_proposal(pid, body.decision, user["name"], user["role"], body.reason)
+
+
+class ResolveIn(BaseModel):
+    choice: str
+
+
+@app.post("/api/proposals/{pid}/resolve")
+def resolve(pid: str, body: ResolveIn, user=Depends(editor)):
+    """Conflict resolution: keep the proposed value ("theirs") or the model's current one ("current")."""
+    return store.resolve_conflict(pid, body.choice, user["name"])
+
+
+class CounterexampleIn(BaseModel):
+    question: str
+    domain: str | None = None
+
+
+@app.post("/api/proposals/{pid}/counterexample")
+def counterexample(pid: str, body: CounterexampleIn, user=Depends(editor)):
+    """Turn a rejected proposal into a test: a question whose answer the rejected change would have altered."""
+    p = store.get_proposal(pid)
+    if not p or p["status"] != "rejected":
+        raise ValueError("Only a rejected proposal can be turned into a counterexample test")
+    cs = store.get_change_set(p["change_set_id"])
+    cs_id = cs["id"] if cs["status"] == "open" else None
+    draft = store.get_model(cs_id)
+    changed, conflicts = apply_changes(draft.get(p["kind"], p["element_id"]), p["changes"])
+    if conflicts:
+        raise ValueError("The rejected change no longer applies to the current model")
+    with_change = draft.copy()
+    with_change.put(p["kind"], p["element_id"], changed)
+    now, then = ask(body.question, draft, body.domain), ask(body.question, with_change, body.domain)
+    if now.get("error"):
+        raise ValueError(now["error"])
+
+    def signature(r: dict):
+        return r.get("error"), r.get("row_count"), sorted(map(str, r.get("rows") or [])), r.get("plan")
+    summary = {"now": now["row_count"], "with_rejected_change": then.get("row_count"), "error": then.get("error")}
+    if signature(now) == signature(then):
+        return {"differs": False, **summary,
+                "message": "This question gets the same answer with or without the rejected change, so it would "
+                           "not guard against it. Try a question that uses the element the proposal changed."}
+    reason = f" (reason: {p['reason']})" if p["reason"] else ""
+    ex = example_from_answer(body.question, draft, f"rejected:{pid}",
+                             f"Guards against a rejected proposal: {p['summary']}{reason}", body.domain)
+    cs_id = cs_id or store.create_change_set(f"Counterexample for rejected {pid}", user["name"])["id"]
+    after = then.get("error") or f"{then['row_count']} row(s)"
+    prop = store.add_proposal(cs_id, "verified_example", ex["id"], after=ex, channel="verify", author=user["name"],
+                              needs_confirmation_by="business_owner",
+                              evidence=[f"Rejected proposal {pid}: {p['summary']}",
+                                        f"Answer now: {now['row_count']} row(s); with the rejected change: {after}"])
+    for ref in p["refs"]:
+        store.add_decision(ref, "test", f"Counterexample test “{body.question}” guards the rejection of: "
+                                        f"{p['summary']}", ref=pid, author=user["name"])
+    return {"differs": True, **summary, "change_set_id": cs_id, "proposal": prop}
+
+
+class ReviewIn(BaseModel):
+    decision: str
+    note: str = ""
+
+
+@app.post("/api/changesets/{cs_id}/review")
+def review(cs_id: str, body: ReviewIn, user=Depends(editor)):
+    """Approve or request changes. A change set with changes requested cannot be published without a waiver."""
+    return store.review_change_set(cs_id, user["name"], user["role"], body.decision, body.note)
+
+
+class RenameIn(BaseModel):
+    cs_id: str | None = None
+    ref: str
+    new_id: str
+    confirm: bool = True
+
+
+@app.post("/api/rename")
+def rename_element(body: RenameIn, user=Depends(editor)):
+    """Explicit rename: changes the id (if the old one still exists) and updates every reference to it.
+    With confirm=false a detected rename is recorded as an intentional delete + add instead."""
+    kind, eid, sub, old = refs.parse(body.ref)
+    old = old or eid
+    if not body.confirm:
+        store.add_decision(body.ref, "rename", f"{old} → {body.new_id} kept as delete + add (not a rename)",
+                           ref=body.cs_id, author=user["name"])
+        return {"change_set_id": body.cs_id, "proposals": []}
+    cs_id = body.cs_id or store.create_change_set(f"Rename {old} to {body.new_id}", user["name"])["id"]
+    draft = store.get_model(cs_id)
+    after = rename.rewrite(draft, body.ref, body.new_id)
+    if refs.body_of(draft, body.ref) is None:
+        base = store.model_at_version(store.get_change_set(cs_id)["base_version"])
+        if refs.body_of(base, body.ref) is None:
+            raise ValueError(f"Unknown original element {body.ref}")
+    what = {"fields": "field", "relationships": "relationship"}.get(sub, KIND_LABELS.get(kind, kind).lower())
+    created = []
+    for k, i, new_body in rename.changed_elements(draft, after):
+        owner = (k, i) == (kind, eid) and sub is not None
+        summary = (f"Rename {what} id {old} → {body.new_id} and update references in "
+                   f"{(new_body or {}).get('label', i)}") if owner else None
+        p = store.add_proposal(cs_id, k, i, after=new_body, channel="rename", author=user["name"], summary=summary,
+                               evidence=[f"Rename of {body.ref} to {body.new_id}: ids are stable, so every "
+                                         f"reference is updated in the same change set"])
+        if p:
+            created.append(p)
+    store.record_rename(cs_id, body.ref, rename.destination(body.ref, body.new_id))
+    store.add_decision(body.ref, "rename", f"{old} renamed to {body.new_id}; {len(created)} element(s) updated",
+                       ref=cs_id, author=user["name"])
+    return {"change_set_id": cs_id, "proposals": created, "new_id": body.new_id}
+
+
+class PublishIn(BaseModel):
+    waiver: str | None = None
+
+
+@app.post("/api/changesets/{cs_id}/publish")
+def publish(cs_id: str, body: PublishIn, user=Depends(current_user)):
+    if user["role"] != "reviewer":
+        raise store.PermissionDenied("Only a reviewer can publish in this prototype")
+    published = store.published_model()
+    draft, _ = store.draft_model(cs_id)
+    errors = [i for i in validate(draft) if i["level"] == "error"]
+    failing = [r for r in impact(published, draft) if r["after"] and not r["after"]["passed"]]
+    requested = [r for r in store.get_change_set(cs_id)["reviews"] if r["decision"] == "request_changes"]
+    if (errors or failing or requested) and not body.waiver:
+        return JSONResponse(status_code=400, content={
+            "detail": "Validation errors, failing verified examples or requested changes; fix them or publish "
+                      "with a waiver reason.",
+            "errors": errors, "failing_examples": failing, "changes_requested": requested})
+    version = store.publish_change_set(cs_id, user["name"], body.waiver)
+    store.sync_corrections_on_publish(cs_id)
+    return {"version": version}
+
+
+@app.get("/api/versions")
+def versions():
+    return store.versions()
+
+
+@app.post("/api/versions/{version}/revert")
+def revert(version: int, user=Depends(editor)):
+    target = store.model_at_version(version)
+    current = store.published_model()
+    cs = store.create_change_set(f"Revert to v{version}", user["name"], f"Restore the model as of v{version}")
+    for kind in current.elements:
+        for eid in set(current.elements[kind]) | set(target.elements[kind]):
+            if current.get(kind, eid) != target.get(kind, eid):
+                store.add_proposal(cs["id"], kind, eid, after=target.get(kind, eid), channel="revert",
+                                   author=user["name"])
+    return store.get_change_set(cs["id"])
+
+
+@app.get("/api/validate")
+def validate_model(cs: str | None = None):
+    return validate(store.get_model(cs))
+
+
+# ---------------------------------------------------------------- certification and memory
+
+class CertIn(BaseModel):
+    kind: str
+    element_id: str
+    aspect: str
+
+
+@app.post("/api/certify")
+def certify(body: CertIn, user=Depends(current_user)):
+    """element_id may address a field or relationship, e.g. licenses/relationships/covers_product_line."""
+    store.certify(body.kind, body.element_id, body.aspect, user["name"], user["role"])
+    return store.certification_status(store.published_model()).get(f"{body.kind}:{body.element_id}")
+
+
+@app.get("/api/decisions")
+def decisions(element: str | None = None):
+    return store.list_decisions(element)
+
+
+@app.get("/api/history/{kind}/{eid}")
+def history(kind: str, eid: str):
+    from .db import catalog_conn
+    with catalog_conn() as c:
+        return [dict(r) | {"body": None} for r in c.execute(
+            "SELECT kind, id, revision, version, change_set_id, changed_at, changed_by FROM element_history "
+            "WHERE kind = ? AND id = ? ORDER BY revision DESC", (kind, eid))]
+
+
+# ---------------------------------------------------------------- questions ("needs input from")
+
+class QuestionIn(BaseModel):
+    about: str
+    text: str
+    ask_role: str
+    options: list[str] = []
+    blocking: bool = False
+    cs_id: str | None = None
+    action: dict | None = None
+
+
+class AnswerIn(BaseModel):
+    answer: str
+    apply_as: str | None = None
+
+
+class CloseQuestionIn(BaseModel):
+    reason: str
+
+
+@app.post("/api/questions/{qid}/close")
+def close_question(qid: str, body: CloseQuestionIn, user=Depends(editor)):
+    question = store.get_question(qid)
+    if not question:
+        raise HTTPException(404, "Question not found")
+    if user["role"] not in (question["ask_role"], "reviewer"):
+        raise store.PermissionDenied("Only the assigned role or a reviewer may close this question")
+    return store.abandon_question(qid, body.reason, user["name"])
+
+
+@app.get("/api/questions")
+def questions(status: str | None = None, role: str | None = None, about: str | None = None):
+    return store.list_questions(status, role, about)
+
+
+@app.post("/api/questions")
+def create_question(body: QuestionIn, user=Depends(current_user)):
+    return store.create_question(body.about, user["name"], body.ask_role, body.text, body.options,
+                                 blocking=body.blocking, change_set_id=body.cs_id, action=body.action)
+
+
+@app.post("/api/questions/{qid}/answer")
+def answer(qid: str, body: AnswerIn, user=Depends(current_user)):
+    """An answer is recorded in the decision log and, where the question says what it is for, becomes a
+    proposal in the question's change set (it still goes through review like any other change)."""
+    if user["role"] == "viewer":
+        body.apply_as = None
+    return store.answer_question(qid, body.answer, user["name"], body.apply_as)
+
+
+# ---------------------------------------------------------------- YAML / JSON
+
+@app.get("/api/yaml/{kind}/{eid}")
+def get_yaml(kind: str, eid: str, cs: str | None = None, format: str = "yaml"):
+    body = store.get_model(cs).get(kind, eid)
+    if not body:
+        raise HTTPException(404, "Element not found")
+    return {"text": to_json(kind, body) if format == "json" else to_yaml(kind, body)}
+
+
+class YamlIn(BaseModel):
+    cs_id: str | None = None
+    text: str
+    filename: str = "edit.yaml"
+
+
+def _docs_to_proposals(docs: list[dict], cs_id: str, user: dict, channel: str, base_model: Model | None = None):
+    """Three-way merge of each document onto the draft. Returns (clean proposals, conflict proposals)."""
+    created, conflicts = [], []
+    for d in docs:
+        kwargs = dict(after=d["body"], channel=channel, author=user["name"])
+        if base_model is not None:
+            kwargs |= dict(base=base_model.get(d["kind"], d["id"]), use_base=True)
+        p, conf = store.merge_proposal(cs_id, d["kind"], d["id"], **kwargs)
+        if p:
+            created.append(p)
+        conflicts += conf
+    return created, conflicts
+
+
+@app.put("/api/yaml")
+def put_yaml(body: YamlIn, user=Depends(editor)):
+    docs = parse_documents(body.text, body.filename)
+    cs_id = body.cs_id or store.create_change_set("YAML edit", user["name"])["id"]
+    created, conflicts = _docs_to_proposals(docs, cs_id, user, "yaml")
+    renames = _renames(cs_id, store.published_model(), store.get_model(cs_id))
+    return {"change_set_id": cs_id, "proposals": created, "conflicts": conflicts, "renames": renames}
+
+
+@app.get("/api/export.zip")
+def export(cs: str | None = None):
+    return Response(export_zip(store.get_model(cs)), media_type="application/zip",
+                    headers={"Content-Disposition": "attachment; filename=catalog.zip"})
+
+
+@app.post("/api/import")
+async def import_files(file: UploadFile = File(...), base_version: int | None = Form(default=None),
+                       user=Depends(editor)):
+    data = await file.read()
+    files, sql_files = read_upload(file.filename or "upload.yaml", data)
+    docs, errors = [], []
+    for name, text in files:
+        try:
+            docs += parse_documents(text, name, sql_files)
+        except ParseIssue as e:
+            errors += e.errors
+    if errors:
+        raise ParseIssue(errors)
+    cs = store.create_change_set(f"Upload {file.filename}", user["name"])
+    current_version = store.published_version()
+    base = store.model_at_version(base_version) if base_version and base_version < current_version else None
+    created, conflicts = _docs_to_proposals(docs, cs["id"], user, "upload", base)
+    if base is not None:
+        store.update_change_set(cs["id"], base_version=base_version)
+    return {"change_set_id": cs["id"], "proposals": created, "conflicts": conflicts,
+            "renames": _renames(cs["id"], store.published_model(), store.get_model(cs["id"])),
+            "base_version": base_version if base is not None else current_version,
+            "note": "Elements missing from the upload are not deleted; use `deleted: true` to delete."}
+
+
+# ---------------------------------------------------------------- technical catalog
+
+@app.get("/api/technical/tables")
+def tables(cs: str | None = None):
+    return technical.tables(store.get_model(cs))
+
+
+@app.get("/api/technical/tables/{name}/sample")
+def sample(name: str):
+    return technical.sample(name)
+
+
+class ProfileIn(BaseModel):
+    column: str
+    table: str | None = None
+    dataset: str | None = None
+    cs_id: str | None = None
+
+
+@app.post("/api/technical/profile")
+def profile(body: ProfileIn):
+    ds = store.get_model(body.cs_id).dataset(body.dataset) if body.dataset else None
+    return technical.profile(body.column, table=body.table, dataset=ds)
+
+
+class CardIn(BaseModel):
+    dataset: str
+    target: str
+    match: list[list[str]]
+    cs_id: str | None = None
+
+
+@app.post("/api/technical/cardinality")
+def cardinality(body: CardIn):
+    return technical.dataset_match_stats(store.get_model(body.cs_id), body.dataset, body.target,
+                                         [tuple(p) for p in body.match])
+
+
+class PublishTableIn(BaseModel):
+    table: str
+    cs_id: str | None = None
+    domain: str | None = None
+
+
+@app.post("/api/technical/publish")
+def publish_table(body: PublishTableIn, user=Depends(editor)):
+    model = store.get_model(body.cs_id)
+    ex = Extractor(f"SELECT * FROM {q(body.table)}", "sqlite", model, domain=body.domain)
+    res = ex.run()
+    finding = next((f for f in res["findings"] if f["options"] and f["kind"] == "dataset"), None)
+    if not finding:
+        raise ValueError(f"{body.table} is already published or unknown")
+    prop = finding["options"][0]["proposals"][0]
+    cs_id = body.cs_id or store.create_change_set(f"Onboard {body.table}", user["name"])["id"]
+    p = store.add_proposal(cs_id, "dataset", prop["element_id"], after=prop["after"], channel="ui",
+                           author=user["name"], summary=f"Publish {body.table} as draft dataset")
+    return {"change_set_id": cs_id, "dataset_id": prop["element_id"], "proposal": p}
+
+
+# ---------------------------------------------------------------- reference queries
+
+class ExtractIn(BaseModel):
+    sql: str
+    dialect: str = "sqlite"
+    question: str = ""
+    cs_id: str | None = None
+    domain: str | None = None
+
+
+@app.post("/api/extract")
+def run_extract(body: ExtractIn):
+    return extract(body.sql, store.get_model(body.cs_id), body.dialect, body.question, body.domain)
+
+
+@app.post("/api/extract/run")
+def run_reference_query(body: ExtractIn):
+    """Preview the query on the active source with bounded read access."""
+    return run_source_query(body.sql, max_rows=200, dialect=body.dialect, trace=True)
+
+
+class CompareIn(BaseModel):
+    queries: list[dict]
+    cs_id: str | None = None
+    domain: str | None = None
+
+
+@app.post("/api/extract/compare")
+def run_compare(body: CompareIn):
+    return compare(body.queries, store.get_model(body.cs_id), body.domain)
+
+
+class ComparisonCase(BaseModel):
+    label: str = ""
+    question: str | None = None
+    keys: list[str] = Field(default_factory=list)
+    key_counts: dict[str, PositiveInt] | None = None
+
+
+class CompareTestsIn(BaseModel):
+    cs_id: str | None = None
+    domain: str | None = None
+    question: str = ""
+    intended: str
+    dataset: str | None = None
+    instances: list[ComparisonCase]
+
+
+@app.post("/api/extract/compare/tests")
+def compare_tests(body: CompareTestsIn, user=Depends(editor)):
+    """The reviewer picked the intended semantics; each case where the variants disagree becomes a verified
+    example expecting the intended answer, so the rejected semantics cannot silently come back."""
+    cs_id = body.cs_id or store.create_change_set(f"Counterexamples: {body.question[:50]}", user["name"])["id"]
+    model = store.get_model(cs_id)
+    created, skipped = [], []
+    for inst in body.instances:
+        if not inst.question:
+            skipped.append(inst.label)
+            continue
+        counts, keys = None, None
+        if body.intended != "published":
+            counts = inst.key_counts
+            keys = list(counts) if counts is not None else inst.keys
+        try:
+            ex = example_from_answer(inst.question, model, f"compare:{body.intended}",
+                                     f"From comparing query variants; intended semantics: {body.intended}. "
+                                     f"Case: {inst.label}", body.domain, key_set=keys)
+        except ValueError:
+            skipped.append(inst.label)
+            continue
+        if counts is not None:
+            ex["expects"].update(key_counts=counts, row_count=sum(counts.values()))
+        p = store.add_proposal(cs_id, "verified_example", ex["id"], after=ex, channel="reference_query",
+                               author=user["name"], needs_confirmation_by="business_owner",
+                               evidence=[f"Query variants disagree for {inst.label}",
+                                         f"Intended semantics: {body.intended}"])
+        if p:
+            created.append(p)
+    if body.dataset:
+        store.add_decision(f"dataset:{body.dataset}", "compare",
+                           f"Compared query variants for “{body.question}”. Intended semantics: {body.intended}. "
+                           f"{len(created)} counterexample test(s) proposed in {cs_id}.", ref=cs_id,
+                           author=user["name"])
+    return {"change_set_id": cs_id, "proposals": created, "skipped": skipped}
+
+
+class ApplyIn(BaseModel):
+    cs_id: str | None = None
+    option: dict
+    evidence: list = []
+
+
+@app.post("/api/extract/apply")
+def apply_option(body: ApplyIn, user=Depends(editor)):
+    cs_id = body.cs_id or store.create_change_set("Reference query extraction", user["name"])["id"]
+    created = []
+    for prop in body.option["proposals"]:
+        p = store.add_proposal(cs_id, prop["kind"], prop["element_id"], after=prop["after"], base=prop.get("base"),
+                               use_base=True, channel="reference_query", author=user["name"],
+                               summary=None, evidence=body.evidence,
+                               needs_confirmation_by=body.option.get("needs_confirmation_by"))
+        if p:
+            created.append(p)
+    return {"change_set_id": cs_id, "proposals": created}
+
+
+# ---------------------------------------------------------------- runtime: ask, verify, examples
+
+class AskIn(BaseModel):
+    question: str
+    cs_id: str | None = None
+    use_llm: bool = False
+    domain: str | None = None
+    overrides: list[dict] = []
+
+
+@app.post("/api/ask")
+def run_ask(body: AskIn):
+    """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
+    shown in the interpretation and never stored."""
+    return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
+               overrides=body.overrides)
+
+
+@app.get("/api/examples/run")
+def examples_run(cs: str | None = None, domain: str | None = None):
+    return run_examples(store.get_model(cs), domain)
+
+
+class ExampleIn(BaseModel):
+    cs_id: str | None = None
+    question: str
+    note: str = ""
+    domain: str | None = None
+
+
+@app.post("/api/examples")
+def save_example(body: ExampleIn, user=Depends(editor)):
+    ex = example_from_answer(body.question, store.get_model(body.cs_id), "verify_playground", body.note, body.domain)
+    ex_id = ex["id"]
+    cs_id = body.cs_id or store.create_change_set(f"Verified example: {body.question[:40]}", user["name"])["id"]
+    p = store.add_proposal(cs_id, "verified_example", ex_id, after=ex, channel="verify", author=user["name"],
+                           needs_confirmation_by="business_owner")
+    return {"change_set_id": cs_id, "proposal": p}
+
+
+# ---------------------------------------------------------------- corrections
+
+class CorrectionIn(BaseModel):
+    question: str
+    trace: dict
+    step_index: int | None = None
+    category: str = "other"
+    observed: str = ""
+    expected: str = ""
+
+
+@app.post("/api/corrections")
+def report(body: CorrectionIn, user=Depends(current_user)):
+    step = body.trace.get("steps", [])[body.step_index] if body.step_index is not None else None
+    return store.create_correction(user["name"], body.question, body.trace, body.step_index,
+                                   (step or {}).get("element"), body.category, body.observed, body.expected)
+
+
+@app.get("/api/corrections")
+def corrections():
+    return store.list_corrections()
+
+
+@app.post("/api/corrections/{cid}/ack")
+def acknowledge(cid: str):
+    """The reporter has seen that their report was resolved."""
+    return store.update_correction(cid, acknowledged=1)
+
+
+class FixIn(BaseModel):
+    cs_id: str | None = None
+
+
+@app.post("/api/corrections/{cid}/fix")
+def fix(cid: str, body: FixIn, user=Depends(editor)):
+    return assistant.chat([], {"kind": "correction", "id": cid}, body.cs_id, user, mode="fix")
+
+
+class TriageIn(BaseModel):
+    triage: str
+    status: str = "triaged"
+
+
+@app.post("/api/corrections/{cid}/triage")
+def triage(cid: str, body: TriageIn):
+    return store.update_correction(cid, triage=body.triage, status=body.status)
+
+
+# ---------------------------------------------------------------- assistant
+
+class ChatIn(BaseModel):
+    messages: list[dict]
+    selection: dict | None = None
+    cs_id: str | None = None
+    mode: str = "chat"
+
+
+@app.post("/api/assistant")
+def chat(body: ChatIn, user=Depends(editor)):
+    return assistant.chat(body.messages, body.selection, body.cs_id, user, body.mode)
+
+
+@app.post("/api/assistant/context")
+def context(body: ChatIn, user=Depends(current_user)):
+    return assistant.build_context(body.selection, body.cs_id, store.get_model(body.cs_id), user, body.messages)
+
+
+@app.get("/api/assistant/metrics")
+def assistant_metrics(domain: str | None = None, user=Depends(editor)):
+    return store.assistant_metrics(domain)
+
+
+# ---------------------------------------------------------------- static frontend (after `npm run build`)
+
+_dist = ROOT / "frontend" / "dist"
+if _dist.exists():
+    app.mount("/", StaticFiles(directory=Path(_dist), html=True), name="frontend")

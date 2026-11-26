@@ -1,0 +1,176 @@
+"""Entra token connections and authoring from an empty Azure SQL workspace."""
+
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
+
+from catalog_app import azure_auth
+from catalog_app.sources import AzureSqlSource, QueryRejected
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_dotenv_loads_from_repository_root_and_preserves_exports(tmp_path):
+    module = tmp_path / "backend" / "catalog_app" / "config.py"
+    module.parent.mkdir(parents=True)
+    module.write_text((ROOT / "backend" / "catalog_app" / "config.py").read_text())
+    (tmp_path / ".env").write_text(
+        'CATALOG_PROFILE=blank\nCATALOG_SOURCE=azure-sql\nCATALOG_SOURCE_SCHEMA=dbo\n'
+        'CATALOG_AZURE_DATABASE="Database with spaces"\n'
+    )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CATALOG_")}
+    env["CATALOG_SOURCE_SCHEMA"] = "custom_schema"
+    script = (
+        "import json, os, runpy, sys; settings = runpy.run_path(sys.argv[1]); "
+        "print(json.dumps([settings['PROFILE'], settings['VENDOR'], settings['SOURCE_SCHEMA'], "
+        "os.environ['CATALOG_AZURE_DATABASE']]))"
+    )
+    result = subprocess.run([sys.executable, "-c", script, str(module)], cwd=elsewhere, env=env,
+                            check=True, capture_output=True, text=True)
+    assert json.loads(result.stdout) == ["blank", "azure-sql", "custom_schema", "Database with spaces"]
+
+
+@pytest.mark.parametrize("device_code", [False, True])
+def test_login_uses_tenant_and_sql_scope(monkeypatch, device_code):
+    monkeypatch.setenv("CATALOG_AZURE_TENANT_ID", "test-tenant")
+    monkeypatch.setattr(azure_auth.shutil, "which", lambda _: "/local/bin/az")
+    run = Mock(return_value=SimpleNamespace(returncode=0))
+    monkeypatch.setattr(azure_auth.subprocess, "run", run)
+    azure_auth.login(device_code=device_code)
+    command = run.call_args.args[0]
+    assert command == ["az", "login", "--allow-no-subscriptions", "--scope", azure_auth.SQL_SCOPE,
+                       "--tenant", "test-tenant"] + (["--use-device-code"] if device_code else [])
+    run.return_value.returncode = 1
+    with pytest.raises(ValueError, match="sign-in failed"):
+        azure_auth.login()
+
+
+def test_new_connections_obtain_current_token(monkeypatch):
+    pytest.importorskip("pyodbc")
+    pytest.importorskip("azure.identity")
+    monkeypatch.setenv("CATALOG_AZURE_AUTH", "cli")
+    monkeypatch.setenv("CATALOG_AZURE_SERVER", "tcp:test.database.windows.net,1433")
+    monkeypatch.setenv("CATALOG_AZURE_DATABASE", "test;name}quoted")
+    # A legacy DSN must have no effect in CLI mode.
+    monkeypatch.setenv("CATALOG_SOURCE_DSN", "UID=unexpected;PWD=unexpected")
+    credential = Mock()
+    credential.get_token.side_effect = [SimpleNamespace(token="first"), SimpleNamespace(token="renewed")]
+    monkeypatch.setattr(azure_auth, "cli_credential", lambda: credential)
+    engine = AzureSqlSource("blank", "dbo").make_engine(write=False)
+    try:
+        connection_string = engine.url.query["odbc_connect"]
+        assert "Database={test;name}}quoted}" in connection_string
+        assert "Authentication=" not in connection_string
+        assert "Trusted_Connection=" not in connection_string
+        assert "UID=" not in connection_string and "PWD=" not in connection_string
+        for expected in ("first", "renewed"):
+            params = {}
+            engine.dialect.dispatch.do_connect(engine.dialect, None, [connection_string], params)
+            packed = params["attrs_before"][azure_auth.SQL_COPT_SS_ACCESS_TOKEN]
+            assert struct.unpack("<I", packed[:4])[0] == len(packed[4:])
+            assert packed[4:].decode("utf-16-le") == expected
+        assert credential.get_token.call_args_list == [call(azure_auth.SQL_SCOPE), call(azure_auth.SQL_SCOPE)]
+    finally:
+        engine.dispose()
+
+
+def test_token_error_explains_sign_in_without_exposing_token():
+    azure_core = pytest.importorskip("azure.core.exceptions")
+    credential = Mock()
+    credential.get_token.side_effect = azure_core.ClientAuthenticationError("sensitive-provider-detail")
+    with pytest.raises(ValueError, match="login --device-code") as error:
+        azure_auth.token_attributes(credential)
+    assert "sensitive-provider-detail" not in str(error.value)
+
+
+def test_blank_schema_is_preserved_and_other_schemas_rejected():
+    source = AzureSqlSource("blank", "producer_data")
+    native, params = source.render("SELECT TOP 3 k.PRODUCER_USERID_C FROM producer_data.PRODUCER_KEY AS k", dialect="tsql")
+    assert "producer_data.PRODUCER_KEY" in native and "clinvar_sample" not in native
+    assert params == ()
+    for sql in ("SELECT * FROM dbo.PRODUCER_KEY", "SELECT * FROM another_db.producer_data.PRODUCER_KEY",
+                "SELECT * INTO producer_data.copy FROM producer_data.PRODUCER_KEY"):
+        with pytest.raises(QueryRejected):
+            source.query(sql, dialect="tsql")
+
+
+def check_blank_api():
+    from fastapi.testclient import TestClient
+    from catalog_app.main import app
+
+    with TestClient(app) as client:
+        def post(path, body):
+            response = client.post(path, json=body, headers={"X-User": "r.kim", "X-Role": "reviewer"})
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        status = client.get("/api/status").json()
+        assert status["profile"] == "blank" and status["schema"] == "dbo"
+        assert status["version"] == 0
+        assert status["workbench_samples"] == [{"name": "Custom query", "dialect": "tsql", "question": "", "sql": ""}]
+        assert all(not elements for elements in client.get("/api/model").json()["elements"].values())
+        query = {"dialect": "tsql", "sql": "SELECT PRODUCER_IND_ID, COUNT(*) AS n FROM dbo.PRODUCER_KEY GROUP BY PRODUCER_IND_ID ORDER BY PRODUCER_IND_ID"}
+        assert post("/api/extract/run", query)["rows"] == [[1001, 1000], [1002, 100]]
+        schema = client.get("/api/technical/tables").json()
+        assert len(schema) == 7
+        assert all(t["dataset"] is None for t in schema)
+        assert client.get("/api/technical/tables/PRODUCER_KEY/sample").status_code == 200
+        assert post("/api/technical/profile", {"table": "PRODUCER_KEY", "column": "PRODUCER_IND_ID"})["distinct"] == 2
+        domain = {"id": "my_producers", "label": "My producers", "description": "Created through authoring",
+                  "owners": {"business": [], "developer": [], "reviewer": []}, "example_questions": []}
+        edited = post("/api/edit", {"kind": "domain", "element_id": domain["id"], "after": domain})
+        cs = edited["change_set_id"]
+        sql = ("SELECT k.PRODUCER_USERID_C, k.PRODUCER_IND_ID, "
+               "CASE k.PRODUCER_IND_ID WHEN 1001 THEN 'Agent' WHEN 1002 THEN 'Agency' END AS producer_type "
+               "FROM dbo.PRODUCER_KEY AS k")
+        body = {"cs_id": cs, "domain": domain["id"], "sql": sql, "dialect": "tsql", "question": "Producer types"}
+        first = post("/api/extract", body)
+        assert not first["errors"]
+        onboard = next(f["options"][0] for f in first["findings"] if f["kind"] == "dataset" and f["options"])
+        post("/api/extract/apply", {"cs_id": cs, "option": onboard})
+        second = post("/api/extract", body)
+        assert any(f["kind"] == "values" and f["options"] for f in second["findings"])
+        promote = next(o for f in second["findings"] if f["kind"] == "save"
+                       for o in f["options"] if "query-backed dataset" in o["label"])
+        post("/api/extract/apply", {"cs_id": cs, "option": promote})
+        derived = promote["proposals"][0]["after"]
+        assert derived["source"]["connection"] == "blank"
+        assert post("/api/technical/profile", {"dataset": derived["id"], "column": "producer_type", "cs_id": cs})["rows"] == 1100
+        review = client.get(f"/api/changesets/{cs}").json()
+        assert not [issue for issue in review["validation"] if issue["level"] == "error"]
+        for proposal in review["proposals"]:
+            post(f"/api/proposals/{proposal['id']}/decide", {"decision": "accept"})
+        assert post(f"/api/changesets/{cs}/publish", {})["version"] == 1
+        assert client.get("/api/model").json()["elements"]["dataset"]
+        post("/api/admin/reset", {})
+        assert all(not elements for elements in client.get("/api/model").json()["elements"].values())
+        assert post("/api/extract/run", query)["rows"] == [[1001, 1000], [1002, 100]]
+        assert client.get("/api/technical/tables").json() == schema
+
+
+def test_blank_workspace_api(tmp_path):
+    dsn = os.environ.get("CATALOG_TEST_BLANK_DSN")
+    if not dsn:
+        pytest.skip("Set CATALOG_TEST_BLANK_DSN to a database with the seven baseline producer tables")
+    env = dict(os.environ, CATALOG_PROFILE="blank", CATALOG_SOURCE="azure-sql", CATALOG_AZURE_AUTH="dsn",
+               CATALOG_SOURCE_DSN=dsn, CATALOG_SOURCE_SCHEMA="dbo", CATALOG_DATA_DIR=str(tmp_path),
+               PYTHONPATH=str(ROOT / "backend"))
+    subprocess.run([sys.executable, __file__], env=env, cwd=ROOT, check=True, timeout=180)
+    check = subprocess.run([sys.executable, "main.py", "check-source"], env=env, cwd=ROOT,
+                           check=True, capture_output=True, text=True, timeout=30)
+    assert json.loads(check.stdout)["columns"] == ["database_name", "database_user", "login_name"]
+    assert (tmp_path / "blank" / "catalog.db").exists()
+
+
+if __name__ == "__main__":
+    check_blank_api()
+    print(json.dumps({"status": "passed", "profile": "blank"}))
