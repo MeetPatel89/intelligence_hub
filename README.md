@@ -1,6 +1,6 @@
 # Semantic Catalog — end-to-end prototype
 
-A working prototype with two sample profiles and a **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The default **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](agentic_app_design_handoff.md)
+A working prototype with two sample profiles and a default **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](agentic_app_design_handoff.md)
 
 ## Start the application locally
 
@@ -20,7 +20,7 @@ npm run build
 cd ..
 
 # Start the public-data walkthrough.
-CATALOG_PROFILE=clinvar uv run python main.py
+CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run python main.py
 ```
 
 Open **http://127.0.0.1:8000** in your browser. This single server serves both the built UI and the API.
@@ -31,8 +31,8 @@ SQLite creates the sample tables and local catalog on first startup using the bu
 From the repository root, choose the profile you want to open.
 
 ```bash
-CATALOG_PROFILE=clinvar uv run python main.py    # Public ClinVar sample
-uv run python main.py                          # Synthetic licensing walkthrough
+CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run python main.py    # Public ClinVar sample
+CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run python main.py  # Synthetic licensing walkthrough
 ```
 
 After changing frontend code, run `npm run build` inside `frontend/` again and restart the server.
@@ -44,6 +44,8 @@ The seven-table producer fixture targets the existing `dbo` schema from `data_re
 ## Build your own catalog on Azure SQL
 
 The `blank` profile connects Query workbench and Technical catalog to an existing Azure SQL database and starts with an empty semantic catalog. Copy `.env.example` to `.env`, fill in the server, database and Entra tenant, then sign in with MFA and check the connection.
+
+An unset, empty or whitespace-only `CATALOG_PROFILE` also selects `blank`. This workspace defaults to `CATALOG_SOURCE=azure-sql` when the source is unset. Create your semantic objects through Technical catalog and Query workbench; demo content is loaded only when you explicitly select a demo profile.
 
 ```bash
 uv sync --extra azure-sql

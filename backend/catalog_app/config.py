@@ -6,8 +6,8 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env", override=False)
-PROFILE = os.environ.get("CATALOG_PROFILE", "licensing")
-VENDOR = os.environ.get("CATALOG_SOURCE", "sqlite")
+PROFILE = (os.environ.get("CATALOG_PROFILE") or "").strip() or "blank"
+VENDOR = os.environ.get("CATALOG_SOURCE", "azure-sql" if PROFILE == "blank" else "sqlite")
 if PROFILE not in ("licensing", "clinvar", "blank"):
     raise ValueError(f"Unknown CATALOG_PROFILE {PROFILE!r}. Choose licensing, clinvar or blank.")
 if PROFILE == "licensing" and VENDOR != "sqlite":

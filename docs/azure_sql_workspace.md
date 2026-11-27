@@ -2,6 +2,8 @@
 
 The `blank` profile connects to an existing Azure SQL database and starts at catalog version 0. You create domains, datasets, relationships, value sets and examples through the UI. Its authoring history is stored in `data/blank/catalog.db` on the machine running the backend.
 
+Leaving `CATALOG_PROFILE` unset, empty (`CATALOG_PROFILE=`), or containing only whitespace selects this same blank workspace. If `CATALOG_SOURCE` is unset, the blank workspace uses `azure-sql`. Existing authoring history in `data/blank/catalog.db` is preserved; use a new `CATALOG_DATA_DIR` for a separate catalog or reset the catalog through the UI to start over.
+
 ## Configure the connection
 
 Run commands from the repository root. This workspace already has Microsoft ODBC Driver 18 and Azure CLI installed. Install the Python dependencies and copy the connection template.

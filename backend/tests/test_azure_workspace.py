@@ -17,6 +17,71 @@ from catalog_app.sources import AzureSqlSource, QueryRejected
 ROOT = Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("profile_line, expected_profile, expected_vendor", [
+    ("", "blank", "azure-sql"),
+    ("CATALOG_PROFILE", "blank", "azure-sql"),
+    ("CATALOG_PROFILE=", "blank", "azure-sql"),
+    ('CATALOG_PROFILE="   "', "blank", "azure-sql"),
+    ("CATALOG_PROFILE=blank", "blank", "azure-sql"),
+    ("CATALOG_PROFILE=licensing", "licensing", "sqlite"),
+    ("CATALOG_PROFILE=clinvar", "clinvar", "sqlite"),
+])
+def test_profile_defaults_to_blank(tmp_path, profile_line, expected_profile, expected_vendor):
+    module = tmp_path / "backend" / "catalog_app" / "config.py"
+    module.parent.mkdir(parents=True)
+    module.write_text((ROOT / "backend" / "catalog_app" / "config.py").read_text())
+    (tmp_path / ".env").write_text(profile_line + "\n")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("CATALOG_")}
+    script = (
+        "import json, runpy, sys; c = runpy.run_path(sys.argv[1]); "
+        "print(json.dumps([c['PROFILE'], c['VENDOR'], str(c['CATALOG_DB'])]))"
+    )
+    result = subprocess.run([sys.executable, "-c", script, str(module)], env=env,
+                            check=True, capture_output=True, text=True)
+    profile, vendor, catalog = json.loads(result.stdout)
+    assert (profile, vendor) == (expected_profile, expected_vendor)
+    directory = tmp_path / "data"
+    if expected_profile != "licensing":
+        directory /= expected_profile
+    assert Path(catalog) == directory / "catalog.db"
+
+
+def test_empty_profile_starts_empty_authoring_workspace(tmp_path):
+    env = dict(os.environ, CATALOG_PROFILE="", CATALOG_SOURCE="azure-sql",
+               CATALOG_DATA_DIR=str(tmp_path), PYTHONPATH=str(ROOT / "backend"))
+    script = """
+from fastapi.testclient import TestClient
+from catalog_app.main import app
+from catalog_app import config
+from catalog_app.sources import AzureSqlSource
+
+def unexpected_connection(*args, **kwargs):
+    raise AssertionError("Starting the blank UI must not connect to or seed the SQL source")
+
+AzureSqlSource.make_engine = unexpected_connection
+with TestClient(app) as client:
+    status = client.get('/api/status').json()
+    assert status['profile'] == 'blank' and status['version'] == 0
+    assert status['workbench_samples'] == [
+        {'name': 'Custom query', 'dialect': 'tsql', 'question': '', 'sql': ''}]
+    assert all(not items for items in client.get('/api/model').json()['elements'].values())
+    response = client.post('/api/edit', json={
+        'kind': 'domain', 'element_id': 'my_catalog',
+        'after': {'id': 'my_catalog', 'label': 'My catalog', 'description': '',
+                  'owners': {'business': [], 'developer': [], 'reviewer': []},
+                  'example_questions': []}})
+    assert response.status_code == 200, response.text
+    cs_id = response.json()['change_set_id']
+with TestClient(app) as client:
+    assert client.get('/api/status').json()['version'] == 0
+    assert client.get('/api/model', params={'cs': cs_id}).json()['elements']['domain']
+assert config.CATALOG_DB.exists()
+assert not config.SOURCE_DB.exists()
+"""
+    subprocess.run([sys.executable, "-c", script], env=env, cwd=ROOT,
+                   check=True, capture_output=True, text=True, timeout=30)
+
+
 def test_dotenv_loads_from_repository_root_and_preserves_exports(tmp_path):
     module = tmp_path / "backend" / "catalog_app" / "config.py"
     module.parent.mkdir(parents=True)
