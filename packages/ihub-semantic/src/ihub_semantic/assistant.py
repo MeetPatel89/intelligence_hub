@@ -35,15 +35,24 @@ Rules:
 - Respect recorded decisions and rejections; if you think one should be revisited, say so and explain why.
 - Relationship uses: qualify = keep rows that have a match (EXISTS); exclude = NOT EXISTS;
   enrich = add columns from at most one related row; expand = one row per related match.
+When authoring from trusted SQL, follow this order:
+1. Identify the domain. If it is missing, ask its name and propose a domain with an id and label.
+2. Extract the query and propose draft datasets for its source tables.
+3. Confirm what one row means and which fields identify it.
+4. Reconcile coded values with the domain's value sets.
+5. Review relationships, match conditions and their effects on row counts.
+6. Save the SQL and its question as a reference query in the active domain.
+7. Verify the modeled answer against the trusted query.
+Use the current Query workbench section when the user refers to their SQL or a finding.
 Answer concisely in plain business language. Mention which proposals or questions you created."""
 
 
 # ---------------------------------------------------------------- context assembly
 
 def build_context(selection: dict | None, cs_id: str | None, model: Model, user: dict,
-                  messages: list[dict] | None = None) -> dict:
+                  messages: list[dict] | None = None, workbench: dict | None = None) -> dict:
     return assistant_context.build(selection, cs_id, model, user, system=SYSTEM_PROMPT,
-                                   tools=TOOL_SPECS, messages=messages)
+                                   tools=TOOL_SPECS, messages=messages, workbench=workbench)
 
 
 # ---------------------------------------------------------------- tools
@@ -96,8 +105,9 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
 
 
 class Ctx:
-    def __init__(self, cs_id: str | None, user: dict):
+    def __init__(self, cs_id: str | None, user: dict, workbench: dict | None = None):
         self.cs_id, self.user = cs_id, user
+        self.workbench = workbench
         self.domain: str | None = None
         self.proposals: list[str] = []
         self.questions: list[str] = []
@@ -191,7 +201,8 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
 
 # ---------------------------------------------------------------- entry point
 
-def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: dict, mode: str = "chat") -> dict:
+def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: dict, mode: str = "chat",
+         workbench: dict | None = None) -> dict:
     if user["role"] not in store.ROLES:
         raise store.PermissionDenied("The modeling assistant is available to editors")
     if mode not in ("chat", "explain", "interview", "fix"):
@@ -202,13 +213,13 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
             mode = "explain"
         elif re.search(r"\b(interview|model this|onboard)\b", text, re.I):
             mode = "interview"
-    ctx = Ctx(cs_id, user)
+    ctx = Ctx(cs_id, user, workbench)
     model = ctx.model()
     selected = model.get((selection or {}).get("kind", ""), (selection or {}).get("id", ""))
     ctx.domain = (selected or {}).get("domain") or (selection or {}).get("domain") or model.default_domain()
     if selected and (selection or {}).get("kind") == "domain":
         ctx.domain = selected["id"]
-    built = build_context(selection, cs_id, model, user, messages)
+    built = build_context(selection, cs_id, model, user, messages, workbench)
     chat_model = ai.current().chat
     use_tools = chat_model is not None and chat_model.capabilities.tools
     if mode == "fix" and selection and selection.get("kind") == "correction":
@@ -232,8 +243,8 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
 
 def _llm_loop(chat_model: ChatModel, built: dict, ctx: Ctx, mode: str = "chat") -> str:
     if built["budget"]["blocked"]:
-        return ("The selected definition, required dependencies and current message exceed the assistant's "
-                "context budget. Select a field or relationship, shorten the message, or increase "
+        return ("Required context exceeds the assistant's context budget. Shorten the workbench SQL or message, "
+                "select a field or relationship, or increase "
                 "ASSISTANT_INPUT_TOKEN_BUDGET. No proposals were created.")
     convo = [Message.from_text("system", built["system"] + "\n\n" + built["context"])]
     convo.extend(Message.from_text(m["role"], m["content"]) for m in built["messages"])

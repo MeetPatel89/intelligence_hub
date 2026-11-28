@@ -93,7 +93,8 @@ def _dependencies(model: Model, ref: str) -> list[tuple[str, dict]]:
 
 
 def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *,
-          system: str, tools: tuple[ToolSpec, ...], messages: list[dict] | None = None) -> dict:
+          system: str, tools: tuple[ToolSpec, ...], messages: list[dict] | None = None,
+          workbench: dict | None = None) -> dict:
     messages = messages or []
     for message in messages:
         if message.get("role") not in ("user", "assistant") or not isinstance(message.get("content"), str):
@@ -118,6 +119,12 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
             ref = correction.get("element")
     selected = refs.body_of(model, ref) if ref else None
     domain = (selected or {}).get("domain") or (selection or {}).get("domain") or model.default_domain()
+    if workbench is not None:
+        add(2, "Query workbench", {"domain": domain, **workbench}, True)
+    if not domain:
+        add(2, "Empty catalog", "There is no domain. Help the user name a business area and propose its domain first.", True)
+    elif not model.datasets(domain):
+        add(2, "Empty catalog", f"Domain {domain} has no datasets yet. Start with tables used in trusted SQL.", True)
     published = store.published_model()
     certs = store.certification_status(published)
     if selected:

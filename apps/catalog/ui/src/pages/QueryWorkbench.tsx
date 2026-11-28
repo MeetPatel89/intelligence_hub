@@ -22,10 +22,10 @@ const ORDER = GROUPS.map(([k]) => k);
 const DIALECTS = ["sqlite", "tsql", "snowflake", "postgres", "databricks"];
 
 export function QueryWorkbench() {
-  const { status } = useApp();
+  const { status, route, go } = useApp();
   const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
   const compareCount = status.profile === "clinvar" ? 2 : 4;
-  const [mode, setMode] = useState("Extract one query");
+  const mode = route.query.get("mode") === "compare" ? "Compare variants" : "Extract one query";
   return (
     <div className="page">
       <h2>Query workbench</h2>
@@ -34,14 +34,14 @@ export function QueryWorkbench() {
         Paste SQL your team already trusts. Extraction proposes relationships, value mappings, calculated fields and filters — with evidence from the data and
         conflicts against the published model. Nothing changes until you accept an option and the change set is reviewed.
       </div>
-      <Tabs tabs={["Extract one query", "Compare variants"]} active={mode} onChange={setMode} />
+      <Tabs tabs={["Extract one query", "Compare variants"]} active={mode} onChange={m => go(m === "Compare variants" ? "query?mode=compare" : "query")} />
       {mode === "Extract one query" ? <ExtractView samples={samples} /> : <CompareView samples={samples.slice(0, compareCount)} />}
     </div>
   );
 }
 
 function ExtractView({ samples }: { samples: Sample[] }) {
-  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench } = useApp();
+  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench, setRightTab, setAssistantSeed } = useApp();
   const { query, inspecting } = workbench;
   const { sql, dialect, question } = query;
   const scope = JSON.stringify([csId, domain]);
@@ -212,6 +212,10 @@ function ExtractView({ samples }: { samples: Sample[] }) {
                 ) : null,
               )}
               <div className="row gap wrap">
+                {!readOnly && <button className="link small" onClick={() => {
+                  setRightTab("assistant");
+                  setAssistantSeed(`Explain the finding “${f.title}” in my query. ${f.detail}`.trim());
+                }}>Ask assistant</button>}
                 {applied[findingKey(f)] !== undefined ? (
                   <>
                     <Badge kind={applied[findingKey(f)] ? "ok" : ""}>{applied[findingKey(f)] ? `✓ ${applied[findingKey(f)]}` : "not needed"}</Badge>

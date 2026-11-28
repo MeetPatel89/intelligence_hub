@@ -50,11 +50,12 @@ function dependents(model: any, sel: any): string[] {
 type Msg = { role: "user" | "assistant"; content: string; result?: any };
 
 function Assistant({ hidden }: { hidden: boolean }) {
-  const { selection, csId, setCsId, model, toast, refreshAll, assistantSeed, setAssistantSeed, status, user, domain } = useApp();
+  const { selection, csId, setCsId, model, toast, refreshAll, assistantSeed, setAssistantSeed, status, user, domain, route, workbench } = useApp();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const query = route.page === "query" && route.query.get("mode") !== "compare" ? workbench.query : null;
 
   const send = async (text: string) => {
     if (!text.trim()) return;
@@ -65,7 +66,8 @@ function Assistant({ hidden }: { hidden: boolean }) {
     try {
       const res = await api.post("/api/assistant", {
         messages: next.map((m) => ({ role: m.role, content: m.content })),
-        selection: selection ? { ...selection, domain } : { domain },
+        selection: query || !selection ? { domain } : { ...selection, domain },
+        ...(query && { workbench: query }),
         cs_id: csId,
       });
       if (res.change_set_id && res.change_set_id !== csId) setCsId(res.change_set_id);
@@ -79,19 +81,21 @@ function Assistant({ hidden }: { hidden: boolean }) {
   };
 
   useEffect(() => {
-    if (assistantSeed) {
+    if (assistantSeed && !busy) {
       send(assistantSeed);
       setAssistantSeed(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assistantSeed]);
+  }, [assistantSeed, busy]);
 
   useEffect(() => {
     // Braces matter: scrollIntoView returns a Promise in newer Chromium, and React would call it as a cleanup.
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages]);
 
-  const chips = status?.llm?.tools
+  const chips = !domain ? ["How do I create a domain?"]
+    : query ? ["Explain this query", "What should I model next?"]
+    : status?.llm?.tools
     ? ["Model this dataset with me", "Draft descriptions for the fields", "Suggest relationships", "Explain this"]
     : ["interview", "describe fields", "suggest relationships", "explain"];
 
@@ -108,14 +112,15 @@ function Assistant({ hidden }: { hidden: boolean }) {
   return (
     <div className="assistant" hidden={hidden}>
       <div className="muted small">
-        Working on: <b>{selectionLabel(model, selection)}</b>
+        Working on: <b>{query ? `Query workbench · ${query.question || query.sql.trim().split("\n")[0].slice(0, 100) || "Empty SQL editor"}` : selectionLabel(model, selection)}</b>
         {csId ? ` · change set ${csId}` : ""}
       </div>
       <div className="messages">
         {messages.length === 0 && (
           <div className="muted small pad">
-            I help maintain the catalog. I can profile data, draft proposals and route questions to owners — I never accept or publish.
-            Select a dataset and try a quick action below.
+            {!domain ? "Start by naming the business area you want to model."
+              : query ? "Ask about this SQL, its findings, or which draft change to make next."
+              : "Select a dataset to discuss its fields, relationships and questions for its owners."}
           </div>
         )}
         {messages.map((m, i) => (

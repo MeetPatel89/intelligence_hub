@@ -820,21 +820,30 @@ def triage(cid: str, body: TriageIn):
 
 # ---------------------------------------------------------------- assistant
 
+class WorkbenchIn(BaseModel):
+    sql: str
+    dialect: str | None = None
+    question: str = ""
+
+
 class ChatIn(BaseModel):
     messages: list[dict]
     selection: dict | None = None
     cs_id: str | None = None
     mode: str = "chat"
+    workbench: WorkbenchIn | None = None
 
 
 @app.post("/api/assistant")
 def chat(body: ChatIn, user=Depends(editor)):
-    return assistant.chat(body.messages, body.selection, body.cs_id, user, body.mode)
+    return assistant.chat(body.messages, body.selection, body.cs_id, user, body.mode,
+                          body.workbench.model_dump(exclude_none=True) if body.workbench else None)
 
 
 @app.post("/api/assistant/context")
 def context(body: ChatIn, user=Depends(current_user)):
-    return assistant.build_context(body.selection, body.cs_id, store.get_model(body.cs_id), user, body.messages)
+    return assistant.build_context(body.selection, body.cs_id, store.get_model(body.cs_id), user, body.messages,
+                                   body.workbench.model_dump(exclude_none=True) if body.workbench else None)
 
 
 @app.get("/api/assistant/metrics")
