@@ -24,3 +24,12 @@ node_modules/
 .pytest_cache/
 .ruff_cache/
 .import_linter_cache/
+
+
+# markdown files
+*.md
+
+# exceptions for specific files
+!README.md
+!AGENTS.md
+!docs/*.md
