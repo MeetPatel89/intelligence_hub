@@ -14,7 +14,7 @@ import { Technical } from "./pages/Technical";
 import { DomainPage } from "./pages/DomainPage";
 
 function Header() {
-  const { user, setUser, users, csId, setCsId, status, go, model, bump, domain, setDomain, edit } = useApp();
+  const { user, setUser, users, csId, setCsId, status, go, model, bump, domain, setDomain, createDomain } = useApp();
   const [open] = useLoad(() => api.get("/api/changesets?status=open"), [csId]);
   const newCs = async () => {
     const title = window.prompt("Change set title", "");
@@ -28,12 +28,7 @@ function Header() {
       setDomain(id);
       return go("home");
     }
-    const label = window.prompt("Name of the new domain (a business area with its own owners, datasets and examples)");
-    if (!label) return;
-    const newId = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-    await edit("domain", newId, { id: newId, label, description: "", owners: { business: [], developer: [], reviewer: [] }, identifier_default: null, example_questions: [] });
-    setDomain(newId);
-    go("domain");
+    if (await createDomain()) go("domain");
   };
   return (
     <header className="header">

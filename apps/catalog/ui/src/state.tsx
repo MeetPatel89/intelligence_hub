@@ -31,6 +31,7 @@ type Ctx = {
   /** The domain being worked on: datasets, examples, conventions and defaults are scoped to it. */
   domain: string;
   setDomain: (id: string) => void;
+  createDomain: () => Promise<string | null>;
   /** Element reference → what currently fails for it (validation errors, failing verified examples). */
   failing: Record<string, string[]>;
 };
@@ -168,12 +169,29 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     setModel(await api.get(`/api/model${qs({ cs })}`));
   };
 
+  const createDomain = async () => {
+    const label = window.prompt("Name of the new domain (a business area with its own owners, datasets and examples)")?.trim();
+    if (!label) return null;
+    const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    if (!id || domains.includes(id)) {
+      toast(id ? "A domain with this name already exists" : "Include a letter or number in the domain name", "err");
+      return null;
+    }
+    try {
+      await edit("domain", id, { id, label, description: "", owners: { business: [], developer: [], reviewer: [] }, identifier_default: null, example_questions: [] });
+      setDomain(id);
+      return id;
+    } catch {
+      return null; // edit displays the server error.
+    }
+  };
+
   return (
     <AppContext.Provider
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
         route, go, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab,
-        assistantSeed, setAssistantSeed, domain, setDomain, failing,
+        assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing,
       }}
     >
       {children}

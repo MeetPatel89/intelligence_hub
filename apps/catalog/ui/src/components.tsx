@@ -62,6 +62,15 @@ export function Badge({ kind, children, title }: { kind?: string; children: Reac
   );
 }
 
+export function DomainNotice({ action }: { action: string }) {
+  const { model, domain, user, createDomain } = useApp();
+  if (!model || domain) return null;
+  return <div className="card">
+    <p>{user.role === "viewer" ? "Ask an editor to create a domain" : "Create a domain"} to {action}.</p>
+    {user.role !== "viewer" && <button className="btn" onClick={createDomain}>Create domain</button>}
+  </div>;
+}
+
 const ASPECT_ROLE: Record<string, string> = { meaning: "business_owner", contract: "reviewer", implementation: "developer" };
 
 /**

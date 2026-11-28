@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
-import { Badge, Grid, SqlView, Tabs } from "../components";
+import { Badge, DomainNotice, Grid, SqlView, Tabs } from "../components";
 
 type Sample = { name: string; dialect: string; question: string; sql: string };
 const SAMPLES: Sample[] = [
@@ -160,6 +160,7 @@ export function QueryWorkbench() {
   return (
     <div className="page">
       <h2>Query workbench</h2>
+      <DomainNotice action="extract proposals from your SQL" />
       <div className="muted small">
         Paste SQL your team already trusts. Extraction proposes relationships, value mappings, calculated fields and filters — with evidence from the data and
         conflicts against the published model. Nothing changes until you accept an option and the change set is reviewed.
@@ -274,7 +275,7 @@ function ExtractView({ samples }: { samples: Sample[] }) {
         </select>
         <input className="grow" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Question this query answers (optional)" />
         <button className="btn" onClick={run} title="Preview the rows this query returns (read-only, at most 200 rows)">Run</button>
-        <button className="btn primary" onClick={extract} disabled={busy || !domain || !sql.trim()} title={!domain ? "Create a domain in the header first" : ""}>{busy ? "Extracting…" : "Extract"}</button>
+        <button className="btn primary" onClick={extract} disabled={busy || !domain || !sql.trim()}>{busy ? "Extracting…" : "Extract"}</button>
       </div>
       <div className="workbench">
         <div className="wb-left">

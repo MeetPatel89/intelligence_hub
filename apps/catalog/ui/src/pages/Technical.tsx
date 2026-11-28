@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { Badge, Grid } from "../components";
+import { Badge, DomainNotice, Grid } from "../components";
 
 export function Technical() {
   const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
@@ -34,6 +34,7 @@ export function Technical() {
   return (
     <div className="page">
       <h2>Technical catalog</h2>
+      <DomainNotice action="publish a source table as a draft dataset" />
       <div className="muted small">{status.profile === "blank" ? "Configured source" : status.profile === "clinvar" ? "ClinVar · October 2026" : "Producer licensing demo"} · {status.source === "azure-sql" ? "Azure SQL" : "SQLite"}{status.schema && ` · ${status.schema}`}</div>
       {error && (
         <div className="card" role="alert">
@@ -61,7 +62,7 @@ export function Technical() {
           <div>
             <div className="row between">
               <h3 className="mono">{t.name}</h3>
-              {!t.dataset && <button className="btn primary" disabled={!domain} title={!domain ? "Create a domain in the header first" : ""} onClick={publish}>Publish as dataset</button>}
+              {!t.dataset && <button className="btn primary" disabled={!domain} onClick={publish}>Publish as dataset</button>}
             </div>
             <div className="grid-wrap tall"><table className="grid">
               <thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th>{t.foreign_keys.length > 0 && <th>References</th>}<th /></tr></thead>
