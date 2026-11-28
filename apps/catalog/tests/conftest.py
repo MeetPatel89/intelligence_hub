@@ -14,6 +14,12 @@ from ihub_semantic import seed  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
-def fresh_catalog():
+def fresh_catalog(monkeypatch):
+    # Exercise local codec framing without downloading a vocabulary in offline tests.
+    class FixtureEncoding:
+        def encode_ordinary(self, text):
+            return range((len(text) + 3) // 4)
+
+    monkeypatch.setattr("ihub_providers.counting.load_encoding", lambda model, profile: FixtureEncoding())
     seed.reset()
     yield

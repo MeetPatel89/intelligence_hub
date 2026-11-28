@@ -12,7 +12,8 @@ import re
 
 from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
-from . import ai
+from . import accounting, ai
+from .budgets import BudgetStop
 from .compiler import Aggregate, Filter, Plan, PlanError, RelStep, compile_plan
 from .describe import USE_SHORT
 from .model import Model
@@ -205,7 +206,8 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
         messages = (Message.from_text("system", system), Message.from_text("user", user))
     else:
         messages = (Message.from_text("user", system + "\n\n" + user),)
-    text = chat_model.complete(ChatRequest(messages, json_output=True)).message.text
+    with accounting.run("planner", domain=domain_id) as meter:
+        text = meter.complete(ChatRequest(messages, json_output=True)).message.text
     plan = Plan.model_validate(json.loads(text))
     base = model.dataset(plan.dataset)
     if base:
@@ -235,6 +237,10 @@ def plan_question(question: str, model: Model, domain_id: str | None = None, pre
         try:
             examples = [e for e in model.all("verified_example") if not domain_id or e["domain"] == domain_id]
             return plan_llm(question, model, domain_id, examples)
+        except BudgetStop as exc:
+            res = plan_rule_based(question, model, domain_id)
+            res["notes"].insert(0, f"{exc} Used the rule-based planner.")
+            return res
         except (ProviderError, ValueError, TypeError, KeyError, PlanError):
             res = plan_rule_based(question, model, domain_id)
             res["notes"].insert(0, "The model could not produce a valid plan. Used the rule-based planner.")

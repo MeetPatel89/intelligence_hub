@@ -55,7 +55,7 @@ def test_missing_and_total_only_usage_and_independent_run_allowance():
         account.complete(request)
         assert account.calls[-1]["usage_source"] == "estimated" and account.calls[-1]["input_tokens"] is None
         account.complete(request)
-        assert account.calls[-1]["input_tokens"] == 0 and account.calls[-1]["execution_tokens"] == 4
+        assert account.calls[-1]["input_tokens"] is None and account.calls[-1]["execution_tokens"] == 4
         with pytest.raises(BudgetStop, match="token limit"):
             account.complete(request)
         assert account.calls[-1]["cost_micro_usd"] is None

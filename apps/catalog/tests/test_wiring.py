@@ -8,6 +8,7 @@ from catalog_api.settings import Settings
 from catalog_api.wiring import open_services
 from ihub_providers import HttpTransport
 from ihub_semantic import ai, assistant, planner, retrieval, store
+from ihub_semantic.budgets import payload_bytes
 
 
 def test_precedence_and_independent_legacy_endpoints():
@@ -85,7 +86,7 @@ def test_legacy_chat_configuration_uses_responses():
     transport.close()
 
 
-def test_responses_context_refresh_keeps_completed_tool_receipts_without_orphan_outputs():
+def test_responses_opaque_replay_preserves_call_pairs_without_context_refresh(monkeypatch):
     settings = Settings.from_env({"IHUB_CHAT_MODEL": "openai:fixture", "OPENAI_API_KEY": "fixture-key"})
     tool_args = [
         ("get_element", {"kind": "dataset", "id": "licenses"}),
@@ -100,11 +101,12 @@ def test_responses_context_refresh_keeps_completed_tool_receipts_without_orphan_
          "name": name, "arguments": json.dumps(args)},
     ] for i, (name, args) in enumerate(tool_args)]
     requests = []
+    legacy_estimates = []
+    reported = [2650, 3250, 3520, 3770]
 
     def handle(request):
         body = json.loads(request.content)
-        # Every result belongs to a preceding call within this request's intact
-        # exchange. A refreshed request carries observations as ordinary text.
+        # Every result belongs to a preceding call within this request's intact exchange.
         call_ids = set()
         for item in body["input"]:
             if item.get("type") == "function_call":
@@ -115,10 +117,15 @@ def test_responses_context_refresh_keeps_completed_tool_receipts_without_orphan_
         output = outputs[len(requests) - 1] if len(requests) <= 3 else [
             {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Draft saved."}]}]
         return httpx.Response(200, json={"status": "completed", "output": output,
-                                        "usage": {"input_tokens": 1234, "output_tokens": 100}})
+                                        "usage": {"input_tokens": reported[len(requests)-1], "output_tokens": 100}})
 
     transport = HttpTransport(transport=httpx.MockTransport(handle))
-    with open_services(settings, transport=transport):
+    with open_services(settings, transport=transport) as services:
+        complete = services.chat.complete
+        def capture(request):
+            legacy_estimates.append(payload_bytes(request.messages) + payload_bytes(request.tools) + 160)
+            return complete(request)
+        monkeypatch.setattr(services.chat, "complete", capture)
         result = assistant.chat([
             {"role": "user", "content": "Explain the query."},
             {"role": "assistant", "content": "One row has no recorded business meaning."},
@@ -127,11 +134,21 @@ def test_responses_context_refresh_keeps_completed_tool_receipts_without_orphan_
             workbench={"sql": "SELECT COUNT(l.AGENT_AGENCY_LIC_ID_C) FROM PRODUCER_LICENSES l", "dialect": "tsql"})
     transport.close()
     assert result["reply"] == "Draft saved." and len(result["proposals"]) == 1
-    assert result["context_budget"]["continuation_restarts"] >= 1
-    assert result["context_budget"]["provider_usage"] == {"input_tokens": 4936, "output_tokens": 400}
-    assert requests[1]["input"][-3:-1] == outputs[0]
-    assert all(item.get("type") not in ("function_call", "function_call_output") for item in requests[2]["input"])
-    assert result["proposals"][0]["id"] in json.dumps(requests[2]["input"])
+    budget = result["context_budget"]
+    assert budget["stop_reason"] == "completed" and budget["continuation_restarts"] == 0
+    assert budget["provider_usage"]["input_tokens"] == sum(reported) and budget["execution_tokens"] == sum(reported) + 400
+    assert budget["limit"] == 32768 < max(legacy_estimates)
+    print("Call | Former byte estimate | Corrected tokens | Fixture reported input")
+    for i, (old, row, measured) in enumerate(zip(legacy_estimates, budget["calls"], reported, strict=True)):
+        print(i + 1, old, row["estimated_input"], measured, sep=" | ")
+        assert row["input_tokens"] == measured and max(measured, row["estimated_input"]) <= budget["limit"]
+        assert row["request_bytes"] > 0 and row["response_bytes"] > 0 and row["attempts"] == 1
+        body = requests[i]["input"]
+        for j in range(i):
+            start = next(k for k, item in enumerate(body) if item.get("id") == f"rs_{j}")
+            assert body[start:start + 2] == outputs[j]
+            assert body[start + 2]["call_id"] == f"call_{j}"
+    assert result["proposals"][0]["id"] in json.dumps(requests[-1]["input"])
 
 
 def test_lifespan_propagates_capabilities_to_sync_routes(monkeypatch):

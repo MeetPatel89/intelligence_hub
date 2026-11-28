@@ -40,7 +40,7 @@ def test_workbench_is_required_context_and_never_silently_shortened(monkeypatch)
     assert section == {"domain": "contracting", **wb}
 
     monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", "10000")
-    wb["sql"] += " " * 12000
+    wb["sql"] += " /* " + " ".join(f"field_{i}" for i in range(7000)) + " */"
     fake = FakeChatModel()
     blocked = turn(fake, "Explain", workbench=wb)
     assert blocked["context_budget"]["blocked"] and "Query workbench" in blocked["context_sections"]

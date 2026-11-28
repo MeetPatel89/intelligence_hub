@@ -11,7 +11,7 @@ from threading import RLock
 from time import monotonic
 from uuid import uuid4
 
-from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelProfile, TokenCount, Usage
+from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelProfile, ResponseFormatError, TokenCount, Usage
 from ihub_core.errors import run_deadline
 from ihub_core.tokens import Calibration, heuristic_request, heuristic_text, percentile
 
@@ -191,7 +191,8 @@ class TokenAccountant:
                "estimated_input": estimate.tokens, "method": estimate.raw.method, "factor": estimate.factor,
                "opaque_messages": estimate.raw.opaque_messages, "opaque_tokens": estimate.opaque_tokens,
                "anchored": int(estimate.anchored), "retention_sample": retained, "usage_source": source,
-               **{k: (v if usage.reported else None) for k, v in asdict(usage).items() if k != "reported"},
+               **{k: (v if split or (usage.reported and k == "unattributed_tokens") else None)
+                  for k, v in asdict(usage).items() if k != "reported"},
                "execution_tokens": charged.total_tokens, "input_error": estimate.tokens - usage.input_tokens if split else None,
                "cost_micro_usd": cost, "cost_estimated": int(cost is not None and source in ("total_only", "estimated")),
                **asdict(stats), "duration_ms": round((monotonic() - reservation.started) * 1000, 3), "error": error}
@@ -289,47 +290,47 @@ class MeteredEmbedder:
         return getattr(self.client, "counting_method", "heuristic")
 
     @contextmanager
-    def _batch(self, batch, purpose):
-        with run("retrieval") as accountant:
-            count = (self.client.count_texts(batch) if hasattr(self.client, "count_texts")
-                     else TokenCount(sum(heuristic_text(t) for t in batch), "heuristic"))
-            history = accountant.history(self.model_id, "embedding", count.method)
-            factor = history.ratios.factor(self.profile)
-            estimate = Estimate(count, math.ceil(count.tokens * factor), factor)
-            size = self.client.embedding_bytes(batch, purpose) if hasattr(self.client, "embedding_bytes") else payload_bytes(batch)
-            reservation = accountant._reserve(self, "embedding", estimate, size, 0)
-            completed = []
-            try:
-                yield completed.append
-            except BaseException as exc:
-                accountant._finish(self, "embedding", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
-                                   getattr(exc, "stats", CallStats()), error=type(exc).__name__)
-                accountant.check_time()
-                raise
-            result, = completed
+    def _batch(self, accountant, batch, purpose):
+        count = (self.client.count_texts(batch) if hasattr(self.client, "count_texts")
+                 else TokenCount(sum(heuristic_text(t) for t in batch), "heuristic"))
+        history = accountant.history(self.model_id, "embedding", count.method)
+        factor = history.ratios.factor(self.profile)
+        estimate = Estimate(count, math.ceil(count.tokens * factor), factor)
+        size = self.client.embedding_bytes(batch, purpose) if hasattr(self.client, "embedding_bytes") else payload_bytes(batch)
+        reservation = accountant._reserve(self, "embedding", estimate, size, 0)
+
+        def finish(result: Embeddings):
             accountant._finish(self, "embedding", estimate, reservation, result.usage, result.stats)
             accountant._check_completed()
 
+        try:
+            yield finish
+        except BaseException as exc:
+            accountant._finish(self, "embedding", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
+                               getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            accountant.check_time()
+            raise
+
     def embed(self, texts, *, purpose="document"):
         parts = []
-        with run("retrieval"):
+        with run("retrieval") as account:
             for start in range(0, len(texts), self.max_batch_size):
                 batch = texts[start:start + self.max_batch_size]
-                with self._batch(batch, purpose) as record:
+                with self._batch(account, batch, purpose) as record:
                     result = self.client.embed(batch, purpose=purpose)
-                    record(result)
-                    parts.append(result)
+                record(result)
+                parts.append(result)
         return self._combine(parts)
 
     async def aembed(self, texts, *, purpose="document"):
         parts = []
-        with run("retrieval"):
+        with run("retrieval") as account:
             for start in range(0, len(texts), self.max_batch_size):
                 batch = texts[start:start + self.max_batch_size]
-                with self._batch(batch, purpose) as record:
+                with self._batch(account, batch, purpose) as record:
                     result = await self.client.aembed(batch, purpose=purpose)
-                    record(result)
-                    parts.append(result)
+                record(result)
+                parts.append(result)
         return self._combine(parts)
 
     @staticmethod
@@ -337,6 +338,8 @@ class MeteredEmbedder:
         usage, stats = Usage(), CallStats(0)
         vectors = []
         for part in parts:
+            if vectors and part.vectors and len(vectors[0]) != len(part.vectors[0]):
+                raise ResponseFormatError("Embedding dimensions changed between batches")
             usage += part.usage
             stats += part.stats
             vectors.extend(part.vectors)

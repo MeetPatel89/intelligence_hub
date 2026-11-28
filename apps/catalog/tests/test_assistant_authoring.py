@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from ihub_core import ChatCapabilities, ChatResponse, Message, ToolCall, UnavailableError, Usage
 from ihub_core.testing import FakeChatModel, FakeEmbedder
 from ihub_providers import HttpTransport
-from ihub_semantic import ai, assistant, assistant_context, retrieval, store
+from ihub_semantic import ai, assistant, retrieval, store
 from ihub_vectorstore import InMemoryVectorStore
 from catalog_api.settings import Settings
 from catalog_api.wiring import open_services
@@ -55,6 +55,7 @@ def test_long_conversation_keeps_current_turn_and_required_data_with_bounded_his
 
 
 def test_recent_conversation_precedes_optional_retrieval_and_reserves_tool_space(monkeypatch):
+    monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", "6000")
     monkeypatch.setattr(retrieval, "search", lambda *args, **kwargs: {
         "hits": [{"ref": f"dataset:candidate_{i}", "summary": "retrieved detail " * 300} for i in range(10)],
         "mode": "lexical", "warnings": []})
@@ -65,11 +66,11 @@ def test_recent_conversation_precedes_optional_retrieval_and_reserves_tool_space
     ]
     built = assistant.build_context(STATUS, None, store.published_model(), DEV, history)
     assert built["messages"] == history
-    assert built["budget"]["used"] <= built["budget"]["limit"] - built["budget"]["tool_reserve"]
+    assert built["budget"]["used"] <= built["budget"]["soft_limit"]
     assert any("Catalog candidate" in title for title in built["budget"]["omitted"])
 
 
-def test_tool_context_refresh_retains_write_receipts_and_returns_followup_answer():
+def test_large_opaque_continuations_keep_receipts_without_restarting():
     calls = [
         ToolCall("read", "get_element", '{"kind":"dataset","id":"licenses"}'),
         ToolCall("draft", "propose_change", json.dumps({
@@ -95,15 +96,11 @@ def test_tool_context_refresh_retains_write_receipts_and_returns_followup_answer
     assert len(out["proposals"]) == 1 and len(out["tool_log"]) == 3
     assert out["proposals"][0]["status"] == "pending"
     assert store.published_model().dataset("licenses")["row_meaning"] != "One producer license line"
-    assert out["context_budget"]["continuation_restarts"] >= 1
-    assert out["context_budget"]["peak"] > out["context_budget"]["limit"]
-    assert out["context_budget"]["model_calls"] == 4
-    assert out["context_budget"]["provider_usage"] == {"input_tokens": 4200, "output_tokens": 500}
-    assert out["context_budget"]["peak_provider_data_bytes"] > 32768
-    for request in fake.requests:
-        assert assistant_context.request_cost(request.messages, request.tools) <= assistant_context.input_budget()
-    # Each active provider exchange is replayed intact until a fresh request replaces
-    # completed exchanges with recorded tool observations and mutation receipts.
+    budget = out["context_budget"]
+    assert budget["continuation_restarts"] == 0 and budget["peak"] < budget["limit"]
+    assert budget["model_calls"] == 4 and budget["peak_opaque_tokens"] == 300
+    assert budget["provider_usage"]["input_tokens"] == 4200 and budget["provider_usage"]["output_tokens"] == 500
+    assert all(row["estimated_input"] <= budget["limit"] for row in budget["calls"])
     assert fake.requests[1].messages[-2] is responses[0].message
     final_context = "\n".join(message.text for message in fake.requests[-1].messages)
     assert out["proposals"][0]["id"] in final_context
@@ -114,7 +111,8 @@ def test_tool_context_refresh_retains_write_receipts_and_returns_followup_answer
     assert json.loads(recorded["budget"]) == out["context_budget"]
 
 
-def test_repeated_context_refresh_is_bounded_and_records_the_exhausted_size():
+def test_repeated_context_refresh_is_bounded_and_records_the_exhausted_size(monkeypatch):
+    monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", "4500")
     calls = [ToolCall("draft", "propose_change", json.dumps({
         "kind": "dataset", "element_id": "licenses",
         "edits": [{"op": "set", "path": "row_meaning", "value": "One producer license line"}],
@@ -122,7 +120,7 @@ def test_repeated_context_refresh_is_bounded_and_records_the_exhausted_size():
         ToolCall("read1", "get_memory", '{"element":"dataset:licenses"}'),
         ToolCall("read2", "get_memory", '{"element":"dataset:licenses"}')]
     fake = FakeChatModel([ChatResponse(Message("assistant", tool_calls=(call,),
-        provider_data={"test.reasoning": "opaque" * 10000})) for call in calls])
+        provider_data={"test.reasoning": "opaque"}), Usage(3900, 4000)) for call in calls])
     with ai.use(ai.Services(chat=fake)):
         out = assistant.chat([{"role": "user", "content": "Draft the supplied row meaning."}], STATUS, None, DEV)
     budget = out["context_budget"]
@@ -130,8 +128,8 @@ def test_repeated_context_refresh_is_bounded_and_records_the_exhausted_size():
     assert budget["peak"] >= budget["used"] and budget["continuation_restarts"] == 2
     assert len(fake.requests) == 3 and len(out["proposals"]) == 1
     assert "saved for review" in out["reply"]
-    for request in fake.requests:
-        assert assistant_context.request_cost(request.messages, request.tools) <= budget["limit"]
+    assert all(row["estimated_input"] <= budget["limit"] for row in budget["calls"])
+    assert out["proposals"][0]["id"] in fake.requests[-1].messages[-1].text
 
 
 def test_explain_cannot_create_proposals_even_when_model_calls_write_tool():
@@ -148,8 +146,7 @@ def test_explain_cannot_create_proposals_even_when_model_calls_write_tool():
     assert store.published_model().to_json() == before
     assert len(fake.requests) == 2
     assert json.loads(fake.requests[-1].messages[-1].text)["error"] == "Explain mode is read-only"
-    for request in fake.requests:
-        assert assistant_context.request_cost(request.messages, request.tools) <= assistant_context.input_budget()
+    assert all(row["estimated_input"] <= out["context_budget"]["limit"] for row in out["context_budget"]["calls"])
 
 
 def test_malformed_tool_arguments_return_valid_error_json():

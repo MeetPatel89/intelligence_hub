@@ -5,7 +5,7 @@ import json
 from sqlalchemy.exc import SQLAlchemyError
 
 from ihub_retrieval import Document, search as search_documents, terms
-from . import ai, refs
+from . import accounting, ai, refs
 from .db import source_schema
 from .model import Model
 
@@ -62,9 +62,10 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         # A prepared collection belongs to this immutable set of query documents.
         # A concurrent draft or another publication can build its own collection.
         scope += ":recipes:" + refs.digest([(ref, d["text"]) for ref, d in sorted(visible.items())])
-    result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
-                              query, namespace=scope, limit=max(1, min(limit, 30)),
-                              embedder=services.embedder, store=services.store)
+    with accounting.run("retrieval", domain=domain):
+        result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
+                                  query, namespace=scope, limit=max(1, min(limit, 30)),
+                                  embedder=services.embedder, store=services.store)
     hits = []
     for hit in result.hits:
         doc = visible[hit.id]

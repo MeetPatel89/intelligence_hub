@@ -1,37 +1,14 @@
-"""Priority-ordered context with a conservative, provider-independent input budget.
-
-UTF-8 bytes are used as an upper-bound token estimate, with message overhead reserved.
-Required definitions are never sliced or subjected to retrieval's top-k limit. When they
-cannot fit, no model call is made and the caller can narrow the selection or raise the budget.
-"""
+"""Assemble scoped catalog evidence and recent conversation within model token capacity."""
 
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
-import os
 
-from ihub_core import Message, ToolSpec
+from ihub_core import ChatRequest, Message, ToolSpec
+from .accounting import TokenAccountant
 
 from . import refs, retrieval, store
 from .model import Model
-
-
-def token_cost(value) -> int:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=asdict)
-    return len(text.encode("utf-8")) + 16
-
-
-def request_cost(messages, tools: tuple[ToolSpec, ...]) -> int:
-    neutral = [m if isinstance(m, Message) else Message.from_text(m["role"], m["content"]) for m in messages]
-    return token_cost(neutral) + token_cost(tools) + 128
-
-
-def input_budget() -> int:
-    budget = int(os.environ.get("ASSISTANT_INPUT_TOKEN_BUDGET", "32768"))
-    if budget < 1024:
-        raise ValueError("ASSISTANT_INPUT_TOKEN_BUDGET must be at least 1024")
-    return budget
 
 
 def _selection_ref(selection: dict | None) -> str | None:
@@ -93,7 +70,7 @@ def _dependencies(model: Model, ref: str) -> list[tuple[str, dict]]:
 
 
 def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *,
-          system: str, tools: tuple[ToolSpec, ...], messages: list[dict] | None = None,
+          system: str, tools: tuple[ToolSpec, ...], accountant: TokenAccountant, messages: list[dict] | None = None,
           workbench: dict | None = None) -> dict:
     messages = messages or []
     for message in messages:
@@ -102,7 +79,8 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
     messages = [{"role": m["role"], "content": m["content"]} for m in messages]
     latest = messages[-1:] or [{"role": "user", "content": "Explain the current selection."}]
     query = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
-    budget = input_budget()
+    budget = accountant.limits.capacity(accountant.profile, tools=bool(tools))
+    soft = int(budget * accountant.limits.soft_ratio)
     sections: list[dict] = []
 
     def add(priority: int, title: str, content, required: bool = False):
@@ -169,20 +147,29 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         context = "\n\n".join(s["text"] for s in items)
         return {"role": "system", "content": system + "\n\n" + context}
 
+    def estimate(items, history, *, native=False):
+        turns = [prompt(items), *history]
+        request = ChatRequest(tuple(Message.from_text(m["role"], m["content"]) for m in turns), tools)
+        return accountant.estimate(request, native=native)
+
     required = [s for s in sections if s["required"]]
-    required_cost = request_cost([prompt(required)] + latest, tools)
-    blocked = required_cost > budget
-    # Leave room for returned tool data and opaque provider continuation items.
-    # Required SQL and definitions always take precedence over this soft reserve.
-    reserve = min(12288, budget // 3, max(0, budget - required_cost))
-    context_limit = budget - reserve
-    omitted = []
+    minimum = estimate(required, latest)
+    if minimum.tokens > budget and getattr(accountant.model, "native_count", False):
+        # Check an optional native counter only for a real admission decision.
+        request = ChatRequest(tuple(Message.from_text(m["role"], m["content"]) for m in [prompt(required), *latest]), tools)
+        if accountant.request_bytes(request) <= accountant.limits.max_request_bytes:
+            minimum = estimate(required, latest, native=True)
+    blocked = minimum.tokens > budget
+    omitted, events = [], []
     history = list(latest)
     recent_start = len(messages) - 1
     if not blocked:
         for index in range(len(messages) - 2, max(-1, len(messages) - 8), -1):
             candidate = [messages[index]] + history
-            if request_cost([prompt(required)] + candidate, tools) > context_limit:
+            before = estimate(required, candidate).tokens
+            if before > budget:
+                events.append({"tier": "history", "reason": "hard", "before": before,
+                               "after": estimate(required, history).tokens})
                 break
             history = candidate
             recent_start = index
@@ -192,29 +179,33 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         excerpts = [{"role": m["role"], "excerpt": m["content"][:240]} for m in older[-12:]]
         summary = {"role": "assistant", "content": "Earlier conversation excerpts (abbreviated; may omit details):\n"
                    + json.dumps(excerpts, ensure_ascii=False)}
-        if request_cost([prompt(required), summary] + history, tools) <= context_limit:
+        if estimate(required, [summary, *history]).tokens <= soft:
             history.insert(0, summary)
         else:
             summary = None
     if older and not summary:
-        omitted.append(f"Conversation history ({len(older)} older turns)")
-    # Recent conversation is more useful to a follow-up than additional search hits.
+        omitted.append(f"Conversation history ({len(older)} older messages)")
     selected_sections = list(required)
     for section in sections:
         if section["required"]:
             continue
         candidate = sorted(selected_sections + [section], key=lambda s: s["priority"])
-        if not blocked and request_cost([prompt(candidate)] + history, tools) <= context_limit:
+        if not blocked and estimate(candidate, history).tokens <= soft:
             selected_sections = candidate
         else:
             omitted.append(section["title"])
-    used = request_cost([prompt(selected_sections)] + history, tools)
+    used = estimate(selected_sections, history)
+    if len(selected_sections) < len(sections) and not blocked:
+        events.append({"tier": "optional_context", "reason": "soft", "before": estimate(sections, history).tokens,
+                       "after": used.tokens})
     return {"system": system, "context": "\n\n".join(s["text"] for s in selected_sections),
             "sections": [s["title"] for s in selected_sections], "messages": history,
             "required_context": "\n\n".join(s["text"] for s in required),
             "required_sections": [s["title"] for s in required],
             "retrieval": {"mode": retrieved["mode"], "refs": [h["ref"] for h in retrieved["hits"]],
                           "warnings": retrieved["warnings"]},
-            "budget": {"limit": budget, "used": used, "estimator": "utf8_upper_bound", "blocked": blocked,
-                       "required": required_cost, "tool_reserve": reserve,
+            "budget": {"version": 2, "limit": budget, "soft_limit": soft, "used": used.tokens,
+                       "estimator": used.raw.method, "blocked": blocked, "required": minimum.tokens,
+                       "output_reserve": accountant.limits.output_reserve(accountant.profile),
+                       "tool_reserve": accountant.limits.tool_reserve if tools else 0, "compactions": events,
                        "omitted": omitted, "history_summarized": bool(summary)}}

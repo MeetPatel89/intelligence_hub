@@ -9,7 +9,8 @@ import uuid
 from sqlalchemy.exc import SQLAlchemyError
 from sqlglot.errors import SqlglotError
 
-from .. import ai, config, refs, store
+from .. import accounting, ai, config, refs, store
+from ..budgets import BudgetStop
 from ..db import catalog_conn, catalog_transaction
 from ..retrieval import documents, search
 from ..runtime import impact
@@ -213,6 +214,12 @@ def analyze_item(s, item, source, metadata, model, token):
         inferred["attempts"] = (item["inference"] or {}).get("attempts", 0) + 1
         span.finish(output={"coverage": not analysis.errors, "inference": inferred["status"]})
         return item["artifact"], analysis.model_dump(), selected, inferred
+    except BudgetStop as exc:
+        # Retrieval may reach the artifact budget before inference. Keep the verified SQL analysis.
+        inferred = {"status": f"{exc.reason}_limit", "observations": [],
+                    "attempts": (item["inference"] or {}).get("attempts", 0) + 1}
+        span.finish(output={"coverage": not analysis.errors, "inference": inferred["status"]})
+        return item["artifact"], analysis.model_dump(), selected, inferred
     except Exception as exc:
         span.finish(error=type(exc).__name__)
         raise
@@ -266,8 +273,16 @@ def analyze(sid, token, actor):
     source = active_source()
     metadata = source.metadata(names)
     model = store.published_model()
+    def analyze_artifact(item):
+        # Each independent query is one reasoning task, including its retrieval calls.
+        with accounting.run("studio", author=actor, domain=s["domain"]) as meter:
+            aid, analysis, selected, inference = analyze_item(s, item, source, metadata, model, token)
+            if meter.calls:
+                inference["usage_run_id"] = meter.run_id
+            return aid, analysis, selected, inference
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        workers = [pool.submit(copy_context().run, analyze_item, s, item, source, metadata, model, token) for item in pending]
+        workers = [pool.submit(copy_context().run, analyze_artifact, item) for item in pending]
         for future in as_completed(workers):
             aid, analysis, selected, inference = future.result()
             with catalog_transaction(), catalog_conn() as c:

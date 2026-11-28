@@ -3,9 +3,10 @@ import json
 from typing import Literal
 
 from pydantic import Field
-from ihub_core import ChatRequest, Message
+from ihub_core import ChatRequest, ContextLengthError, Message
 
-from .. import ai
+from .. import accounting, ai
+from ..budgets import BudgetStop
 from .contracts import Contract
 
 
@@ -42,11 +43,10 @@ def infer(item, analysis, metadata, context, approved, history, targets):
                "ast": analysis.ast, "metadata": metadata, "scope": context["scope"],
                "documentation": context["documentation"], "approved_definitions": approved, "prior_decisions": history, "candidate_contracts": targets}
     content = json.dumps(payload, ensure_ascii=False)
-    if len(content) > 96_000:
-        return {"status": "context_limit", "observations": []}
     try:
-        response = service.complete(ChatRequest(messages=(Message.from_text("system", system),
-                                    Message.from_text("user", content)), json_output=True))
+        request = ChatRequest((Message.from_text("system", system), Message.from_text("user", content)), json_output=True)
+        with accounting.run("studio") as meter:
+            response = meter.complete(request)
         result = Observations.model_validate_json(response.message.text)
         for obs in result.observations:
             if not set(obs.assets) <= set(analysis.tables) or any(i < 0 or i >= len(analysis.ast) for i in obs.ast_nodes):
@@ -55,8 +55,12 @@ def infer(item, analysis, metadata, context, approved, history, targets):
                 raise ValueError("A proposed logical meaning needs a verified contract target")
             if obs.target is not None and obs.target not in targets:
                 raise ValueError("Unknown target binding")
-        return {"status": "inferred", "model": service.model_id, **result.model_dump(),
+        return {"status": "inferred", "model": service.model_id, "usage_run_id": meter.run_id, **result.model_dump(),
                 "input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens}
+    except BudgetStop as exc:
+        return {"status": f"{exc.reason}_limit", "observations": []}
+    except ContextLengthError:
+        return {"status": "context_limit", "observations": []}
     except Exception:
         # Provider errors and invalid output never become semantic facts. Retain no raw model response.
         return {"status": "inference_failed", "observations": []}
