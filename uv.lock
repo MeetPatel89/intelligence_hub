@@ -9,6 +9,7 @@ members = [
     "ihub-metiq",
     "ihub-observability",
     "ihub-providers",
+    "ihub-retrieval",
     "ihub-semantic",
     "ihub-vectorstore",
     "intelligence-hub",
@@ -487,6 +488,17 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "ihub-core", editable = "packages/ihub-core" },
 ]
+
+[[package]]
+name = "ihub-retrieval"
+version = "0.1.0"
+source = { editable = "packages/ihub-retrieval" }
+dependencies = [
+    { name = "ihub-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ihub-core", editable = "packages/ihub-core" }]
 
 [[package]]
 name = "ihub-semantic"

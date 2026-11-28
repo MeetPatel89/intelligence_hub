@@ -15,6 +15,7 @@ package = false
 members = ["packages/*", "apps/catalog"]
 
 [tool.uv.sources]
+ihub-retrieval = { workspace = true }
 ihub-observability = { workspace = true }
 ihub-vectorstore = { workspace = true }
 ihub-metiq = { workspace = true }
