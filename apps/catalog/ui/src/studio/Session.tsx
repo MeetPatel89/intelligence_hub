@@ -117,6 +117,8 @@ function Validate({ s, act, busy, selected }: StageProps) {
           <tbody>{report.queries.map(r => <tr key={r.query}><td><Link path={path(s,"validate",r.query)}>{s.findings.find(f => f.ref === "reference_query:"+r.query)?.label || r.query}</Link>
             <small>{pretty(r.mode)}</small></td><td>{pretty(r.structural)}</td><td>{pretty(r.reference)}</td><td>{pretty(r.equivalence)}</td><td>{pretty(r.business_test || "not_run")}</td></tr>)}</tbody></table></div>
         {query && <section className="studio-panel"><h3>Reference comparison</h3><p>{query.snapshot || "No comparison snapshot"} · {query.rows ?? "—"} result rows</p>
+          {query.snapshot && query.execution_dialect && query.reference_dialect !== query.execution_dialect &&
+            <p>Compared on {query.execution_dialect.toUpperCase()} using the source adapter’s translation of {query.reference_dialect?.toUpperCase()}.</p>}
           {query.reference_count !== undefined && <p>Reference count <b>{query.reference_count}</b> · Compiled count <b>{query.compiled_count ?? "—"}</b></p>}
           {Object.entries(query.group_tests || {}).map(([fid,outcome]) => <p key={fid}>Group by {fid} · {pretty(outcome)}</p>)}
           {query.holdouts?.map(h => <p key={h.question}>{h.question} · Expected {h.expect}, observed {h.outcome} · {h.passed ? "Passed" : "Failed"}</p>)}

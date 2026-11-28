@@ -5,7 +5,7 @@ import pytest
 
 from ihub_semantic import config
 from ihub_semantic.model import Model
-from ihub_semantic.sources import SQLiteSource
+from ihub_semantic.sources import AzureSqlSource, QueryRejected, SQLiteSource
 from ihub_semantic.studio.analysis import inspect_query
 from ihub_semantic.studio.compiler import compile_query
 from ihub_semantic.studio.modeling import Candidates, lower
@@ -158,3 +158,16 @@ def test_from_fragment_is_preserved_until_projection_is_specified(source):
     analysis = inspect_query(fragment, "tsql", source, source.metadata(
         {"producer_licenses", "producer_key", "producer_loa", "reged_loa_codes_licenses"}))
     assert analysis.scopes and analysis.ast and any("projection" in reason for reason in analysis.restrictions)
+
+
+def test_native_tsql_preserves_reviewed_text_and_binds_only_physical_table_names():
+    source = AzureSqlSource("blank", "dbo")
+    assert source.render_reviewed(COUNT, dialect="tsql") == (COUNT, ())
+    assert source.render_reviewed(DETAIL, dialect="tsql") == (DETAIL, ())
+    sql = """WITH named AS (SELECT * FROM [Raw Entries] WHERE code = ?)
+SELECT a.code, 'FROM [Raw Entries]' AS original FROM named a
+JOIN DBO.[Lookup] b ON a.code = b.code -- include all matches"""
+    expected = sql.replace("FROM [Raw Entries] WHERE", "FROM [dbo].[Raw Entries] WHERE").replace("JOIN DBO.", "JOIN [dbo].")
+    assert source.render_reviewed(sql, ("X",), "tsql") == (expected, ("X",))
+    with pytest.raises(QueryRejected, match="configured source schema"):
+        source.render_reviewed("SELECT * FROM unrelated.[Lookup]", dialect="tsql")

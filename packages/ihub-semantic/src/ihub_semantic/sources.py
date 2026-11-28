@@ -104,6 +104,35 @@ class SqlSource:
         tree = self.qualify(tree, self.schema, dialect)
         return tree.sql(dialect=self.dialect, unsupported_level=sqlglot.ErrorLevel.RAISE)
 
+    def render_reviewed(self, sql, params=(), dialect="sqlite"):
+        """Preserve native T-SQL expressions and qualify only unqualified physical names."""
+        if self.dialect != "tsql" or dialect != "tsql":
+            return self.render(sql, params, dialect)
+        tree = read_tree(sql, dialect)
+        if not self.schema or any(c.catalog or c.db for c in tree.find_all(exp.Column)):
+            raise QueryRejected("Reviewed T-SQL requires a configured schema and local column bindings")
+        qualifier = exp.to_identifier(self.schema, quoted=True).sql(dialect=dialect)
+        edits = {}
+        for scope in traverse_scope(tree):
+            for _, table in scope.selected_sources.values():
+                if not isinstance(table, exp.Table):
+                    continue
+                if (not isinstance(table.this, exp.Identifier) or table.catalog or
+                        (table.db and table.db.casefold() != self.schema.casefold())):
+                    raise QueryRejected("Reviewed table is outside the configured source schema")
+                if table.db == self.schema:
+                    continue
+                token = table.args["db"] if table.db else table.this
+                if "start" not in token.meta or "end" not in token.meta:
+                    raise QueryRejected("Cannot bind the original table identifier to the reviewed schema")
+                start = token.meta["start"]
+                # On case-sensitive servers two schema names can differ only in case.
+                end = token.meta["end"] + 1 if table.db else start
+                edits[start, end] = qualifier if table.db else qualifier + "."
+        for (start, end), replacement in sorted(edits.items(), reverse=True):
+            sql = sql[:start] + replacement + sql[end:]
+        return sql, tuple(params)
+
     def render(self, sql, params=(), dialect="sqlite"):
         if self.dialect == dialect == "sqlite":
             tree = read_tree(sql, dialect)
@@ -137,10 +166,11 @@ class SqlSource:
         return re.sub(pattern, bind, native), tuple(bindings)
 
     def query(self, sql, params=(), max_rows=DEFAULT_MAX_ROWS, timeout_s=DEFAULT_TIMEOUT_S,
-              dialect="sqlite", trace=False):
+              dialect="sqlite", trace=False, *, preserve_native=False):
         if not 0 <= max_rows <= 50_000 or not 0 < timeout_s <= 60:
             raise QueryRejected("Invalid source query limits")
-        native, bindings = self.render(sql, params, dialect)
+        render = self.render_reviewed if preserve_native else self.render
+        native, bindings = render(sql, params, dialect)
         try:
             with self.reader.connect() as conn:
                 self.prepare_read(conn, timeout_s)

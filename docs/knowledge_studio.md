@@ -149,7 +149,10 @@ change set, retaining the earlier proposals for audit.
 Validation rebinds the source, checks shared contracts and catalog regression
 cases, profiles relevant data and compiles the reviewed definitions. Reference
 and compiled executions share a SQLite read transaction or SQL Server SNAPSHOT
-isolation. The comparison checks columns and typed rows, retains duplicates,
+isolation. On SQL Server the reviewed native T-SQL keeps its original expressions,
+comments and bindings. The adapter qualifies physical table names against the
+configured schema. A report identifies reference and engine dialects when
+validation uses a translated query. The comparison checks columns and typed rows, retains duplicates,
 and respects an explicit output order. Oversized results, unavailable snapshots
 and failed source reads block equivalence approval. Optional
 business expectations are compared independently against the reference.

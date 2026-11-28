@@ -96,7 +96,7 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
     if evidence.errors or evidence.restrictions:
         return blocked("Source authorization or query coverage changed. Revalidate this recipe.")
     sql, args = compile_query(model, q, parameters, dimension=dimension)
-    result = source.query(sql, args, dialect=q["dialect"], trace=True)
+    result = source.query(sql, args, dialect=q["dialect"], trace=True, preserve_native=True)
     return {**result, "question": question, "plan": {"query": q["id"]}, "planner": "published_recipe",
             "grain": "Metric-specific reporting tuple" if (definition["implementation"] or {}).get("kind") == "metric"
             else "Rows of the approved query", "row_count": len(result["rows"]), "overrides": [],

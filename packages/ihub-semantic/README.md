@@ -87,5 +87,8 @@ Checkpoints and immutable artifacts live in additional SQLite tables created
 by `store.init()`. Published recipe execution requires an exact approval
 receipt and current source bindings. The source adapter's `metadata(names)`
 operation discovers specified tables and views without sampling their rows.
+Studio uses `render_reviewed` for reference comparisons and approved execution.
+On SQL Server it binds physical names while preserving the submitted T-SQL
+expressions. Comparison reports record the input dialect and execution engine.
 The [Studio guide](../../docs/knowledge_studio.md) includes the supported SQL
 subset, validation semantics, role policy and runnable examples.

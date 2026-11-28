@@ -19,7 +19,8 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
     definition = query["definition"]
     report = {"query": query["id"], "mode": definition["mode"], "at": store.now(),
               "structural": "passed", "equivalence": "not_applicable", "reference": "not_run",
-              "business_test": "not_run" if expected else "not_applicable", "snapshot": None, "columns": [], "rows": None}
+              "business_test": "not_run" if expected else "not_applicable", "snapshot": None, "columns": [], "rows": None,
+              "reference_dialect": query["dialect"], "execution_dialect": source.dialect}
     if definition["mode"] == "evidence_only":
         return report
     params = reference_values(model, definition)
@@ -45,7 +46,7 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
         results = []
         deadline = time.monotonic() + DEFAULT_TIMEOUT_S
         def read(sql, args):
-            native, bound = source.render(sql, args, query["dialect"])
+            native, bound = source.render_reviewed(sql, args, query["dialect"])
             source.prepare_read(conn, max(0.001, deadline - time.monotonic()))
             cursor = conn.exec_driver_sql(native, bound)
             columns = list(cursor.keys())
