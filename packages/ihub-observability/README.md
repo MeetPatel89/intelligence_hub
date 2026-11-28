@@ -3,6 +3,8 @@
 Pass a sink to a provider factory using `telemetry=`. Each span records the
 operation, fully qualified model ID, elapsed seconds and token usage or error
 class. Retries share a span. Each embedding batch has its own span.
+The numeric usage breakdown includes cache reads, cache writes, reasoning and
+unattributed tokens. The `reported` flag distinguishes a measured zero from missing usage.
 
 `LoggingTelemetry()` emits JSON lines at INFO through `ihub.calls`. Supply
 a logger to route them elsewhere. `RecordingTelemetry().records` exposes

@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import difflib
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -12,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import DBAPIError
 
-from ihub_semantic import ai, assistant, refs, rename, seed, store, technical
+from ihub_semantic import accounting, ai, assistant, refs, rename, seed, store, technical, usage_ledger
+from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
 from ihub_semantic.compiler import q
@@ -108,6 +110,11 @@ def _rejected(_: Request, e: QueryRejected):
     return JSONResponse(status_code=400, content={"detail": str(e)})
 
 
+@app.exception_handler(BudgetStop)
+def _budget_stop(_: Request, e: BudgetStop):
+    return JSONResponse(status_code=422, content={"detail": str(e), "stop_reason": e.reason})
+
+
 @app.exception_handler(DBAPIError)
 def _database(_: Request, e: DBAPIError):
     return JSONResponse(status_code=503, content={"detail": (
@@ -123,7 +130,10 @@ def _database(_: Request, e: DBAPIError):
 @app.get("/api/status")
 def status(request: Request):
     source = active_source()
-    result = {"version": store.published_version(), "llm": ai.current().info(), "users": USERS,
+    services = ai.current()
+    counting = {purpose: {"model": client.model_id, "method": getattr(client, "counting_method", "heuristic")}
+                for purpose, client in (("chat", services.chat), ("embedding", services.embedder)) if client}
+    result = {"version": store.published_version(), "llm": services.info(), "token_counting": counting, "users": USERS,
               "profile": config.PROFILE, "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
         from ihub_semantic.clinvar_model import workbench_samples
@@ -755,8 +765,9 @@ def run_ask(body: AskIn, user=Depends(current_user)):
     shown in the interpretation and never stored."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
-    return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
-               overrides=body.overrides, parameters=body.parameters, dimension=body.dimension)
+    with accounting.run("planner", author=user["name"], domain=body.domain):
+        return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
+                   overrides=body.overrides, parameters=body.parameters, dimension=body.dimension)
 
 
 @app.get("/api/examples/run")
@@ -860,6 +871,15 @@ def context(body: ChatIn, user=Depends(current_user)):
 @app.get("/api/assistant/metrics")
 def assistant_metrics(domain: str | None = None, user=Depends(editor)):
     return store.assistant_metrics(domain)
+
+
+@app.get("/api/usage")
+def model_usage(group_by: Literal["feature", "model", "author", "day"] = "feature",
+                domain: str | None = None, user=Depends(editor)):
+    services = ai.current()
+    profiles = {**services.profiles, **{c.model_id: c.profile for c in (services.chat, services.embedder)
+                                        if c and hasattr(c, "profile")}}
+    return usage_ledger.summary(group_by, domain, profiles)
 
 
 # ---------------------------------------------------------------- static frontend (after `npm run build`)

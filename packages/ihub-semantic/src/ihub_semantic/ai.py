@@ -1,10 +1,11 @@
 """Request-scoped AI dependencies. The standalone semantic library defaults to offline."""
 
 from contextlib import contextmanager
+from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from ihub_core import ChatModel, Embedder, NoOpTelemetry, Telemetry, VectorStore
+from ihub_core import ChatModel, Embedder, ModelProfile, NoOpTelemetry, Telemetry, VectorStore
 from .budgets import RunBudget
 
 
@@ -16,6 +17,7 @@ class Services:
     telemetry: Telemetry = field(default_factory=NoOpTelemetry)
     embedding_namespace: str = "catalog"
     budget: RunBudget | None = None
+    profiles: Mapping[str, ModelProfile] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.embedder is not None:

@@ -35,5 +35,5 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
             endpoint = embedder.binding.base_url.rstrip("/")
             namespace = hashlib.sha256(endpoint.encode()).hexdigest()
             store = NumpyVectorStore(directory if directory is not None else config.DATA_DIR / "vectors")
-        with ai.use(ai.Services(chat, embedder, store, telemetry, namespace, settings.budget)) as services:
+        with ai.use(ai.Services(chat, embedder, store, telemetry, namespace, settings.budget, settings.profiles)) as services:
             yield services

@@ -10,11 +10,12 @@ def test_default_logging_has_usage_and_no_content(caplog):
     sink = LoggingTelemetry()
     with caplog.at_level(logging.INFO, logger="ihub.calls"):
         span = sink.start_call("chat", "fake:x", input="private query")
-        span.finish(usage=Usage(2, 5), output="private completion")
+        span.finish(usage=Usage(2, 5, cached_input_tokens=1, reasoning_tokens=3), output="private completion")
         span.finish(error="duplicate")
     event = json.loads(caplog.messages[0])
     assert len(caplog.records) == 1 and "private" not in caplog.text and "content" not in event
-    assert event["usage"] == {"input_tokens": 2, "output_tokens": 5}
+    assert event["usage"] == {"input_tokens": 2, "output_tokens": 5, "cached_input_tokens": 1,
+                              "cache_write_tokens": 0, "reasoning_tokens": 3, "unattributed_tokens": 0, "reported": True}
     assert event["model_id"] == "fake:x" and event["duration_s"] >= 0
 
 
