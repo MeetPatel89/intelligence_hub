@@ -1,6 +1,8 @@
-# Semantic Catalog — end-to-end prototype
+# Intelligence Hub
 
-A working prototype with two sample profiles and a default **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](agentic_app_design_handoff.md)
+Intelligence Hub is a Python 3.13+ workspace of independently installable model, storage, retrieval and catalog packages. The catalog application has two sample profiles and a default **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](agentic_app_design_handoff.md)
+
+The [developer onboarding guide](docs/workspace.md) covers the packages, runtime flow, configuration, tests and wheel builds.
 
 ## Start the application locally
 
@@ -11,7 +13,7 @@ Run the following commands from the repository root (the directory containing th
 
 ```bash
 # Install Python dependencies.
-uv sync
+uv sync --frozen
 
 # Install frontend dependencies and build the UI.
 npm --prefix apps/catalog/ui ci
@@ -113,7 +115,7 @@ Implement `SqlSource` and register the vendor in `active_source()`. The adapter 
 The cross-vendor test exercises the CLI, HTTP API, example questions, workbench and query limits. It runs on SQLite by default. To include SQL Server or Azure SQL, supply `CATALOG_TEST_LOAD_DSN` and `CATALOG_TEST_SOURCE_DSN` for a dedicated integration database, then run the following command.
 
 ```bash
-uv run --package catalog-app --extra azure-sql pytest apps/catalog/tests/test_clinvar.py
+uv run --all-packages --all-extras pytest apps/catalog/tests/test_clinvar.py
 ```
 
 ## Development
@@ -145,10 +147,10 @@ To discard the active profile's local catalog edits, stop the server and start i
 uv run catalog serve --reset
 ```
 
-Run backend tests separately from the repository root:
+Run the complete Python check from the repository root. It checks imports, tests each distribution in isolation and runs the full suite.
 
 ```bash
-uv run pytest
+uv run tools/check.py
 ```
 
 ### Startup troubleshooting
@@ -254,29 +256,10 @@ certifications; substantive edits still invalidate their affected aspects, and a
 
 ## Architecture
 
-```text
-apps/catalog/ui/ (React + Vite + React Flow)          packages/ihub-semantic/src/ihub_semantic/ (FastAPI)
-  pages: Home, Domain, Model view,               main.py        HTTP API, role guard
-         Dataset editor, Query workbench,        store.py       change sets, proposals, publish, certification,
-         Verify, Change sets, Issues, Technical                 questions, corrections, decision log (SQLite)
-  panels: Assistant, Inspector                   diff.py        structural diff/patch keyed by id → atomic changes
-                                                 describe.py    change → business sentence
-  every channel ──► POST proposal ──►            models.py      pydantic schema (= JSON Schema), yaml_io.py round-trip, .sql files
-  draft change set ──► validate ──►              validation.py  schema, references, contracts, data checks
-  review ──► publish version                     extract.py     SQL (sqlglot) → findings with spans, evidence, options
-                                                 compare.py     several queries for one question → differences, test cases
-                                                 refs.py        element refs, certification aspects and dependencies
-                                                 rename.py      id rename detection and reference rewriting
-                                                 planner.py / compiler.py / runtime.py   question → typed plan → SQL + trace
-                                                 assistant.py   tools, interview / explain / fix
-                                                 assistant_context.py   priority-ordered input budget and history
-                                                 retrieval.py   lexical search and optional cached embeddings
-                                                 evaluate.py    isolated modeling workflow benchmark
-                                                 technical.py   schema, profiling, match statistics
-                                                 seed.py        profile selection and catalog initialization
-                                                 sources.py     SQLite and Azure SQL query adapters
-                                                 clinvar_fixture.py / clinvar_model.py   snapshot loading and public catalog
-```
+`apps/catalog` contains the FastAPI composition root, the CLI and the React UI.
+`packages/ihub-semantic` owns authoring, validation, planning and execution.
+The other library packages supply neutral contracts, provider adapters,
+vector storage, telemetry and retrieval. [Package map and request walkthrough](docs/workspace.md)
 
 What is worth carrying into the main project:
 

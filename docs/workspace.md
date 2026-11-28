@@ -1,0 +1,154 @@
+# Developing Intelligence Hub
+
+The workspace ships seven library distributions and one application. They share
+a version, a lockfile and a Python floor of 3.13. Each wheel declares its own
+dependencies. Installing a library from an internal index installs its declared
+dependency closure. The root project supplies the local development environment.
+
+## Where to make a change
+
+| Distribution | Owns | Guide |
+| --- | --- | --- |
+| `ihub-core` | Model requests, responses, capabilities, embeddings, filters, vector records, telemetry protocols, retry policy, entry-point lookup and fakes | [Core contracts](../packages/ihub-core/README.md) |
+| `ihub-providers` | HTTP pools, concurrency, deadlines, retries, batching, model factories, OpenAI-compatible and Anthropic codecs | [Provider kit](../packages/ihub-providers/README.md) |
+| `ihub-metiq` | Company settings, gateway headers, response parsing and provisional chat | [MetIQ plugin](../packages/ihub-metiq/README.md) |
+| `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
+| `ihub-observability` | Logging and recording sinks, content capture and completed-call records | [Observability](../packages/ihub-observability/README.md) |
+| `ihub-retrieval` | Lexical ranking, index synchronization, dense scoring, fusion and lexical fallback | [Retrieval](../packages/ihub-retrieval/README.md) |
+| `ihub-semantic` | Catalog model, SQL sources, proposals, publishing, assistant, planner and evaluation cases | [Semantic library](../packages/ihub-semantic/README.md) |
+| `catalog-app` | FastAPI routes, service construction, environment mapping, CLI, React UI and end-to-end regression tests | [Catalog application](../apps/catalog/README.md) |
+
+The distribution name contains hyphens. The Python import uses underscores.
+The application imports as `catalog_api`. Each member has its own
+`pyproject.toml`, `src/` and `tests/`. The app selects implementations.
+The semantic library uses core and retrieval. Retrieval, vector storage,
+telemetry and the provider kit each depend on core. MetIQ adds its codecs to
+the kit through distribution entry points.
+
+## First local run
+
+Run these commands from the repository root. The SQLite licensing profile
+works with the included data and lets you exercise the whole edit and review
+workflow offline.
+
+```bash
+uv sync --frozen
+npm --prefix apps/catalog/ui ci
+npm --prefix apps/catalog/ui run build
+CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run catalog serve
+```
+
+Open http://127.0.0.1:8000 for the UI or http://127.0.0.1:8000/docs for the
+HTTP schema. In PowerShell, set `$env:CATALOG_PROFILE = "licensing"` and
+`$env:CATALOG_SOURCE = "sqlite"` before running `uv run catalog serve`.
+The default profile is a blank Azure SQL workspace. The root README also
+walks through ClinVar, the editor roles and SQL connection setup.
+
+## Follow an authoring request
+
+1. The UI under `apps/catalog/ui/src` sends the selected domain, change set,
+   user and role to `catalog_api.app`. The API validates input and applies its
+   role guard.
+2. `ihub_semantic.store` constructs the published or draft `Model`. The
+   assistant builds context from the selected element, dependencies, decision
+   history and ranked documents. `ihub_semantic.retrieval.documents` creates
+   catalog-specific records and applies the requested visibility scope before
+   it calls the generic ranker.
+3. The assistant's tool loop sends a neutral `ChatRequest` to the injected
+   model. The protocol carries tool schemas, call IDs and results. The codec
+   translates those to its vendor's wire format. Explain mode checks write
+   tools before invoking them. The offline assistant exercises the same
+   proposal and owner-question APIs.
+4. UI edits, YAML imports, SQL extraction and assistant proposals meet in
+   `store.add_proposal`. Validation checks schema and references. A reviewer
+   decides on proposals and publishes the change set. Publication records a
+   version and updates certification and decision history.
+5. For a business question, `planner.py` builds a typed plan, `compiler.py`
+   resolves catalog references into SQL and `runtime.py` executes the query
+   through the chosen source. The API returns both the results and their trace.
+
+## Configuration and data ownership
+
+The historical catalog configuration is loaded when its `config.py` is first
+imported. Set `CATALOG_HOME` or `CATALOG_DATA_DIR`, the profile and the source
+before starting the Python process. The home supplies `.env` and the default
+data directory. Exported variables take precedence. Installed applications
+launched outside a checkout default to the current working directory.
+
+The authoring database is `catalog.db` under the selected profile's data
+directory. Licensing retains its original unsuffixed data path. The local
+ClinVar and licensing sources have separate SQLite files. The blank Azure
+profile stores authoring history locally and queries its configured database.
+The packaged ClinVar CSVs and modeling evaluation cases live under
+`ihub_semantic/assets`. The standalone producer fixture and its SQL generation
+tools live under `samples/producer_licensing`.
+
+Model configuration is read at application startup. FastAPI creates clients
+and a transport once, then binds the service holder for each request. A new
+embedding index lives in the profile's `vectors/` directory. It is derived
+from the current model, including draft changes. Changing the endpoint or model
+selects another collection. A deployment can rebuild that directory from its
+catalog and source metadata. Keep the authoring database when replacing the
+derived index. [Configuration variables and precedence](../apps/catalog/README.md)
+
+## Extend an integration
+
+For a model provider, implement a pure codec that builds the request, parses a
+fixture response and maps errors into the core taxonomy. Bind it to an endpoint
+and authentication headers in the plugin. Declare its supported capabilities
+and maximum embedding batch size. Register the factory under `ihub.chat_models`
+or `ihub.embedders` in the distribution metadata. Supply representative
+success, malformed-response and retry fixtures. Reinstall after changing entry
+points so Python can discover the updated metadata. The app can then select
+the provider with `provider:model`.
+
+For a new vector backend, implement the seven `VectorStore` operations and
+run the shared conformance suite against a fresh store per test. Preserve
+collection pins and complete a batch atomically. For a domain feature, test
+model behavior with the fakes, and use the app regression suite for interactions
+that cross SQL, HTTP, UI-facing response shapes or persisted state.
+
+## Check a change
+
+```bash
+uv run tools/check.py
+npm --prefix apps/catalog/ui run build
+uv run python -m ihub_semantic.evaluate
+```
+
+The Python check verifies the lockfile, runs Ruff and checks imports against
+the workspace layers. It checks the core's imports against the standard
+library. It runs each member's tests in its own installed, non-editable
+environment with the locked pytest version and declared dependencies. Vector
+storage runs both with and without NumPy. The last pass installs all workspace
+members and extras and runs the full suite. Use `uv run --python 3.14 tools/check.py` to repeat the check on another installed interpreter.
+
+For a focused loop, run `uv run pytest packages/ihub-providers/tests` or
+`uv run pytest apps/catalog/tests/test_assistant_authoring.py`. Provider tests
+use local JSON fixtures. The two live SQL integration cases opt in via
+`CATALOG_TEST_BLANK_DSN`, or the pair `CATALOG_TEST_SOURCE_DSN` and
+`CATALOG_TEST_LOAD_DSN`, for dedicated integration databases.
+[Azure workspace setup](azure_sql_workspace.md)
+
+The modeling evaluator launches a fresh process and temporary database. Its
+default checks are deterministic. Add `--output report.json` to save its
+assertions and fingerprints. Use `--llm` for an explicitly configured live
+tool-capable model.
+
+## Build and deploy
+
+```bash
+npm --prefix apps/catalog/ui ci
+npm --prefix apps/catalog/ui run build
+uv build --all-packages
+```
+
+The root `dist/` now contains a wheel and an sdist per member. Building the
+UI first embeds its static assets in the application wheel. Package the same
+version of each internal dependency for your index. A wheel deployment can
+install `catalog-app`, then run `catalog serve` in its deployment directory.
+
+For a deployment from a checkout, use `uv sync --frozen --no-dev --package catalog-app` and run the installed `catalog` script from that environment.
+Include `--extra azure-sql` for ODBC and Entra authentication, or
+`--extra metiq` for the company plugin. Set `CATALOG_HOME` and the active
+profile explicitly when the service manager chooses the working directory.

@@ -232,7 +232,7 @@ def compile_plan(plan: Plan, model: Model) -> dict:
         sql = f"{with_sql}\nSELECT {select}\n{from_sql}{where_sql}\nORDER BY {order}\nLIMIT {int(plan.limit)}"
         columns = [{"key": k, "label": lbl} for _, k, lbl in all_cols]
         src = "requested" if plan.columns else "dataset defaults"
-        steps.append({"kind": "columns", "text": f"Show {', '.join(l for _, _, l in base_cols)} ({src})",
+        steps.append({"kind": "columns", "text": f"Show {', '.join(label for _, _, label in base_cols)} ({src})",
                       "element": f"dataset:{ds['id']}"})
         grain = f"each row = {grain[:1].lower()}{grain[1:]}"
 

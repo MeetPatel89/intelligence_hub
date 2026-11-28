@@ -3,8 +3,8 @@
 from contextlib import contextmanager
 import sqlite3
 
-from .config import CATALOG_DB, DATA_DIR, SOURCE_DB
-from .sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, QueryRejected, active_source
+from .config import CATALOG_DB, DATA_DIR, SOURCE_DB as SOURCE_DB
+from .sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, QueryRejected as QueryRejected, active_source
 
 
 @contextmanager

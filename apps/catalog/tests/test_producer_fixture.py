@@ -4,20 +4,19 @@ import json
 import sqlite3
 from dataclasses import replace
 from datetime import date
-from ihub_semantic.config import PATHS
 
 import pytest
 
 from samples.producer_licensing.fixtures import generate
 from samples.producer_licensing.generate import emit
 from samples.producer_licensing.reference import (
-    AGENT, AGENT_STATUS, DDL, FIRM, FIRM_STATUS, IND, IND_ID, KEY, USER, LIC, LINE, LOA, PACK, STATUS, TABLES,
+    AGENT, AGENT_STATUS, DDL, FIRM, FIRM_STATUS, IND, IND_ID, KEY, ROOT, USER, LIC, LINE, LOA, PACK, STATUS, TABLES,
     Config, fields,
 )
 from samples.producer_licensing.validate import validate
 
 SMOKE = Config(individuals=24, agencies=10)
-BUNDLE = PATHS.home / "samples" / "producer_licensing" / "baseline"
+BUNDLE = ROOT / "samples" / "producer_licensing" / "baseline"
 
 
 def test_default_bundle_reproduces_every_file(tmp_path):

@@ -719,11 +719,14 @@ def get_question(qid: str) -> dict | None:
 def list_questions(status: str | None = None, role: str | None = None, about_prefix: str | None = None) -> list[dict]:
     q, args = "SELECT id FROM questions WHERE 1=1", []
     if status:
-        q += " AND status = ?"; args.append(status)
+        q += " AND status = ?"
+        args.append(status)
     if role:
-        q += " AND ask_role = ?"; args.append(role)
+        q += " AND ask_role = ?"
+        args.append(role)
     if about_prefix:
-        q += " AND about LIKE ?"; args.append(about_prefix + "%")
+        q += " AND about LIKE ?"
+        args.append(about_prefix + "%")
     with catalog_conn() as c:
         ids = [r[0] for r in c.execute(q + " ORDER BY created_at DESC", args)]
     return [get_question(i) for i in ids]

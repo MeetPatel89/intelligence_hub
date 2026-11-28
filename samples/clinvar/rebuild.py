@@ -1,4 +1,4 @@
-"""Rebuild the five CSVs from NCBI's pinned, compressed RCV release (Python 3.12+)."""
+"""Rebuild the five CSVs from NCBI's pinned, compressed RCV release (Python 3.13+)."""
 
 import argparse
 import csv

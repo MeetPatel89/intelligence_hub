@@ -4,35 +4,37 @@ overview: Restructure the repo into a uv workspace of independently installable 
 todos:
   - id: scaffold-and-move
     content: Convert root to a uv workspace; move catalog to packages/ihub-semantic, FastAPI app + CLI to apps/catalog, frontend to apps/catalog/ui, tests to apps/catalog/tests; rename imports, fix path resolution, delete stray root package-lock.json; existing suite green
-    status: pending
+    status: completed
   - id: core-contracts
     content: "Build ihub-core (stdlib only): chat/embedding/vector-store types and protocols, filter tree, error taxonomy, Telemetry API with no-op, RetryPolicy, entry-point loader, fakes in ihub_core.testing, unit tests"
-    status: pending
+    status: completed
   - id: providers-kit
     content: "Build ihub-providers: shared httpx transport, codec runner (sync + async), batching/telemetry/retry/concurrency layers, create_chat_model/create_embedder factories; OpenAI-compatible (chat + embeddings) and Anthropic (chat) codecs with recorded-fixture tests"
-    status: pending
+    status: completed
   - id: metiq-plugin
     content: "Build ihub-metiq as an isolated plugin: embeddings codec (model in route, one text per request, TimeToWait parsing, subscription-key headers), provisional chat codec, entry points, settings using company env names, fixture tests"
-    status: pending
+    status: completed
   - id: vectorstore
     content: "Build ihub-vectorstore: InMemoryVectorStore, NumpyVectorStore behind the numpy extra with atomic persistence, collection embedding-model pinning, conformance suite in ihub_vectorstore.testing"
-    status: pending
+    status: completed
   - id: observability
     content: "Build ihub-observability: LoggingTelemetry and RecordingTelemetry with content capture off by default"
-    status: pending
+    status: completed
   - id: retrieval
     content: Build ihub-retrieval by extracting lexical scoring, dense search, reciprocal rank fusion, fingerprint-based sync and lexical fallback from catalog retrieval.py
-    status: pending
+    status: completed
   - id: rewire-catalog
     content: "Rewire ihub-semantic and apps/catalog: ai.py service holder, neutral types in assistant/planner, capability checks, app settings + wiring with legacy LLM_*/EMBEDDING_* mapping, delete llm.py, rewrite tests that monkeypatch llm.* to use fakes"
-    status: pending
+    status: completed
   - id: guardrails
     content: Add import-linter layer contracts and tools/check.py (lint, contracts, per-package isolated tests, full suite); update README commands
-    status: pending
+    status: completed
 isProject: false
 ---
 
 # Intelligence Hub Redesign
+
+The implemented workspace and developer commands are documented in the [onboarding guide](docs/workspace.md).
 
 ## Verdict on the uv workspace
 
@@ -148,20 +150,20 @@ metiq = "ihub_metiq:embedder"
   - `InMemoryVectorStore`, pure Python.
   - `NumpyVectorStore`: float32 matrix, exact top-k, atomic persistence to a directory.
   - `ihub_vectorstore.testing`, a conformance suite any future backend must pass.
-- **`ihub-retrieval`:** the generic half of [backend/catalog_app/retrieval.py](backend/catalog_app/retrieval.py).
+- **`ihub-retrieval`:** the generic half of [backend/catalog_app/retrieval.py](packages/ihub-semantic/src/ihub_semantic/retrieval.py).
   - Moves here: lexical scoring, dense search over `Embedder` + `VectorStore`, reciprocal rank fusion, fingerprint-based incremental sync, and the fallback to lexical on provider failure.
   - Stays in the catalog: `documents(model)`.
   - The persisted vector collection replaces the SQLite embedding cache.
 - **`ihub-observability`:** `LoggingTelemetry` and `RecordingTelemetry`. This is where the OpenTelemetry and Langfuse exporters will go.
-- **`ihub-semantic`:** everything in [backend/catalog_app/](backend/catalog_app/) except `main.py`.
-  - [backend/catalog_app/llm.py](backend/catalog_app/llm.py) is deleted. A small `ai.py` holds the injected `ChatModel`, `Embedder`, `VectorStore` and `Telemetry`.
-  - [backend/catalog_app/assistant.py](backend/catalog_app/assistant.py) and [backend/catalog_app/planner.py](backend/catalog_app/planner.py) move to the neutral types and catch `ProviderError` instead of `httpx.HTTPError`.
+- **`ihub-semantic`:** everything in [backend/catalog_app/](packages/ihub-semantic/src/ihub_semantic/) except `main.py`.
+  - `backend/catalog_app/llm.py` is deleted. A small `ai.py` holds the injected `ChatModel`, `Embedder`, `VectorStore` and `Telemetry`.
+  - [backend/catalog_app/assistant.py](packages/ihub-semantic/src/ihub_semantic/assistant.py) and [backend/catalog_app/planner.py](packages/ihub-semantic/src/ihub_semantic/planner.py) move to the neutral types and catch `ProviderError` instead of `httpx.HTTPError`.
 - **`apps/catalog`:**
-  - [backend/catalog_app/main.py](backend/catalog_app/main.py) becomes `catalog_api/app.py`.
-  - Root [main.py](main.py) becomes the `catalog` console script (`uv run catalog serve`).
-  - [frontend/](frontend/) becomes `ui/`.
+  - [backend/catalog_app/main.py](apps/catalog/src/catalog_api/app.py) becomes `catalog_api/app.py`.
+  - Root [main.py](apps/catalog/src/catalog_api/cli.py) becomes the `catalog` console script (`uv run catalog serve`).
+  - [frontend/](apps/catalog/ui/) becomes `ui/`.
   - New `settings.py` and `wiring.py` build the providers and telemetry.
-  - [backend/tests/](backend/tests/) moves here as the regression gate.
+  - [backend/tests/](apps/catalog/tests/) moves here as the regression gate.
 
 ## Choices that avoid a later redesign
 
@@ -191,7 +193,7 @@ The existing test suite stays green after each step.
 
 ## Assumptions and open items
 
-- **Python floor is 3.11.** All 46 current files parse under 3.11. Tell me if the company machine is older.
+- **Python floor is 3.13.** The workspace and every wheel declare Python 3.13 or newer.
 - **Naming is `ihub-*` / `ihub_*`.** This is cheap to change now and expensive later.
 - **The MetIQ chat codec is provisional.** The photos do not show `ChatRequest`, `ChatResponse` or `ChatMessage` (roughly lines 1-112 of `client.py`). Until I have them it declares no tool support.
 - **MetIQ cannot be called from this machine.** The adapter is verified against fixtures only and needs one live run on the company machine.

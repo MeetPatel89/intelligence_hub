@@ -42,14 +42,7 @@ The file holds connection settings. Microsoft handles your password and MFA duri
 
 Use a separate `CATALOG_DATA_DIR` for each target database so each database has its own semantic definitions and history.
 
-On another machine, install ODBC Driver 18 and Azure CLI using Microsoft's platform instructions. This machine uses a user-local Azure CLI installation managed by `uv tool`. Its executable is under `~/.local/bin`.
-
-```bash
-uv tool install --python 3.12 --prerelease=allow 'azure-cli>=2.75,<3'
-az version
-```
-
-Some Azure CLI dependencies use prerelease package versions, which is why that installation command enables them. [Microsoft Azure CLI installation](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) · [ODBC Driver 18 installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
+Install ODBC Driver 18 and the Azure CLI for the host operating system. The catalog calls the `az` executable on the service account's PATH. Verify the installation with `az version`. [Microsoft Azure CLI installation](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) · [ODBC Driver 18 installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
 
 ## Complete Microsoft sign-in and MFA
 

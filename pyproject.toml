@@ -6,7 +6,7 @@ requires-python = ">=3.13"
 dependencies = ["catalog-app==0.1.0"]
 
 [dependency-groups]
-dev = ["pytest>=8", "httpx>=0.27"]
+dev = ["pytest>=8", "ruff>=0.14", "import-linter>=2.5,<3", "ihub-metiq==0.1.0"]
 
 [tool.uv]
 package = false
@@ -15,16 +15,58 @@ package = false
 members = ["packages/*", "apps/catalog"]
 
 [tool.uv.sources]
-ihub-retrieval = { workspace = true }
-ihub-observability = { workspace = true }
-ihub-vectorstore = { workspace = true }
-ihub-metiq = { workspace = true }
-ihub-providers = { workspace = true }
-ihub-core = { workspace = true }
-ihub-semantic = { workspace = true }
 catalog-app = { workspace = true }
+ihub-core = { workspace = true }
+ihub-metiq = { workspace = true }
+ihub-observability = { workspace = true }
+ihub-providers = { workspace = true }
+ihub-retrieval = { workspace = true }
+ihub-semantic = { workspace = true }
+ihub-vectorstore = { workspace = true }
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["packages", "apps/catalog/tests"]
 addopts = ["--import-mode=importlib"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 120
+extend-exclude = ["apps/catalog/ui/dist", "apps/catalog/ui/node_modules"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.importlinter]
+root_packages = [
+    "catalog_api", "ihub_semantic", "ihub_core", "ihub_providers", "ihub_metiq",
+    "ihub_vectorstore", "ihub_observability", "ihub_retrieval",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only higher layers may use lower layers and sibling libraries are independent"
+type = "layers"
+layers = [
+    "catalog_api",
+    "ihub_semantic | ihub_metiq",
+    "ihub_retrieval | ihub_providers | ihub_vectorstore | ihub_observability",
+    "ihub_core",
+]
+
+[[tool.importlinter.contracts]]
+name = "The semantic catalog receives concrete services by injection"
+type = "forbidden"
+source_modules = ["ihub_semantic"]
+forbidden_modules = ["ihub_providers", "ihub_vectorstore", "ihub_observability"]
+
+[[tool.importlinter.contracts]]
+name = "The MetIQ adapter depends only on the provider kit and core"
+type = "forbidden"
+source_modules = ["ihub_metiq"]
+forbidden_modules = ["ihub_retrieval", "ihub_vectorstore", "ihub_observability"]
+
+[[tool.importlinter.contracts]]
+name = "The application discovers MetIQ through entry points"
+type = "forbidden"
+source_modules = ["catalog_api"]
+forbidden_modules = ["ihub_metiq"]
