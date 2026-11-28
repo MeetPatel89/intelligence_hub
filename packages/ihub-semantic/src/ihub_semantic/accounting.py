@@ -5,7 +5,7 @@ from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import math
 from threading import RLock
 from time import monotonic
@@ -78,6 +78,7 @@ class TokenAccountant:
         self.calls = []
         self.usage = Usage()
         self.execution_tokens = self.spent = self.pending_tokens = self.pending_cost = 0
+        self._exact_cost = Decimal(0)
         self.model_calls = 0
         self.stop_reason = "completed"
 
@@ -133,14 +134,14 @@ class TokenAccountant:
         self.check_time()
         if self.limits.max_run_tokens is not None and self.execution_tokens >= self.limits.max_run_tokens:
             raise BudgetStop("execution", "The run reached its token limit.")
-        if self.limits.max_cost_micro_usd is not None and self.spent > self.limits.max_cost_micro_usd:
+        if self.limits.max_cost_micro_usd is not None and self._exact_cost > self.limits.max_cost_micro_usd:
             raise BudgetStop("execution", "The run reached its cost limit.")
 
     def _check_completed(self):
         self.check_time()
         if self.limits.max_run_tokens is not None and self.execution_tokens > self.limits.max_run_tokens:
             raise BudgetStop("execution", "Reported usage exceeded the run token limit.")
-        if self.limits.max_cost_micro_usd is not None and self.spent > self.limits.max_cost_micro_usd:
+        if self.limits.max_cost_micro_usd is not None and self._exact_cost > self.limits.max_cost_micro_usd:
             raise BudgetStop("execution", "Reported usage exceeded the run cost limit.")
 
     def check_generation(self):
@@ -167,7 +168,7 @@ class TokenAccountant:
                 self.limits.validate_prices(client.model_id, profile)
                 rates = profile.prices
                 input_cost = max(rates.input, rates.cached_input, rates.cache_write) * estimate.tokens
-                available = Decimal(self.limits.max_cost_micro_usd - self.spent - self.pending_cost) - input_cost
+                available = self.limits.max_cost_micro_usd - self._exact_cost - self.pending_cost - input_cost
                 if available < 0 or (output and available < rates.output):
                     raise BudgetStop("execution", "The next request would exceed the run cost limit.")
                 if rates.output:
@@ -190,7 +191,8 @@ class TokenAccountant:
             charged, source = Usage(), "rejected"
         else:
             charged, source = Usage(estimate.tokens, output_estimate), "estimated"
-        cost = profile.prices.micro_usd(charged) if profile.prices else None
+        exact_cost = profile.prices.exact_micro_usd(charged) if profile.prices else None
+        cost = int(exact_cost.to_integral_value(rounding=ROUND_HALF_UP)) if exact_cost is not None else None
         retained = None
         if not error and split and estimate.previous_opaque and estimate.previous_usage.output_tokens > 0:
             previous = estimate.previous_usage
@@ -213,6 +215,7 @@ class TokenAccountant:
             self.pending_cost -= reservation.cost
             self.execution_tokens += charged.total_tokens
             self.spent += cost or 0
+            self._exact_cost += exact_cost or 0
             if usage.reported:
                 self.usage += usage
             if not error and split:

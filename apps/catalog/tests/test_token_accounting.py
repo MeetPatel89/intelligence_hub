@@ -6,7 +6,7 @@ from threading import Event
 
 import pytest
 
-from ihub_core import ChatRequest, ChatResponse, Message, ModelProfile, TokenCount, Usage
+from ihub_core import ChatRequest, ChatResponse, Message, ModelProfile, TokenCount, TokenPrices, Usage
 from ihub_core.testing import FakeChatModel, FakeEmbedder
 from ihub_semantic import accounting, ai, store, usage_ledger
 from ihub_semantic.budgets import BudgetStop, RunBudget
@@ -104,6 +104,18 @@ def test_total_consumption_can_exceed_one_context_window():
         for _ in range(3):
             account.complete(ChatRequest((Message.from_text("user", "small"),)))
         assert account.execution_tokens == 51 and len(account.calls) == 3
+
+
+def test_fractional_microdollars_accumulate_toward_the_run_cap():
+    class PricedEmbedder(FakeEmbedder):
+        profile = ModelProfile(prices=TokenPrices(input=.2, output=0), safety_margin=0)
+    services = ai.Services(embedder=PricedEmbedder(lambda _: [1]), budget=RunBudget(max_cost_micro_usd=1))
+    with ai.use(services), accounting.run("retrieval") as account:
+        for _ in range(5):
+            services.embedder.embed(["x"])
+        assert len(account.calls) == 5 and all(call["cost_micro_usd"] == 0 for call in account.calls)
+        with pytest.raises(BudgetStop, match="cost limit"):
+            services.embedder.embed(["x"])
 
 
 def test_metered_embeddings_use_parent_run_for_sync_and_async_batches():

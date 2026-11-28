@@ -54,13 +54,15 @@ class TokenPrices:
                 raise ValueError(f"Invalid price for {key}")
             object.__setattr__(self, key, rate)
 
-    def micro_usd(self, usage: Usage, *, upper: bool = False) -> int:
+    def exact_micro_usd(self, usage: Usage) -> Decimal:
         ordinary = usage.input_tokens - usage.cached_input_tokens - usage.cache_write_tokens
         amount = (ordinary * self.input + usage.cached_input_tokens * self.cached_input
                   + usage.cache_write_tokens * self.cache_write + usage.output_tokens * self.output)
         # A total-only gateway cannot attribute tokens to a price category.
-        amount += usage.unattributed_tokens * max(self.input, self.cached_input, self.cache_write, self.output)
-        return int(amount.to_integral_value(rounding=ROUND_CEILING if upper else ROUND_HALF_UP))
+        return amount + usage.unattributed_tokens * max(self.input, self.cached_input, self.cache_write, self.output)
+
+    def micro_usd(self, usage: Usage, *, upper: bool = False) -> int:
+        return int(self.exact_micro_usd(usage).to_integral_value(rounding=ROUND_CEILING if upper else ROUND_HALF_UP))
 
 
 @dataclass(frozen=True)

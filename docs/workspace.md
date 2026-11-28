@@ -358,7 +358,8 @@ selects an encoding and family for an internal deployment.
 | `ASSISTANT_MAX_RUN_SECONDS` | Unset | Wall-clock limit shared with provider slot waits, timeouts and retries. |
 | `ASSISTANT_MAX_REQUEST_BYTES`, `ASSISTANT_MAX_TOOL_RESULT_BYTES` | 4,194,304 and 6,000 | Encoded HTTP request body limit and byte limit for an individual recorded tool result. |
 
-Prices are recorded in micro-USD at call time. A cost cap requires prices for every selected model,
+Ledger costs are rounded to whole micro-USD per call. The run cost cap accumulates unrounded charges,
+including small embedding calls. A cost cap requires prices for every selected model,
 including the embedder. A completed call with missing usage charges estimated tokens. Admission
 rejections for authentication, rate, invalid input or context size are recorded separately at zero
 tokens when no usage is supplied. An uncertain transport failure records an estimated charge.
