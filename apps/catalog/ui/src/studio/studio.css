@@ -1,4 +1,4 @@
-.studio { max-width: 1140px; padding: clamp(20px,3.8vw,58px); margin: 0 auto; display: grid; gap: 20px; align-content: start; }
+.studio { --accent:#205db5; --muted:#536072; max-width: 1140px; padding: clamp(20px,3.8vw,58px); margin: 0 auto; display: grid; gap: 20px; align-content: start; }
 .studio header p, .studio small, .studio .muted { color: #525f71; }
 .studio h1 { font-size: clamp(25px,3vw,34px); letter-spacing: -.035em; line-height: 1.15; margin: 0; font-weight: 650; }
 .studio h2 { font-size: 19px; margin: 0; letter-spacing: -.02em; }

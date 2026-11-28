@@ -859,5 +859,7 @@ def assistant_metrics(domain: str | None = None, user=Depends(editor)):
 _dist = Path(__file__).with_name("static")
 if not _dist.is_dir():
     _dist = config.PATHS.home / "apps" / "catalog" / "ui" / "dist"
+if not _dist.is_dir():
+    _dist = Path(__file__).resolve().parents[2] / "ui" / "dist"  # Editable installation with an external catalog home.
 if _dist.exists():
     app.mount("/", StaticFiles(directory=Path(_dist), html=True), name="frontend")
