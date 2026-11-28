@@ -103,7 +103,7 @@ class Compiler:
             out.append(f"{b} = {a}" if reverse else f"{a} = {b}")
         return out
 
-    def count(self, plan: CountMetric):
+    def count(self, plan: CountMetric, dimension: str | None = None):
         spec = self.rule(plan.metric, TupleMetric)
         base = self.table(spec.dataset)
         expressions = []
@@ -122,7 +122,14 @@ class Compiler:
         target = self.table(match.target)
         terms = self.conditions(exists.match, match) + [self.filter(f) for f in exists.target_filters]
         alias = " AS " + self.ident(plan.alias) if plan.alias else ""
-        return f"SELECT COUNT(*){alias} FROM ({inner}) AS units WHERE EXISTS (SELECT 1 FROM {target} WHERE {' AND '.join(terms)})"
+        from_units = f"FROM ({inner}) AS units WHERE EXISTS (SELECT 1 FROM {target} WHERE {' AND '.join(terms)})"
+        if dimension:
+            key = (spec.dataset, dimension)
+            if dimension not in spec.compatible_dimensions or key not in self.grain:
+                raise ValueError("This grouping is outside the approved metric grain and attribution scope")
+            group = self.grain[key]
+            return f"SELECT {group} AS {self.ident(dimension)}, COUNT(*) AS {self.ident('count')} {from_units} GROUP BY {group}"
+        return f"SELECT COUNT(*){alias} {from_units}"
 
     def detail(self, plan: Detail):
         source = self.table(plan.dataset)
@@ -144,8 +151,10 @@ class Compiler:
         return f"SELECT {'DISTINCT ' if plan.distinct else ''}{', '.join(cols)} FROM {source}" + (f" WHERE {where}" if where else "")
 
 
-def compile_query(model: Model, query: dict, parameters: dict | None = None) -> tuple[str, tuple]:
+def compile_query(model: Model, query: dict, parameters: dict | None = None, *, dimension: str | None = None) -> tuple[str, tuple]:
     definition = QueryDefinition.model_validate(query["definition"])
+    if dimension and not isinstance(definition.implementation, CountMetric):
+        raise ValueError("This query has no approved grouping")
     if definition.connection != config.CONNECTION:
         raise ValueError("The query belongs to a different source")
     if set(parameters or {}) != set(definition.inputs.values()):
@@ -179,7 +188,7 @@ def compile_query(model: Model, query: dict, parameters: dict | None = None) -> 
         raise ValueError("This query is available as evidence only")
     compiler = Compiler(model, query["dialect"], definition.inputs, parameters or {})
     impl = definition.implementation
-    sql = compiler.count(impl) if isinstance(impl, CountMetric) else compiler.detail(impl)
+    sql = compiler.count(impl, dimension) if isinstance(impl, CountMetric) else compiler.detail(impl)
     return sql, tuple(compiler.params)
 
 

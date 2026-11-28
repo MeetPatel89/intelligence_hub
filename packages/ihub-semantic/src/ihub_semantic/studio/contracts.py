@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Contract(BaseModel):
@@ -75,6 +75,7 @@ class Rule(Contract):
     label: str
     domain: str
     description: str = ""
+    reporting_scope: str = "Observed reporting queries"
     contract: Annotated[ValueFilter | MatchingRule | Membership | TupleMetric, Field(discriminator="kind")]
 
 
@@ -83,6 +84,7 @@ class Concept(Contract):
     label: str
     domain: str
     description: str
+    category: Literal["concept", "property"] = "concept"
     bindings: list[str] = Field(min_length=1)
     aliases: list[str] = Field(default_factory=list)
 
@@ -127,6 +129,16 @@ class QueryDefinition(Contract):
     parameter_sites: dict[str, list[tuple[int, int]]] = Field(default_factory=dict, description="Literal spans in the immutable SQL-backed artifact")
     result_columns: list[str] = Field(default_factory=list)
     restrictions: Literal["approved_question_only"] = "approved_question_only"
+
+    @model_validator(mode="after")
+    def check_implementation(self):
+        if (self.mode == "fully_modeled") != (self.implementation is not None):
+            raise ValueError("A fully modeled definition requires exactly one implementation")
+        if len(set(self.inputs.values())) != len(self.inputs):
+            raise ValueError("Each query input needs a distinct name")
+        if self.mode == "evidence_only" and self.inputs:
+            raise ValueError("An evidence-only query cannot accept execution inputs")
+        return self
 
 
 def field_ref(col: Column) -> str:

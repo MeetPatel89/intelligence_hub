@@ -109,4 +109,10 @@ def inspect_query(sql: str, dialect: str, source: SqlSource, metadata: list[dict
             ))
     except (ValueError, sqlglot.errors.SqlglotError, RecursionError) as exc:
         analysis.errors.append(str(exc).splitlines()[0][:480] or "Query exceeds parser limits")
+        if not analysis.statement and len(sql) <= 64_000:
+            try:
+                statements = sqlglot.parse(sql, read=dialect)
+                analysis.statement = ", ".join(s.key for s in statements if s)
+            except (ValueError, sqlglot.errors.SqlglotError, RecursionError):
+                pass
     return analysis

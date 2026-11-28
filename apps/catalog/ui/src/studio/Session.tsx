@@ -74,16 +74,21 @@ function Findings({ s, selected }: StageProps) {
 function DecisionCard({ s, d, act, busy }: {s: Workspace; d: Decision; act: Act; busy: boolean}) {
   const { user } = useApp();
   const [choice,setChoice] = useState(d.choice || Object.keys(d.options)[0]), [note,setNote] = useState(d.note);
+  const [dimensions,setDimensions] = useState<string[]>(d.dimensions || []);
   const qualified = [d.role,"reviewer"].includes(user.role);
   const allowed = qualified || ["assign","defer","unknown"].includes(choice);
   const closed = !["awaiting_review","ready","approved","repair_required"].includes(s.state);
   return <section className="studio-panel decision-card"><Status value={d.status}/><h2>{d.title}</h2><p>{d.detail}</p>
     <small>Decision owner · {pretty(d.role)}{d.actor ? " · Last response by " + d.actor : ""}</small>
-    <form onSubmit={e => {e.preventDefault();act("decisions/"+d.id,{choice,note});}}><fieldset disabled={busy || closed}><legend>Interpretation</legend>
+    <form onSubmit={e => {e.preventDefault();act("decisions/"+d.id,{choice,note,dimensions:["metric","reusable"].includes(choice) ? dimensions : []});}}><fieldset disabled={busy || closed}><legend>Interpretation</legend>
       {Object.entries(d.options).map(([id,label]) => <label className="studio-option" key={id}><input type="radio" name="choice" checked={choice === id}
         disabled={!qualified} onChange={() => setChoice(id)}/>{label}</label>)}
       {Object.entries({assign:"Assign to a business owner",defer:"Defer the decision",unknown:"Record as unknown"}).map(([id,label]) =>
         <label className="studio-option" key={id}><input type="radio" name="choice" checked={choice === id} onChange={() => setChoice(id)}/>{label}</label>)}
+      {d.dimension_options && ["metric","reusable"].includes(choice) && <Advanced title="Allow grouping by a counting field">
+        {Object.entries(d.dimension_options).map(([fid,label]) => <label key={fid} className="studio-option"><input type="checkbox"
+          disabled={!qualified} checked={dimensions.includes(fid)} onChange={e => setDimensions(e.target.checked ? [...dimensions,fid] : dimensions.filter(x => x !== fid))}/>{label}</label>)}
+      </Advanced>}
       <label>{choice === "assign" ? "Assignee" : choice === "correct" ? "Corrected interpretation" : "Review note"}<textarea rows={2} maxLength={2000}
         value={note} onChange={e => setNote(e.target.value)} required={["assign","correct"].includes(choice)}/></label>
       <button className="btn primary" disabled={!allowed}>{busy ? "Saving…" : "Save decision"}</button></fieldset></form>
@@ -113,6 +118,7 @@ function Validate({ s, act, busy, selected }: StageProps) {
             <small>{pretty(r.mode)}</small></td><td>{pretty(r.structural)}</td><td>{pretty(r.reference)}</td><td>{pretty(r.equivalence)}</td><td>{pretty(r.business_test || "not_run")}</td></tr>)}</tbody></table></div>
         {query && <section className="studio-panel"><h3>Reference comparison</h3><p>{query.snapshot || "No comparison snapshot"} · {query.rows ?? "—"} result rows</p>
           {query.reference_count !== undefined && <p>Reference count <b>{query.reference_count}</b> · Compiled count <b>{query.compiled_count ?? "—"}</b></p>}
+          {Object.entries(query.group_tests || {}).map(([fid,outcome]) => <p key={fid}>Group by {fid} · {pretty(outcome)}</p>)}
           {query.limitation && <p className="studio-alert">{query.limitation}</p>}
           {query.compiled_sql && <Advanced title="Executable SQL"><pre className="sql">{query.compiled_sql}</pre></Advanced>}</section>}
         <Advanced title="Source checks and regression results">{[...report.structural,...report.profiling].map((i,n) => <p key={n}><b>{pretty(i.level)}</b> · {i.message}</p>)}

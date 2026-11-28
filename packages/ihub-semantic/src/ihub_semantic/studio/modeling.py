@@ -48,7 +48,10 @@ class Candidates:
     def rule(self, spec, label: str) -> str:
         contract = spec.model_dump(mode="json")
         for rule in self.model.all("rule"):
-            if rule["domain"] == self.domain and rule["contract"] == contract:
+            stored = rule["contract"]
+            if isinstance(spec, TupleMetric) and stored.get("kind") == spec.kind:
+                stored = {**stored, "grain_scope": spec.grain_scope, "compatible_dimensions": spec.compatible_dimensions}
+            if rule["domain"] == self.domain and stored == contract:
                 return self.use(f"rule:{rule['id']}")
         eid = spec.kind + "_" + fingerprint([self.domain, contract])[:20]
         if self.model.get("rule", eid):
@@ -69,6 +72,8 @@ class Candidates:
             ds = discovered_dataset(table, self.domain)
             if self.model.get("dataset", ds["id"]):
                 ds["id"] += "_" + fingerprint([self.domain, config.CONNECTION, table["name"]])[:12]
+            if self.model.get("dataset", ds["id"]):
+                raise Unsupported("The physical binding collides with a different catalog identifier")
             if len({f["id"] for f in ds["fields"]}) != len(ds["fields"]):
                 raise Unsupported(f"Column identifiers collide in {table['name']}. Create explicit field bindings.")
             self.put("dataset", ds)
@@ -132,6 +137,9 @@ class Lowering:
             vid = existing["id"]
         else:
             vid = "mapping_" + fingerprint([self.c.domain, field.model_dump(), signature])[:20]
+        previous = self.c.model.vocab(vid)
+        if previous and [(v["label"], v["literals"]) for v in previous["values"]] != signature:
+            raise Unsupported("The observed CASE conflicts with the existing approved mapping")
         self.c.put("vocabulary", {"id": vid, "label": physical["label"] + " mapping", "values": values,
                                    "description": "Ordered labels observed in CASE. Unmapped inputs return NULL."})
         return field.model_copy(update={"vocabulary": vid})
@@ -147,6 +155,9 @@ class Lowering:
         col = self.column(term.this)
         if not right or any(not isinstance(v, exp.Literal) for v in right):
             raise Unsupported("Expected a comparison with source literals")
+        if op == "in":
+            # Positive IN over scalar literals has set membership semantics.
+            right = sorted({(v.is_string, v.this): v for v in right}.values(), key=lambda v: (v.is_string, v.this))
         spec = ValueFilter(field=Column(dataset=col.dataset, field=col.field), operator=op,
                            members=[SqlValue(text=v.this, string=v.is_string) for v in right])
         field = self.c.model.field(col.dataset, col.field)

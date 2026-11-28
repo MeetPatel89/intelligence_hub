@@ -49,13 +49,13 @@ def apply_overrides(plan: Plan, model: Model, overrides: list[dict]) -> list[str
 
 
 def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False,
-        overrides: list[dict] | None = None, parameters: dict | None = None) -> dict:
+        overrides: list[dict] | None = None, parameters: dict | None = None, dimension: str | None = None) -> dict:
     from .studio.consumption import answer
     try:
-        recipe = answer(question, model, domain_id, parameters or {}, overrides)
+        recipe = answer(question, model, domain_id, parameters or {}, overrides, dimension)
         if recipe is not None:
             return recipe
-        if parameters:
+        if parameters or dimension:
             return {"question": question, "error": "No approved recipe accepts these parameters for this question."}
         planned = plan_question(question, model, domain_id, prefer_llm)
         override_notes = apply_overrides(planned["plan"], model, overrides or [])

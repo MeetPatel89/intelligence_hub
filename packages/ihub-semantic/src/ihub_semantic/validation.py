@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from . import config, refs
 from .sources import active_source
 from .studio.contracts import dependencies
+from .studio.analysis import fingerprint
 from .compiler import dataset_select, q
 from .db import QueryRejected, run_source_query, source_schema
 from .model import Model
@@ -26,6 +27,7 @@ def validate_structure(model: Model) -> list[dict]:
     missing = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table") and ds["source"]["table"] not in schema}
     if missing:
         schema.update({t["name"]: {c["name"] for c in t["columns"]} for t in active_source().metadata(missing)})
+    governed = {}
     for kind, items in model.elements.items():
         for eid, body in items.items():
             try:
@@ -36,11 +38,27 @@ def validate_structure(model: Model) -> list[dict]:
             if kind in ("concept", "rule") or (kind == "reference_query" and body.get("definition")):
                 if not model.get("domain", body["domain"]):
                     issues.append(_issue("error", f"{kind}:{eid}", "Unknown domain", "references"))
-                for dep in dependencies(kind, body):
+                governed[f"{kind}:{eid}"] = links = dependencies(kind, body)
+                for dep in links:
                     target = refs.body_of(model, dep)
                     if not target or (target.get("domain") and target["domain"] != body["domain"]):
                         issues.append(_issue("error", f"{kind}:{eid}", f"Missing or out-of-scope dependency {dep}", "references"))
 
+
+    checked: set[str] = set()
+    def check_cycle(ref, path):
+        if ref in path:
+            issues.append(_issue("error", ref, "Circular semantic dependency", "references"))
+        elif ref in governed and ref not in checked:
+            for dep in governed[ref]:
+                check_cycle(dep, path | {ref})
+            checked.add(ref)
+    for ref in governed:
+        check_cycle(ref, set())
+    for query in model.all("reference_query"):
+        definition = query.get("definition")
+        if "reference_query:" + query["id"] in governed and definition and definition["artifact"] != fingerprint([definition["connection"], query["dialect"], query["sql"]]):
+            issues.append(_issue("error", "reference_query:" + query["id"], "Original SQL does not match its immutable artifact", "references"))
 
     for ds in model.all("dataset"):
         ref = f"dataset:{ds['id']}"

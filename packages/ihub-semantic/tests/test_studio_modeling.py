@@ -119,3 +119,35 @@ def test_unbound_input_is_evidence(source, sql):
     analysis = inspect_query(sql, "tsql", source, source.metadata({"producer_licenses", "producer_key"}))
     assert analysis.errors
     assert lower(Candidates(Model(), "example"), analysis, sql, "Question", [])[0] == "evidence_only"
+
+
+def test_grouping_requires_an_approved_grain_field_and_passes_reference_test(source):
+    with sqlite3.connect(source.path) as db:
+        db.executemany("INSERT INTO PRODUCER_LICENSES VALUES(?,?,?,?,?,?,?,?)",
+                       [LICENSE, LICENSE, (LICENSE[0], "FL", *LICENSE[2:]), (LICENSE[0], None, *LICENSE[2:])])
+        db.executemany("INSERT INTO PRODUCER_KEY VALUES(?,?)", [(LICENSE[0], "1001")] * 2)
+    candidates, query = model_query(source, COUNT)
+    model = candidates.model
+    metric = model.get("rule", query["definition"]["implementation"]["metric"][5:])["contract"]
+    with pytest.raises(ValueError, match="grouping"):
+        compile_query(model, query, dimension="lic_juris_id_c")
+    metric["compatible_dimensions"] = ["lic_juris_id_c"]
+    report = verify(query, model, source)
+    assert report["group_tests"] == {"lic_juris_id_c": "passed"} and report["reference_count"] == 3
+    sql, args = compile_query(model, query, dimension="lic_juris_id_c")
+    assert dict(source.query(sql, args, dialect="tsql")["rows"]) == {"GA": 1, "FL": 1, None: 1}
+    with pytest.raises(ValueError, match="grouping"):
+        compile_query(model, query, dimension="license_type")
+
+
+def test_analysis_keeps_scopes_and_checks_complete_results(source):
+    sql = """WITH locations AS (SELECT LIC_JURIS_ID_C FROM PRODUCER_LICENSES)
+             SELECT LIC_JURIS_ID_C, ROW_NUMBER() OVER (ORDER BY LIC_JURIS_ID_C) AS n FROM locations
+             UNION ALL SELECT LIC_JURIS_ID_C, 0 FROM locations"""
+    analysis = inspect_query(sql, "tsql", source, source.metadata({"producer_licenses"}))
+    assert not analysis.errors and analysis.statement == "union" and analysis.tables == ["PRODUCER_LICENSES"]
+    assert len(analysis.scopes) == 4 and any(s.parent is not None for s in analysis.scopes)
+    with sqlite3.connect(source.path) as db:
+        db.executemany("INSERT INTO PRODUCER_LICENSES VALUES(?,?,?,?,?,?,?,?)", [LICENSE]*3)
+    c, q = model_query(source, "SELECT LIC_JURIS_ID_C FROM PRODUCER_LICENSES")
+    assert verify(q, c.model, source, limit=2)["equivalence"] == "inconclusive"

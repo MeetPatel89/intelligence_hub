@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
-from typing import Literal
+from typing import Literal, TypedDict
 
 from pydantic import Field, field_validator, model_validator
 
@@ -116,6 +116,7 @@ class Append(Revision):
 
 
 class DecisionInput(Revision):
+    dimensions: list[str] = Field(default_factory=list, max_length=24)
     choice: str = Field(min_length=1, max_length=200)
     note: str = Field(default="", max_length=2000)
 
@@ -128,11 +129,33 @@ def record(row):
     return {key: json.loads(value) if key in JSON_FIELDS and value is not None else value for key, value in dict(row).items()}
 
 
+class SessionRecord(TypedDict):
+    id: str
+    domain: str
+    state: Literal["draft", "analyzing", "awaiting_review", "validating", "repair_required", "ready",
+                   "approved", "published", "paused", "cancelled", "failed"]
+    title: str
+    owner: str
+    context: dict
+    revision: int
+    base_version: int
+    cs_id: str | None
+    run_token: str | None
+    attempts: int
+    findings: list[dict]
+    decisions: list[dict]
+    report: dict | None
+    approval: dict | None
+    updated_at: str
+    created_at: str
+    error: str | None
+
+
 class MissingSession(LookupError):
     pass
 
 
-def session(sid: str):
+def session(sid: str) -> SessionRecord:
     with catalog_conn() as c:
         row = c.execute("SELECT * FROM studio_sessions WHERE id=?", (sid,)).fetchone()
     if not row:

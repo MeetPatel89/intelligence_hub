@@ -9,11 +9,11 @@ export type Session = {
 export type Finding = { ref: string; label: string; type: string; layer: string; action: string; queries: string[];
   evidence: Record<string, boolean>; limitations?: string[] };
 export type Decision = { id: string; title: string; detail: string; affected: string[]; queries: string[];
-  options: Record<string, string>; status: string; choice: string | null; actor: string | null; note: string; role: string };
+  options: Record<string, string>; dimension_options?: Record<string,string>; dimensions?: string[]; status: string; choice: string | null; actor: string | null; note: string; role: string };
 export type Artifact = { artifact: string; dialect: string; connection: string; questions: string[]; complete: boolean;
   issues: string[]; inference_status: string | null };
 export type Report = { query: string; mode: string; structural: string; reference: string; equivalence: string; columns?: string[];
-  snapshot?: string; rows?: number; business_test?: string; expected_rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
+  snapshot?: string; rows?: number; group_tests?: Record<string,string>; business_test?: string; expected_rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
 type Issue = { element: string; level: string; message: string };
 export type Workspace = Session & { queries: Artifact[]; findings: Finding[]; decisions: Decision[];
   current_version: number; approval: { by: string; at: string; digest: string } | null;
@@ -62,6 +62,11 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
       <Advanced title="Questions and approved inputs"><ul>{b.definition.questions.map((v: string) => <li key={v}>{v}</li>)}</ul>
         <p>Inputs: {Object.values(b.definition.inputs || {}).join(", ") || "None"}</p></Advanced></>}
     {b.sql && <Advanced title="Original SQL"><pre className="sql">{b.sql}</pre></Advanced>}
+    {b.reporting_scope && <p>Reporting scope · {b.reporting_scope}</p>}
+    {data.validation && <Advanced title="Validation and compiled variant"><p>Reference execution · {pretty(data.validation.reference)}</p>
+      <p>Equivalence · {pretty(data.validation.equivalence)} · {data.validation.snapshot || "No source snapshot"}</p>
+      {data.validation.limitation && <p>{data.validation.limitation}</p>}
+      {data.validation.compiled_sql && <pre className="sql">{data.validation.compiled_sql}</pre>}</Advanced>}
     <Advanced title="Dependencies and impact">
       <div className="studio-toolbar"><select aria-label="Dependency direction" value={direction} onChange={e => setDirection(e.target.value)}>
         <option value="upstream">Depends on</option><option value="downstream">Used by</option></select>

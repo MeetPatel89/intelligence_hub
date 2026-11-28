@@ -52,6 +52,11 @@ async def bind_services(request: Request, call_next):
         except store.PermissionDenied as exc:
             return JSONResponse(status_code=403, content={"detail": str(exc)})
         identity = request.state.identity
+        if identity and identity["role"] == "viewer":
+            path = request.url.path
+            if ((request.method != "GET" and path not in ("/api/ask", "/api/corrections")) or
+                    request.query_params.get("cs") or path.startswith(("/api/technical", "/api/changesets/", "/api/export", "/api/extract"))):
+                return JSONResponse(status_code=403, content={"detail": "This workspace role has published answer access"})
         if identity and request.url.path == "/api/admin/reset":
             return JSONResponse(status_code=403, content={"detail": "Reset is disabled for managed workspaces"})
     with ai.use(getattr(request.state, "services", ai.current())):
@@ -740,15 +745,18 @@ class AskIn(BaseModel):
     use_llm: bool = False
     domain: str | None = None
     overrides: list[dict] = []
+    dimension: str | None = Field(default=None, max_length=180)
     parameters: dict[str, str | int] = Field(default_factory=dict)
 
 
 @app.post("/api/ask")
-def run_ask(body: AskIn):
+def run_ask(body: AskIn, request: Request):
     """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
     shown in the interpretation and never stored."""
+    if body.cs_id and (getattr(request.state, "identity", None) or {}).get("role") == "viewer":
+        raise store.PermissionDenied("Viewers can ask against the published catalog")
     return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
-               overrides=body.overrides, parameters=body.parameters)
+               overrides=body.overrides, parameters=body.parameters, dimension=body.dimension)
 
 
 @app.get("/api/examples/run")

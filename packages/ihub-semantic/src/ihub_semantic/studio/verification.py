@@ -5,6 +5,9 @@ from collections import Counter
 import time
 
 from sqlalchemy.exc import DBAPIError
+from sqlglot import exp
+
+from .. import refs
 
 from .. import store
 from ..sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, SqlSource
@@ -22,7 +25,8 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
     params = reference_values(model, definition)
     compiled, bindings = compile_query(model, query, params)
     report["compiled_sql"] = compiled
-    ordered = bool(parsed(query["sql"], query["dialect"]).args.get("order"))
+    tree = parsed(query["sql"], query["dialect"])
+    ordered = bool(tree.args.get("order"))
     checks = [(query["sql"], ())]
     if definition["mode"] == "fully_modeled" or definition.get("inputs"):
         checks.append((compiled, bindings))
@@ -33,20 +37,23 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
             report["snapshot"] = "SQLite read transaction"
         else:
             try:
-                conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL SNAPSHOT")
-                conn.exec_driver_sql("BEGIN TRANSACTION")
+                conn.execution_options(isolation_level="SNAPSHOT")
                 report["snapshot"] = "SQL Server snapshot transaction"
             except DBAPIError:
                 report.update(equivalence="inconclusive", limitation="Snapshot isolation is unavailable")
                 return report
         results = []
         deadline = time.monotonic() + DEFAULT_TIMEOUT_S
-        for sql, args in checks:
+        def read(sql, args):
             native, bound = source.render(sql, args, query["dialect"])
             source.prepare_read(conn, max(0.001, deadline - time.monotonic()))
             cursor = conn.exec_driver_sql(native, bound)
             columns = list(cursor.keys())
             rows = cursor.fetchmany(limit + 1)
+            return columns, rows
+
+        for sql, args in checks:
+            columns, rows = read(sql, args)
             if len(rows) > limit:
                 report.update(equivalence="inconclusive", reference="inconclusive",
                               limitation=f"Result exceeded the {limit}-row comparison limit")
@@ -64,6 +71,28 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
                     report["reference_count"] = rows[0][0]
             elif "reference_count" in report and rows:
                 report["compiled_count"] = rows[0][0]
+        impl = definition.get("implementation") or {}
+        if impl.get("kind") == "metric":
+            spec = refs.body_of(model, impl["metric"])["contract"]
+            report["group_tests"] = {}
+            for fid in spec["compatible_dimensions"]:
+                idx = next(i for i, col in enumerate(spec["fields"]) if col["field"] == fid)
+                sub = tree.args["from_"].this
+                col = exp.column(sub.this.expressions[idx].alias_or_name, table=sub.alias, quoted=True)
+                reference = tree.copy()
+                reference.set("expressions", [exp.alias_(col.copy(), fid, quoted=True),
+                                              exp.alias_(exp.Count(this=exp.Star()), "count", quoted=True)])
+                reference.set("group", exp.Group(expressions=[col]))
+                actual_sql, args = compile_query(model, query, params, dimension=fid)
+                names, original = read(reference.sql(dialect=query["dialect"]), ())
+                out_names, actual = read(actual_sql, args)
+                if max(len(original), len(actual)) > limit:
+                    outcome = "inconclusive"
+                else:
+                    def typed_bag(rows):
+                        return Counter(tuple((type(v).__name__, v) for v in row) for row in rows)
+                    outcome = "passed" if names == out_names and typed_bag(original) == typed_bag(actual) else "failed"
+                report["group_tests"][fid] = outcome
     if len(results) == 2:
         report["equivalence"] = "passed" if results[0] == results[1] else "failed"
         if results[0] != results[1]:

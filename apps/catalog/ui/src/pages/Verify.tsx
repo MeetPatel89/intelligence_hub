@@ -22,6 +22,7 @@ export function Verify() {
     setQuestion(domain?.example_questions?.[0] || "");
     setRes(null);
     setOverrides({});
+    setParameters({});
   }, [domainId]);
   const [wanted, setTarget] = useState<"draft" | "published">(csId ? "draft" : "published");
   const target = wanted === "draft" && csId ? "draft" : "published"; // never claim "draft" without an active change set
@@ -48,12 +49,12 @@ export function Verify() {
     return m ? model.elements.dataset[m[1]]?.relationships.find((r: any) => r.id === m[2]) : null;
   };
 
-  const run = async (q = question, ov = overrides) => {
+  const run = async (q = question, ov = overrides, dimension?: string) => {
     setBusy(true);
     try {
       setRes(await api.post("/api/ask", {
         question: q, cs_id: target === "draft" ? csId : null, use_llm: useLlm, domain: domainId,
-        parameters, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })),
+        parameters, dimension, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })),
       }));
     } catch (e: any) {
       toast(e.message, "err");
@@ -178,6 +179,9 @@ export function Verify() {
                 {caveats.map((c, i) => <span key={i} className={c.kind === "err" ? "err-text" : ""}>{i > 0 && "; "}{refLabel(model, c.ref)} ({c.text})</span>)}
               </div>
             )}
+            {Object.keys(res.compatible_dimensions || {}).length > 0 && <label>Group by <select aria-label="Approved grouping"
+              value={res.dimension || ""} onChange={e => run(question,overrides,e.target.value || undefined)}>
+              <option value="">All counted records</option>{Object.entries<string>(res.compatible_dimensions).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>}
             <div className="small">Result grain: <b>{res.grain}</b></div>
             <Collapsible title="SQL (generated from the model)">
               <pre className="sql">{res.sql}</pre>

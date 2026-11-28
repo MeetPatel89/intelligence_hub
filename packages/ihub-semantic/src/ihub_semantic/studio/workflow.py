@@ -19,6 +19,7 @@ from . import persistence as db
 from .analysis import fingerprint, inspect_query, parsed, physical_tables
 from .provenance import schema_signature, signature
 from .inference import infer
+from .modeling import Candidates, lower
 from .reconcile import reconcile
 from .verification import profile_rules, verify
 
@@ -170,20 +171,30 @@ def check_token(sid, token):
         raise Stale("This worker has been paused or superseded")
 
 
-def analyze_item(s, item, source, metadata, model):
+def analyze_item(s, item, source, metadata, model, token):
+    check_token(s["id"], token)
     span = ai.current().telemetry.start_call("studio.analyze_query", "sqlglot", input={
         "session": s["id"], "artifact": item["artifact"]})
     try:
         analysis = inspect_query(item["sql"], item["dialect"], source, metadata)
         selected = [t for t in metadata if t["name"].casefold() in {a.casefold() for a in analysis.tables}]
-        approved, history = [], []
+        approved, history, targets = [], [], {}
         if s["context"]["infer"] and ai.current().chat:
+            candidates = Candidates(model.copy(), s["domain"])
+            lower(candidates, analysis, item["sql"], item["questions"][0], selected)
+            targets = {r: refs.body_of(candidates.model, r) for r in sorted(candidates.used)}
             hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "concept", "rule", "convention"],
                           limit=6, tables=[])["hits"]
             approved = [{"ref": h["ref"], "summary": h["summary"]} for h in hits]
             for h in hits:
                 history.extend({"element": h["ref"], "text": d["text"][:400]} for d in store.list_decisions(h["ref"])[:2])
-        inferred = infer(item, analysis, selected, s["context"], approved, history)
+        inferred = infer(item, analysis, selected, s["context"], approved, history, targets)
+        for obs in inferred["observations"]:
+            if obs["candidate"] in ("concept", "property"):
+                hits = search(model, obs["label"] + " " + obs["meaning"], domain=s["domain"], kinds=["concept"],
+                              limit=4, tables=[])["hits"]
+                obs["similar"] = [h["ref"] for h in hits]
+        inferred["attempts"] = (item["inference"] or {}).get("attempts", 0) + 1
         span.finish(output={"coverage": not analysis.errors, "inference": inferred["status"]})
         return item["artifact"], analysis.model_dump(), selected, inferred
     except Exception as exc:
@@ -228,7 +239,8 @@ def consolidate(sid, token, actor):
 
 def analyze(sid, token, actor):
     s = db.session(sid)
-    pending = [i for i in db.items(sid) if i["analysis"] is None]
+    pending = [i for i in db.items(sid) if i["analysis"] is None or
+               (i["inference"]["status"] == "inference_failed" and i["inference"].get("attempts", 1) < 3)]
     names = set()
     for i in pending:
         try:
@@ -239,7 +251,7 @@ def analyze(sid, token, actor):
     metadata = source.metadata(names)
     model = store.published_model()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        workers = [pool.submit(copy_context().run, analyze_item, s, item, source, metadata, model) for item in pending]
+        workers = [pool.submit(copy_context().run, analyze_item, s, item, source, metadata, model, token) for item in pending]
         for future in as_completed(workers):
             aid, analysis, selected, inference = future.result()
             with catalog_transaction(), catalog_conn() as c:
@@ -268,7 +280,10 @@ def decide(sid, did, body: db.DecisionInput, actor):
             status = "resolved"
         if body.choice in ("correct", "assign") and not body.note.strip():
             raise ValueError("Provide the corrected interpretation or assignee")
-        d.update(status=status, choice=body.choice, note=body.note.strip(), actor=actor["name"])
+        if body.dimensions and (body.choice not in ("metric", "reusable") or
+                                not set(body.dimensions) <= d.get("dimension_options", {}).keys()):
+            raise ValueError("Choose dimensions from the reviewed counting grain")
+        d.update(status=status, choice=body.choice, note=body.note.strip(), actor=actor["name"], dimensions=body.dimensions)
         model, findings, reviewed = reconcile(s, db.items(sid), store.published_model())
         cs = stage(s, model, findings, actor["name"])
         db.update(sid, "decision", actor["name"], {"decision": did, "choice": body.choice, "note": body.note.strip()},
@@ -318,15 +333,21 @@ def validate_session(sid, token, actor):
                 if current.errors or current.restrictions or schema_signature(meta) != schema_signature(item["metadata"]):
                     raise ValueError("Source bindings changed. Analyze the query again.")
             report = verify(q, model, source, expected=item["expected"])
+            if q["definition"]["mode"] == "evidence_only" and (item["analysis"]["errors"] or item["analysis"]["restrictions"]):
+                report.update(structural="unsupported", limitation=" ".join(item["analysis"]["errors"] + item["analysis"]["restrictions"]))
         except (ValueError, SQLAlchemyError, SqlglotError) as exc:
             message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, SQLAlchemyError) else "Source comparison could not complete on a consistent read"
             report = {"query": q["id"], "mode": q["definition"]["mode"], "structural": "failed",
                       "reference": "inconclusive", "equivalence": "inconclusive", "limitation": message[:300]}
+        if report["reference"] == "passed" and report["equivalence"] in ("passed", "not_applicable"):
+            q.update(status="verified", role="implementation")
+            q["definition"]["result_columns"] = report["columns"]
         report["schema_hash"] = schema_signature(meta)
         reports.append(report)
     passed = not regression and not any(i["level"] == "error" for i in structural + profiling) and all(
-        r["structural"] == "passed" and (r["mode"] == "evidence_only" or r["reference"] == "passed")
-        and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") != "failed" for r in reports)
+        (r["mode"] == "evidence_only" or (r["structural"] == "passed" and r["reference"] == "passed"))
+        and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") != "failed"
+        and all(v == "passed" for v in r.get("group_tests", {}).values()) for r in reports)
     retrieval_mode = "not_run"
     if passed and queries:
         search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["reference_query"],
@@ -336,24 +357,28 @@ def validate_session(sid, token, actor):
     for finding in findings:
         finding["evidence"]["behaviorally_verified"] = bool(set(finding["queries"]) & compared)
         finding["evidence"]["data_profiled"] = any(p["ref"] == finding["ref"] for p in profiles)
-        finding["evidence"]["human_approved"] = any(d["status"] == "resolved" and finding["ref"] in d["affected"]
+        finding["evidence"]["human_approved"] = any(d["status"] == "resolved" and d["choice"] not in ("evidence", "incorrect", "reject") and finding["ref"] in d["affected"]
                                                      for d in decisions)
     results = {"profiles": profiles, "retrieval_mode": retrieval_mode, "at": store.now(), "passed": passed, "queries": reports, "structural": structural,
                "profiling": profiling, "profile_scope": sorted(scoped), "regression_failures": [r["id"] for r in regression]}
     with catalog_transaction():
         check_token(sid, token)
         changed_base(db.session(sid))
-        db.update(sid, "validated", actor, {"passed": passed}, state="ready" if passed else "repair_required",
+        cs = stage(db.session(sid), model, findings, actor)
+        db.update(sid, "validated", actor, {"passed": passed, "changeset": cs}, cs_id=cs, state="ready" if passed else "repair_required",
                   findings=findings, report=results, run_token=None)
 
 
 def work(sid, token, task, actor):
+    span = ai.current().telemetry.start_call(f"studio.workflow.{task}", "workflow", input={"session": sid})
     try:
         if task == "analyze":
             analyze(sid, token, actor)
         else:
             validate_session(sid, token, actor)
+        span.finish(output={"session": sid})
     except Exception as exc:
+        span.finish(error=type(exc).__name__)
         with catalog_transaction():
             if db.session(sid)["run_token"] == token:
                 reason = str(exc)[:360] if isinstance(exc, (ValueError, Stale)) else f"{type(exc).__name__} during {task}. Check source availability and retry."
@@ -397,6 +422,23 @@ def approve(sid, revision, actor):
 
 def publish(sid, revision, actor):
     permit(actor, "reviewer")
+    reviewed = db.session(sid)
+    if reviewed["state"] != "published":
+        check(reviewed, revision, {"approved"})
+        changed_base(reviewed)
+        records = {i["artifact"]: i for i in db.items(sid)}
+        draft = store.get_model(reviewed["cs_id"])
+        reports = [r for r in reviewed["report"]["queries"] if r["mode"] != "evidence_only"]
+        tables = {r["query"]: records[draft.get("reference_query", r["query"])["definition"]["artifact"]]["analysis"]["tables"] for r in reports}
+        metadata = active_source().metadata({t for names in tables.values() for t in names})
+        for r in reports:
+            names = {t.casefold() for t in tables[r["query"]]}
+            if schema_signature([t for t in metadata if t["name"].casefold() in names]) != r["schema_hash"]:
+                with catalog_transaction():
+                    check(db.session(sid), revision, {"approved"})
+                    db.update(sid, "schema_changed", actor["name"], {"query": r["query"]}, state="repair_required",
+                              approval=None, report=None, error="Source bindings changed. Analyze again before publication.")
+                raise Stale("Source bindings changed after validation. Analyze again before publication.")
     with catalog_transaction(), catalog_conn() as c:
         s = db.session(sid)
         if s["state"] == "published":

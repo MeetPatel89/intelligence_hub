@@ -29,6 +29,10 @@ test("review both imported queries, restore the session, publish and answer", as
     await expect(queue.getByRole("link").nth(i)).toHaveAttribute("aria-current","true");
     const card = page.locator(".decision-card");
     const title = await card.getByRole("heading").textContent();
+    if (title?.includes("What constitutes one counted record")) {
+      await card.getByText("Allow grouping by a counting field").click();
+      await card.getByRole("checkbox",{name:"Lic juris id"}).check();
+    }
     if (title?.includes("Producer userid")) await card.getByLabel("Require a caller input").check();
     await card.getByRole("button",{name:"Save decision"}).click();
     await expect(queue.getByRole("link").nth(i)).toContainText("Resolved");
@@ -39,6 +43,9 @@ test("review both imported queries, restore the session, publish and answer", as
   await expect(page.getByRole("table")).toContainText("Fully modeled");
   await page.getByRole("link",{name:"How many active agent licenses are there?"}).click();
   await expect(page.getByText(/Reference count/)).toContainText("Compiled count 2");
+  await expect(page.getByText(/Group by lic_juris_id_c/)).toContainText("Passed");
+  await page.getByRole("link",{name:/Show licensing and line-of-authority/}).click();
+  await expect(page.getByText(/SQLite read transaction/)).toContainText("15 result rows");
   await page.getByRole("link",{name:"Publish",exact:true}).click();
   await page.getByRole("button",{name:"Approve this revision"}).click();
   await page.getByRole("button",{name:"Publish model"}).click();
