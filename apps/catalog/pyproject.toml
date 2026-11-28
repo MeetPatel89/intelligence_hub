@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "ihub-core==0.1.0",
-    "ihub-semantic==0.1.0",
+    "ihub-semantic[azure-sql]==0.1.0",
     "ihub-providers==0.1.0",
     "ihub-vectorstore[numpy]==0.1.0",
     "ihub-observability==0.1.0",
@@ -19,7 +19,8 @@ dependencies = [
 
 [project.optional-dependencies]
 metiq = ["ihub-metiq==0.1.0"]
-azure-sql = ["ihub-semantic[azure-sql]==0.1.0"]
+# Compatibility alias for existing installation commands. Azure SQL is included by default.
+azure-sql = []
 
 [project.entry-points."ihub.semantic_wiring"]
 catalog = "catalog_api.wiring:open_services"

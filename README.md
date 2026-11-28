@@ -26,11 +26,11 @@ CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run catalog serve
 Open **http://127.0.0.1:8000** in your browser. This single server serves both the built UI and the API.
 SQLite creates the sample tables and local catalog on first startup using the bundled data. The walkthrough works offline. Stop the server with **Ctrl+C**.
 
-For development with Azure SQL and Entra support, use
-`uv sync --frozen --all-packages --all-extras`. Plain `uv sync` installs the
-base environment and removes unselected optional packages, including
-`azure-identity`, `pyodbc` and their dependencies. Extras must be selected on
-each sync. [Dependency selection and recovery](docs/workspace.md#choose-dependencies-when-syncing)
+The standard app installation includes the Python dependencies for Azure SQL
+and Entra authentication, including `azure-identity` and `pyodbc`. Plain
+`uv sync --frozen` retains them. Use `uv sync --frozen --all-packages --all-extras`
+to include every workspace integration.
+[Dependency selection](docs/workspace.md#choose-dependencies-when-syncing)
 
 ### Start again after setup
 
@@ -86,7 +86,7 @@ uv run python samples/clinvar/rebuild.py /path/to/ClinVarRCVRelease_2026-10.xml.
 
 ### Load and serve on Azure SQL
 
-Install Microsoft ODBC Driver 18 for SQL Server on the host running the loader or app. The `azure-sql` extra supplies the Python driver. Point both connection strings at the same database. The loader and the running application use separate database users. [ODBC installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server) · [Microsoft Entra authentication](https://learn.microsoft.com/en-us/sql/connect/odbc/using-azure-active-directory)
+Install Microsoft ODBC Driver 18 for SQL Server on the host running the loader or app. The app installation supplies the Python driver and Entra libraries. Point both connection strings at the same database. The loader and the running application use separate database users. [ODBC installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server) · [Microsoft Entra authentication](https://learn.microsoft.com/en-us/sql/connect/odbc/using-azure-active-directory)
 
 An administrator can create the dedicated schema and grant these permissions to existing database users. Substitute your loader and reader user names.
 

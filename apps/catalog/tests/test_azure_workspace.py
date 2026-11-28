@@ -118,18 +118,21 @@ def test_login_uses_tenant_and_sql_scope(monkeypatch, device_code):
 
 
 def test_new_connections_obtain_current_token(monkeypatch):
-    pytest.importorskip("pyodbc")
-    pytest.importorskip("azure.identity")
+    from azure import identity
+
     monkeypatch.setenv("CATALOG_AZURE_AUTH", "cli")
+    monkeypatch.setenv("CATALOG_AZURE_TENANT_ID", "test-tenant")
     monkeypatch.setenv("CATALOG_AZURE_SERVER", "tcp:test.database.windows.net,1433")
     monkeypatch.setenv("CATALOG_AZURE_DATABASE", "test;name}quoted")
     # A legacy DSN must have no effect in CLI mode.
     monkeypatch.setenv("CATALOG_SOURCE_DSN", "UID=unexpected;PWD=unexpected")
     credential = Mock()
     credential.get_token.side_effect = [SimpleNamespace(token="first"), SimpleNamespace(token="renewed")]
-    monkeypatch.setattr(azure_auth, "cli_credential", lambda: credential)
+    factory = Mock(return_value=credential)
+    monkeypatch.setattr(identity, "AzureCliCredential", factory)
     engine = AzureSqlSource("blank", "dbo").make_engine(write=False)
     try:
+        factory.assert_called_once_with(tenant_id="test-tenant")
         connection_string = engine.url.query["odbc_connect"]
         assert "Database={test;name}}quoted}" in connection_string
         assert "Authentication=" not in connection_string
@@ -147,9 +150,10 @@ def test_new_connections_obtain_current_token(monkeypatch):
 
 
 def test_token_error_explains_sign_in_without_exposing_token():
-    azure_core = pytest.importorskip("azure.core.exceptions")
+    from azure.core.exceptions import ClientAuthenticationError
+
     credential = Mock()
-    credential.get_token.side_effect = azure_core.ClientAuthenticationError("sensitive-provider-detail")
+    credential.get_token.side_effect = ClientAuthenticationError("sensitive-provider-detail")
     with pytest.raises(ValueError, match="login --device-code") as error:
         azure_auth.token_attributes(credential)
     assert "sensitive-provider-detail" not in str(error.value)

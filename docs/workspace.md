@@ -47,10 +47,11 @@ walks through ClinVar, the editor roles and SQL connection setup.
 ## Choose dependencies when syncing
 
 The root project supplies the development tools and depends on `catalog-app`.
-Azure SQL is optional in `apps/catalog/pyproject.toml`. Its `azure-sql` extra
-selects `ihub-semantic[azure-sql]`, which declares `pyodbc` and `azure-identity`.
-The latter brings in the Entra authentication libraries, including MSAL.
-The workspace redesign moved this extra from the root project to these members.
+The app depends on `ihub-semantic[azure-sql]` because Azure SQL is its default
+source. Plain `uv sync --frozen` installs and retains `pyodbc`, `azure-identity`
+and the Entra authentication dependencies, including MSAL. The semantic library
+keeps its `azure-sql` extra optional for consumers that use SQLite. The app's
+empty `azure-sql` extra remains as a compatibility alias for older commands.
 
 For a development checkout with all integrations, run this from the root.
 
@@ -60,19 +61,20 @@ uv sync --frozen --all-packages --all-extras
 
 This includes the root development tools, all workspace members and their
 extras. A narrower application installation uses
-`uv sync --frozen --package catalog-app --extra azure-sql`. Selecting only the
+`uv sync --frozen --package catalog-app`. Selecting only the
 application excludes the root project's development group, so that command
 can also remove tools such as pytest and Ruff from the shared `.venv`.
 
 `uv sync` removes packages outside the selected dependency set. Plain
-`uv sync` excludes optional extras even when they were installed by an earlier
-command. `--frozen` controls lockfile updates and still permits package removal.
+`uv sync` excludes unselected optional extras even when they were installed by
+an earlier command. Azure SQL stays installed through the app's required
+dependency. `--frozen` controls lockfile updates and still permits package removal.
 The lockfile records all extras, but their presence in `uv.lock` does not select
 them for installation. Settings such as `CATALOG_SOURCE=azure-sql` in `.env`
 configure the application and do not select dependencies for uv.
 
-If Entra or ODBC imports fail after a sync, rerun the full development command
-above. Preview a selection with
+To update an older checkout that lost Entra or ODBC support, run
+`uv sync --frozen` after pulling the dependency correction. Preview a selection with
 `uv sync --frozen --all-packages --all-extras --dry-run`.
 For a deliberate one-off sync that retains additional installed
 packages, use `uv sync --frozen --inexact`. Continue selecting the needed extras
@@ -199,6 +201,13 @@ Vector
 storage runs both with and without NumPy. The last pass installs all workspace
 members and extras and runs the full suite. Use `uv run --python 3.14 tools/check.py` to repeat the check on another installed interpreter.
 
+The isolated app check installs its normal dependencies without selecting
+extras. Its Entra token tests require the Azure imports and exercise the real
+credential factory and ODBC engine with fake tokens. They must fail if the
+default installation loses those dependencies. They do not require sign-in or
+connect to a live database. Keep the blank workspace's local startup independent
+of the remote database so users can still access their authoring history.
+
 For a focused loop, run `uv run pytest packages/ihub-providers/tests` or
 `uv run pytest apps/catalog/tests/test_assistant_authoring.py`. Provider tests
 use local JSON fixtures. The two live SQL integration cases opt in via
@@ -231,6 +240,6 @@ version of each internal dependency for your index. A wheel deployment can
 install `catalog-app`, then run `catalog serve` in its deployment directory.
 
 For a deployment from a checkout, use `uv sync --frozen --no-dev --package catalog-app` and run the installed `catalog` script from that environment.
-Include `--extra azure-sql` for ODBC and Entra authentication, or
+ODBC and Entra Python dependencies are included. Add
 `--extra metiq` for the company plugin. Set `CATALOG_HOME` and the active
 profile explicitly when the service manager chooses the working directory.

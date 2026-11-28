@@ -4,6 +4,15 @@
 console script provides `serve`, `login`, `check-source` and `load-sample`.
 Run `uv run catalog --help` in the workspace to inspect the options.
 
+The standard installation includes Azure SQL and Entra Python dependencies
+through `ihub-semantic[azure-sql]`, matching the default blank Azure workspace.
+Plain `uv sync --frozen` retains them. `catalog-app[azure-sql]` remains an alias
+for existing installation commands. Install Microsoft ODBC Driver 18 and Azure
+CLI on the backend host, configure `.env` and run `uv run catalog login` for
+CLI authentication. Those host tools and the sign-in session are separate
+from Python package installation.
+[Connection setup](../../docs/azure_sql_workspace.md)
+
 From the workspace root, run `npm --prefix apps/catalog/ui ci` and
 `npm --prefix apps/catalog/ui run build` before serving the UI or building
 the application wheel. Hatch includes the Vite output as `catalog_api/static`.

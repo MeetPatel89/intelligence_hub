@@ -84,7 +84,7 @@ dependencies = [
     { name = "ihub-core" },
     { name = "ihub-observability" },
     { name = "ihub-providers" },
-    { name = "ihub-semantic" },
+    { name = "ihub-semantic", extra = ["azure-sql"] },
     { name = "ihub-vectorstore", extra = ["numpy"] },
     { name = "pydantic" },
     { name = "python-multipart" },
@@ -93,9 +93,6 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-azure-sql = [
-    { name = "ihub-semantic", extra = ["azure-sql"] },
-]
 metiq = [
     { name = "ihub-metiq" },
 ]
@@ -107,8 +104,7 @@ requires-dist = [
     { name = "ihub-metiq", marker = "extra == 'metiq'", editable = "packages/ihub-metiq" },
     { name = "ihub-observability", editable = "packages/ihub-observability" },
     { name = "ihub-providers", editable = "packages/ihub-providers" },
-    { name = "ihub-semantic", editable = "packages/ihub-semantic" },
-    { name = "ihub-semantic", extras = ["azure-sql"], marker = "extra == 'azure-sql'", editable = "packages/ihub-semantic" },
+    { name = "ihub-semantic", extras = ["azure-sql"], editable = "packages/ihub-semantic" },
     { name = "ihub-vectorstore", extras = ["numpy"], editable = "packages/ihub-vectorstore" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "python-multipart", specifier = ">=0.0.12" },

@@ -2,7 +2,9 @@
 
 The semantic catalog owns the catalog schema, authoring workflow, SQL compilation,
 source adapters and modeling workflow evaluation. Install the `azure-sql` extra
-to connect to SQL Server using ODBC. The default SQLite walkthrough is self-contained.
+to connect to SQL Server using ODBC and Entra authentication. The catalog app
+selects that extra as a required dependency because its default source is
+Azure SQL. Other library consumers can use SQLite with the base installation.
 
 A `Model` represents one published version or draft. Editors submit proposals to
 `store.py`. Validation and review precede publication. The planner produces a
