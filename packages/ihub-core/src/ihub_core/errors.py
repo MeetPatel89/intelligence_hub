@@ -1,9 +1,13 @@
 """Provider-independent errors and per-request retry policy."""
 
+from contextvars import ContextVar
 from dataclasses import dataclass
 import math
 from .models import Usage
 from .tokens import CallStats
+
+# A caller may impose an earlier monotonic deadline across several model calls.
+run_deadline: ContextVar[float | None] = ContextVar("ihub_run_deadline", default=None)
 
 
 class ProviderError(Exception):

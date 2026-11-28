@@ -11,7 +11,8 @@ from threading import RLock
 from time import monotonic
 from uuid import uuid4
 
-from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelProfile, ProviderError, TokenCount, Usage
+from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelProfile, TokenCount, Usage
+from ihub_core.errors import run_deadline
 from ihub_core.tokens import Calibration, heuristic_request, heuristic_text, percentile
 
 from . import ai, usage_ledger
@@ -129,8 +130,15 @@ class TokenAccountant:
         self.check_time()
         if self.limits.max_run_tokens is not None and self.execution_tokens >= self.limits.max_run_tokens:
             raise BudgetStop("execution", "The run reached its token limit.")
-        if self.limits.max_cost_micro_usd is not None and self.spent >= self.limits.max_cost_micro_usd:
+        if self.limits.max_cost_micro_usd is not None and self.spent > self.limits.max_cost_micro_usd:
             raise BudgetStop("execution", "The run reached its cost limit.")
+
+    def _check_completed(self):
+        self.check_time()
+        if self.limits.max_run_tokens is not None and self.execution_tokens > self.limits.max_run_tokens:
+            raise BudgetStop("execution", "Reported usage exceeded the run token limit.")
+        if self.limits.max_cost_micro_usd is not None and self.spent > self.limits.max_cost_micro_usd:
+            raise BudgetStop("execution", "Reported usage exceeded the run cost limit.")
 
     def _reserve(self, client, operation, estimate, wire_bytes, output):
         with self._lock:
@@ -221,6 +229,7 @@ class TokenAccountant:
         except Exception as exc:
             self._finish(self.model, "chat", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
                          getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            self.check_time()
             raise
         fallback = 0
         if not response.usage.reported:
@@ -231,6 +240,7 @@ class TokenAccountant:
                 fallback = max(fallback, math.ceil(percentile(hist.outputs, .95) or self.profile.opaque_reserve))
             fallback = min(fallback, reservation.output)
         self._finish(self.model, "chat", estimate, reservation, response.usage, response.stats, output_estimate=fallback)
+        self._check_completed()
         if self.feature == "assistant":
             known = response.usage.reported and not response.usage.unattributed_tokens
             if response.message.provider_data:
@@ -258,9 +268,12 @@ def run(feature, *, author=None, domain=None, run_id=None):
         return
     accountant = TokenAccountant(feature, author=author, domain=domain, run_id=run_id)
     token = _active.set(accountant)
+    seconds = accountant.limits.max_seconds
+    deadline_token = run_deadline.set(accountant.started + seconds if seconds is not None else run_deadline.get())
     try:
         yield accountant
     finally:
+        run_deadline.reset(deadline_token)
         _active.reset(token)
 
 
@@ -285,11 +298,17 @@ class MeteredEmbedder:
             estimate = Estimate(count, math.ceil(count.tokens * factor), factor)
             size = self.client.embedding_bytes(batch, purpose) if hasattr(self.client, "embedding_bytes") else payload_bytes(batch)
             reservation = accountant._reserve(self, "embedding", estimate, size, 0)
+            completed = []
             try:
-                yield lambda result: accountant._finish(self, "embedding", estimate, reservation, result.usage, result.stats)
-            except ProviderError as exc:
-                accountant._finish(self, "embedding", estimate, reservation, exc.usage, exc.stats, error=type(exc).__name__)
+                yield completed.append
+            except BaseException as exc:
+                accountant._finish(self, "embedding", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
+                                   getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+                accountant.check_time()
                 raise
+            result, = completed
+            accountant._finish(self, "embedding", estimate, reservation, result.usage, result.stats)
+            accountant._check_completed()
 
     def embed(self, texts, *, purpose="document"):
         parts = []

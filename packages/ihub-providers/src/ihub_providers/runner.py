@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 from contextlib import contextmanager
+from ihub_core.errors import run_deadline
 from dataclasses import replace
 import math
 from time import monotonic, sleep
@@ -47,6 +48,11 @@ class Runner:
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
             raise ResponseFormatError("Malformed provider response") from exc
 
+    def _deadline(self) -> float:
+        deadline = monotonic() + self.retry.deadline
+        run = run_deadline.get()
+        return min(deadline, run) if run is not None else deadline
+
     def _delay(self, error: ProviderError, attempt: int, deadline: float) -> float:
         delay = self.retry.delay(error, attempt)
         if delay is None or delay >= deadline - monotonic():
@@ -66,7 +72,7 @@ class Runner:
     def run(self, operation, request):
         with self._span(operation, request) as finish:
             call = self.binding.codec.build(request)
-            deadline = monotonic() + self.retry.deadline
+            deadline = self._deadline()
             stats = CallStats(0)
             for attempt in range(1, self.retry.max_attempts + 1):
                 response = None
@@ -85,7 +91,7 @@ class Runner:
     async def arun(self, operation, request):
         with self._span(operation, request) as finish:
             call = self.binding.codec.build(request)
-            deadline = monotonic() + self.retry.deadline
+            deadline = self._deadline()
             stats = CallStats(0)
             for attempt in range(1, self.retry.max_attempts + 1):
                 response = None
@@ -128,7 +134,7 @@ class ChatClient(Runner):
         if self.native_count:
             try:
                 call = self.binding.codec.count_call(request)
-                result = self.transport.send(self.binding, call, monotonic() + self.retry.deadline)
+                result = self.transport.send(self.binding, call, self._deadline())
                 if not 200 <= result.status < 300:
                     raise self.binding.codec.error(result)
                 tokens = result.body["input_tokens"]
