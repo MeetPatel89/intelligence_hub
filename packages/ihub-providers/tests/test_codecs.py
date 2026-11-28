@@ -17,7 +17,7 @@ def fixture(name):
     return json.loads((Path(__file__).with_name("fixtures") / (name + ".json")).read_text())
 
 
-@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("provider", ["openai-chat", "anthropic"])
 def test_chat_wire_roundtrip(provider):
     def handle(req):
         body = json.loads(req.content)
@@ -33,10 +33,11 @@ def test_chat_wire_roundtrip(provider):
             assert body["tools"][0]["function"]["name"] == "look"
             if body["messages"][-1]["role"] == "tool":
                 assert body["messages"][-1]["tool_call_id"] == "t1"
-        return httpx.Response(200, json=fixture(provider + "-chat"))
+        return httpx.Response(200, json=fixture("anthropic-chat" if provider == "anthropic" else "openai-chat"))
 
     transport = HttpTransport(transport=httpx.MockTransport(handle))
-    client = create_chat_model(provider + ":example", env={provider.upper() + "_API_KEY": "test"}, transport=transport)
+    key = "ANTHROPIC_API_KEY" if provider == "anthropic" else "OPENAI_API_KEY"
+    client = create_chat_model(provider + ":example", env={key: "test"}, transport=transport)
     request = ChatRequest((Message.from_text("system", "Rules"), Message.from_text("user", "Hi")),
                           (ToolSpec("look", "Lookup", {"type": "object"}),))
     reply = client.complete(request)
@@ -98,7 +99,7 @@ def test_async_concurrency_and_timeout_release():
             await asyncio.sleep(0.02)
         finally:
             active -= 1
-        return httpx.Response(200, json=fixture("openai-chat"))
+        return httpx.Response(200, json=fixture("openai-responses-text"))
 
     async def run():
         transport = HttpTransport(transport=httpx.MockTransport(handle), max_concurrency=1)

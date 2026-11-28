@@ -12,6 +12,7 @@ build-backend = "hatchling.build"
 
 [project.entry-points."ihub.chat_models"]
 openai = "ihub_providers.openai:chat_model"
+openai-chat = "ihub_providers.openai:chat_completions_model"
 anthropic = "ihub_providers.anthropic:chat_model"
 
 [project.entry-points."ihub.embedders"]

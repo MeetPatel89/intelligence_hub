@@ -1,4 +1,4 @@
-"""OpenAI-compatible Chat Completions and Embeddings codecs."""
+"""OpenAI bindings, embeddings, and an explicit Chat Completions compatibility codec."""
 
 import os
 
@@ -7,6 +7,7 @@ from ihub_core import (
     ResponseFormatError, TextPart, ToolCall, Usage,
 )
 from .codec import Binding, EmbeddingRequest, HttpCall, HttpResult, http_error
+from .responses import OpenAIResponsesCodec
 
 
 def _message(message: Message) -> dict:
@@ -78,6 +79,10 @@ def _bind(codec, env):
 
 
 def chat_model(model, env=None):
+    return _bind(OpenAIResponsesCodec(model), env)
+
+
+def chat_completions_model(model, env=None):
     return _bind(OpenAIChatCodec(model), env)
 
 
