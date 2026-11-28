@@ -1,0 +1,38 @@
+"""Construct and own the concrete services for one synchronous catalog deployment."""
+
+from contextlib import ExitStack, contextmanager
+import hashlib
+import logging
+from pathlib import Path
+
+from ihub_core import NoOpTelemetry
+from ihub_observability import LoggingTelemetry
+from ihub_providers import HttpTransport, create_chat_model, create_embedder
+from ihub_semantic import ai, config
+from ihub_vectorstore import NumpyVectorStore
+
+from .settings import Settings
+
+
+@contextmanager
+def open_services(settings: Settings | None = None, *, directory: Path | None = None,
+                  transport: HttpTransport | None = None):
+    settings = settings or Settings.from_env()
+    telemetry = (LoggingTelemetry(logging.getLogger("uvicorn.error.ihub.calls"), capture_content=settings.capture_content)
+                 if settings.telemetry == "logging" else NoOpTelemetry())
+    with ExitStack() as stack:
+        if (settings.chat_model or settings.embedding_model) and transport is None:
+            transport = HttpTransport(timeout=settings.timeout, max_concurrency=settings.concurrency,
+                                      proxy=settings.proxy, ca_bundle=settings.ca_bundle)
+            stack.callback(transport.close)
+        chat = (create_chat_model(settings.chat_model, env=settings.chat_env, transport=transport, telemetry=telemetry)
+                if settings.chat_model else None)
+        embedder, store, namespace = None, None, "catalog"
+        if settings.embedding_model:
+            embedder = create_embedder(settings.embedding_model, env=settings.embedding_env,
+                                       transport=transport, telemetry=telemetry)
+            endpoint = embedder.binding.base_url.rstrip("/")
+            namespace = hashlib.sha256(endpoint.encode()).hexdigest()
+            store = NumpyVectorStore(directory if directory is not None else config.DATA_DIR / "vectors")
+        with ai.use(ai.Services(chat, embedder, store, telemetry, namespace)) as services:
+            yield services

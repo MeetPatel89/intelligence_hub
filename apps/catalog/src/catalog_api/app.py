@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import difflib
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 
-from ihub_semantic import assistant, llm, refs, rename, seed, store, technical
+from ihub_semantic import ai, assistant, refs, rename, seed, store, technical
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
 from ihub_semantic.compiler import q
@@ -25,7 +26,23 @@ from ihub_semantic.runtime import ask, example_from_answer, impact, run_examples
 from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
-app = FastAPI(title="Semantic Catalog Prototype")
+from .wiring import open_services
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    with open_services() as services:
+        seed.ensure_seeded()
+        yield {"services": services}
+
+
+app = FastAPI(title="Semantic Catalog Prototype", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def bind_services(request: Request, call_next):
+    with ai.use(getattr(request.state, "services", ai.current())):
+        return await call_next(request)
 
 USERS = [
     {"name": "a.patel", "role": "business_owner", "title": "Business owner — Producer Licensing"},
@@ -33,11 +50,6 @@ USERS = [
     {"name": "r.kim", "role": "reviewer", "title": "Reviewer / steward"},
     {"name": "m.chen", "role": "viewer", "title": "Licensing analyst (runtime user)"},
 ]
-
-
-@app.on_event("startup")
-def _startup() -> None:
-    seed.ensure_seeded()
 
 
 def current_user(x_user: str | None = Header(default=None), x_role: str | None = Header(default=None)) -> dict:
@@ -82,7 +94,7 @@ def _rejected(_: Request, e: QueryRejected):
 @app.get("/api/status")
 def status():
     source = active_source()
-    result = {"version": store.published_version(), "llm": llm.info(), "users": USERS,
+    result = {"version": store.published_version(), "llm": ai.current().info(), "users": USERS,
               "profile": config.PROFILE, "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
         from ihub_semantic.clinvar_model import workbench_samples

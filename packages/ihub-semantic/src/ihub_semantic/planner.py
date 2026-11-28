@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import re
 
-from . import llm
+from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
+
+from . import ai
 from .compiler import Aggregate, Filter, Plan, PlanError, RelStep, compile_plan
 from .describe import USE_SHORT
 from .model import Model
@@ -196,7 +198,14 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     )
     shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
     user = f"Catalog:\n{_catalog_brief(model, domain_id)}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"
-    text = llm.complete([{"role": "system", "content": system}, {"role": "user", "content": user}], json_mode=True)
+    chat_model = ai.current().chat
+    if chat_model is None or not chat_model.capabilities.json_output:
+        raise InvalidRequestError("The planner requires a chat model with JSON output")
+    if chat_model.capabilities.system_prompt:
+        messages = (Message.from_text("system", system), Message.from_text("user", user))
+    else:
+        messages = (Message.from_text("user", system + "\n\n" + user),)
+    text = chat_model.complete(ChatRequest(messages, json_output=True)).message.text
     plan = Plan.model_validate(json.loads(text))
     base = model.dataset(plan.dataset)
     if base:
@@ -221,12 +230,13 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
 
 
 def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False) -> dict:
-    if prefer_llm and llm.configured():
+    chat_model = ai.current().chat
+    if prefer_llm and chat_model and chat_model.capabilities.json_output:
         try:
             examples = [e for e in model.all("verified_example") if not domain_id or e["domain"] == domain_id]
             return plan_llm(question, model, domain_id, examples)
-        except Exception as e:  # noqa: BLE001 - any LLM failure falls back to rules
+        except (ProviderError, ValueError, TypeError, KeyError, PlanError):
             res = plan_rule_based(question, model, domain_id)
-            res["notes"].insert(0, f"LLM planner failed ({e}); used rule-based planner.")
+            res["notes"].insert(0, "The model could not produce a valid plan. Used the rule-based planner.")
             return res
     return plan_rule_based(question, model, domain_id)

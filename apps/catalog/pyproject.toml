@@ -5,14 +5,24 @@ description = "FastAPI application and CLI for the Intelligence Hub semantic cat
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "ihub-core==0.1.0",
     "ihub-semantic==0.1.0",
+    "ihub-providers==0.1.0",
+    "ihub-vectorstore[numpy]==0.1.0",
+    "ihub-observability==0.1.0",
+    "sqlalchemy>=2.0,<3",
+    "pydantic>=2.9",
     "fastapi>=0.115",
     "uvicorn>=0.32",
     "python-multipart>=0.0.12",
 ]
 
 [project.optional-dependencies]
+metiq = ["ihub-metiq==0.1.0"]
 azure-sql = ["ihub-semantic[azure-sql]==0.1.0"]
+
+[project.entry-points."ihub.semantic_wiring"]
+catalog = "catalog_api.wiring:open_services"
 
 [project.scripts]
 catalog = "catalog_api.cli:main"

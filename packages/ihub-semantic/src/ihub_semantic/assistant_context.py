@@ -7,20 +7,24 @@ cannot fit, no model call is made and the caller can narrow the selection or rai
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import json
 import os
+
+from ihub_core import Message, ToolSpec
 
 from . import refs, retrieval, store
 from .model import Model
 
 
 def token_cost(value) -> int:
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=asdict)
     return len(text.encode("utf-8")) + 16
 
 
-def request_cost(messages: list[dict], tools: list[dict]) -> int:
-    return token_cost(messages) + token_cost(tools) + 128
+def request_cost(messages, tools: tuple[ToolSpec, ...]) -> int:
+    neutral = [m if isinstance(m, Message) else Message.from_text(m["role"], m["content"]) for m in messages]
+    return token_cost(neutral) + token_cost(tools) + 128
 
 
 def input_budget() -> int:
@@ -89,7 +93,7 @@ def _dependencies(model: Model, ref: str) -> list[tuple[str, dict]]:
 
 
 def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *,
-          system: str, tools: list[dict], messages: list[dict] | None = None) -> dict:
+          system: str, tools: tuple[ToolSpec, ...], messages: list[dict] | None = None) -> dict:
     messages = messages or []
     for message in messages:
         if message.get("role") not in ("user", "assistant") or not isinstance(message.get("content"), str):

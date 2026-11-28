@@ -25,7 +25,7 @@ export function Technical() {
       refreshAll();
       go(`datasets/${r.dataset_id}`);
       setRightTab("assistant");
-      setTimeout(() => setAssistantSeed(status?.llm?.configured ? "Model this dataset with me" : "interview"), 400);
+      setTimeout(() => setAssistantSeed(status?.llm?.tools ? "Model this dataset with me" : "interview"), 400);
     } catch (e: any) {
       toast(e.message, "err");
     }

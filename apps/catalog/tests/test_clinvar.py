@@ -200,7 +200,9 @@ def test_loader_rejects_existing_data_or_schema_drift(tmp_path):
 
 
 def test_llm_plan_uses_catalog_mappings(monkeypatch):
-    from ihub_semantic import llm
+    from ihub_core import ChatCapabilities, ChatResponse, Message
+    from ihub_core.testing import FakeChatModel
+    from ihub_semantic import ai
     from ihub_semantic.clinvar_model import P_LP, seed_elements
     from ihub_semantic.model import Model
     from ihub_semantic.models import KIND_MODELS
@@ -213,8 +215,12 @@ def test_llm_plan_uses_catalog_mappings(monkeypatch):
     # or the whole group when the user explicitly named just one raw code.
     def planned(question, generated):
         proposal = {"dataset": "interpretations", "filters": [{"field": "classification", "values": generated}]}
-        monkeypatch.setattr(llm, "complete", lambda *args, **kwargs: json.dumps(proposal))
-        return plan_llm(question, model, "clinvar", [])["plan"].filters[0].values
+        caps = ChatCapabilities(json_output=True, system_prompt=False, multi_turn=False)
+        fake = FakeChatModel([ChatResponse(Message.from_text("assistant", json.dumps(proposal)))], capabilities=caps)
+        with ai.use(ai.Services(chat=fake)):
+            planned = plan_llm(question, model, "clinvar", [])["plan"]
+        assert fake.requests[0].json_output and [m.role for m in fake.requests[0].messages] == ["user"]
+        return planned.filters[0].values
 
     from ihub_semantic import config
     monkeypatch.setattr(config, "CONNECTION", "clinvar")

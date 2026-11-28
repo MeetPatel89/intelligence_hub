@@ -81,8 +81,14 @@ version = "0.1.0"
 source = { editable = "apps/catalog" }
 dependencies = [
     { name = "fastapi" },
+    { name = "ihub-core" },
+    { name = "ihub-observability" },
+    { name = "ihub-providers" },
     { name = "ihub-semantic" },
+    { name = "ihub-vectorstore", extra = ["numpy"] },
+    { name = "pydantic" },
     { name = "python-multipart" },
+    { name = "sqlalchemy" },
     { name = "uvicorn" },
 ]
 
@@ -90,16 +96,26 @@ dependencies = [
 azure-sql = [
     { name = "ihub-semantic", extra = ["azure-sql"] },
 ]
+metiq = [
+    { name = "ihub-metiq" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "ihub-core", editable = "packages/ihub-core" },
+    { name = "ihub-metiq", marker = "extra == 'metiq'", editable = "packages/ihub-metiq" },
+    { name = "ihub-observability", editable = "packages/ihub-observability" },
+    { name = "ihub-providers", editable = "packages/ihub-providers" },
     { name = "ihub-semantic", editable = "packages/ihub-semantic" },
     { name = "ihub-semantic", extras = ["azure-sql"], marker = "extra == 'azure-sql'", editable = "packages/ihub-semantic" },
+    { name = "ihub-vectorstore", extras = ["numpy"], editable = "packages/ihub-vectorstore" },
+    { name = "pydantic", specifier = ">=2.9" },
     { name = "python-multipart", specifier = ">=0.0.12" },
+    { name = "sqlalchemy", specifier = ">=2.0,<3" },
     { name = "uvicorn", specifier = ">=0.32" },
 ]
-provides-extras = ["azure-sql"]
+provides-extras = ["metiq", "azure-sql"]
 
 [[package]]
 name = "certifi"
@@ -505,7 +521,8 @@ name = "ihub-semantic"
 version = "0.1.0"
 source = { editable = "packages/ihub-semantic" }
 dependencies = [
-    { name = "httpx" },
+    { name = "ihub-core" },
+    { name = "ihub-retrieval" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
@@ -522,7 +539,8 @@ azure-sql = [
 [package.metadata]
 requires-dist = [
     { name = "azure-identity", marker = "extra == 'azure-sql'", specifier = ">=1.23,<2" },
-    { name = "httpx", specifier = ">=0.27" },
+    { name = "ihub-core", editable = "packages/ihub-core" },
+    { name = "ihub-retrieval", editable = "packages/ihub-retrieval" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyodbc", marker = "extra == 'azure-sql'", specifier = ">=5.2,<6" },
     { name = "python-dotenv", specifier = ">=1,<2" },

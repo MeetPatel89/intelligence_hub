@@ -7,6 +7,8 @@ Cases are synthetic contract checks, not evidence of quality on production onboa
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -21,24 +23,30 @@ CASES = Path(__file__).with_name("assets") / "modeling_tasks.json"
 def run_evaluation(use_llm: bool = False) -> dict:
     env = dict(os.environ)
     env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite")
-    if not use_llm:
-        for key in ("LLM_BASE_URL", "LLM_MODEL", "EMBEDDING_MODEL", "EMBEDDING_BASE_URL"):
-            env.pop(key, None)
-    result = subprocess.run([sys.executable, "-c", "from ihub_semantic.evaluate import _worker; _worker()"],
+    worker = [sys.executable, "-m", "ihub_semantic.evaluate", "--worker"]
+    if use_llm:
+        worker.append("--llm")
+    result = subprocess.run(worker,
                             env=env, capture_output=True, text=True, timeout=900 if use_llm else 120)
     if result.returncode:
         raise RuntimeError("Evaluation subprocess failed: " + result.stderr[-2000:])
     return json.loads(result.stdout)
 
 
-def _worker():
-    with tempfile.TemporaryDirectory(prefix="catalog-evaluation-") as directory:
+def _worker(use_llm: bool):
+    with ExitStack() as stack:
+        directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="catalog-evaluation-"))
         os.environ["CATALOG_DATA_DIR"] = directory
         # Import only after selecting the disposable database. The live catalog is never opened.
-        from . import assistant, llm, refs, seed, store
+        from . import ai, assistant, refs, seed, store
         from .extract import extract
         from .runtime import ask, run_examples
 
+        if use_llm:
+            from ihub_core import load_plugin
+            services = stack.enter_context(load_plugin("ihub.semantic_wiring", "catalog")())
+            if not services.chat or not services.chat.capabilities.tools:
+                raise ValueError("--llm requires a configured tool-capable chat model")
         user = {"name": "benchmark.developer", "role": "developer"}
         cases = json.loads(CASES.read_text())
         results = []
@@ -108,8 +116,8 @@ def _worker():
             except Exception as error:
                 results.append({"id": case["id"], "passed": False, "error": f"{type(error).__name__}: {error}"})
         print(json.dumps({"passed": all(r["passed"] for r in results), "cases": results,
-                          "model": llm.info()["model"] or "offline", "prompt_digest": refs.digest(assistant.SYSTEM_PROMPT),
-                          "tools_digest": refs.digest(assistant.TOOL_SPECS), "dataset_digest": refs.digest(cases),
+                          "model": ai.current().info()["model"] or "offline", "prompt_digest": refs.digest(assistant.SYSTEM_PROMPT),
+                          "tools_digest": refs.digest([asdict(t) for t in assistant.TOOL_SPECS]), "dataset_digest": refs.digest(cases),
                           "source": "synthetic licensing fixtures; expected contracts require review for production use"}))
 
 
@@ -117,10 +125,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--llm", action="store_true", help="Use the configured LLM instead of the offline assistant")
     parser.add_argument("--output", type=Path, help="Write the full JSON report here")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.llm and not (os.environ.get("LLM_BASE_URL") and os.environ.get("LLM_MODEL")):
-        parser.error("--llm requires LLM_BASE_URL and LLM_MODEL")
-    report = run_evaluation(args.llm)
+    if args.worker:
+        _worker(args.llm)
+        return 0
+    try:
+        report = run_evaluation(args.llm)
+    except RuntimeError as exc:
+        parser.exit(1, f"{exc}\n")
     if args.output:
         args.output.write_text(json.dumps(report, indent=2) + "\n")
     for result in report["cases"]:

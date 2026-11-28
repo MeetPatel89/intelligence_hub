@@ -160,12 +160,18 @@ uv run pytest
 
 ### Optional LLM configuration
 
-Optional LLM (any OpenAI-compatible endpoint). Without it the planner and assistant use deterministic rules, so the whole
-demo works offline:
+The catalog starts offline. To select a model, use its installed provider name
+and deployment ID. A tool-capable chat model enables free-form authoring.
+A JSON-capable model enables LLM planning in Verify.
 
 ```bash
-export LLM_BASE_URL=https://.../v1  LLM_API_KEY=...  LLM_MODEL=...
+export IHUB_CHAT_MODEL=openai:your-chat-model
+export OPENAI_BASE_URL=https://your-gateway.example/v1
+export OPENAI_API_KEY=...
 ```
+
+The existing `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings still
+work. Chat and embeddings can use different providers. [Catalog settings and precedence](apps/catalog/README.md)
 
 There is no login. The persona switcher in the header sends `X-User` / `X-Role` headers:
 `a.patel` business owner, `j.doe` developer, `r.kim` reviewer, `m.chen` viewer (read-only).
@@ -191,9 +197,10 @@ export EMBEDDING_BASE_URL=https://.../v1
 export EMBEDDING_API_KEY=...
 ```
 
-Vectors are a disposable SQLite cache keyed by endpoint/model, element reference and content fingerprint.
-Changed draft definitions are re-embedded; deleted objects are excluded from results. Provider failures fall back
-to lexical search with an explicit note. Optional embeddings send catalog metadata to the configured endpoint.
+Alternatively select a plugin with `IHUB_EMBEDDING_MODEL=provider:model`.
+Vectors are stored in disposable NumPy collections under each profile's `vectors/` directory.
+An endpoint, model and search scope identify a collection. Changed draft definitions are re-embedded.
+Deleted objects disappear from results. A provider failure yields lexical hits and a warning. Optional embeddings send catalog metadata to the configured endpoint.
 
 Run the five synthetic modeling workflow checks (explain, onboarding, description drafting, correction plus a
 regression example, and rejection memory) without changing the working catalog:

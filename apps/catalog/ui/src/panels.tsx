@@ -91,7 +91,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [messages]);
 
-  const chips = status?.llm?.configured
+  const chips = status?.llm?.tools
     ? ["Model this dataset with me", "Draft descriptions for the fields", "Suggest relationships", "Explain this"]
     : ["interview", "describe fields", "suggest relationships", "explain"];
 

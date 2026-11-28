@@ -3,10 +3,15 @@
 import json
 
 import httpx
-import pytest
 from fastapi.testclient import TestClient
 
-from ihub_semantic import assistant, assistant_context, llm, retrieval, store
+from ihub_core import ChatCapabilities, ChatResponse, Message, ToolCall, UnavailableError
+from ihub_core.testing import FakeChatModel, FakeEmbedder
+from ihub_providers import HttpTransport
+from ihub_semantic import ai, assistant, assistant_context, retrieval, store
+from ihub_vectorstore import InMemoryVectorStore
+from catalog_api.settings import Settings
+from catalog_api.wiring import open_services
 from ihub_semantic.evaluate import run_evaluation
 from catalog_api.app import app
 
@@ -29,9 +34,10 @@ def test_field_context_loads_definition_certification_dependencies_and_exact_mem
 
 def test_oversized_required_context_stops_before_calling_llm(monkeypatch):
     monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", "1024")
-    monkeypatch.setattr(llm, "configured", lambda: True)
-    monkeypatch.setattr(llm, "chat", lambda *a, **kw: pytest.fail("An oversized request was sent"))
-    out = assistant.chat([{"role": "user", "content": "Explain this"}], STATUS, None, DEV)
+    fake = FakeChatModel()
+    with ai.use(ai.Services(chat=fake)):
+        out = assistant.chat([{"role": "user", "content": "Explain this"}], STATUS, None, DEV)
+    assert not fake.requests
     assert out["context_budget"]["blocked"]
     assert "context budget" in out["reply"] and not out["proposals"]
     assert not out["tool_log"]
@@ -48,46 +54,42 @@ def test_long_conversation_keeps_current_turn_and_required_data_with_bounded_his
     assert len(built["messages"]) < len(history)
 
 
-def test_explain_cannot_create_proposals_even_when_model_calls_write_tool(monkeypatch):
-    monkeypatch.setattr(llm, "configured", lambda: True)
-    calls = []
-
-    def chat(messages, tools):
-        assert assistant_context.request_cost(messages, tools) <= assistant_context.input_budget()
-        calls.append(messages)
-        if len(calls) == 1:
-            return {"tool_calls": [{"id": "c1", "type": "function", "function": {
-                "name": "propose_change", "arguments": json.dumps({"kind": "dataset", "element_id": "licenses",
-                    "edits": [{"op": "set", "path": "description", "value": "Wrong mutation"}],
-                    "evidence": ["User asked to explain"], "needs_confirmation_by": "business_owner"})}}]}
-        assert json.loads(messages[-1]["content"])["error"] == "Explain mode is read-only"
-        return {"content": "Explained the existing definition."}
-
-    monkeypatch.setattr(llm, "chat", chat)
+def test_explain_cannot_create_proposals_even_when_model_calls_write_tool():
+    args = {"kind": "dataset", "element_id": "licenses",
+            "edits": [{"op": "set", "path": "description", "value": "Wrong mutation"}],
+            "evidence": ["User asked to explain"], "needs_confirmation_by": "business_owner"}
+    call = ToolCall("c1", "propose_change", json.dumps(args))
+    fake = FakeChatModel([ChatResponse(Message("assistant", tool_calls=(call,))),
+                          ChatResponse(Message.from_text("assistant", "Explained the existing definition."))])
     before = store.published_model().to_json()
-    out = assistant.chat([{"role": "user", "content": "Explain this relationship"}], STATUS, None, DEV)
+    with ai.use(ai.Services(chat=fake)):
+        out = assistant.chat([{"role": "user", "content": "Explain this relationship"}], STATUS, None, DEV)
     assert not out["proposals"] and not out["questions"] and out["change_set_id"] is None
     assert store.published_model().to_json() == before
-    assert len(calls) == 2
+    assert len(fake.requests) == 2
+    assert json.loads(fake.requests[-1].messages[-1].text)["error"] == "Explain mode is read-only"
+    for request in fake.requests:
+        assert assistant_context.request_cost(request.messages, request.tools) <= assistant_context.input_budget()
 
 
-def test_malformed_tool_arguments_return_valid_error_json(monkeypatch):
-    monkeypatch.setattr(llm, "configured", lambda: True)
-    count = 0
-
-    def chat(messages, tools):
-        nonlocal count
-        count += 1
-        if count == 1:
-            return {"tool_calls": [{"id": "bad", "type": "function", "function": {
-                "name": "get_element", "arguments": "{broken"}}]}
-        assert json.loads(messages[-1]["content"])["error"]
-        return {"content": "I could not read that tool request."}
-
-    monkeypatch.setattr(llm, "chat", chat)
-    result = assistant.chat([{"role": "user", "content": "Read the status field"}], STATUS, None, DEV)
+def test_malformed_tool_arguments_return_valid_error_json():
+    fake = FakeChatModel([ChatResponse(Message("assistant", tool_calls=(ToolCall("bad", "get_element", "{broken"),))),
+                          ChatResponse(Message.from_text("assistant", "I could not read that tool request."))])
+    with ai.use(ai.Services(chat=fake)):
+        result = assistant.chat([{"role": "user", "content": "Read the status field"}], STATUS, None, DEV)
+    assert json.loads(fake.requests[-1].messages[-1].text)["error"]
     assert result["tool_log"][0]["result"]["error"]
     assert not result["proposals"]
+
+
+def test_text_only_model_uses_offline_tools_and_planning():
+    from ihub_semantic.planner import plan_question
+    fake = FakeChatModel(capabilities=ChatCapabilities())
+    with ai.use(ai.Services(chat=fake)):
+        result = assistant.chat([{"role": "user", "content": "explain"}], STATUS, None, DEV)
+        plan = plan_question("Get licenses for producer A9906586 in Ohio", store.published_model(), prefer_llm=True)
+    assert not fake.requests and not result["llm"] and result["reply"]
+    assert plan["planner"] != "llm"
 
 
 def test_lexical_retrieval_scopes_domain_and_finds_aliases():
@@ -98,65 +100,65 @@ def test_lexical_retrieval_scopes_domain_and_finds_aliases():
     assert all("contracting" not in h["domains"] or "producer_licensing" in h["domains"] for h in scoped["hits"])
 
 
-def test_hybrid_index_reuses_vectors_and_tracks_draft_changes_and_deletions(monkeypatch):
-    monkeypatch.setenv("EMBEDDING_MODEL", "test-embedding")
-    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://embeddings.invalid/v1")
-    batches = []
-
-    def embed(texts):
-        batches.append(texts)
-        return [[1.0, 0.0] if "status" in text.lower() else [0.0, 1.0] for text in texts]
-
-    monkeypatch.setattr(llm, "embed", embed)
+def test_hybrid_index_reuses_vectors_and_tracks_draft_changes_and_deletions():
+    fake = FakeEmbedder(lambda text: (1, 0) if "status" in text.lower() else (0, 1))
     model = store.published_model()
-    first = retrieval.search(model, "status", domain="producer_licensing", kinds=["vocabulary"])
-    assert first["mode"] == "hybrid" and first["hits"][0]["ref"] == "vocabulary:license_status"
-    count = len(batches)
-    retrieval.search(model, "status", domain="producer_licensing", kinds=["vocabulary"])
-    assert len(batches) == count + 1 and batches[-1] == ["status"]
-    model.vocab("license_status")["description"] = "New status definition"
-    count = len(batches)
-    retrieval.search(model, "status", domain="producer_licensing", kinds=["vocabulary"])
-    assert len(batches) == count + 2 and len(batches[-2]) == 1
-    model.put("vocabulary", "license_status", None)
-    final = retrieval.search(model, "status", domain="producer_licensing", kinds=["vocabulary"])
-    assert not any(h["ref"] == "vocabulary:license_status" for h in final["hits"])
+
+    def search():
+        return retrieval.search(model, "status", domain="producer_licensing", kinds=["vocabulary"])
+
+    with ai.use(ai.Services(embedder=fake, store=InMemoryVectorStore())):
+        first = search()
+        assert first["mode"] == "hybrid" and first["hits"][0]["ref"] == "vocabulary:license_status"
+        count = len(fake.calls)
+        search()
+        assert fake.calls[count:] == [(("status",), "query")]
+        model.vocab("license_status")["description"] = "New status definition"
+        count = len(fake.calls)
+        search()
+        assert len(fake.calls[count:]) == 2
+        assert len(fake.calls[-1][0]) == 1 and "New status definition" in fake.calls[-1][0][0]
+        model.put("vocabulary", "license_status", None)
+        final = search()
+        assert not any(h["ref"] == "vocabulary:license_status" for h in final["hits"])
 
 
-def test_embedding_failure_falls_back_without_exposing_provider_error(monkeypatch):
-    monkeypatch.setattr(llm, "embeddings_configured", lambda: True)
-    monkeypatch.setattr(llm, "embed", lambda _: (_ for _ in ()).throw(httpx.ConnectError("private provider detail")))
-    result = retrieval.search(store.published_model(), "license status")
+def test_embedding_failure_falls_back_without_exposing_provider_error():
+    def fail(_):
+        raise UnavailableError("private provider detail")
+
+    with ai.use(ai.Services(embedder=FakeEmbedder(fail), store=InMemoryVectorStore())):
+        result = retrieval.search(store.published_model(), "license status")
     assert result["mode"] == "lexical" and result["hits"] and result["warnings"]
     assert "private provider detail" not in json.dumps(result)
 
 
-def test_vector_retrieval_can_find_a_definition_without_lexical_overlap(monkeypatch):
-    monkeypatch.setenv("EMBEDDING_MODEL", "test-embedding")
-    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://embeddings.invalid/v1")
-    monkeypatch.setattr(llm, "embed", lambda texts: [
-        [1.0, 0.0] if text == "eligibility classification" or "license_status" in text else [0.0, 1.0]
-        for text in texts])
-    result = retrieval.search(store.published_model(), "eligibility classification", kinds=["vocabulary"])
+def test_vector_retrieval_can_find_a_definition_without_lexical_overlap():
+    embedder = FakeEmbedder(lambda text: (1, 0) if text == "eligibility classification" or
+                            "license_status" in text else (0, 1))
+    with ai.use(ai.Services(embedder=embedder, store=InMemoryVectorStore())):
+        result = retrieval.search(store.published_model(), "eligibility classification", kinds=["vocabulary"])
     assert result["mode"] == "hybrid"
     hit = next(h for h in result["hits"] if h["ref"] == "vocabulary:license_status")
     assert hit["lexical_score"] == 0 and hit["vector_score"] == 1
 
 
-def test_embedding_client_uses_configured_endpoint_and_validates_response_order(monkeypatch):
-    monkeypatch.setenv("EMBEDDING_MODEL", "embedding-test")
-    monkeypatch.setenv("EMBEDDING_BASE_URL", "https://embeddings.invalid/v1")
-    monkeypatch.setenv("EMBEDDING_API_KEY", "synthetic-test-key")
+def test_embedding_client_uses_configured_endpoint_and_validates_response_order(tmp_path):
+    settings = Settings.from_env({"EMBEDDING_MODEL": "embedding-test",
+                                 "EMBEDDING_BASE_URL": "https://embeddings.invalid/v1",
+                                 "EMBEDDING_API_KEY": "synthetic-test-key"})
 
-    def post(url, **kwargs):
-        assert url == "https://embeddings.invalid/v1/embeddings"
-        assert kwargs["json"] == {"model": "embedding-test", "input": ["first", "second"]}
-        assert kwargs["headers"]["Authorization"] == "Bearer synthetic-test-key"
-        return httpx.Response(200, request=httpx.Request("POST", url), json={"data": [
+    def post(request):
+        assert str(request.url) == "https://embeddings.invalid/v1/embeddings"
+        assert json.loads(request.content) == {"model": "embedding-test", "input": ["first", "second"]}
+        assert request.headers["Authorization"] == "Bearer synthetic-test-key"
+        return httpx.Response(200, json={"data": [
             {"index": 1, "embedding": [0, 1]}, {"index": 0, "embedding": [1, 0]}]})
 
-    monkeypatch.setattr(llm.httpx, "post", post)
-    assert llm.embed(["first", "second"]) == [[1, 0], [0, 1]]
+    transport = HttpTransport(transport=httpx.MockTransport(post))
+    with open_services(settings, directory=tmp_path, transport=transport) as services:
+        assert services.embedder.embed(["first", "second"]).vectors == ((1, 0), (0, 1))
+    transport.close()
 
 
 def test_question_metrics_distinguish_answered_open_and_abandoned():

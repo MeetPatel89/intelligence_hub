@@ -110,7 +110,7 @@ export function Verify() {
           <option value="published">Published v{model.published_version}</option>
           <option value="draft" disabled={!csId}>Draft {csId || "(no change set)"}</option>
         </select>
-        {status?.llm?.configured && (
+        {status?.llm?.json_output && (
           <label className="check"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> LLM planner</label>
         )}
         <button className="btn primary" disabled={busy}>{busy ? "…" : "Ask"}</button>

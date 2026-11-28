@@ -64,7 +64,7 @@ function Header() {
       <Search />
       <div className="spacer" />
       {user.role === "viewer" && <span className="badge warn" title="Viewers can ask questions and report issues; they cannot change the model">read-only</span>}
-      <span className={`badge ${status?.llm?.configured ? "ok" : ""}`} title="Set LLM_BASE_URL and LLM_MODEL to enable">
+      <span className={`badge ${status?.llm?.configured ? "ok" : ""}`} title="Set IHUB_CHAT_MODEL or configure LLM_BASE_URL and LLM_MODEL">
         LLM: {status?.llm?.configured ? status.llm.model : "off (rules)"}
       </span>
       <select

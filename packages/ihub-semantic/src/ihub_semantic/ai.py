@@ -1,0 +1,38 @@
+"""Request-scoped AI dependencies. The standalone semantic library defaults to offline."""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+
+from ihub_core import ChatModel, Embedder, NoOpTelemetry, Telemetry, VectorStore
+
+
+@dataclass(frozen=True)
+class Services:
+    chat: ChatModel | None = None
+    embedder: Embedder | None = None
+    store: VectorStore | None = None
+    telemetry: Telemetry = field(default_factory=NoOpTelemetry)
+    embedding_namespace: str = "catalog"
+
+    def info(self) -> dict:
+        caps = self.chat.capabilities if self.chat else None
+        return {"configured": self.chat is not None, "model": self.chat.model_id if self.chat else None,
+                "embeddings_configured": self.embedder is not None and self.store is not None,
+                "tools": bool(caps and caps.tools), "json_output": bool(caps and caps.json_output)}
+
+
+_current = ContextVar("catalog_ai", default=Services())
+
+
+def current() -> Services:
+    return _current.get()
+
+
+@contextmanager
+def use(services: Services):
+    token = _current.set(services)
+    try:
+        yield services
+    finally:
+        _current.reset(token)

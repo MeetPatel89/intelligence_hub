@@ -9,9 +9,9 @@ from __future__ import annotations
 import json
 import re
 
-import httpx
+from ihub_core import ChatModel, ChatRequest, Message, ProviderError, ToolSpec
 
-from . import assistant_context, llm, refs, rename, retrieval, store, technical
+from . import ai, assistant_context, refs, rename, retrieval, store, technical
 from .compiler import Plan, PlanError
 from .db import QueryRejected
 from .describe import describe_relationship, USE_SHORT
@@ -43,12 +43,12 @@ Answer concisely in plain business language. Mention which proposals or question
 def build_context(selection: dict | None, cs_id: str | None, model: Model, user: dict,
                   messages: list[dict] | None = None) -> dict:
     return assistant_context.build(selection, cs_id, model, user, system=SYSTEM_PROMPT,
-                                   tools=[{"type": "function", "function": t} for t in TOOL_SPECS], messages=messages)
+                                   tools=TOOL_SPECS, messages=messages)
 
 
 # ---------------------------------------------------------------- tools
 
-TOOL_SPECS = [
+TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
     {"name": "search_catalog", "description": "Search datasets, fields, value sets and source tables.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"},
          "domain": {"type": "string"}, "kinds": {"type": "array", "items": {"type": "string"}}},
@@ -92,7 +92,7 @@ TOOL_SPECS = [
          "required": ["about", "text", "ask_role"]}},
     {"name": "get_memory", "description": "Decision log, rejections and answers recorded for an element.",
      "parameters": {"type": "object", "properties": {"element": {"type": "string"}}, "required": ["element"]}},
-]
+])
 
 
 class Ctx:
@@ -209,49 +209,49 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
     if selected and (selection or {}).get("kind") == "domain":
         ctx.domain = selected["id"]
     built = build_context(selection, cs_id, model, user, messages)
+    chat_model = ai.current().chat
+    use_tools = chat_model is not None and chat_model.capabilities.tools
     if mode == "fix" and selection and selection.get("kind") == "correction":
+        use_tools = False
         reply = draft_fix(selection["id"], ctx)
-    elif llm.configured():
+    elif use_tools:
         try:
-            reply = _llm_loop(messages, built, ctx, mode)
-        except httpx.HTTPError:
+            reply = _llm_loop(chat_model, built, ctx, mode)
+        except ProviderError:
             reply = "The model provider could not complete this turn. Any proposals already created are available for review."
     else:
         reply = _fallback(mode if mode in ("explain", "interview") else text, selection, ctx, model)
     run_id = store.record_assistant_run(cs_id=ctx.cs_id, author=user["name"], domain=ctx.domain, mode=mode,
-        selection=selection, model=llm.info()["model"] if llm.configured() else "offline",
+        selection=selection, model=chat_model.model_id if use_tools else "offline",
         prompt_digest=refs.digest(SYSTEM_PROMPT), proposals=ctx.proposals, questions=ctx.questions, budget=built["budget"])
     return {"run_id": run_id, "reply": reply, "proposals": [store.get_proposal(p) for p in ctx.proposals],
             "questions": [store.get_question(q) for q in ctx.questions], "tool_log": ctx.log,
             "change_set_id": ctx.cs_id, "context_sections": built["sections"],
-            "context_budget": built["budget"], "retrieval": built["retrieval"], "llm": llm.configured()}
+            "context_budget": built["budget"], "retrieval": built["retrieval"], "llm": use_tools}
 
 
-def _llm_loop(messages: list[dict], built: dict, ctx: Ctx, mode: str = "chat") -> str:
+def _llm_loop(chat_model: ChatModel, built: dict, ctx: Ctx, mode: str = "chat") -> str:
     if built["budget"]["blocked"]:
         return ("The selected definition, required dependencies and current message exceed the assistant's "
                 "context budget. Select a field or relationship, shorten the message, or increase "
                 "ASSISTANT_INPUT_TOKEN_BUDGET. No proposals were created.")
-    convo = [{"role": "system", "content": built["system"] + "\n\n" + built["context"]}] + built["messages"]
-    tools = [{"type": "function", "function": t} for t in TOOL_SPECS]
+    convo = [Message.from_text("system", built["system"] + "\n\n" + built["context"])]
+    convo.extend(Message.from_text(m["role"], m["content"]) for m in built["messages"])
     for _ in range(8):
-        used = assistant_context.request_cost(convo, tools)
+        used = assistant_context.request_cost(convo, TOOL_SPECS)
         if used > built["budget"]["limit"]:
             return "Reached the assistant context budget. Review any proposals already created, then narrow the request."
         built["budget"]["used"] = used
-        msg = llm.chat(convo, tools=tools)
-        calls = msg.get("tool_calls") or []
-        if not calls:
-            return msg.get("content") or ""
-        convo.append({"role": "assistant", "content": msg.get("content"), "tool_calls": calls})
-        for call in calls:
+        message = chat_model.complete(ChatRequest(tuple(convo), tools=TOOL_SPECS)).message
+        if not message.tool_calls:
+            return message.text
+        convo.append(message)
+        for call in message.tool_calls:
             if len(ctx.log) >= 24:
                 return "Stopped after 24 tool calls. Review the proposals already created before continuing."
-            name = call["function"]["name"]
+            name = call.name
             try:
-                args = json.loads(call["function"].get("arguments") or "{}")
-                if not isinstance(args, dict):
-                    raise ValueError("Tool arguments must be a JSON object")
+                args = call.parse_arguments()
                 if mode == "explain" and name in ("propose_change", "ask_owner"):
                     result = {"error": "Explain mode is read-only"}
                 else:
@@ -263,13 +263,13 @@ def _llm_loop(messages: list[dict], built: dict, ctx: Ctx, mode: str = "chat") -
             if assistant_context.token_cost(payload) > 6000:
                 payload = json.dumps({"truncated": True, "note": "Result is too large; use a more specific request.",
                                       "available_keys": list(result)})
-            convo.append({"role": "tool", "tool_call_id": call["id"], "content": payload})
+            convo.append(Message.from_text("tool", payload, tool_call_id=call.id))
     return "Stopped after too many tool calls."
 
 
 # ---------------------------------------------------------------- deterministic fallback
 
-HELP = """I'm running without an LLM (set LLM_BASE_URL / LLM_MODEL to enable free-form chat), so I understand a few commands about the selected dataset:
+HELP = """The offline assistant supports these commands about the selected dataset:
 - "interview" — walk the onboarding checklist (row meaning, identity, code values, relationships, defaults)
 - "describe fields" — draft missing field descriptions from profiling
 - "suggest relationships" — find matching keys to other datasets and measure them
