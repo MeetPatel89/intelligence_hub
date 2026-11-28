@@ -25,15 +25,15 @@ class Settings:
         embedding_url = env.get("EMBEDDING_BASE_URL") or env.get("LLM_BASE_URL")
         legacy_embedding = env.get("EMBEDDING_MODEL") if embedding_url else None
 
-        def select(modern_key, legacy_model, legacy_url, legacy_key, provider="openai"):
-            selected = env.get(modern_key) or (f"{provider}:{legacy_model}" if legacy_model else None)
+        def select(modern_key, legacy_model, legacy_url, legacy_key):
+            selected = env.get(modern_key) or (f"openai:{legacy_model}" if legacy_model else None)
             options = dict(env)
             for key, old in [("OPENAI_BASE_URL", legacy_url), ("OPENAI_API_KEY", legacy_key)]:
                 if old and (not env.get(modern_key) or not options.get(key)):
                     options[key] = old
             return selected, options
 
-        chat, chat_env = select("IHUB_CHAT_MODEL", legacy_chat, env.get("LLM_BASE_URL"), env.get("LLM_API_KEY"), "openai-chat")
+        chat, chat_env = select("IHUB_CHAT_MODEL", legacy_chat, env.get("LLM_BASE_URL"), env.get("LLM_API_KEY"))
         embed, embed_env = select("IHUB_EMBEDDING_MODEL", legacy_embedding, embedding_url,
                                   env.get("EMBEDDING_API_KEY") or env.get("LLM_API_KEY"))
         telemetry = env.get("IHUB_TELEMETRY", "noop")

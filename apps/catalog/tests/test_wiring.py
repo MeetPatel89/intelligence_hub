@@ -14,7 +14,7 @@ def test_precedence_and_independent_legacy_endpoints():
     env = {"LLM_BASE_URL": "https://chat.invalid/v1", "LLM_API_KEY": "chat-key", "LLM_MODEL": "old",
            "EMBEDDING_MODEL": "vec", "EMBEDDING_BASE_URL": "https://embed.invalid/v1", "EMBEDDING_API_KEY": "emb-key"}
     settings = Settings.from_env(env)
-    assert settings.chat_model == "openai-chat:old" and settings.embedding_model == "openai:vec"
+    assert settings.chat_model == "openai:old" and settings.embedding_model == "openai:vec"
     assert settings.chat_env["OPENAI_BASE_URL"] == env["LLM_BASE_URL"]
     assert settings.embedding_env["OPENAI_BASE_URL"] == env["EMBEDDING_BASE_URL"]
     assert settings.embedding_env["OPENAI_API_KEY"] == env["EMBEDDING_API_KEY"]
@@ -64,13 +64,18 @@ def test_explicit_openai_selector_uses_responses_with_legacy_credentials():
     transport.close()
 
 
-def test_legacy_chat_configuration_keeps_chat_completions_wire_format():
-    settings = Settings.from_env({"LLM_MODEL": "old", "LLM_BASE_URL": "https://gateway.invalid/v1"})
+def test_legacy_chat_configuration_uses_responses():
+    settings = Settings.from_env({"LLM_MODEL": "old", "LLM_BASE_URL": "https://gateway.invalid/v1",
+                                  "LLM_API_KEY": "legacy-key"})
 
     def handle(request):
-        assert request.url.path == "/v1/chat/completions"
-        assert "messages" in json.loads(request.content)
-        return httpx.Response(200, json={"choices": [{"message": {"content": "Ready"}, "finish_reason": "stop"}]})
+        assert request.url.path == "/v1/responses"
+        assert request.headers["authorization"] == "Bearer legacy-key"
+        body = json.loads(request.content)
+        assert body["model"] == "old" and body["store"] is False
+        assert body["input"][-1] == {"role": "user", "content": "Hello"}
+        return httpx.Response(200, json={"status": "completed", "output": [
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Ready"}]}]})
 
     transport = HttpTransport(transport=httpx.MockTransport(handle))
     with open_services(settings, transport=transport):

@@ -6,9 +6,8 @@
 
 **Scope:** This is a consolidated design understanding, not a claim that all of it is implemented or production-certified.
 
-The workspace's implemented model-provider contract uses OpenAI Responses
-for `openai:<model>` and an explicit `openai-chat:<model>` selector for
-Chat Completions gateways. Section 14.1 records the implementation details
+The workspace's implemented OpenAI generation contract uses Responses
+for `openai:<model>` and historical `LLM_*` configuration. Section 14.1 records the implementation details
 needed for agent handoff. [Current developer guide](workspace.md)
 
 ## 1. Start the next conversation here
@@ -439,14 +438,13 @@ apply across the supported model APIs.
 | Model selector | Generation API | Configuration |
 | --- | --- | --- |
 | `openai:<model>` | OpenAI Responses, `POST /responses` | `OPENAI_BASE_URL`, `OPENAI_API_KEY` |
-| `openai-chat:<model>` | Chat Completions, `POST /chat/completions` | `OPENAI_BASE_URL`, `OPENAI_API_KEY` |
 | `anthropic:<model>` | Anthropic Messages, `POST /messages` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` |
 | `metiq:<model>` | Provisional company chat route | Company settings in the MetIQ guide |
 
-For new OpenAI generation, select `IHUB_CHAT_MODEL=openai:<model>`. OpenAI's
+For OpenAI generation, select `IHUB_CHAT_MODEL=openai:<model>`. OpenAI's
 API root defaults to `https://api.openai.com/v1`. A custom root includes its
 version prefix and must serve the selected API. Historical `LLM_MODEL` plus
-`LLM_BASE_URL` settings select the Chat Completions adapter. Embeddings have
+`LLM_BASE_URL` settings select the same Responses provider. Embeddings have
 a separate selector, `IHUB_EMBEDDING_MODEL`, and the OpenAI embedder uses
 `POST /embeddings`. [Application settings and precedence](../apps/catalog/README.md#model-selection-and-startup)
 

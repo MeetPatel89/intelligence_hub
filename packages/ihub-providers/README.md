@@ -13,14 +13,12 @@ Choose the entry point for the operation and wire API your endpoint serves.
 | Factory | Selector | API path relative to the base URL |
 | --- | --- | --- |
 | `create_chat_model` | `openai:<model>` | `POST /responses` |
-| `create_chat_model` | `openai-chat:<model>` | `POST /chat/completions` |
 | `create_chat_model` | `anthropic:<model>` | `POST /messages` |
 | `create_embedder` | `openai:<model>` | `POST /embeddings` |
 
-Use `openai:<model>` for a new OpenAI integration, following OpenAI's
-Responses recommendation. `openai-chat:<model>` serves gateways implementing
-Chat Completions. Both OpenAI generation selectors and the OpenAI embedder
-use `OPENAI_BASE_URL`, defaulting to `https://api.openai.com/v1`, and
+OpenAI generation uses Responses through `openai:<model>`, following OpenAI's
+recommendation. The OpenAI generation client and embedder use
+`OPENAI_BASE_URL`, defaulting to `https://api.openai.com/v1`, and
 `OPENAI_API_KEY`. Configure a custom base URL with its version prefix.
 The neutral `ChatModel.complete()` contract is implemented by each generation
 codec. [OpenAI migration guidance](https://developers.openai.com/api/docs/guides/migrate-to-responses)
@@ -86,15 +84,13 @@ UI conversation history currently stores text turns across requests.
 
 ## Migrating an existing OpenAI selection
 
-An existing `create_chat_model("openai:<model>")` call now sends Responses
-requests. For an endpoint serving Responses, retain that selector and use a
-model supported by the endpoint. For a Chat Completions endpoint, select
-`create_chat_model("openai-chat:<model>")` and keep the corresponding base
-URL and key. The model name follows the colon in either selector.
+`create_chat_model("openai:<model>")` sends Responses requests. Configure an
+API root that serves `POST /responses` and choose a supported model. The
+base URL includes its version prefix, and the model name follows the colon.
 
 The catalog's historical `LLM_MODEL` plus `LLM_BASE_URL` settings resolve to
-`openai-chat:<model>`. An explicit `IHUB_CHAT_MODEL=openai:<model>` selects
-Responses. The application resolves environment precedence before calling
+`openai:<model>` and use Responses. An explicit `IHUB_CHAT_MODEL` takes
+priority. The application resolves environment precedence before calling
 the factories. [Catalog configuration and migration](../../apps/catalog/README.md#model-selection-and-startup)
 
 ## Verification
@@ -103,7 +99,7 @@ Run `uv run pytest packages/ihub-providers/tests` from the workspace root.
 The Responses fixtures exercise sync and async generation, complete ordered
 reasoning replay, multiple tool calls, neutral history, JSON output, refusals,
 incomplete and malformed responses, retries and shared transport admission.
-Separate fixtures cover Chat Completions, embeddings and Anthropic. The
+Separate fixtures cover embeddings and Anthropic. The
 catalog wiring tests exercise its assistant tool loop and JSON planner with
 the installed Responses entry point. These checks use local HTTP fixtures.
 Live OpenAI endpoint verification remains pending.

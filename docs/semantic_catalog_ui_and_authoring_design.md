@@ -569,13 +569,12 @@ A scoped agent that helps build and fix the logical layer. It is a different age
 
 #### 6.1.1 Implemented model API and continuation
 
-For new OpenAI integrations, `IHUB_CHAT_MODEL=openai:<model>` selects
-Responses at `POST /responses`. A Chat Completions gateway uses
-`IHUB_CHAT_MODEL=openai-chat:<model>`. Both use `OPENAI_BASE_URL` and
-`OPENAI_API_KEY`, with `https://api.openai.com/v1` as the default API root.
-Historical `LLM_MODEL` plus `LLM_BASE_URL` settings select the Chat Completions
-adapter. The provider-neutral `ChatModel` contract supports these APIs through
-their codecs. [Configuration and migration](../apps/catalog/README.md#model-selection-and-startup)
+OpenAI generation uses Responses at `POST /responses`. Select
+`IHUB_CHAT_MODEL=openai:<model>` with `OPENAI_BASE_URL` and `OPENAI_API_KEY`,
+using `https://api.openai.com/v1` as the default API root. Historical
+`LLM_MODEL` plus `LLM_BASE_URL` settings select the same Responses provider.
+The provider-neutral `ChatModel` contract supports generation through the
+selected provider's codec. [Configuration and migration](../apps/catalog/README.md#model-selection-and-startup)
 
 The assistant's tool loop keeps returned messages intact. The Responses codec
 retains complete ordered output items in `Message.provider_data`, including encrypted

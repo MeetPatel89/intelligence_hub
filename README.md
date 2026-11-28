@@ -174,19 +174,19 @@ export OPENAI_API_KEY=...
 # export OPENAI_BASE_URL=https://your-gateway.example/v1
 ```
 
-The default OpenAI API root is `https://api.openai.com/v1`. Choose the
-selector that matches the generation API served by your endpoint.
+The default OpenAI API root is `https://api.openai.com/v1`. OpenAI generation
+uses Responses, including requests configured through historical `LLM_*` settings.
 
 | Generation selector | API | Endpoint relative to the API root |
 | --- | --- | --- |
 | `openai:<model>` | OpenAI Responses | `POST /responses` |
-| `openai-chat:<model>` | Chat Completions | `POST /chat/completions` |
 | `anthropic:<model>` | Anthropic Messages | `POST /messages` |
 
-For a Chat Completions gateway, set `IHUB_CHAT_MODEL=openai-chat:<model>`
-and its `OPENAI_BASE_URL` and `OPENAI_API_KEY`. The historical combination of
-`LLM_MODEL` and `LLM_BASE_URL`, with optional `LLM_API_KEY`, selects this
-compatibility adapter. An explicit `IHUB_CHAT_MODEL` takes priority. Chat
+For an OpenAI gateway, set its `OPENAI_BASE_URL` and `OPENAI_API_KEY` and
+select `IHUB_CHAT_MODEL=openai:<model>`. The endpoint must serve Responses.
+The historical combination of `LLM_MODEL` and `LLM_BASE_URL`, with optional
+`LLM_API_KEY`, selects the same Responses provider. An explicit
+`IHUB_CHAT_MODEL` takes priority. Chat
 and embeddings can use different providers. Restart the server after changing
 model configuration. [Catalog settings and migration](apps/catalog/README.md#model-selection-and-startup)
 

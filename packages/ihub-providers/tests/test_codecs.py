@@ -17,27 +17,19 @@ def fixture(name):
     return json.loads((Path(__file__).with_name("fixtures") / (name + ".json")).read_text())
 
 
-@pytest.mark.parametrize("provider", ["openai-chat", "anthropic"])
-def test_chat_wire_roundtrip(provider):
+def test_anthropic_chat_wire_roundtrip():
     def handle(req):
         body = json.loads(req.content)
         assert body["model"] == "example"
-        if provider == "anthropic":
-            assert req.url.path == "/v1/messages" and req.headers["x-api-key"] == "test"
-            assert body["tools"][0]["input_schema"]["type"] == "object"
-            assert body["system"] == "Rules"
-            if len(body["messages"]) > 1:
-                assert body["messages"][-1]["content"][0]["tool_use_id"] == "t1"
-        else:
-            assert req.url.path == "/v1/chat/completions" and req.headers["authorization"] == "Bearer test"
-            assert body["tools"][0]["function"]["name"] == "look"
-            if body["messages"][-1]["role"] == "tool":
-                assert body["messages"][-1]["tool_call_id"] == "t1"
-        return httpx.Response(200, json=fixture("anthropic-chat" if provider == "anthropic" else "openai-chat"))
+        assert req.url.path == "/v1/messages" and req.headers["x-api-key"] == "test"
+        assert body["tools"][0]["input_schema"]["type"] == "object"
+        assert body["system"] == "Rules"
+        if len(body["messages"]) > 1:
+            assert body["messages"][-1]["content"][0]["tool_use_id"] == "t1"
+        return httpx.Response(200, json=fixture("anthropic-chat"))
 
     transport = HttpTransport(transport=httpx.MockTransport(handle))
-    key = "ANTHROPIC_API_KEY" if provider == "anthropic" else "OPENAI_API_KEY"
-    client = create_chat_model(provider + ":example", env={key: "test"}, transport=transport)
+    client = create_chat_model("anthropic:example", env={"ANTHROPIC_API_KEY": "test"}, transport=transport)
     request = ChatRequest((Message.from_text("system", "Rules"), Message.from_text("user", "Hi")),
                           (ToolSpec("look", "Lookup", {"type": "object"}),))
     reply = client.complete(request)

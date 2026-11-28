@@ -29,9 +29,9 @@ against the typed plan, then checks it with the catalog compiler. Provider
 errors retain the existing assistant error response and rule-based planner
 fallback. Human review and the proposal pipeline apply to every model.
 
-The catalog application selects OpenAI Responses with `IHUB_CHAT_MODEL=openai:<model>`
-and a Chat Completions gateway with `IHUB_CHAT_MODEL=openai-chat:<model>`.
-Both implement the neutral `ChatModel` contract. The assistant keeps each
+The catalog application selects OpenAI Responses with `IHUB_CHAT_MODEL=openai:<model>`.
+Historical `LLM_MODEL` plus `LLM_BASE_URL` settings also select Responses.
+The provider implements the neutral `ChatModel` contract. The assistant keeps each
 returned message intact during its tool loop, including opaque `provider_data`
 needed for reasoning continuation. The context budget includes that data.
 The Responses provider uses `store: false` and application-owned history.

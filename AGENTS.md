@@ -10,10 +10,10 @@ lockfile and shared development tools belong at the root. Runtime dependencies
 belong in the member that imports them. Keep concrete provider selection in
 `apps/catalog`. The semantic library receives its AI services by injection.
 
-For OpenAI generation, `openai:<model>` selects the Responses API.
-`openai-chat:<model>` selects Chat Completions for compatible gateways.
-Both use `OPENAI_BASE_URL` and `OPENAI_API_KEY`. The app maps historical
-`LLM_MODEL` plus `LLM_BASE_URL` settings to `openai-chat:<model>`.
+OpenAI generation uses the Responses API. Select `openai:<model>` with
+`OPENAI_BASE_URL` and `OPENAI_API_KEY`. The app maps historical
+`LLM_MODEL` plus `LLM_BASE_URL` settings to the same `openai:<model>` provider.
+The configured endpoint must serve `POST /responses`.
 OpenAI embeddings use the separate `openai` embedder entry point.
 
 `ChatModel` and `ChatRequest` are provider-neutral generation contracts.

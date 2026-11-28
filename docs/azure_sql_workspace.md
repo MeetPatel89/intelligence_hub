@@ -196,9 +196,8 @@ OPENAI_API_KEY=your-model-api-key
 
 The OpenAI API root defaults to `https://api.openai.com/v1`. A gateway serving
 Responses can supply `OPENAI_BASE_URL` with its API root and version prefix.
-A Chat Completions gateway uses `IHUB_CHAT_MODEL=openai-chat:your-chat-model`
-with its `OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` plus
-`LLM_BASE_URL` settings select the Chat Completions adapter. The Azure SQL
+Historical `LLM_MODEL` plus `LLM_BASE_URL` settings also select Responses.
+Every OpenAI generation endpoint must serve `POST /responses`. The Azure SQL
 connection uses the configured SQL identity, and model calls use the selected
 provider's credentials. [Model configuration and migration](../apps/catalog/README.md#model-selection-and-startup)
 

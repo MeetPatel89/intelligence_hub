@@ -26,9 +26,9 @@ The offline path builds neither HTTP pools nor vector files.
 
 | Setting | Behavior |
 | --- | --- |
-| `IHUB_CHAT_MODEL` | Selects a generation entry point and model. `openai:model` uses Responses, `openai-chat:model` uses Chat Completions, and `anthropic:model` uses Messages. |
+| `IHUB_CHAT_MODEL` | Selects a generation entry point and model. `openai:model` uses Responses and `anthropic:model` uses Messages. |
 | `IHUB_EMBEDDING_MODEL` | Selects a separate embedder, e.g. `openai:deployment` or `metiq:model`. |
-| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | API root, including the version path, and credential for OpenAI Responses, Chat Completions or embeddings. The root defaults to `https://api.openai.com/v1`. |
+| `OPENAI_BASE_URL`, `OPENAI_API_KEY` | API root, including the version path, and credential for OpenAI Responses or embeddings. The root defaults to `https://api.openai.com/v1`. |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Messages API root and credential. |
 | `IHUB_TELEMETRY`, `IHUB_CAPTURE_CONTENT` | `noop` by default. `logging` emits JSON on the Uvicorn error logger. `true` explicitly enables request and response capture. |
 | `IHUB_MAX_CONCURRENCY`, `IHUB_HTTP_TIMEOUT` | Shared in-process call limit (8) and HTTP timeout in seconds (90). The request retry budget also bounds attempts. |
@@ -37,8 +37,8 @@ The offline path builds neither HTTP pools nor vector files.
 A named selector takes priority independently for chat and embeddings. For
 a named OpenAI model, explicit
 `OPENAI_*` settings take priority over legacy settings. With legacy selectors,
-`LLM_MODEL` and `LLM_BASE_URL` select `openai-chat:<model>` for existing Chat
-Completions gateways. `EMBEDDING_MODEL` selects embeddings
+`LLM_MODEL` and `LLM_BASE_URL` select `openai:<model>` using Responses.
+`EMBEDDING_MODEL` selects embeddings
 with its own `EMBEDDING_BASE_URL` or the LLM base URL. The embedding key falls
 back from `EMBEDDING_API_KEY` to `LLM_API_KEY`. This keeps independent chat
 and embedding gateways working. Restart the application after changing settings.
@@ -48,13 +48,13 @@ priority when set. `LLM_MODEL` requires `LLM_BASE_URL`, and `EMBEDDING_MODEL`
 requires either `EMBEDDING_BASE_URL` or `LLM_BASE_URL`. Keeping all named and
 legacy model selectors empty starts the offline catalog.
 
-For a new OpenAI integration, set `IHUB_CHAT_MODEL=openai:<model>` and
+For OpenAI generation, set `IHUB_CHAT_MODEL=openai:<model>` and
 `OPENAI_API_KEY`. The provider sends `POST /responses`. A custom
-`OPENAI_BASE_URL` must serve that endpoint. To migrate an existing deployment,
-set the named selector explicitly. It can reuse the legacy endpoint and key
-when corresponding `OPENAI_*` settings are absent. A gateway that serves
-Chat Completions uses `IHUB_CHAT_MODEL=openai-chat:<model>`. Select the API
-explicitly for custom gateways. [OpenAI provider details](../../packages/ihub-providers/README.md)
+`OPENAI_BASE_URL` must serve that endpoint. A named selector can reuse
+the legacy endpoint and key
+when corresponding `OPENAI_*` settings are absent. Every OpenAI generation
+endpoint configured through named or legacy settings must serve Responses.
+[OpenAI provider details](../../packages/ihub-providers/README.md)
 
 ```bash
 export IHUB_CHAT_MODEL=openai:your-chat-model
@@ -64,11 +64,11 @@ export IHUB_EMBEDDING_MODEL=openai:your-embedding-model
 uv run catalog serve
 ```
 
-For a Chat Completions gateway, use the matching selector and endpoint.
+For an OpenAI gateway, configure its Responses API root.
 
 ```bash
-export IHUB_CHAT_MODEL=openai-chat:your-chat-model
-export OPENAI_BASE_URL=https://your-chat-gateway.example/v1
+export IHUB_CHAT_MODEL=openai:your-chat-model
+export OPENAI_BASE_URL=https://your-responses-gateway.example/v1
 export OPENAI_API_KEY=...
 uv run catalog serve
 ```

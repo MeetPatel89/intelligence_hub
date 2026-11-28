@@ -10,7 +10,7 @@ dependency closure. The root project supplies the local development environment.
 | Distribution | Owns | Guide |
 | --- | --- | --- |
 | `ihub-core` | Model requests, responses, capabilities, embeddings, filters, vector records, telemetry protocols, retry policy, entry-point lookup and fakes | [Core contracts](../packages/ihub-core/README.md) |
-| `ihub-providers` | HTTP pools, concurrency, deadlines, retries, batching, model factories, OpenAI Responses, Chat Completions compatibility, embeddings and Anthropic codecs | [Provider kit](../packages/ihub-providers/README.md) |
+| `ihub-providers` | HTTP pools, concurrency, deadlines, retries, batching, model factories, OpenAI Responses, embeddings and Anthropic codecs | [Provider kit](../packages/ihub-providers/README.md) |
 | `ihub-metiq` | Company settings, gateway headers, response parsing and provisional chat | [MetIQ plugin](../packages/ihub-metiq/README.md) |
 | `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
 | `ihub-observability` | Logging and recording sinks, content capture and completed-call records | [Observability](../packages/ihub-observability/README.md) |
@@ -98,26 +98,21 @@ selects another collection. A deployment can rebuild that directory from its
 catalog and source metadata. Keep the authoring database when replacing the
 derived index. [Configuration variables and precedence](../apps/catalog/README.md)
 
-Use `IHUB_CHAT_MODEL=openai:<model>` for OpenAI Responses. Select
-`openai-chat:<model>` for a Chat Completions gateway. Both selectors use
-`OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` and
-`LLM_BASE_URL` settings select the Chat Completions adapter. Embeddings
-continue to use `openai:<model>` with the embeddings endpoint. This selection
-lets new integrations follow the Responses recommendation while preserving
-the wire format required by existing gateways. The provider guide covers
+OpenAI generation uses Responses. Select `IHUB_CHAT_MODEL=openai:<model>`
+with `OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` and
+`LLM_BASE_URL` settings select the same Responses provider. Embeddings
+use `openai:<model>` with the embeddings endpoint. The provider guide covers
 reasoning continuation, function calling and JSON output.
 [OpenAI provider kit](../packages/ihub-providers/README.md)
 
 The neutral `ChatModel` and `ChatRequest` names describe generation across
 providers. The `openai` chat entry point constructs `OpenAIResponsesCodec`
-in `ihub_providers.responses`. The `openai-chat` entry point constructs
-`OpenAIChatCodec` in `ihub_providers.openai`. Their shared binding configures
-the base URL and key. The OpenAI embedder has its own entry point and codec.
+in `ihub_providers.responses`. Its binding in `ihub_providers.openai`
+configures the base URL and key. The OpenAI embedder has its own entry point and codec.
 The Responses codec requests a JSON object through `text.format`, retains
 the current tool schemas with `strict: false` and uses model generation defaults.
 
-For an existing named `openai:<model>` configuration, confirm the endpoint
-serves Responses. A Chat Completions endpoint uses `openai-chat:<model>`.
+For every OpenAI generation configuration, confirm the endpoint serves Responses.
 An explicit named selector overrides legacy selection, and explicit `OPENAI_*`
 settings override legacy defaults for named models. The app's settings module
 keeps independent chat and embedding configuration. Restart the app after
@@ -178,7 +173,7 @@ use local JSON fixtures. The two live SQL integration cases opt in via
 For a focused Responses integration check, run
 `uv run pytest packages/ihub-providers/tests apps/catalog/tests/test_wiring.py`.
 These fixtures verify the API selector, credentials, sync and async calls,
-reasoning replay, JSON planning and legacy gateway compatibility. Live OpenAI
+reasoning replay, JSON planning and legacy configuration mapping. Live OpenAI
 endpoint verification remains pending.
 
 The modeling evaluator launches a fresh process and temporary database. Its
