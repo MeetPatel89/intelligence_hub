@@ -133,3 +133,19 @@ the collection. The first search embeds visible documents, and later searches
 embed new or changed text. Existing catalog databases continue to hold
 authoring history. Any old `retrieval_embeddings` table is ignored and can
 remain in place. The catalog never needs that table to rebuild its index.
+
+## Knowledge Studio
+
+Open `/#/studio` to import queries, review a session or inspect published
+definitions. `/api/studio` serves the authoring APIs. `/api/ask` resolves
+published recipes and accepts reviewed inputs. For an existing local
+read-only SQLite source, set `CATALOG_PROFILE=local`, `CATALOG_SOURCE=sqlite`
+and `CATALOG_SQLITE_PATH` to the source file. Each resolved source path has
+a separate catalog in the configured data directory. The local adapter accepts
+the configured source schema alias for T-SQL imports.
+
+For a deployment behind an authenticating gateway, select
+`CATALOG_IDENTITY_MODE=trusted_proxy` and configure `CATALOG_GATEWAY_KEY`
+on the gateway and application server. The gateway owns the three trusted
+headers. The default demo mode retains persona switching.
+[Workflow, endpoint contracts and deployment assumptions](../../docs/knowledge_studio.md)

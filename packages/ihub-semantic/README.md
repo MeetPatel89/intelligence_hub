@@ -75,3 +75,17 @@ subprocess against a disposable catalog. With `--llm`, the worker resolves
 the installed application's `ihub.semantic_wiring/catalog` entry point
 after selecting its temporary data directory. This keeps evaluation usable
 from the domain wheel and lets the application own live provider selection.
+
+## Query-first builder
+
+`ihub_semantic.studio` adds a durable batch workflow over the existing
+proposal store. Its version-one query definition extends `reference_query`.
+Rules and business concepts share normal catalog history and YAML export.
+The standalone analyzer retains scoped SQLGlot evidence. The compiler binds
+approved fields, vocabularies, predicates, matching rules and metric grain.
+Checkpoints and immutable artifacts live in additional SQLite tables created
+by `store.init()`. Published recipe execution requires an exact approval
+receipt and current source bindings. The source adapter's `metadata(names)`
+operation discovers specified tables and views without sampling their rows.
+The [Studio guide](../../docs/knowledge_studio.md) includes the supported SQL
+subset, validation semantics, role policy and runnable examples.

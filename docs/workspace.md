@@ -293,3 +293,13 @@ For a deployment from a checkout, use `uv sync --frozen --no-dev --package catal
 ODBC and Entra Python dependencies are included. Add
 `--extra metiq` for the company plugin. Set `CATALOG_HOME` and the active
 profile explicitly when the service manager chooses the working directory.
+
+## Query-first knowledge authoring
+
+Knowledge Studio uses the same catalog proposals, domain model, source adapters
+and injected AI services as the workbench. Its workflow, immutable input
+artifacts, revision guards, optional gateway identity and API routes are
+documented in the [implementation and operations guide](knowledge_studio.md).
+Run a disposable two-query workspace with
+`uv run python samples/producer_licensing/studio_demo.py` after building the UI.
+The dedicated browser check is `npm --prefix apps/catalog/ui run test:studio`.

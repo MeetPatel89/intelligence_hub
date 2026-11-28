@@ -334,3 +334,16 @@ What is worth carrying into the main project:
 | 7 Memory | Published model, verified examples as publish gates, decision log incl. rejections with "element changed since recorded" flags, conventions, correction loop with reporter notification, session overrides (never saved), one-click counterexample from a rejection | — |
 
 The catalog store uses SQLite. The prototype also uses a rule-based planner for a small question grammar and header-based identity.
+
+## Try Knowledge Studio
+
+Build the frontend, then start a disposable workspace with two synthetic
+licensing reports. The [Knowledge Studio walkthrough](docs/knowledge_studio.md#run-the-two-query-example)
+covers batch import, owner decisions, reference comparisons and publication.
+
+```bash
+uv sync --frozen
+npm --prefix apps/catalog/ui ci
+npm --prefix apps/catalog/ui run build
+uv run python samples/producer_licensing/studio_demo.py
+```

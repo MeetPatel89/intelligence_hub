@@ -48,3 +48,221 @@ per tenant are necessary for an enterprise installation. Domain selection
 organizes a workspace and does not authorize access to a different tenant.
 The design handoffs describe additional adapters and policy integrations.
 This implementation keeps the existing adapter, provider and planner boundaries.
+
+## Run the two-query example
+
+From the repository root, use Python 3.13 or newer and Node with npm.
+
+```bash
+uv sync --frozen
+npm --prefix apps/catalog/ui ci
+npm --prefix apps/catalog/ui run build
+uv run python samples/producer_licensing/studio_demo.py
+```
+
+Open **Knowledge Studio** at `http://127.0.0.1:8000/#/studio`. Choose **Build
+from queries**, enter a session name, upload
+[samples/producer_licensing/studio_queries.json](../samples/producer_licensing/studio_queries.json),
+then choose **Analyze queries**. The harness creates a separate SQLite source
+and catalog in a temporary directory. Pass `--directory /path/to/demo` to keep
+them across restarts. The existing licensing walkthrough has a different
+physical schema and remains available under its usual profile.
+
+The example contains the supplied count query and the supplied LOA joins
+with an explicit detail projection. The question supplied the FROM/JOIN
+fragment. The example selects producer ID, LOA code and classification so
+the validation has a defined result shape. A standalone FROM fragment stays
+available as evidence until its projection is supplied.
+
+Use the business-owner persona in **Review**. Confirm metric-specific grain,
+keep the observed status scope, preserve lookup multiplicity and choose
+**Require a caller input** for the producer ID. A reviewer runs **Validate**,
+inspects the semantic diff under **Publish**, approves that revision and
+publishes it. **Verify / ask** accepts the original questions. A recipe with
+required inputs shows a bound-input form. To exercise grouping, expand the
+counting-grain decision and select a counting field before validation.
+
+| Synthetic reference | Observed behavior |
+| --- | --- |
+| Active agent license count | Both original and compiled queries return **2**. The three records include two identical counting tuples with different license IDs and audit fields. The other tuple differs in raw status. Null dates survive deduplication. Extra Agent and Agency key rows leave the count unchanged. |
+| License and LOA details | Both implementations return the complete **15-row multiset**. The fixture includes two qualifying Agent keys, duplicate matching classifications, an Agency match and an unmapped kind. The lookup uses LOA code, jurisdiction and the ordered CASE mapping. The product-line condition remains in WHERE. |
+
+The SQLite tests also exercise different jurisdictions, missing matches,
+different participating dates, an empty population, unapproved dimensions,
+row limits and schema drift. Outcomes on this synthetic source establish the
+specified edge behavior. Business-owner review and source-specific validation
+remain separate evidence.
+
+## Workflow and storage
+
+The session moves from draft through analyzing, awaiting review, validating,
+ready, approved and published. Failed, paused and repair-required sessions
+can be resumed. Cancel closes its current draft. Four bounded workers parse
+and interpret independent items. Each completed item is checkpointed with its
+artifact hash. A run token prevents an interrupted worker from writing into a
+later revision. A worker interrupted by a process restart can be paused from
+**Queries** and resumed. In-flight source reads and provider requests are
+bounded by their adapter deadlines. Cancellation revokes their ability to
+commit results.
+
+SQLGlot retains the original statement tree, source offsets, parser version,
+scope parentage, resolved names and output projections. Qualified copies
+serve name resolution. Pattern recognition builds typed contracts on a
+separate draft. Unsupported lowering discards its partial rules. Query modes
+are fully modeled, verified SQL-backed, and evidence only. Source grants and
+the execution admission policy apply to both executable modes.
+
+Inference uses the injected JSON-capable ChatModel. A tool-free request receives
+the submitted question, SQL, verified schema, proposed bindings, domain-scoped
+catalog context, earlier decisions and any submitted documentation. Its output
+must match the observation schema and cite real AST ordinals and assets.
+Invalid responses produce an inference-failure status. Source data
+rows and expected test results stay outside this prompt. With generation off,
+the workflow produces deterministic findings and human decisions.
+
+Reconciliation compares executable definitions and source bindings before
+suggesting meaning. The same relationship can back a join and an EXISTS.
+CASE mappings can explain a raw literal used by another query. Competing
+code sets and interpretations generate decisions. Similar catalog hits can
+be chosen by a reviewer. A shared concept can bind several datasets. Direct
+observations, schema checks, profiling, inference, review, result comparison
+and conflicts have independent evidence fields. Review can assign or defer
+a decision. Either keeps atomic publication pending.
+
+The current catalog still owns authoritative definitions:
+
+| Contract | Storage and use |
+| --- | --- |
+| Dataset, field, vocabulary | Existing objects and identifiers. Physical fields use introspection. CASE mappings use the existing vocabulary contract. |
+| Rule | A versioned executable value filter, relationship, related-record predicate or distinct-tuple metric. Relationship uses preserve operand order and contextual prerequisites. |
+| Concept | A reviewed business concept or property with explicit bindings. |
+| ReferenceQuery | Existing shape plus an optional version-one definition. It records the immutable artifact, source, implementation, questions, inputs, dependencies, reporting scope, owner and result columns. Historical queries continue to round-trip through the workbench and YAML. |
+
+Startup applies idempotent `CREATE TABLE IF NOT EXISTS` migrations in
+`store.init`. New tables are `studio_sessions`, `studio_artifacts`,
+`studio_items`, `studio_expectations`, `studio_holdouts`, `studio_changesets`, `studio_events`
+and `studio_releases`. Existing catalog rows require no rewrite. The original
+SQL is content-addressed by connection, dialect and exact text. Draft objects
+are ordinary catalog proposals. A material rebuild can create a superseding
+change set, retaining the earlier proposals for audit.
+
+Validation rebinds the source, checks shared contracts and catalog regression
+cases, profiles relevant data and compiles the reviewed definitions. Reference
+and compiled executions share a SQLite read transaction or SQL Server SNAPSHOT
+isolation. The comparison checks columns and typed rows, retains duplicates,
+and respects an explicit output order. Oversized results, unavailable snapshots
+and failed source reads block equivalence approval. Optional
+business expectations are compared independently against the reference.
+Profile counts describe the visible source at the recorded time.
+
+A metric can be grouped on one explicitly approved raw counting field. Each
+approved grouping gets its own complete reference comparison. Both the API and
+compiler reject unsupported dimensions. User-adjustable values are limited to
+reviewed equality filters. SQL-backed parameters use recorded literal spans
+and DBAPI bindings. Eligibility constants retain their original SQL types.
+
+Approval covers the change set, proposal decisions, business decisions, report
+and catalog baseline. Publication checks the source fingerprint again and
+commits catalog history and execution receipts in one SQLite writer transaction.
+A concurrent catalog update returns HTTP 409. Analyze again to reconcile.
+A reuse-only import records its review against the existing version. Published
+query documents use the existing hybrid ranker and lexical fallback. Validation
+prepares a content-addressed query search collection when embeddings are
+available. Consumption checks the approved question, inputs, definition,
+dependency and source fingerprints before reading the source. Revert through
+the existing version-to-change-set workflow. Receipts cover the specific
+approved content and cannot authorize later edits.
+
+## HTTP contracts
+
+The interactive FastAPI schema is available at `/docs`. Studio endpoints
+use the existing server identity. Authors read draft material. Developers
+and reviewers import and run analysis or validation. Business owners and
+reviewers resolve meaning. Reviewers approve and publish.
+
+| Route under `/api/studio` | Contract |
+| --- | --- |
+| `GET /` (also `GET /api/studio`) | Published counts, configured connection and persisted session summaries, optionally restricted by domain. |
+| `POST /preview` | Multipart SQL, CSV or JSON, up to 2 MB. Returns editable question/SQL/source/dialect rows before registration. |
+| `POST /sessions` | Title, domain, request key, and 1–64 query records. Optional scope, documentation, tags, inference and new domain label. Repeating the same import key and payload returns the same session. |
+| `GET /sessions/{id}` | Current revision, state, progress, decisions, findings, validation, approval and change set. |
+| `POST /sessions/{id}/queries` | Append records with the current revision. Duplicate SQL artifacts accumulate distinct question formulations. |
+| `GET /sessions/{id}/queries/{artifact}` | Immutable SQL, scoped AST, verified source snapshot, observations and optional expected results. |
+| `POST /sessions/{id}/analyze`, `/validate` | Supply `{"revision": n}`. HTTP 202 reserves a worker and returns its checkpoint. |
+| `GET /sessions/{id}/events`, `/events/stream` | Ordered event records with an `after` cursor. The SSE endpoint supports Last-Event-ID. |
+| `POST /sessions/{id}/decisions/{decision}` | Current revision, a choice from that decision, optional note and explicitly approved grain dimensions. Corrections and assignments require notes. |
+| `POST /sessions/{id}/control/pause`, `/control/cancel` | Stop further checkpoint writes for the current run. Analyze resumes a paused session. |
+| `POST /sessions/{id}/approve`, `/publish` | Exact revision and reviewer identity. A publication retry returns the committed revision. The ordinary change-set publish endpoint also enforces Studio ownership. |
+| `GET /inbox`, `/library`, `/object` | Paged decision inbox, published catalog search and object detail with upstream/downstream references, changes, validation and history. |
+
+A query import record includes `question`, `sql`, `connection` and `dialect`.
+JSON records can additionally include business-supplied expected results, for
+example `"expected": {"columns":["total"],"rows":[[2]],"ordered":false}` for
+a query with a result column named `total`. An optional `holdouts` array
+accepts objects with a separate `question` and an expected routing disposition
+of `select` or `clarify`. Validation exercises the production recipe selector
+after review. The inference prompt excludes these cases. Register an expected result with
+its original column names. Its rows and the SQL artifact remain immutable
+within the session. `POST /api/ask` also accepts a dictionary of reviewed
+`parameters` and an optional approved `dimension`.
+
+## User interface and operations
+
+The landing page shows published counts, continued work and review attention.
+The importer previews batches and can reopen registered queries. Session URLs
+restore any of the Queries, Findings, Review, Validate and Publish stages.
+The shared object inspector exposes evidence, source schema, structured
+definitions, dependencies, SQL variants and review history on demand. The
+published library and decision inbox paginate. Sources, dataset diagrams,
+Verify / ask and catalog history link to their existing workspaces.
+
+SQLite catalog data includes submitted SQL literals, documentation, business
+decisions and expected results. Apply deployment access controls, encryption,
+backup and retention policies to this directory. The app defaults to its
+historical persona mode for local development. For managed access configure
+`CATALOG_IDENTITY_MODE=trusted_proxy` and a server-side `CATALOG_GATEWAY_KEY`.
+The authenticating gateway must remove inbound identity and gateway-key
+headers, inject the verified X-User and X-Role and supply X-Catalog-Gateway-Key
+on each API request over a protected connection. The UI disables persona
+switching in this mode. The source account must have the appropriate read-only,
+row and column grants. A deployment shares one source principal. Use an
+isolated workspace and appropriately restricted principal per authorization
+boundary.
+
+The existing telemetry service receives workflow and query spans. Provider
+calls use its existing token and content-capture controls. Durable event
+records correlate session revisions, query artifacts, decisions and catalog
+versions. Query detail reports inference status and token usage. No external
+tracing service is required.
+
+## Verification and delivery boundaries
+
+```bash
+uv run tools/check.py
+uv run python -m ihub_semantic.evaluate
+npm --prefix apps/catalog/ui run build
+npm --prefix apps/catalog/ui exec -- playwright install chromium
+npm --prefix apps/catalog/ui run test:studio
+```
+
+The browser test starts its own disposable source and catalog. It covers
+upload, session restoration, targeted decisions, grouping approval, reference
+comparison, final approval, publication and answering. It runs an axe scan on
+the landing page and checks mobile overflow.
+
+The declarative compiler covers raw projections, scalar literal filters,
+ordered string CASE mappings, conjunctive inner/left matches and the
+distinct-tuple/related-record count shape. Other admitted read-only constructs
+can use exact, reviewed SQL-backed recipes. Unknown functions, out-of-scope or
+ambiguous bindings, unsupported inputs and write statements remain evidence.
+Unmapped CASE values return NULL. Numeric decimal tolerances, arbitrary metric
+composition, temporal joins and cross-source execution require additional
+contracts. Imported metrics do not establish business entity identity.
+
+Changesets publish atomically. The application uses in-process workers with
+durable checkpoints and explicit resume. Recovery across a fleet, partitioned
+publication, richer identity policies, scheduled holdout evaluation across sources, background
+schema-change monitoring and scheduled revalidation are follow-on work.
+A sensible next release would first exercise SQL Server snapshot permissions
+and deployment identity in the target tenant, then expand holdout coverage
+and native SQL equivalence fixtures before broadening the compiler.
