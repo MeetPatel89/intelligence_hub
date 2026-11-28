@@ -2,12 +2,14 @@
 
 import json
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from catalog_api.app import app
-from ihub_core import ChatResponse, Message, ToolCall
+from ihub_core import AuthenticationError, ChatResponse, InvalidRequestError, Message, RateLimitError, ToolCall, UnavailableError
 from ihub_core.testing import FakeChatModel
-from ihub_semantic import ai, retrieval, store
+from ihub_semantic import ai, assistant, retrieval, store
 from ihub_semantic.model import Model
 
 
@@ -63,3 +65,99 @@ def test_empty_catalog_can_propose_a_first_domain_even_when_source_is_unavailabl
     assert [p["status"] for p in out["proposals"]] == ["pending"]
     assert store.get_model(out["change_set_id"]).get("domain", "permits")["label"] == "Permits"
     assert "private connection detail" not in json.dumps(out)
+
+
+WB = {"sql": "SELECT TOP (4) a.APPOINTMENT_ID FROM dbo.PRODUCER_APPOINTMENTS AS a WHERE a.STATUS = 'A'",
+      "dialect": "tsql", "question": "Which appointments are active?"}
+DOMAIN = {"domain": "contracting"}
+
+
+def test_parse_and_apply_workbench_options_against_successive_drafts():
+    def respond(request):
+        last = request.messages[-1]
+        if last.role == "user":
+            return call("parse_reference_query")
+        result = json.loads(last.text)
+        if "findings" in result:
+            assert not result["errors"]
+            finding = next(f for f in result["findings"] if f["kind"] in ("dataset", "filter") and f["options"])
+            opt = finding["options"][0]
+            assert set(opt) == {"label", "index", "needs_confirmation_by"}
+            assert "detail" in finding and "evidence" in finding and finding["spans"]
+            return call("apply_extraction_option", finding_id=finding["id"], title=finding["title"],
+                        option_index=opt["index"], option={"proposals": ["untrusted body"]})
+        assert result["proposals"], result
+        if len(store.list_proposals(result["change_set_id"])) == 1:
+            return call("parse_reference_query")
+        return reply("Proposed the dataset and population filter.")
+
+    out = turn(FakeChatModel(respond), "Draft the dataset and its population filter", workbench=WB, selection=DOMAIN)
+    assert len(out["proposals"]) == 2
+    ds, filtered = out["proposals"]
+    assert ds["after"]["domain"] == "contracting" and ds["needs_confirmation_by"] == "developer"
+    assert filtered["needs_confirmation_by"] == "business_owner"
+    for p in out["proposals"]:
+        assert p["status"] == "pending" and p["channel"] == "assistant"
+        assert f"Reference query: {WB['question']}" in p["evidence"]
+        assert any(e.startswith("SQL: ") for e in p["evidence"])
+    assert store.published_model().dataset(ds["element_id"]) is None
+
+
+def test_explicit_sql_and_source_dialect_work_without_a_workbench(monkeypatch):
+    from ihub_semantic.sources import AzureSqlSource
+    monkeypatch.setattr(assistant, "active_source", lambda: AzureSqlSource())
+    fake = FakeChatModel([call("parse_reference_query", sql=WB["sql"]), reply("Parsed T-SQL.")])
+    out = turn(fake, "Inspect this source query", selection=DOMAIN)
+    parsed = out["tool_log"][0]["result"]
+    assert parsed["dialect"] == "tsql" and parsed["domain"] == "contracting" and not parsed["errors"]
+    assert any(f["title"] == "PRODUCER_APPOINTMENTS is not published yet" for f in parsed["findings"])
+
+
+def test_apply_refuses_stale_finding_title_index_and_explain_writes():
+    parsed = turn(FakeChatModel([call("parse_reference_query"), reply("Parsed.")]), "Inspect", workbench=WB, selection=DOMAIN)
+    save = next(f for f in parsed["tool_log"][0]["result"]["findings"] if f["kind"] == "save")
+    args = {"finding_id": save["id"], "title": save["title"], "option_index": 0}
+    for current, overrides, text, expected in [
+        (WB, {}, "Explain this", "read-only"),
+        (WB, {"title": "different title"}, "Save it", "Stale finding"),
+        (WB, {"finding_id": "unknown"}, "Save it", "Stale finding"),
+        (WB, {"option_index": -1}, "Save it", "option index"),
+        ({**WB, "question": "A different query purpose"}, {}, "Save it", "Stale finding"),
+    ]:
+        fake = FakeChatModel([call("apply_extraction_option", **(args | overrides)), reply("No proposal.")])
+        out = turn(fake, text, workbench=current, selection=DOMAIN)
+        assert expected in out["tool_log"][0]["result"]["error"]
+        assert not out["change_set_id"] and not out["proposals"]
+
+
+def test_discovery_tools_list_and_describe_without_exposing_source_rows():
+    fake = FakeChatModel([call("list_source_tables"), call("describe_table", table="producer_licenses"),
+                          call("describe_table", table="unknown"), reply("Inspected the source.")])
+    out = turn(fake, "Explain the source tables")
+    tables, details, missing = [entry["result"] for entry in out["tool_log"]]
+    assert any(t["dataset"] == "licenses" and t["row_count"] for t in tables["tables"])
+    assert details["dataset"] == "licenses" and details["name"] == "PRODUCER_LICENSES"
+    assert any(c["pk"] for c in details["columns"])
+    assert "foreign_keys" in details and "rows" not in details
+    assert "Unknown source table" in missing["error"]
+
+
+@pytest.mark.parametrize("error, category", [
+    (AuthenticationError, "authentication"), (RateLimitError, "rate limit"),
+    (InvalidRequestError, "rejected the request"), (UnavailableError, "unreachable"),
+])
+def test_provider_failure_is_categorized_and_detail_stays_in_log(error, category, caplog):
+    fake = FakeChatModel([error("private provider detail")])
+    out = turn(fake, "Explain this", workbench=WB)
+    assert category in out["reply"] and "private provider detail" not in json.dumps(out)
+    assert "private provider detail" in caplog.text
+
+
+def test_compound_extraction_option_rolls_back_on_a_later_error():
+    before = store.list_change_sets()
+    option = {"proposals": [
+        {"kind": "domain", "element_id": "permits", "after": {"id": "permits", "label": "Permits"}},
+        {"kind": "dataset", "element_id": "bad", "after": {"id": "bad"}}]}
+    response = TestClient(app).post("/api/extract/apply", json={"option": option})
+    assert response.status_code == 400
+    assert store.list_change_sets() == before

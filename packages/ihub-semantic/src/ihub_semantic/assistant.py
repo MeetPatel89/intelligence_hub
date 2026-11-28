@@ -7,18 +7,26 @@ It cannot accept, certify, or publish.
 from __future__ import annotations
 
 import json
+import logging
 import re
 
-from ihub_core import ChatModel, ChatRequest, Message, ProviderError, ToolSpec
+from sqlalchemy.exc import DBAPIError
+from ihub_core import (
+    AuthenticationError, ChatModel, ChatRequest, InvalidRequestError, Message, ProviderError,
+    ProviderTimeoutError, RateLimitError, ResponseFormatError, ToolSpec, UnavailableError,
+)
 
 from . import ai, assistant_context, refs, rename, retrieval, store, technical
 from .compiler import Plan, PlanError
 from .db import QueryRejected
 from .describe import describe_relationship, USE_SHORT
 from .diff import get_at, parse_dotted, set_at
-from .extract import extract, humanize
+from .extract import apply_option, extract, humanize
 from .model import Model
 from .runtime import ask, execute_plan, expected_operations
+from .sources import active_source
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You help business owners and developers maintain a semantic catalog.
 You produce proposals and questions, never final decisions.
@@ -44,6 +52,7 @@ When authoring from trusted SQL, follow this order:
 6. Save the SQL and its question as a reference query in the active domain.
 7. Verify the modeled answer against the trusted query.
 Use the current Query workbench section when the user refers to their SQL or a finding.
+Use parse_reference_query to inspect it, then apply_extraction_option to stage a chosen option.
 Answer concisely in plain business language. Mention which proposals or questions you created."""
 
 
@@ -56,6 +65,8 @@ def build_context(selection: dict | None, cs_id: str | None, model: Model, user:
 
 
 # ---------------------------------------------------------------- tools
+
+OFFSET = {"type": "integer", "minimum": 0, "description": "Start at next_offset to read the next page."}
 
 TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
     {"name": "search_catalog", "description": "Search datasets, fields, value sets and source tables.",
@@ -76,9 +87,16 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
          "dataset": {"type": "string"}, "target": {"type": "string"},
          "match": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}},
          "required": ["dataset", "target", "match"]}},
-    {"name": "parse_reference_query", "description": "Extract proposals from a SQL query.",
+    {"name": "list_source_tables", "description": "List discovered tables, row counts and mapped datasets.",
+     "parameters": {"type": "object", "properties": {"offset": OFFSET}}},
+    {"name": "describe_table", "description": "Get a source table's columns, primary key and foreign key references.",
+     "parameters": {"type": "object", "properties": {"table": {"type": "string"}, "offset": OFFSET}, "required": ["table"]}},
+    {"name": "parse_reference_query", "description": "Inspect findings and numbered options. Defaults to the workbench SQL, dialect and question.",
      "parameters": {"type": "object", "properties": {"sql": {"type": "string"}, "dialect": {"type": "string"},
-                                                     "question": {"type": "string"}}, "required": ["sql"]}},
+                                                     "question": {"type": "string"}, "offset": OFFSET}}},
+    {"name": "apply_extraction_option", "description": "Stage an option from the last parsed query or current workbench as pending proposals for review.",
+     "parameters": {"type": "object", "properties": {"finding_id": {"type": "string"}, "title": {"type": "string"},
+         "option_index": {"type": "integer", "minimum": 0}}, "required": ["finding_id", "title", "option_index"]}},
     {"name": "run_question", "description": "Answer a business question against the draft model.",
      "parameters": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}},
     {"name": "propose_change",
@@ -108,6 +126,7 @@ class Ctx:
     def __init__(self, cs_id: str | None, user: dict, workbench: dict | None = None):
         self.cs_id, self.user = cs_id, user
         self.workbench = workbench
+        self.parsed_query: dict | None = None
         self.domain: str | None = None
         self.proposals: list[str] = []
         self.questions: list[str] = []
@@ -140,6 +159,65 @@ def apply_edits(doc: dict | None, edits: list[dict]) -> dict | None:
     return doc
 
 
+def _page(key: str, items: list, offset: int, **metadata) -> dict:
+    """Send complete entries under the tool-loop budget, with a cursor for larger schemas or queries."""
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    page = {**metadata, key: [], "total": len(items), "next_offset": None}
+    size = assistant_context.token_cost(page)
+    for index, item in enumerate(items[offset:], offset):
+        cost = assistant_context.token_cost(item)
+        if page[key] and size + cost > 5500:
+            page["next_offset"] = index
+            break
+        page[key].append(item)
+        size += cost
+    return page
+
+
+def _reference_query(args: dict, ctx: Ctx) -> dict:
+    wb = ctx.workbench or {}
+    sql = args.get("sql", wb.get("sql", ""))
+    if not isinstance(sql, str) or not sql.strip():
+        raise ValueError("Enter SQL in Query workbench or supply sql to parse_reference_query.")
+    return {"sql": sql, "dialect": args.get("dialect") or wb.get("dialect") or active_source().dialect,
+            "question": args.get("question", wb.get("question", ""))}
+
+
+def _parse_query(args: dict, ctx: Ctx, model: Model) -> dict:
+    previous_page = args.get("offset") and not any(k in args for k in ("sql", "dialect", "question"))
+    query = ctx.parsed_query if previous_page and ctx.parsed_query else _reference_query(args, ctx)
+    ctx.parsed_query = query
+    res = extract(**query, model=model, domain=ctx.domain)
+    findings = [{k: f[k] for k in ("id", "kind", "title", "detail", "severity", "conflict", "spans")} | {
+        "evidence": [e for e in f["evidence"] if isinstance(e, str)],
+        "options": [{"index": i, "label": o["label"], "needs_confirmation_by": o.get("needs_confirmation_by") or "developer"}
+                    for i, o in enumerate(f["options"])]} for f in res["findings"]]
+    return _page("findings", findings, args.get("offset", 0), errors=res["errors"], dialect=query["dialect"], domain=ctx.domain)
+
+
+def _apply_finding(args: dict, ctx: Ctx, model: Model) -> dict:
+    if not model.get("domain", ctx.domain):
+        raise ValueError("Create a domain before applying an extraction option.")
+    query = ctx.parsed_query or _reference_query({}, ctx)
+    res = extract(**query, model=model, domain=ctx.domain)
+    finding = next((f for f in res["findings"] if f["id"] == args["finding_id"] and f["title"] == args["title"]), None)
+    if finding is None:
+        raise ValueError("Stale finding. Parse the current query again and choose one of its options.")
+    index = args["option_index"]
+    if type(index) is not int or not 0 <= index < len(finding["options"]):
+        raise ValueError("Unknown option index for this finding.")
+    sql = query["sql"]
+    snippets = [sql[a:b] for a, b in finding["spans"]]
+    evidence = [f"Reference query: {query['question'] or '(no question)'}", finding["title"],
+                *(f"SQL: {s}" for s in snippets or [sql]), *(e for e in finding["evidence"] if isinstance(e, str))]
+    out = apply_option(ctx.cs_id, finding["options"][index], evidence, ctx.user["name"], as_assistant=True)
+    ctx.cs_id = out["change_set_id"]
+    ids = [p["id"] for p in out["proposals"]]
+    ctx.proposals.extend(ids)
+    return {"change_set_id": ctx.cs_id, "proposals": ids}
+
+
 def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
     m = ctx.model()
     try:
@@ -162,11 +240,22 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
             return technical.profile(args["column"], table=args.get("table"), dataset=ds)
         if name == "check_cardinality":
             return technical.dataset_match_stats(m, args["dataset"], args["target"], [tuple(p) for p in args["match"]])
+        if name == "list_source_tables":
+            return _page("tables", [{k: t[k] for k in ("name", "row_count", "dataset")} for t in technical.tables(m)],
+                         args.get("offset", 0))
+        if name == "describe_table":
+            name_requested = args["table"]
+            if not isinstance(name_requested, str):
+                raise ValueError("Supply a source table name.")
+            table = next((t for t in technical.tables(m) if t["name"].casefold() == name_requested.casefold()), None)
+            if not table:
+                raise ValueError("Unknown source table. Use list_source_tables to find its name.")
+            return _page("columns", table["columns"], args.get("offset", 0),
+                         **{k: table[k] for k in ("name", "row_count", "dataset", "foreign_keys")})
         if name == "parse_reference_query":
-            res = extract(args["sql"], m, args.get("dialect", "sqlite"), args.get("question", ""))
-            return {"errors": res["errors"], "findings": [
-                {"title": f["title"], "severity": f["severity"], "conflict": f["conflict"],
-                 "options": [o["label"] for o in f["options"]]} for f in res["findings"]]}
+            return _parse_query(args, ctx, m)
+        if name == "apply_extraction_option":
+            return _apply_finding(args, ctx, m)
         if name == "run_question":
             res = ask(args["question"], m)
             return {k: res.get(k) for k in ("error", "notes", "steps", "grain", "row_count")} | {
@@ -184,6 +273,8 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
                                    evidence=args.get("evidence"), needs_confirmation_by=args.get("needs_confirmation_by"))
             if p:
                 ctx.proposals.append(p["id"])
+                if not ctx.domain and args["kind"] == "domain" and after:
+                    ctx.domain = args["element_id"]
                 return {"proposal": p["id"], "summary": p["summary"]}
             return {"proposal": None, "note": "No change compared with the draft"}
         if name == "ask_owner":
@@ -195,11 +286,27 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
         if name == "get_memory":
             return {"decisions": store.list_decisions(args["element"], limit=20)}
         return {"error": f"Unknown tool {name}"}
+    except DBAPIError:
+        return {"error": "Could not access the configured SQL source. Check its connection in Technical catalog."}
     except (QueryRejected, PlanError, ValueError, KeyError, store.ConflictError) as e:
         return {"error": str(e)}
 
 
 # ---------------------------------------------------------------- entry point
+
+def _provider_failure(error: ProviderError) -> str:
+    if isinstance(error, AuthenticationError):
+        return "Provider authentication failed. Check the configured credentials."
+    if isinstance(error, RateLimitError):
+        return "The provider rate limit was reached. Retry later."
+    if isinstance(error, InvalidRequestError):
+        return "The provider rejected the request. Check the model and its input limits."
+    if isinstance(error, (ProviderTimeoutError, UnavailableError)):
+        return "The provider was unreachable or timed out. Retry when the connection is available."
+    if isinstance(error, ResponseFormatError):
+        return "The provider returned an unreadable response."
+    return "The model provider could not complete this turn."
+
 
 def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: dict, mode: str = "chat",
          workbench: dict | None = None) -> dict:
@@ -228,10 +335,13 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
     elif use_tools:
         try:
             reply = _llm_loop(chat_model, built, ctx, mode)
-        except ProviderError:
-            reply = "The model provider could not complete this turn. Any proposals already created are available for review."
+        except ProviderError as exc:
+            logger.exception("Assistant provider call failed for %s", chat_model.model_id)
+            reply = _provider_failure(exc)
+            if ctx.proposals:
+                reply += " Proposals already created are available for review."
     else:
-        reply = _fallback(mode if mode in ("explain", "interview") else text, selection, ctx, model)
+        reply = _fallback(mode if workbench is None and mode in ("explain", "interview") else text, selection, ctx, model)
     run_id = store.record_assistant_run(cs_id=ctx.cs_id, author=user["name"], domain=ctx.domain, mode=mode,
         selection=selection, model=chat_model.model_id if use_tools else "offline",
         prompt_digest=refs.digest(SYSTEM_PROMPT), proposals=ctx.proposals, questions=ctx.questions, budget=built["budget"])
@@ -263,7 +373,7 @@ def _llm_loop(chat_model: ChatModel, built: dict, ctx: Ctx, mode: str = "chat") 
             name = call.name
             try:
                 args = call.parse_arguments()
-                if mode == "explain" and name in ("propose_change", "ask_owner"):
+                if mode == "explain" and name in ("propose_change", "ask_owner", "apply_extraction_option"):
                     result = {"error": "Explain mode is read-only"}
                 else:
                     result = run_tool(name, args, ctx)
@@ -296,6 +406,20 @@ def _tool(ctx: Ctx, name: str, args: dict) -> dict:
 
 
 def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
+    if not ctx.domain:
+        return "Choose Create domain in Query workbench or Technical catalog and name the business area. Your domain will appear in the active change set."
+    if ctx.workbench is not None:
+        if not ctx.workbench.get("sql", "").strip():
+            return "Enter trusted SQL in the workbench and add the question it answers."
+        parsed = _tool(ctx, "parse_reference_query", {})
+        if parsed.get("error") or parsed["errors"]:
+            return parsed.get("error") or "\n".join(parsed["errors"])
+        for finding in parsed["findings"]:
+            if finding["title"] in text:
+                return "\n".join(filter(None, [finding["title"], finding["detail"], *finding["evidence"],
+                    *(option["label"] for option in finding["options"])]))
+        return "Workbench findings:\n" + "\n".join(f"- {f['title']}" for f in parsed["findings"]) + (
+            "\nReview these options in Query workbench to add proposals to the draft.")
     t = text.lower()
     ds = model.dataset(selection["id"]) if selection and selection.get("kind") == "dataset" else None
     if not ds:

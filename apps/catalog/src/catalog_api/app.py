@@ -20,7 +20,7 @@ from ihub_semantic.compare import compare
 from ihub_semantic.db import QueryRejected, run_source_query
 from ihub_semantic.describe import KIND_LABELS
 from ihub_semantic.diff import apply as apply_changes
-from ihub_semantic.extract import extract, Extractor
+from ihub_semantic.extract import apply_option, extract, Extractor
 from ihub_semantic.model import Model
 from ihub_semantic.models import json_schema
 from ihub_semantic.runtime import ask, example_from_answer, impact, run_examples
@@ -717,17 +717,8 @@ class ApplyIn(BaseModel):
 
 
 @app.post("/api/extract/apply")
-def apply_option(body: ApplyIn, user=Depends(editor)):
-    cs_id = body.cs_id or store.create_change_set("Reference query extraction", user["name"])["id"]
-    created = []
-    for prop in body.option["proposals"]:
-        p = store.add_proposal(cs_id, prop["kind"], prop["element_id"], after=prop["after"], base=prop.get("base"),
-                               use_base=True, channel="reference_query", author=user["name"],
-                               summary=None, evidence=body.evidence,
-                               needs_confirmation_by=body.option.get("needs_confirmation_by"))
-        if p:
-            created.append(p)
-    return {"change_set_id": cs_id, "proposals": created}
+def apply_finding_option(body: ApplyIn, user=Depends(editor)):
+    return apply_option(body.cs_id, body.option, body.evidence, user["name"])
 
 
 # ---------------------------------------------------------------- runtime: ask, verify, examples

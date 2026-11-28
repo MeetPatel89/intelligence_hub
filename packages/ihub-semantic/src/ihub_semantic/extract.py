@@ -13,11 +13,11 @@ from itertools import count
 import sqlglot
 from sqlglot import exp
 
-from . import refs
+from . import refs, store
 from .compiler import q
 from .config import CONNECTION
 from .sources import active_source, read_tree
-from .db import QueryRejected, run_source_query, source_schema
+from .db import QueryRejected, catalog_transaction, run_source_query, source_schema
 from .describe import USE_SHORT
 from .model import Model
 from .technical import dataset_match_stats
@@ -69,6 +69,7 @@ class Extractor:
     def __init__(self, sql: str, dialect: str, model: Model, question: str = "", domain: str | None = None):
         self.sql, self.dialect, self.model, self.question = sql, dialect, model, question
         self.domain = domain if domain and model.get("domain", domain) else model.default_domain()
+        self.query_key = refs.digest([sql, dialect, question, self.domain])
         self.param_filters: list[dict] = []
         self.cte_names: set[str] = set()
         self.findings: list[dict] = []
@@ -86,10 +87,12 @@ class Extractor:
     def add(self, kind: str, title: str, *, detail: str = "", node=None, spans=None, evidence=None,
             severity: str = "info", options=None, conflict: str | None = None) -> dict:
         f = {
-            "id": f"f{next(self.ids)}", "kind": kind, "title": title, "detail": detail,
+            "kind": kind, "title": title, "detail": detail,
             "spans": spans if spans is not None else ([s] if node is not None and (s := _span(node)) else []),
             "evidence": evidence or [], "severity": severity, "conflict": conflict, "options": options or [],
         }
+        # A familiar title and ordinal can describe a different option after the draft changes.
+        f["id"] = f"f{next(self.ids)}-{refs.digest([self.query_key, f])}"
         self.findings.append(f)
         return f
 
@@ -843,3 +846,19 @@ def _with_rel(ds: dict, rel_id: str, **changes) -> dict:
 def extract(sql: str, model: Model, dialect: str = "sqlite", question: str = "",
             domain: str | None = None) -> dict:
     return Extractor(sql, dialect, model, question, domain).run()
+
+
+def apply_option(cs_id: str | None, option: dict, evidence: list, user: str, *, as_assistant: bool = False) -> dict:
+    """Stage every part of a finding together, including the first change set if needed."""
+    confirmation = option.get("needs_confirmation_by") or ("developer" if as_assistant else None)
+    created = []
+    with catalog_transaction():
+        cs_id = cs_id or store.create_change_set("Reference query extraction", user)["id"]
+        for prop in option["proposals"]:
+            proposal = store.add_proposal(cs_id, prop["kind"], prop["element_id"], after=prop["after"],
+                base=prop.get("base"), use_base=True, channel="assistant" if as_assistant else "reference_query",
+                author=f"assistant (for {user})" if as_assistant else user,
+                evidence=evidence, needs_confirmation_by=confirmation)
+            if proposal:
+                created.append(proposal)
+    return {"change_set_id": cs_id, "proposals": created}
