@@ -3,6 +3,7 @@ import { api } from "./api";
 import { useApp, useLoad } from "./state";
 import { ROLE_LABEL } from "./components";
 import { RightPanel } from "./panels";
+import { Studio } from "./studio/Studio";
 import { Home } from "./pages/Home";
 import { ModelView } from "./pages/ModelView";
 import { DatasetEditor } from "./pages/DatasetEditor";
@@ -63,7 +64,7 @@ function Header() {
         LLM: {status?.llm?.configured ? status.llm.model : "off (rules)"}
       </span>
       <select
-        className="user-select"
+        className="user-select" disabled={!!status.identity}
         value={user.name}
         onChange={(e) => setUser(users.find((u) => u.name === e.target.value)!)}
         title="Switch persona to see role-based behavior"
@@ -117,6 +118,7 @@ function Search() {
 
 const NAV = [
   ["home", "Home"],
+  ["studio", "Knowledge Studio"],
   ["domain", "Domain & values"],
   ["model", "Model view"],
   ["datasets", "Datasets"],
@@ -128,15 +130,15 @@ const NAV = [
 ];
 
 function Nav() {
-  const { route, go, model, domain } = useApp();
+  const { route, go, model, domain, user } = useApp();
   const datasets = model ? Object.values(model.elements.dataset).filter((d: any) => d.domain === domain).sort((a: any, b: any) => a.label.localeCompare(b.label)) : [];
   const [corrections] = useLoad(() => api.get("/api/corrections"), []);
   const openIssues = (corrections || []).filter((c: any) => !["resolved", "wont_fix"].includes(c.status)).length;
   return (
     <nav className="nav">
-      {NAV.map(([k, label]) => (
+      {NAV.filter(([k]) => k !== "studio" || user.role !== "viewer").map(([k, label]) => (
         <div key={k}>
-          <a className={route.page === k ? "active" : ""} onClick={() => go(k === "datasets" ? (datasets[0] ? `datasets/${(datasets[0] as any).id}` : "technical") : k)}>
+          <a href={k === "datasets" ? undefined : "#/" + k} className={route.page === k ? "active" : ""} onClick={() => go(k === "datasets" ? (datasets[0] ? `datasets/${(datasets[0] as any).id}` : "technical") : k)}>
             {label}
             {k === "issues" && openIssues > 0 && <span className="badge warn">{openIssues}</span>}
           </a>
@@ -160,6 +162,8 @@ function Nav() {
 function Page() {
   const { route } = useApp();
   switch (route.page) {
+    case "studio":
+      return <Studio />;
     case "domain":
       return <DomainPage />;
     case "model":
@@ -182,14 +186,14 @@ function Page() {
 }
 
 export default function App() {
-  const { toasts, model } = useApp();
+  const { toasts, model, route } = useApp();
   return (
     <div className="app">
       <Header />
       <div className="body">
         <Nav />
         <main className="main">{model ? <Page /> : <div className="muted pad">Loading…</div>}</main>
-        <RightPanel />
+        {route.page !== "studio" && <RightPanel />}
       </div>
       <div className="toasts">
         {toasts.map((t) => (

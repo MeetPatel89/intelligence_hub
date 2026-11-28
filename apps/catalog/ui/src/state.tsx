@@ -65,7 +65,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
 function CatalogProvider({ children, status, setStatus }: { children: ReactNode; status: any; setStatus: (s: any) => void }) {
   const prefix = status.profile === "licensing" ? "" : status.profile + ".";
-  const [user, setUserState] = useState<User>(JSON.parse(localStorage.getItem("user") || "null") || { name: "j.doe", role: "developer" });
+  const [user, setUserState] = useState<User>(status.identity || JSON.parse(localStorage.getItem("user") || "null") || { name: "j.doe", role: "developer" });
   const [csId, setCsIdState] = useState<string | null>(localStorage.getItem(prefix + "csId"));
   const currentCs = useRef(csId);
   const modelRequest = useRef(0);

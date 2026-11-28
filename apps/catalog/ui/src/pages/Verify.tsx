@@ -14,6 +14,7 @@ const CATEGORIES = [
 export function Verify() {
   const { model, csId, setCsId, status, toast, refreshAll, setSelection, user, setRightTab, domain: domainId, failing } = useApp();
   const domain: any = model.elements.domain[domainId];
+  const [parameters, setParameters] = useState<Record<string,string | number>>({});
   const [question, setQuestion] = useState(domain?.example_questions?.[0] || "");
   // Session overrides (design 7.1): how this conversation uses a relationship, within what it allows. Never saved.
   const [overrides, setOverrides] = useState<Record<string, { use?: string; keep_unmatched?: boolean }>>({});
@@ -52,7 +53,7 @@ export function Verify() {
     try {
       setRes(await api.post("/api/ask", {
         question: q, cs_id: target === "draft" ? csId : null, use_llm: useLlm, domain: domainId,
-        overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })),
+        parameters, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })),
       }));
     } catch (e: any) {
       toast(e.message, "err");
@@ -105,7 +106,7 @@ export function Verify() {
         report a problem on the step that is wrong.
       </div>
       <form className="row gap" onSubmit={(e) => { e.preventDefault(); run(); }}>
-        <input className="grow" value={question} onChange={(e) => setQuestion(e.target.value)} />
+        <input className="grow" value={question} onChange={(e) => {setQuestion(e.target.value); setParameters({});}} />
         <select value={target} onChange={(e) => { setTarget(e.target.value as any); setRes(null); }} title="Which model answers the question">
           <option value="published">Published v{model.published_version}</option>
           <option value="draft" disabled={!csId}>Draft {csId || "(no change set)"}</option>
@@ -121,6 +122,10 @@ export function Verify() {
         ))}
       </div>
       {res?.error && <div className="card err-text">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</div>}
+      {!!res?.inputs?.length && <form className="card row gap wrap" onSubmit={e => {e.preventDefault();run();}}>
+        {res.inputs.map(p => <label key={p.name}>{p.label} <input required type={p.type === "integer" ? "number" : "text"}
+          value={parameters[p.name] ?? ""} onChange={e => setParameters({...parameters,[p.name]:p.type === "integer" ? Number(e.target.value) : e.target.value})}/></label>)}
+        <button className="btn primary" disabled={busy}>Run approved query</button></form>}
       {res && !res.error && (
         <>
           <section className="card">
@@ -183,7 +188,7 @@ export function Verify() {
             <div className="row between">
               <h3>Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h3>
               <span className="row gap">
-                {user.role !== "viewer" && <button className="btn small primary" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as verified example</button>}
+                {user.role !== "viewer" && res.planner !== "published_recipe" && <button className="btn small primary" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as verified example</button>}
                 <button className="btn small" onClick={() => setReport({ step: null })}>Something is wrong — report</button>
               </span>
             </div>
