@@ -17,6 +17,23 @@ class AnthropicChatCodec:
     def __init__(self, model: str):
         self.model = model
 
+    def estimate(self, request, counter):
+        return counter.estimate(self, request, "messages")
+
+    def count_call(self, request):
+        body = self.build(request).json
+        del body["max_tokens"]
+        return HttpCall("POST", "messages/count_tokens", body)
+
+    @staticmethod
+    def usage(body):
+        data = body.get("usage") or {}
+        cached = int(data.get("cache_read_input_tokens", 0))
+        written = int(data.get("cache_creation_input_tokens", 0))
+        return Usage(int(data.get("input_tokens", 0)) + cached + written, int(data.get("output_tokens", 0)),
+                     cached_input_tokens=cached, cache_write_tokens=written,
+                     reported="input_tokens" in data and "output_tokens" in data)
+
     def build(self, request: ChatRequest) -> HttpCall:
         system = []
         messages = []
@@ -36,7 +53,7 @@ class AnthropicChatCodec:
                 messages[-1]["content"].extend(blocks)
             else:
                 messages.append({"role": role, "content": blocks})
-        body = {"model": self.model, "max_tokens": 4096, "messages": messages}
+        body = {"model": self.model, "max_tokens": request.max_output_tokens or 4096, "messages": messages}
         if system:
             body["system"] = "\n\n".join(system)
         if request.tools:
@@ -67,9 +84,7 @@ class AnthropicChatCodec:
             parts, calls = [TextPart(calls[0].arguments)], []
         if not (parts or calls):
             raise ResponseFormatError("Missing assistant text or tool calls")
-        usage = result.body.get("usage") or {}
-        return ChatResponse(Message("assistant", tuple(parts), tuple(calls)),
-                            Usage(int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))))
+        return ChatResponse(Message("assistant", tuple(parts), tuple(calls)), self.usage(result.body))
 
 
 def chat_model(model, env=None):

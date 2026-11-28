@@ -32,6 +32,21 @@ class OpenAIResponsesCodec:
     def __init__(self, model: str):
         self.model = model
 
+    def estimate(self, request, counter):
+        return counter.estimate(self, request, "input")
+
+    def count_call(self, request):
+        body = self.build(request).json
+        return HttpCall("POST", "responses/input_tokens", {k: body[k] for k in ("model", "input", "tools", "text") if k in body})
+
+    @staticmethod
+    def usage(body):
+        data = body.get("usage") or {}
+        return Usage(int(data.get("input_tokens", 0)), int(data.get("output_tokens", 0)),
+                     cached_input_tokens=int((data.get("input_tokens_details") or {}).get("cached_tokens", 0)),
+                     reasoning_tokens=int((data.get("output_tokens_details") or {}).get("reasoning_tokens", 0)),
+                     reported="input_tokens" in data and "output_tokens" in data)
+
     def build(self, request: ChatRequest) -> HttpCall:
         body = {
             "model": self.model,
@@ -45,6 +60,8 @@ class OpenAIResponsesCodec:
                               "parameters": tool.parameters, "strict": False} for tool in request.tools]
         if request.json_output:
             body["text"] = {"format": {"type": "json_object"}}
+        if request.max_output_tokens is not None:
+            body["max_output_tokens"] = request.max_output_tokens
         return HttpCall("POST", "responses", body)
 
     def parse(self, result: HttpResult, request: ChatRequest) -> ChatResponse:
@@ -81,6 +98,5 @@ class OpenAIResponsesCodec:
                 raise ResponseFormatError("Unsupported response output item")
         if not parts and not calls:
             raise ResponseFormatError("Missing assistant text or tool calls")
-        usage = body.get("usage") or {}
         message = Message("assistant", tuple(parts), tuple(calls), provider_data={NAMESPACE: output})
-        return ChatResponse(message, Usage(int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0))))
+        return ChatResponse(message, self.usage(body))

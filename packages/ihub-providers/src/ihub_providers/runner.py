@@ -3,26 +3,36 @@
 import asyncio
 from collections.abc import Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 import math
 from time import monotonic, sleep
 
 from ihub_core import (
-    ChatRequest, ChatResponse, Embeddings, InvalidRequestError, NoOpTelemetry, ProviderError,
-    ProviderTimeoutError, Purpose, ResponseFormatError, RetryPolicy, Telemetry, Usage, load_plugin,
+    CallStats, ChatRequest, ChatResponse, Embeddings, InvalidRequestError, ModelProfile, NoOpTelemetry, ProviderError,
+    ProviderTimeoutError, Purpose, ResponseFormatError, RetryPolicy, Telemetry, TokenCount, Usage, load_plugin,
 )
+from ihub_core.tokens import heuristic_request
 from .codec import Binding, EmbeddingRequest, HttpResult
+from .counting import LocalCounter
 from .transport import HttpTransport
 
 
 class Runner:
     def __init__(self, model_id: str, binding: Binding, transport: HttpTransport | None,
-                 retry: RetryPolicy | None, telemetry: Telemetry | None):
+                 retry: RetryPolicy | None, telemetry: Telemetry | None, profile: ModelProfile | None = None):
         self.model_id = model_id
         self.binding = binding
         self.transport = transport if transport is not None else HttpTransport()
         self._owns_transport = transport is None
         self.retry = retry or binding.retry
         self.telemetry = telemetry or NoOpTelemetry()
+        provider, _, name = model_id.partition(":")
+        self.profile = profile or ModelProfile(family=provider if provider in ("openai", "anthropic") else None)
+        self.counter = LocalCounter(name, self.profile)
+        self.native_count = self.profile.native_count and hasattr(binding.codec, "count_call")
+
+    def request_bytes(self, request):
+        return self.binding.codec.build(request).payload_bytes()
 
     def _parse(self, result: HttpResult, request):
         codec = self.binding.codec
@@ -30,6 +40,10 @@ class Runner:
             raise codec.error(result)
         try:
             return codec.parse(result, request)
+        except ProviderError as exc:
+            if hasattr(codec, "usage") and isinstance(result.body, dict):
+                exc.usage = codec.usage(result.body)
+            raise
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
             raise ResponseFormatError("Malformed provider response") from exc
 
@@ -53,28 +67,41 @@ class Runner:
         with self._span(operation, request) as finish:
             call = self.binding.codec.build(request)
             deadline = monotonic() + self.retry.deadline
+            stats = CallStats(0)
             for attempt in range(1, self.retry.max_attempts + 1):
+                response = None
                 try:
-                    result = self._parse(self.transport.send(self.binding, call, deadline), request)
+                    response = self.transport.send(self.binding, call, deadline)
+                    stats += response.stats
+                    result = replace(self._parse(response, request), stats=stats)
                     finish(result)
                     return result
                 except ProviderError as exc:
+                    if response is None:
+                        stats += CallStats()
+                    exc.stats = stats
                     sleep(self._delay(exc, attempt, deadline))
 
     async def arun(self, operation, request):
         with self._span(operation, request) as finish:
             call = self.binding.codec.build(request)
             deadline = monotonic() + self.retry.deadline
+            stats = CallStats(0)
             for attempt in range(1, self.retry.max_attempts + 1):
+                response = None
                 try:
                     try:
                         response = await self.transport.asend(self.binding, call, deadline)
                     except TimeoutError as exc:
                         raise ProviderTimeoutError("Provider request deadline expired") from exc
-                    result = self._parse(response, request)
+                    stats += response.stats
+                    result = replace(self._parse(response, request), stats=stats)
                     finish(result)
                     return result
                 except ProviderError as exc:
+                    if response is None:
+                        stats += CallStats()
+                    exc.stats = stats
                     await asyncio.sleep(self._delay(exc, attempt, deadline))
 
     def close(self):
@@ -87,6 +114,31 @@ class Runner:
 
 
 class ChatClient(Runner):
+    @property
+    def counting_method(self):
+        if self.native_count:
+            return "provider"
+        return self.counter.method if hasattr(self.binding.codec, "estimate") else "heuristic"
+
+    def estimate_tokens(self, request: ChatRequest) -> TokenCount:
+        codec = self.binding.codec
+        return codec.estimate(request, self.counter) if hasattr(codec, "estimate") else heuristic_request(request)
+
+    def count_tokens(self, request: ChatRequest) -> TokenCount:
+        if self.native_count:
+            try:
+                call = self.binding.codec.count_call(request)
+                result = self.transport.send(self.binding, call, monotonic() + self.retry.deadline)
+                if not 200 <= result.status < 300:
+                    raise self.binding.codec.error(result)
+                tokens = result.body["input_tokens"]
+                if type(tokens) is not int or tokens < 0:
+                    raise ValueError("Invalid input token count")
+                return TokenCount(tokens, "provider", sum(bool(m.provider_data) for m in request.messages))
+            except (ProviderError, KeyError, TypeError, ValueError):
+                self.native_count = False
+        return self.estimate_tokens(request)
+
     @property
     def capabilities(self):
         return self.binding.codec.capabilities
@@ -111,6 +163,16 @@ class ChatClient(Runner):
 
 class EmbeddingClient(Runner):
     @property
+    def counting_method(self):
+        return self.counter.method
+
+    def count_texts(self, texts) -> TokenCount:
+        return TokenCount(sum(self.counter.text(t) for t in texts), self.counting_method)
+
+    def embedding_bytes(self, texts, purpose):
+        return self.request_bytes(EmbeddingRequest(tuple(texts), purpose))
+
+    @property
     def max_batch_size(self) -> int:
         return self.binding.codec.max_batch_size
 
@@ -131,12 +193,14 @@ class EmbeddingClient(Runner):
     def _combine(parts) -> Embeddings:
         vectors = []
         usage = Usage()
+        stats = CallStats(0)
         for part in parts:
             if vectors and len(vectors[0]) != len(part.vectors[0]):
                 raise ResponseFormatError("Embedding dimensions changed between batches")
             vectors.extend(part.vectors)
             usage += part.usage
-        return Embeddings(tuple(vectors), usage)
+            stats += part.stats
+        return Embeddings(tuple(vectors), usage, stats)
 
     def embed(self, texts: Sequence[str], *, purpose: Purpose = "document") -> Embeddings:
         return self._combine(self.run("embedding", batch) for batch in self._batches(texts, purpose))
@@ -154,10 +218,12 @@ def _binding(group, model_id, env):
 
 
 def create_chat_model(model_id: str, *, env=None, transport: HttpTransport | None = None,
-                      retry: RetryPolicy | None = None, telemetry: Telemetry | None = None) -> ChatClient:
-    return ChatClient(model_id, _binding("ihub.chat_models", model_id, env), transport, retry, telemetry)
+                      retry: RetryPolicy | None = None, telemetry: Telemetry | None = None,
+                      profile: ModelProfile | None = None) -> ChatClient:
+    return ChatClient(model_id, _binding("ihub.chat_models", model_id, env), transport, retry, telemetry, profile)
 
 
 def create_embedder(model_id: str, *, env=None, transport: HttpTransport | None = None,
-                    retry: RetryPolicy | None = None, telemetry: Telemetry | None = None) -> EmbeddingClient:
-    return EmbeddingClient(model_id, _binding("ihub.embedders", model_id, env), transport, retry, telemetry)
+                    retry: RetryPolicy | None = None, telemetry: Telemetry | None = None,
+                    profile: ModelProfile | None = None) -> EmbeddingClient:
+    return EmbeddingClient(model_id, _binding("ihub.embedders", model_id, env), transport, retry, telemetry, profile)

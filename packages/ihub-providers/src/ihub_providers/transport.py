@@ -9,7 +9,7 @@ from time import monotonic
 
 import httpx
 
-from ihub_core import ProviderTimeoutError, UnavailableError
+from ihub_core import CallStats, ProviderTimeoutError, UnavailableError
 from .codec import Binding, HttpCall, HttpResult
 
 
@@ -51,7 +51,8 @@ class HttpTransport:
             body = response.json()
         except (ValueError, UnicodeError):
             body = None
-        return HttpResult(response.status_code, response.headers, body)
+        return HttpResult(response.status_code, response.headers, body, CallStats(
+            1, len(response.request.content), response.num_bytes_downloaded or len(response.content)))
 
     def send(self, binding: Binding, call: HttpCall, deadline: float) -> HttpResult:
         if not self._slots.acquire(timeout=remaining(deadline)):

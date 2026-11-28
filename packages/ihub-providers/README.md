@@ -120,3 +120,19 @@ returned as JSON text.
 [Reasoning continuation](https://developers.openai.com/api/docs/guides/reasoning#keeping-reasoning-items-in-context) ·
 [Function calling and strict mode](https://developers.openai.com/api/docs/guides/function-calling#strict-mode) ·
 [OpenAI embeddings](https://developers.openai.com/api/reference/resources/embeddings/methods/create)
+
+## Token counting and usage
+
+Clients accept an optional core ModelProfile. Local estimation uses the codec's
+message and tool format with tiktoken. An explicit encoding takes precedence
+over the model mapping. Unknown aliases and Anthropic's proxy use o200k_base.
+If loading fails the client reports a character heuristic. Pre-populate
+TIKTOKEN_CACHE_DIR for offline deployments. Each client bounds its text-count
+cache and excludes opaque assistant messages from local tokenization.
+
+A profile can enable native_count for Responses input_tokens or Messages
+count_tokens. A failed native request switches that client to local estimation.
+Usage includes cached input and reasoning in their respective totals. Anthropic
+cache reads and writes are added to its reported ordinary input. CallStats
+measures HTTP body bytes across attempts. HTTP headers are excluded. A request
+can set max_output_tokens. The two codecs translate it to their wire options.

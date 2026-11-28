@@ -5,10 +5,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import math
+import json
 from typing import Any, Protocol
 
 from ihub_core import (
-    AuthenticationError, ContentFilterError, ContextLengthError, InvalidRequestError, ProviderError,
+    AuthenticationError, CallStats, ContentFilterError, ContextLengthError, InvalidRequestError, ProviderError,
     ProviderTimeoutError, Purpose, RateLimitError, RetryPolicy, UnavailableError,
 )
 
@@ -19,12 +20,16 @@ class HttpCall:
     path: str
     json: dict
 
+    def payload_bytes(self) -> int:
+        return len(json.dumps(self.json, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
+
 
 @dataclass(frozen=True)
 class HttpResult:
     status: int
     headers: Mapping[str, str]
     body: Any
+    stats: CallStats = CallStats()
 
 
 @dataclass(frozen=True)
@@ -71,7 +76,9 @@ def http_error(result: HttpResult) -> ProviderError:
         return ProviderTimeoutError("Provider timed out")
     if result.status >= 500:
         return UnavailableError(f"Provider unavailable (HTTP {result.status})")
-    if result.status == 413 or codes & {"context_length_exceeded", "prompt_too_long"}:
+    if result.status == 413 or codes & {"context_length_exceeded", "prompt_too_long"} or (
+        result.status == 400 and isinstance(error, dict) and "prompt is too long" in str(error.get("message", "")).lower()
+    ):
         return ContextLengthError("Request exceeds the provider context window")
     if codes & {"content_filter", "content_policy_violation"}:
         return ContentFilterError("Provider filtered the request")

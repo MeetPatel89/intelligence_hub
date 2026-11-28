@@ -89,7 +89,8 @@ class MetIQChatCodec:
         value = result.body["value"]
         if not isinstance(value, str):
             raise ResponseFormatError("Expected MetIQ chat text")
-        return ChatResponse(Message.from_text("assistant", value), Usage(int(result.body.get("tokensUsed", 0))))
+        return ChatResponse(Message.from_text("assistant", value),
+                            Usage(unattributed_tokens=int(result.body.get("tokensUsed", 0)), reported="tokensUsed" in result.body))
 
 
 def chat_model(model, env=None):
