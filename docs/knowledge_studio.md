@@ -271,10 +271,31 @@ Unmapped CASE values return NULL. Numeric decimal tolerances, arbitrary metric
 composition, temporal joins and cross-source execution require additional
 contracts. Imported metrics do not establish business entity identity.
 
-Changesets publish atomically. The application uses in-process workers with
-durable checkpoints and explicit resume. Recovery across a fleet, partitioned
-publication, richer identity policies, scheduled holdout evaluation across sources, background
-schema-change monitoring and scheduled revalidation are follow-on work.
+Changesets publish atomically. The builder proposes creation, updates, reuse
+and dependency changes. Human review can unify inferred concepts or bind
+them to approved definitions. Catalog-wide merging and deprecation campaigns
+across existing approved objects require a separate governance workflow.
+Validation failures return to the author for a bounded retry or correction.
+The application uses in-process workers with durable checkpoints and explicit
+resume. Recovery across a fleet, partitioned publication, richer identity
+policies, scheduled holdout evaluation across sources, background schema-change
+monitoring and scheduled revalidation are follow-on work.
 A sensible next release would first exercise SQL Server snapshot permissions
 and deployment identity in the target tenant, then expand holdout coverage
 and native SQL equivalence fixtures before broadening the compiler.
+
+### Delivery verification
+
+The workspace check at code revision `39d4ac6` passed the lockfile, Ruff,
+import contracts and isolated package checks. The combined suite reported
+194 passed and 2 skipped. The skipped integrations require dedicated Azure
+SQL test databases. The run emitted one Starlette test-client deprecation
+warning. All five bundled modeling evaluations passed.
+
+The TypeScript and Vite production build succeeded. Both Chromium tests passed,
+including the two-query publication and answering flow and recovery of a saved
+import. The landing-page axe scan reported zero violations in its tested scope.
+The source comparisons used the synthetic SQLite fixture. Structured inference
+was exercised with controlled provider responses. Live model quality, SQL
+Server execution plans, snapshot availability and deployed gateway permissions
+require verification in the target environment.
