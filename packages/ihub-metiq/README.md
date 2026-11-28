@@ -2,8 +2,11 @@
 
 Installing this wheel registers `metiq` in the chat and embedder entry-point
 groups. Set `METIQ_ENDPOINT_URL` (or the fallback `METIQ_BASE_URL`) to the
-gateway's API root. Supply `METIQ_API_KEY` for the `api-key` header and
-`OCP_APIM_SUBSCRIPTION_KEY` for `Ocp-Apim-Subscription-Key`.
+gateway's API root. Set `OCP_APIM_SUBSCRIPTION_KEY` for
+`Ocp-Apim-Subscription-Key`. A configured `METIQ_API_KEY` supplies the
+`api-key` header and also serves as the subscription key when it is the
+only credential. When both are configured, the two headers keep their
+respective values.
 
 An embedding call posts one `{"text": "..."}` to `embeddings/<model>`,
 then decodes `value` and `tokensUsed`. Batching, tracing and concurrency

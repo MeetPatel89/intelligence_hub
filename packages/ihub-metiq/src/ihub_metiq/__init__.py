@@ -18,7 +18,7 @@ RETRY = RetryPolicy(max_attempts=5, base_delay=55, max_delay=220, deadline=900)
 @dataclass(frozen=True)
 class Settings:
     base_url: str
-    api_key: str = field(repr=False)
+    api_key: str | None = field(repr=False)
     subscription_key: str = field(repr=False)
 
     @classmethod
@@ -27,13 +27,17 @@ class Settings:
         base = env.get("METIQ_ENDPOINT_URL") or env.get("METIQ_BASE_URL")
         if not base:
             raise ValueError("Set METIQ_ENDPOINT_URL or METIQ_BASE_URL")
-        if not env.get("METIQ_API_KEY") or not env.get("OCP_APIM_SUBSCRIPTION_KEY"):
-            raise ValueError("Set METIQ_API_KEY and OCP_APIM_SUBSCRIPTION_KEY")
-        return cls(base, env["METIQ_API_KEY"], env["OCP_APIM_SUBSCRIPTION_KEY"])
+        api_key = env.get("METIQ_API_KEY")
+        subscription_key = env.get("OCP_APIM_SUBSCRIPTION_KEY") or api_key
+        if not subscription_key:
+            raise ValueError("Set OCP_APIM_SUBSCRIPTION_KEY or METIQ_API_KEY")
+        return cls(base, api_key, subscription_key)
 
     def bind(self, codec) -> Binding:
-        return Binding(codec, self.base_url, {"api-key": self.api_key,
-                       "Ocp-Apim-Subscription-Key": self.subscription_key}, RETRY)
+        headers = {"Ocp-Apim-Subscription-Key": self.subscription_key}
+        if self.api_key:
+            headers["api-key"] = self.api_key
+        return Binding(codec, self.base_url, headers, RETRY)
 
 
 def metiq_error(result: HttpResult):

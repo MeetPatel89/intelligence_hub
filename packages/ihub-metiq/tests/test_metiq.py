@@ -42,6 +42,9 @@ def test_company_wait_and_settings():
     assert metiq_error(HttpResult(429, {"retry-after": "10"}, {"TimeToWait": "bad"})).retry_after == 10
     with pytest.raises(ValueError, match="METIQ_ENDPOINT_URL"):
         Settings.from_env({})
+    for key in ("METIQ_API_KEY", "OCP_APIM_SUBSCRIPTION_KEY"):
+        single = Settings.from_env({"METIQ_BASE_URL": ENV["METIQ_BASE_URL"], key: "only-key"})
+        assert single.subscription_key == "only-key"
     settings = Settings.from_env(ENV | {"METIQ_ENDPOINT_URL": "https://override.invalid"})
     assert settings.base_url.endswith("override.invalid") and "sub-fixture" not in repr(settings)
 
