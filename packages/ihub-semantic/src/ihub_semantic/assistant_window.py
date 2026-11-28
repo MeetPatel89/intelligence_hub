@@ -100,7 +100,7 @@ class AssistantWindow:
 
     def complete(self):
         while True:
-            self.account.check_execution()
+            self.account.check_generation()
             request = self.request()
             wire = self.account.request_bytes(request)
             estimate = self.account.estimate(request, native=wire <= self.account.limits.max_request_bytes)

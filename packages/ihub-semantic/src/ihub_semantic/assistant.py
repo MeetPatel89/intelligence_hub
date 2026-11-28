@@ -18,7 +18,7 @@ from ihub_core import (
 
 from . import accounting, ai, assistant_context, refs, rename, retrieval, store, technical
 from .assistant_window import AssistantWindow, WRITE_TOOLS
-from .budgets import BudgetStop, RunBudget, payload_bytes
+from .budgets import BudgetStop, payload_bytes
 from .compiler import Plan, PlanError
 from .db import QueryRejected
 from .describe import describe_relationship, USE_SHORT
@@ -127,7 +127,7 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
 
 
 class Ctx:
-    def __init__(self, cs_id: str | None, user: dict, workbench: dict | None = None):
+    def __init__(self, cs_id: str | None, user: dict, workbench: dict | None = None, *, account=None):
         self.cs_id, self.user = cs_id, user
         self.workbench = workbench
         self.parsed_query: dict | None = None
@@ -135,7 +135,13 @@ class Ctx:
         self.proposals: list[str] = []
         self.questions: list[str] = []
         self.log: list[dict] = []
-        self.limits = ai.current().budget or RunBudget.from_env()
+        self.account = account or accounting.TokenAccountant("assistant", author=user["name"])
+        self.limits = self.account.limits
+
+    def check_tool(self):
+        self.account.check_execution()
+        if len(self.log) >= self.limits.max_tool_calls:
+            raise BudgetStop("iterations", "The run reached its tool call limit.")
 
     def record_tool(self, name, args, result):
         limit = self.limits.tool_result_bytes
@@ -345,15 +351,16 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
             mode = "explain"
         elif re.search(r"\b(interview|model this|onboard)\b", text, re.I):
             mode = "interview"
-    ctx = Ctx(cs_id, user, workbench)
-    model = ctx.model()
+    model = store.get_model(cs_id)
     selected = model.get((selection or {}).get("kind", ""), (selection or {}).get("id", ""))
-    ctx.domain = (selected or {}).get("domain") or (selection or {}).get("domain") or model.default_domain()
+    domain = (selected or {}).get("domain") or (selection or {}).get("domain") or model.default_domain()
     if selected and (selection or {}).get("kind") == "domain":
-        ctx.domain = selected["id"]
+        domain = selected["id"]
     chat_model = ai.current().chat
     use_tools = chat_model is not None and chat_model.capabilities.tools
-    with accounting.run("assistant", author=user["name"], domain=ctx.domain) as account:
+    with accounting.run("assistant", author=user["name"], domain=domain) as account:
+        ctx = Ctx(cs_id, user, workbench, account=account)
+        ctx.domain = domain
         capacity = account.limits.capacity(account.profile, tools=True)
         built = {"budget": {"version": 2, "limit": capacity, "used": 0, "peak": 0, "blocked": False,
                             "compactions": [], "omitted": []}, "sections": [], "retrieval": {}}
@@ -405,9 +412,7 @@ def _llm_loop(account, built, ctx, mode):
             return message.text
         window.exchanges.append(message)
         for call in message.tool_calls:
-            account.check_execution()
-            if len(ctx.log) >= account.limits.max_tool_calls:
-                raise BudgetStop("iterations", "The run reached its tool call limit.")
+            ctx.check_tool()
             try:
                 args = call.parse_arguments()
                 if mode == "explain" and call.name in WRITE_TOOLS:
@@ -431,6 +436,7 @@ On the Issues page, "Draft fix" asks me to triage a reported answer and propose 
 
 
 def _tool(ctx: Ctx, name: str, args: dict) -> dict:
+    ctx.check_tool()
     res = run_tool(name, args, ctx)
     ctx.record_tool(name, args, res)
     return res

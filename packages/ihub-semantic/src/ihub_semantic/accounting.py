@@ -28,6 +28,7 @@ class Estimate:
     # Appended text and prior usage let us reconcile the observed retention ratio.
     appended: int | None = None
     previous_usage: Usage | None = None
+    previous_opaque: bool = False
 
     @property
     def anchored(self):
@@ -113,9 +114,11 @@ class TokenAccountant:
                 if not any(m.provider_data for m in suffix.messages):
                     delta = max(0, self._local(suffix).tokens - self._local(ChatRequest(())).tokens)
                     appended = math.ceil(delta * factor)
-                    retained = history.retained(response.usage.output_tokens, self.profile)
+                    previous_opaque = bool(response.message.provider_data)
+                    retained = (history.retained(response.usage.output_tokens, self.profile) if previous_opaque
+                                else response.usage.output_tokens)
                     return Estimate(count, response.usage.input_tokens + retained + appended, factor,
-                                    opaque, appended, response.usage)
+                                    opaque, appended, response.usage, previous_opaque)
         return Estimate(count, math.ceil(count.tokens * factor) + opaque, factor, opaque)
 
     def request_bytes(self, request):
@@ -140,13 +143,19 @@ class TokenAccountant:
         if self.limits.max_cost_micro_usd is not None and self.spent > self.limits.max_cost_micro_usd:
             raise BudgetStop("execution", "Reported usage exceeded the run cost limit.")
 
+    def check_generation(self):
+        self.check_execution()
+        if self.model_calls >= self.limits.max_model_calls:
+            raise BudgetStop("iterations", "The run reached its model call limit.")
+
     def _reserve(self, client, operation, estimate, wire_bytes, output):
         with self._lock:
-            self.check_execution()
+            if operation == "chat":
+                self.check_generation()
+            else:
+                self.check_execution()
             if wire_bytes > self.limits.max_request_bytes:
                 raise BudgetStop("payload", "The request exceeds the HTTP payload limit.")
-            if operation == "chat" and self.model_calls >= self.limits.max_model_calls:
-                raise BudgetStop("iterations", "The run reached its model call limit.")
             if self.limits.max_run_tokens is not None:
                 available = self.limits.max_run_tokens - self.execution_tokens - self.pending_tokens - estimate.tokens
                 if available < (1 if output else 0):
@@ -183,7 +192,7 @@ class TokenAccountant:
             charged, source = Usage(estimate.tokens, output_estimate), "estimated"
         cost = profile.prices.micro_usd(charged) if profile.prices else None
         retained = None
-        if not error and split and estimate.anchored and estimate.previous_usage.output_tokens > 0:
+        if not error and split and estimate.previous_opaque and estimate.previous_usage.output_tokens > 0:
             previous = estimate.previous_usage
             retained = min(1., max(0., (usage.input_tokens - previous.input_tokens - estimate.appended) / previous.output_tokens))
         row = {"run_id": self.run_id, "feature": self.feature, "operation": operation, "model": client.model_id,
@@ -215,6 +224,8 @@ class TokenAccountant:
                     hist.retention.append(retained)
 
     def complete(self, request: ChatRequest, estimate: Estimate | None = None) -> ChatResponse:
+        # Do this before even an opt-in provider token-count request.
+        self.check_generation()
         cap = min(request.max_output_tokens or self.limits.output_reserve(self.profile), self.limits.output_reserve(self.profile))
         request = replace(request, max_output_tokens=cap)
         wire = self.request_bytes(request)

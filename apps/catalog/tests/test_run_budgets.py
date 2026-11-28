@@ -99,3 +99,10 @@ def test_tool_log_byte_limit_and_multibyte_inputs():
         ctx.proposals.extend(ids)
         saved = ctx.record_tool("apply_extraction_option", {}, {"proposals": ids})
         assert payload_bytes(saved) <= 128 and ctx.proposals == ids
+
+
+def test_offline_authoring_honors_the_same_tool_limit():
+    with ai.use(ai.Services(budget=RunBudget(max_tool_calls=0))):
+        out = assistant.chat([{"role": "user", "content": "interview"}], {"kind": "dataset", "id": "licenses"}, None, USER)
+    assert out["context_budget"]["stop_reason"] == "iterations"
+    assert not out["questions"] and not out["tool_log"]

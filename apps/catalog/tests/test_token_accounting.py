@@ -1,6 +1,8 @@
 """Token estimation, usage reconciliation and deployment-specific limits."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
+from threading import Event
 
 import pytest
 
@@ -61,6 +63,47 @@ def test_missing_and_total_only_usage_and_independent_run_allowance():
         assert account.calls[-1]["cost_micro_usd"] is None
         assert model.requests[0].max_output_tokens == 50
         assert len(usage_ledger.recent(model.model_id, "chat", "tokenizer")[0]) == 1
+
+
+def test_concurrent_calls_reserve_once_and_release_unused_output_allowance():
+    started, release = Event(), Event()
+    def respond(request):
+        started.set()
+        assert release.wait(timeout=10)
+        return ChatResponse(Message.from_text("assistant", "ok"), Usage(4, 2))
+    model = MeasuredChat(respond)
+    request = ChatRequest((Message.from_text("user", "x"),))
+    with ai.use(ai.Services(chat=model)), ThreadPoolExecutor(1) as pool:
+        account = accounting.TokenAccountant("studio", limits=RunBudget(max_run_tokens=40))
+        future = pool.submit(account.complete, request)
+        try:
+            assert started.wait(timeout=10)
+            with pytest.raises(BudgetStop, match="token limit"):
+                account.complete(request)
+        finally:
+            release.set()
+        future.result(timeout=10)
+        account.complete(request)
+        assert account.model_calls == 2 and account.execution_tokens == 12 and account.pending_tokens == 0
+
+
+def test_plaintext_anchors_do_not_train_opaque_retention():
+    model = MeasuredChat(lambda _: ChatResponse(Message.from_text("assistant", "ok"), Usage(30, 8)))
+    request = ChatRequest((Message.from_text("user", "x" * 17),))
+    with ai.use(ai.Services(chat=model)):
+        account = accounting.TokenAccountant("assistant")
+        first = account.complete(request)
+        account.complete(ChatRequest((*request.messages, first.message, Message.from_text("user", "again"))))
+        assert account.calls[-1]["anchored"] and account.calls[-1]["retention_sample"] is None
+
+
+def test_total_consumption_can_exceed_one_context_window():
+    model = MeasuredChat(lambda _: ChatResponse(Message.from_text("assistant", "ok"), Usage(12, 5)))
+    with ai.use(ai.Services(chat=model)):
+        account = accounting.TokenAccountant("planner", limits=RunBudget(input_ceiling=20))
+        for _ in range(3):
+            account.complete(ChatRequest((Message.from_text("user", "small"),)))
+        assert account.execution_tokens == 51 and len(account.calls) == 3
 
 
 def test_metered_embeddings_use_parent_run_for_sync_and_async_batches():
