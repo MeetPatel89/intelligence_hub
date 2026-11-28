@@ -44,6 +44,42 @@ HTTP schema. In PowerShell, set `$env:CATALOG_PROFILE = "licensing"` and
 The default profile is a blank Azure SQL workspace. The root README also
 walks through ClinVar, the editor roles and SQL connection setup.
 
+## Choose dependencies when syncing
+
+The root project supplies the development tools and depends on `catalog-app`.
+Azure SQL is optional in `apps/catalog/pyproject.toml`. Its `azure-sql` extra
+selects `ihub-semantic[azure-sql]`, which declares `pyodbc` and `azure-identity`.
+The latter brings in the Entra authentication libraries, including MSAL.
+The workspace redesign moved this extra from the root project to these members.
+
+For a development checkout with all integrations, run this from the root.
+
+```bash
+uv sync --frozen --all-packages --all-extras
+```
+
+This includes the root development tools, all workspace members and their
+extras. A narrower application installation uses
+`uv sync --frozen --package catalog-app --extra azure-sql`. Selecting only the
+application excludes the root project's development group, so that command
+can also remove tools such as pytest and Ruff from the shared `.venv`.
+
+`uv sync` removes packages outside the selected dependency set. Plain
+`uv sync` excludes optional extras even when they were installed by an earlier
+command. `--frozen` controls lockfile updates and still permits package removal.
+The lockfile records all extras, but their presence in `uv.lock` does not select
+them for installation. Settings such as `CATALOG_SOURCE=azure-sql` in `.env`
+configure the application and do not select dependencies for uv.
+
+If Entra or ODBC imports fail after a sync, rerun the full development command
+above. Preview a selection with
+`uv sync --frozen --all-packages --all-extras --dry-run`.
+For a deliberate one-off sync that retains additional installed
+packages, use `uv sync --frozen --inexact`. Continue selecting the needed extras
+for reproducible environments. `uv run` uses inexact syncing by default, and
+`uv run --exact` opts into removal.
+[uv syncing and extras](https://docs.astral.sh/uv/concepts/projects/sync/)
+
 ## Follow an authoring request
 
 1. The UI under `apps/catalog/ui/src` sends the selected domain, change set,

@@ -10,6 +10,11 @@ lockfile and shared development tools belong at the root. Runtime dependencies
 belong in the member that imports them. Keep concrete provider selection in
 `apps/catalog`. The semantic library receives its AI services by injection.
 
+Use `uv sync --frozen --all-packages --all-extras` for the complete development
+environment, including Azure SQL and Entra support. Plain `uv sync` removes
+unselected extras. Selecting only `--package catalog-app` also excludes the
+root development tools. See the workspace guide for narrower installations.
+
 OpenAI generation uses the Responses API. Select `openai:<model>` with
 `OPENAI_BASE_URL` and `OPENAI_API_KEY`. The app maps historical
 `LLM_MODEL` plus `LLM_BASE_URL` settings to the same `openai:<model>` provider.

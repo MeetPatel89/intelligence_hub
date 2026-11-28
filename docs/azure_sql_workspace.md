@@ -13,6 +13,13 @@ uv sync --package catalog-app --extra azure-sql
 cp .env.example .env
 ```
 
+For a development checkout, use `uv sync --frozen --all-packages --all-extras`
+to include Azure SQL support and the root development tools. Plain `uv sync`
+removes the unselected `azure-sql` extra, including `azure-identity`, `pyodbc`
+and their dependencies. Repeat the appropriate extra selection on each sync.
+The application-only command above can remove root development tools.
+[Dependency selection and recovery](workspace.md#choose-dependencies-when-syncing)
+
 Edit `.env` with your actual server, database and tenant.
 
 ```dotenv

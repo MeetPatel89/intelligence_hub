@@ -26,6 +26,12 @@ CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run catalog serve
 Open **http://127.0.0.1:8000** in your browser. This single server serves both the built UI and the API.
 SQLite creates the sample tables and local catalog on first startup using the bundled data. The walkthrough works offline. Stop the server with **Ctrl+C**.
 
+For development with Azure SQL and Entra support, use
+`uv sync --frozen --all-packages --all-extras`. Plain `uv sync` installs the
+base environment and removes unselected optional packages, including
+`azure-identity`, `pyodbc` and their dependencies. Extras must be selected on
+each sync. [Dependency selection and recovery](docs/workspace.md#choose-dependencies-when-syncing)
+
 ### Start again after setup
 
 From the repository root, choose the profile you want to open.
