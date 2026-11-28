@@ -15,6 +15,7 @@ package = false
 members = ["packages/*", "apps/catalog"]
 
 [tool.uv.sources]
+ihub-vectorstore = { workspace = true }
 ihub-metiq = { workspace = true }
 ihub-providers = { workspace = true }
 ihub-core = { workspace = true }

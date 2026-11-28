@@ -1,0 +1,14 @@
+[project]
+name = "ihub-vectorstore"
+version = "0.1.0"
+description = "Exact in-memory and persistent NumPy vector collections"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = ["ihub-core==0.1.0"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project.optional-dependencies]
+numpy = ["numpy>=2.1"]
