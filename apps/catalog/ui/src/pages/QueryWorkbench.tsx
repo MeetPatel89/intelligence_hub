@@ -57,6 +57,12 @@ function ExtractView({ samples }: { samples: Sample[] }) {
   const busy = applying || (inspecting && !current && !!domain);
   const readOnly = user.role === "viewer";
 
+  // Another editor can change this draft without touching this tab's refresh counter.
+  // Reusing the revision below avoids re-extracting an unchanged query on return.
+  useEffect(() => {
+    reloadModel().catch(e => toast(e.message, "err"));
+  }, [reloadModel, toast]);
+
   useEffect(() => {
     if (!inspecting || current || !domain || model.cs_id !== csId || applying) return;
     let live = true;
@@ -111,7 +117,7 @@ function ExtractView({ samples }: { samples: Sample[] }) {
       toast(e.message, "err");
     } finally {
       // Keep successful decisions if a later option in a batch conflicts.
-      if (cs !== csId) setCsId(cs);
+      if (cs !== csId) setCsId(cs, csId);
       setWorkbench(w => w.query !== query ? w : ({
         ...w, scope: JSON.stringify([cs, domain]), revision: null, decisions: { ...applied, ...done },
       }));

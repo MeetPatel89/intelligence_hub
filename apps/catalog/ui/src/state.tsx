@@ -11,7 +11,7 @@ type Ctx = {
   users: User[];
   status: any;
   csId: string | null;
-  setCsId: (id: string | null) => void;
+  setCsId: (id: string | null, expected?: string | null) => void;
   model: any;
   reloadModel: (cs?: string | null) => Promise<void>;
   workbench: WorkbenchState;
@@ -68,6 +68,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   const [user, setUserState] = useState<User>(JSON.parse(localStorage.getItem("user") || "null") || { name: "j.doe", role: "developer" });
   const [csId, setCsIdState] = useState<string | null>(localStorage.getItem(prefix + "csId"));
   const currentCs = useRef(csId);
+  const modelRequest = useRef(0);
   const workbenchKey = status.profile + ".workbench";
   const [workbench, setWorkbench] = useState(() => restoreWorkbench(workbenchKey, (status.workbench_samples || LICENSING_SAMPLES)[0]));
   useEffect(() => {
@@ -103,7 +104,8 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     setBump((b) => b + 1);
   };
 
-  const setCsId = (id: string | null) => {
+  const setCsId = (id: string | null, expected?: string | null) => {
+    if (expected !== undefined && currentCs.current !== expected) return;
     currentCs.current = id;
     if (id) localStorage.setItem(prefix + "csId", id);
     else localStorage.removeItem(prefix + "csId");
@@ -111,8 +113,10 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   };
 
   const reloadModel = useCallback(async (cs = csId) => {
+    if (currentCs.current !== cs) return;
+    const request = ++modelRequest.current;
     const m = await api.get(`/api/model${qs({ cs })}`);
-    if (currentCs.current === cs) setModel(m);
+    if (currentCs.current === cs && request === modelRequest.current) setModel(m);
   }, [csId]);
 
   useEffect(() => {
@@ -122,8 +126,8 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   useEffect(() => {
     if (!csId) return;
     api.get(`/api/changesets/${csId}?full=false`).then(
-      (r) => r.change_set.status !== "open" && setCsId(null),
-      () => setCsId(null),
+      (r) => r.change_set.status !== "open" && setCsId(null, csId),
+      () => setCsId(null, csId),
     );
   }, [csId, bump]);
 
