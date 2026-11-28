@@ -19,6 +19,7 @@ from . import persistence as db
 from .analysis import fingerprint, inspect_query, parsed, physical_tables
 from .provenance import schema_signature, signature
 from .inference import infer
+from .consumption import normalized, select_recipe
 from .modeling import Candidates, lower
 from .reconcile import reconcile
 from .verification import profile_rules, verify
@@ -53,6 +54,14 @@ def register(sid, queries):
             c.execute("INSERT OR IGNORE INTO studio_artifacts VALUES(?,?,?,?)", (aid, q.connection, q.dialect, q.sql))
             row = c.execute("SELECT questions FROM studio_items WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
             questions = json.loads(row[0]) if row else []
+            if q.holdouts:
+                cases = json.dumps([case.model_dump() for case in q.holdouts], sort_keys=True)
+                previous = c.execute("SELECT cases FROM studio_holdouts WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
+                if previous and cases != previous[0]:
+                    raise ValueError("Registered holdout cases are immutable within this session")
+                if not previous:
+                    c.execute("INSERT INTO studio_holdouts VALUES(?,?,?)", (sid, aid, cases))
+                    changed = True
             if q.expected is not None:
                 spec = q.expected.model_dump_json()
                 previous = c.execute("SELECT spec FROM studio_expectations WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
@@ -70,6 +79,13 @@ def register(sid, queries):
                          ON CONFLICT(session_id,artifact) DO UPDATE SET questions=excluded.questions,
                          analysis=NULL, metadata=NULL, inference=NULL""", (sid, aid, json.dumps(questions)))
             changed = True
+        authored, held_out = set(), set()
+        for r in c.execute("""SELECT i.questions,h.cases FROM studio_items i LEFT JOIN studio_holdouts h
+                           ON h.session_id=i.session_id AND h.artifact=i.artifact WHERE i.session_id=?""", (sid,)):
+            authored.update(normalized(v) for v in json.loads(r[0]))
+            held_out.update(normalized(case["question"]) for case in json.loads(r[1] or "[]"))
+        if authored & held_out:
+            raise ValueError("Holdout questions must be separate from the imported authoring questions")
         if c.execute("SELECT COUNT(*) FROM studio_items WHERE session_id=?", (sid,)).fetchone()[0] > 64:
             raise ValueError("A session supports up to 64 distinct artifacts")
     return changed
@@ -134,7 +150,7 @@ def details(sid):
     records = db.items(sid)
     return {**summary(s), "context": s["context"], "findings": s["findings"], "decisions": s["decisions"],
             "report": s["report"], "approval": s["approval"], "current_version": store.published_version(),
-            "queries": [{k: v for k, v in item.items() if k not in ("analysis", "metadata", "sql", "inference", "expected")} |
+            "queries": [{k: v for k, v in item.items() if k not in ("analysis", "metadata", "sql", "inference", "expected", "holdouts")} |
                         {"complete": item["analysis"] is not None,
                          "issues": (item["analysis"] or {}).get("errors", []),
                          "inference_status": (item["inference"] or {}).get("status")} for item in records],
@@ -312,7 +328,8 @@ def validate_session(sid, token, actor):
         db.update(sid, "validation_started", actor, cs_id=cs, findings=findings, decisions=decisions)
     source = active_source()
     scoped = {f["ref"][8:] for f in findings if f["type"] == "dataset"}
-    structural = validate_structure(model)
+    physical_names = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table")}
+    structural = validate_structure(model, source.metadata(physical_names))
     profiling = validate_data(model, scoped)
     try:
         profiles = profile_rules(model, findings, source)
@@ -342,12 +359,18 @@ def validate_session(sid, token, actor):
         if report["reference"] == "passed" and report["equivalence"] in ("passed", "not_applicable"):
             q.update(status="verified", role="implementation")
             q["definition"]["result_columns"] = report["columns"]
+        report["holdouts"] = []
+        for case in item["holdouts"] or []:
+            route = select_recipe(case["question"], model, s["domain"])
+            outcome = "clarify" if route.clarification else "select" if route.query and route.query["id"] == q["id"] else "other"
+            report["holdouts"].append({**case, "outcome": outcome, "passed": case["expect"] == outcome})
         report["schema_hash"] = schema_signature(meta)
         reports.append(report)
     passed = not regression and not any(i["level"] == "error" for i in structural + profiling) and all(
         (r["mode"] == "evidence_only" or (r["structural"] == "passed" and r["reference"] == "passed"))
-        and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") != "failed"
-        and all(v == "passed" for v in r.get("group_tests", {}).values()) for r in reports)
+        and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") not in ("failed", "inconclusive")
+        and all(v == "passed" for v in r.get("group_tests", {}).values())
+        and all(case["passed"] for case in r["holdouts"]) for r in reports)
     retrieval_mode = "not_run"
     if passed and queries:
         search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["reference_query"],

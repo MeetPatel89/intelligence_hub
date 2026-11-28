@@ -127,6 +127,7 @@ class QueryDefinition(Contract):
     dependencies: list[str] = Field(default_factory=list)
     inputs: dict[str, str] = Field(default_factory=dict, description="Detail equality filter reference to approved input name")
     parameter_sites: dict[str, list[tuple[int, int]]] = Field(default_factory=dict, description="Literal spans in the immutable SQL-backed artifact")
+    source_assets: list[str] = Field(default_factory=list)
     result_columns: list[str] = Field(default_factory=list)
     restrictions: Literal["approved_question_only"] = "approved_question_only"
 

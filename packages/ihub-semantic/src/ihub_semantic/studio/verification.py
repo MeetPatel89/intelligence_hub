@@ -66,6 +66,8 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
                     values = [tuple((type(v).__name__, v) for v in row) for row in expected["rows"]]
                     match = values == typed if expected["ordered"] else Counter(values) == Counter(typed)
                     report["business_test"] = "passed" if match and expected["columns"] == columns else "failed"
+                    if expected["ordered"] and not ordered:
+                        report.update(business_test="inconclusive", limitation="An ordered expectation requires an explicit ORDER BY")
                     report["expected_rows"] = len(values)
                 if (definition.get("implementation") or {}).get("kind") == "metric" and rows:
                     report["reference_count"] = rows[0][0]

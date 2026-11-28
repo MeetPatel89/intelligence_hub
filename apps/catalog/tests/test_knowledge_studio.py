@@ -224,3 +224,35 @@ def test_concurrent_publications_and_replayable_events():
     assert len({e["seq"] for e in events}) == len(events)
     stream = http.get(url + "/stream", headers={"Last-Event-ID": str(events[-2]["seq"])})
     assert stream.text.count("event: progress") == 1 and "published" in stream.text
+
+
+def test_cross_query_business_meanings_require_explicit_unification():
+    second = {**Q, "question": "List producers", "sql": "SELECT PRODUCER_NAME FROM dbo.PRODUCERS"}
+    def interpretation(request):
+        asset = "PRODUCER_LICENSES" if "List the Georgia" in json.loads(request.messages[1].text)["questions"][0] else "PRODUCERS"
+        obs = {"observations": [{"label": "Registration", "meaning": "A record in " + asset, "candidate": "concept",
+                                "assets": [asset], "ast_nodes": [0], "uncertainty": "Scope needs owner review."}]}
+        return ChatResponse(Message.from_text("assistant", json.dumps(obs)))
+    s = create([Q, second], infer=True)
+    with ai.use(ai.Services(chat=FakeChatModel(interpretation))):
+        token = workflow.reserve(s["id"], s["revision"], "analyze", {"name": "author", "role": "developer"})
+        workflow.work(s["id"], token, "analyze", "author")
+    s = detail(s)
+    shared = next(d for d in s["decisions"] if d["title"].startswith("Do these uses"))
+    assert len(shared["queries"]) == len(shared["affected"]) == 2
+    s = post(f"/api/studio/sessions/{s['id']}/decisions/{shared['id']}",
+             {"revision": s["revision"], "choice": "correct", "note": "A registration in these two reports."}, OWNER)
+    assert len(store.get_model(s["cs_id"]).all("concept")) == 1
+    assert store.get_model(s["cs_id"]).all("concept")[0]["bindings"] == ["dataset:licenses", "dataset:producers"]
+
+
+def test_holdouts_exercise_runtime_routing_without_entering_inference():
+    held_out = Q["question"] + " by issuer classification"
+    s = create([{**Q, "holdouts": [{"question": held_out, "expect": "clarify"}]}], infer=True)
+    model = FakeChatModel([ChatResponse(Message.from_text("assistant", '{"observations":[]}'))])
+    with ai.use(ai.Services(chat=model)):
+        token = workflow.reserve(s["id"], s["revision"], "analyze", {"name": "author", "role": "developer"})
+        workflow.work(s["id"], token, "analyze", "author")
+    assert held_out not in model.requests[0].messages[1].text
+    r = ready(resolve(detail(s)))["report"]["queries"][0]
+    assert r["holdouts"] == [{"question": held_out, "expect": "clarify", "outcome": "clarify", "passed": True}]

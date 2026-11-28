@@ -750,10 +750,10 @@ class AskIn(BaseModel):
 
 
 @app.post("/api/ask")
-def run_ask(body: AskIn, request: Request):
+def run_ask(body: AskIn, user=Depends(current_user)):
     """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
     shown in the interpretation and never stored."""
-    if body.cs_id and (getattr(request.state, "identity", None) or {}).get("role") == "viewer":
+    if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
                overrides=body.overrides, parameters=body.parameters, dimension=body.dimension)

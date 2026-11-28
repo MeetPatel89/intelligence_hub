@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp, useLoad } from "../state";
 import { Import } from "./Import";
-import { Advanced, date, href, Link, Load, ObjectDetail, Pager, pretty, Status,
+import { Advanced, date, href, Link, Load, ObjectDetail, Pager, pretty, SqlBlock, Status,
   type Decision, type Workspace } from "./shared";
 
 const stages = ["queries", "findings", "review", "validate", "publish"];
@@ -14,7 +14,7 @@ function ArtifactDetail({ sid, id }: { sid: string; id: string }) {
   const [item, reload, , err] = useLoad(() => api.get(`/api/studio/sessions/${sid}/queries/${id}`), [sid,id]);
   if (err || !item || item.artifact !== id) return <Load error={err} retry={reload}/>;
   return <section className="studio-panel"><h2>{item.questions[0]}</h2><p>{item.connection} · {pretty(item.dialect)}</p>
-    <Advanced title="Original SQL"><pre className="sql">{item.sql}</pre></Advanced>
+    <Advanced title="Original SQL"><SqlBlock sql={item.sql}/></Advanced>
     {item.expected && <Advanced title="Supplied expected result"><pre>{JSON.stringify(item.expected,null,2)}</pre></Advanced>}
     {item.analysis && <><p>Source assets: {item.analysis.tables.join(", ") || "None bound"}</p>
       {[...item.analysis.errors, ...item.analysis.restrictions].map(v => <p key={v} className="studio-alert">{v}</p>)}
@@ -35,7 +35,7 @@ function Queries({ s, act, busy, selected }: StageProps) {
   </div></div>
   <p role="status">{s.analyzed} of {s.total} queries analyzed{s.state === "analyzing" && s.analyzed === s.total ? " · Consolidating definitions" : ""}</p>
   <div className="studio-panel flush">{s.queries.map(q => <div className="studio-list-row" key={q.artifact}>
-    <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}</small></div>
+    <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}{q.inference_status && ["inference_failed","context_limit"].includes(q.inference_status) && " · Semantic inference needs attention"}</small></div>
     <Status value={q.issues.length ? "needs_attention" : q.complete ? "analyzed" : "registered"}/></div>)}</div>
   {selected && <ArtifactDetail key={selected} sid={s.id} id={selected}/>}
   {editable && open && <Advanced title="Session controls"><button className="btn" disabled={busy} onClick={() => {
@@ -53,7 +53,7 @@ function Findings({ s, selected }: StageProps) {
   return <><h2>Findings</h2><div className="studio-toolbar">
     <input aria-label="Search findings" placeholder="Search definitions…" value={text} onChange={e => {setText(e.target.value);setOffset(0);}}/>
     <select aria-label="Knowledge type" value={group} onChange={e => {setGroup(e.target.value);setOffset(0);}}><option value="">All definitions</option>
-      {[...new Set(["business","logical",...s.findings.map(f => f.type)])].map(k => <option key={k} value={k}>{pretty(k)}</option>)}</select>
+      {[...new Set(["business","logical","technical",...s.findings.map(f => f.type)])].map(k => <option key={k} value={k}>{pretty(k)}</option>)}</select>
     <select aria-label="Proposed action" value={action} onChange={e => {setAction(e.target.value);setOffset(0);}}><option value="">All actions</option>
       {["create","update","reuse"].map(k => <option key={k} value={k}>{pretty(k)}</option>)}</select>
     <select aria-label="Review status" value={review} onChange={e => {setReview(e.target.value);setOffset(0);}}><option value="">All review states</option><option value="open">Needs review</option><option value="conflict">Conflicting evidence</option></select>
@@ -119,8 +119,9 @@ function Validate({ s, act, busy, selected }: StageProps) {
         {query && <section className="studio-panel"><h3>Reference comparison</h3><p>{query.snapshot || "No comparison snapshot"} · {query.rows ?? "—"} result rows</p>
           {query.reference_count !== undefined && <p>Reference count <b>{query.reference_count}</b> · Compiled count <b>{query.compiled_count ?? "—"}</b></p>}
           {Object.entries(query.group_tests || {}).map(([fid,outcome]) => <p key={fid}>Group by {fid} · {pretty(outcome)}</p>)}
+          {query.holdouts?.map(h => <p key={h.question}>{h.question} · Expected {h.expect}, observed {h.outcome} · {h.passed ? "Passed" : "Failed"}</p>)}
           {query.limitation && <p className="studio-alert">{query.limitation}</p>}
-          {query.compiled_sql && <Advanced title="Executable SQL"><pre className="sql">{query.compiled_sql}</pre></Advanced>}</section>}
+          {query.compiled_sql && <Advanced title="Executable SQL"><SqlBlock sql={query.compiled_sql}/></Advanced>}</section>}
         <Advanced title="Source checks and regression results">{[...report.structural,...report.profiling].map((i,n) => <p key={n}><b>{pretty(i.level)}</b> · {i.message}</p>)}
           {report.profiles?.map(p => <p key={p.ref}><Link path={path(s,"findings",p.ref)}>{pretty(p.kind)}</Link> · {p.kind === "lookup_multiplicity" ?
             `Up to ${p.max_matches} rows per key across ${p.keys_seen} keys.` : `${p.unmapped_non_null} unmapped non-null values across ${p.rows} rows.`} {p.limitation}</p>)}

@@ -151,3 +151,10 @@ def test_analysis_keeps_scopes_and_checks_complete_results(source):
         db.executemany("INSERT INTO PRODUCER_LICENSES VALUES(?,?,?,?,?,?,?,?)", [LICENSE]*3)
     c, q = model_query(source, "SELECT LIC_JURIS_ID_C FROM PRODUCER_LICENSES")
     assert verify(q, c.model, source, limit=2)["equivalence"] == "inconclusive"
+
+
+def test_from_fragment_is_preserved_until_projection_is_specified(source):
+    fragment = DETAIL[DETAIL.index("FROM dbo."):]
+    analysis = inspect_query(fragment, "tsql", source, source.metadata(
+        {"producer_licenses", "producer_key", "producer_loa", "reged_loa_codes_licenses"}))
+    assert analysis.scopes and analysis.ast and any("projection" in reason for reason in analysis.restrictions)

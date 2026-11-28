@@ -1,6 +1,7 @@
 """Publish-time receipts bind exact approved questions to the executable dependency closure."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import re
 
 from .. import refs
@@ -15,10 +16,18 @@ def normalized(question):
     return " ".join(question.casefold().strip().rstrip("?").split())
 
 
-def answer(question, model, domain, parameters, overrides, dimension=None):
+@dataclass
+class Selection:
+    query: dict | None = None
+    clarification: str | None = None
+    dimension: str | None = None
+    dimensions: dict[str, str] = field(default_factory=dict)
+
+
+def select_recipe(question, model, domain, dimension=None) -> Selection:
     queries = [q for q in model.all("reference_query") if q.get("definition") and (not domain or q["domain"] == domain)]
     if not queries:
-        return None
+        return Selection()
     text = normalized(question)
     exact = [q for q in queries if text in {normalized(v) for v in q["definition"]["questions"]}]
     base, separator, grouping = text.rpartition(" by ")
@@ -37,11 +46,33 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
             for v in q["definition"]["questions"]:
                 known = set(re.findall(r"\w+", normalized(v))) - {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
                 if len(known) >= 2 and known <= words:
-                    return {"question": question, "error": "This variation is outside the approved reporting question. Clarify the requested scope."}
-        return None
+                    return Selection(clarification="This variation is outside the approved reporting question. Clarify the requested scope.")
+        return Selection()
     if len(exact) != 1:
-        return {"question": question, "error": "Several query definitions match. Select a domain or clarify the reporting question."}
+        return Selection(clarification="Several query definitions match. Select a domain or clarify the reporting question.")
     q = exact[0]
+    definition = q["definition"]
+    if definition["mode"] == "evidence_only":
+        return Selection(q, "This query is available as evidence only.")
+    impl = definition["implementation"] or {}
+    metric = refs.body_of(model, impl["metric"])["contract"] if impl.get("kind") == "metric" else {}
+    dimensions = {fid: model.field(metric["dataset"], fid)["label"] for fid in metric.get("compatible_dimensions", [])}
+    if dimension:
+        matches = [fid for fid, label in dimensions.items() if dimension.casefold() in (fid.casefold(), label.casefold())]
+        if len(matches) != 1:
+            return Selection(q, "This grouping is outside the approved reporting grain. Clarify the desired attribution.")
+        dimension = matches[0]
+    return Selection(q, dimension=dimension, dimensions=dimensions)
+
+
+def answer(question, model, domain, parameters, overrides, dimension=None):
+    selection = select_recipe(question, model, domain, dimension)
+    if selection.clarification:
+        return {"question": question, "error": selection.clarification}
+    if not selection.query:
+        return None
+    q = selection.query
+    dimension = selection.dimension
     definition = q["definition"]
     ref = "reference_query:" + q["id"]
     def blocked(reason, **detail):
@@ -64,19 +95,11 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
     evidence = inspect_query(q["sql"], q["dialect"], source, meta)
     if evidence.errors or evidence.restrictions:
         return blocked("Source authorization or query coverage changed. Revalidate this recipe.")
-    impl = definition["implementation"] or {}
-    metric = refs.body_of(model, impl["metric"])["contract"] if impl.get("kind") == "metric" else {}
-    dimensions = {fid: model.field(metric["dataset"], fid)["label"] for fid in metric.get("compatible_dimensions", [])}
-    if dimension:
-        matches = [fid for fid, label in dimensions.items() if dimension.casefold() in (fid.casefold(), label.casefold())]
-        if len(matches) != 1:
-            return blocked("This grouping is outside the approved reporting grain. Clarify the desired attribution.")
-        dimension = matches[0]
     sql, args = compile_query(model, q, parameters, dimension=dimension)
     result = source.query(sql, args, dialect=q["dialect"], trace=True)
     return {**result, "question": question, "plan": {"query": q["id"]}, "planner": "published_recipe",
             "grain": "Metric-specific reporting tuple" if (definition["implementation"] or {}).get("kind") == "metric"
             else "Rows of the approved query", "row_count": len(result["rows"]), "overrides": [],
-            "compatible_dimensions": dimensions, "dimension": dimension, "model_version": model.version, "notes": [definition["scope"]],
+            "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version, "notes": [definition["scope"]],
             "columns": [{"key": col, "label": col} for col in result["columns"]],
             "steps": [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"}]}

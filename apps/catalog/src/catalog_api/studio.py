@@ -43,7 +43,7 @@ def preview(file: UploadFile = File(...), dialect: Literal["tsql", "sqlite"] = F
         raise ValueError("Questions, SQL, source and dialect must be text")
     return [{"question": r.get("question") or "", "sql": r.get("sql") or "",
              "connection": r.get("connection") or config.CONNECTION, "dialect": r.get("dialect") or dialect,
-             **({"expected": r["expected"]} if r.get("expected") is not None else {})} for r in rows]
+             **{k: r[k] for k in ("expected","holdouts") if r.get(k) is not None}} for r in rows]
 
 
 @router.post("/sessions", status_code=201)
@@ -124,6 +124,8 @@ def neighborhood(model, ref):
         return ["dataset:" + eid] + (["vocabulary:" + body["values"]] if body.get("values") else [])
     if section == "relationships":
         return ["dataset:" + eid, "dataset:" + body["to"]]
+    if kind == "dataset" and body["source"].get("table"):
+        return ["technical:" + body["source"]["table"]]
     return dependencies(kind, body)
 
 
@@ -135,13 +137,18 @@ def object_detail(ref: str, session_id: str | None = None):
     model = (store.model_at_version(change_set["published_version"]) if change_set and change_set["status"] == "published"
              else store.get_model(cs) if cs else published)
     doc = refs.body_of(model, ref)
+    if ref.startswith("technical:"):
+        from ihub_semantic.sources import active_source
+        name = ref.removeprefix("technical:")
+        assets = ([t for i in db.items(session_id) for t in (i["metadata"] or [])] if session_id else active_source().metadata({name}))
+        doc = next(({**t, "id": t["name"], "label": t["name"]} for t in assets if t["name"] == name), None)
     if doc is None:
         raise HTTPException(404, "Definition not found")
     kind, eid, _, _ = refs.parse(ref)
     def label(r):
         value = refs.body_of(model, r) or {}
         return {"ref": r, "label": value.get("label") or value.get("question") or r}
-    before = refs.body_of(published, ref)
+    before = doc if kind == "technical" else refs.body_of(published, ref)
     validation = None
     if kind == "reference_query" and doc.get("definition"):
         if session_id:

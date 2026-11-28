@@ -62,3 +62,7 @@
   .studio-stages a {padding:8px 6px;} .studio-panel {padding:14px;}
   .studio-metrics {display:grid;grid-template-columns:1fr 1fr;} .studio-metrics > div {border:0;padding:0;}
 }
+
+.studio .sql-keyword {color:#244d91;font-weight:600;}
+.studio .sql-string {color:#7e382c;}
+.studio .sql-comment {color:#556575;}

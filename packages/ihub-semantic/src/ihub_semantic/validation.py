@@ -21,11 +21,12 @@ def _issue(level: str, element: str, message: str, check: str) -> dict:
     return {"level": level, "element": element, "message": message, "check": check}
 
 
-def validate_structure(model: Model) -> list[dict]:
+def validate_structure(model: Model, physical_schema: list[dict] | None = None) -> list[dict]:
     issues = []
-    schema = {t["name"]: {c["name"] for c in t["columns"]} for t in source_schema()}
+    tables = source_schema() if physical_schema is None else physical_schema
+    schema = {t["name"]: {c["name"] for c in t["columns"]} for t in tables}
     missing = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table") and ds["source"]["table"] not in schema}
-    if missing:
+    if missing and physical_schema is None:
         schema.update({t["name"]: {c["name"] for c in t["columns"]} for t in active_source().metadata(missing)})
     governed = {}
     for kind, items in model.elements.items():

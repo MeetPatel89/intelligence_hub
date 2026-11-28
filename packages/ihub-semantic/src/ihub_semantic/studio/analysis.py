@@ -9,6 +9,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
+from sqlglot.tokens import TokenType
 
 from .. import config
 from ..sources import QueryRejected, SqlSource, read_tree
@@ -70,6 +71,8 @@ def inspect_query(sql: str, dialect: str, source: SqlSource, metadata: list[dict
         tree = parsed(sql, dialect)
         analysis.statement = tree.key
         analysis.ast = tree.dump()
+        if sqlglot.tokenize(sql, read=dialect)[0].token_type == TokenType.FROM:
+            analysis.restrictions.append("Supply the SELECT projection before executing this FROM fragment")
         tables = physical_tables(tree)
         analysis.tables = sorted({table.name for table in tables})
         allowed = {s.casefold() for s in (source.schema, "main" if source.dialect == "sqlite" else None)
@@ -84,6 +87,12 @@ def inspect_query(sql: str, dialect: str, source: SqlSource, metadata: list[dict
         if any(col.catalog or col.db for col in tree.find_all(exp.Column)):
             raise QueryRejected("Use a local table alias for qualified column references")
         by_name = {t["name"].casefold(): t for t in metadata}
+        if len(by_name) != len(metadata):
+            raise QueryRejected("Asset names differ only in case. An explicit case-sensitive binding is required.")
+        for name in analysis.tables:
+            columns = by_name.get(name.casefold(), {}).get("columns", [])
+            if len(columns) != len({c["name"].casefold() for c in columns}):
+                raise QueryRejected("Column names differ only in case. An explicit case-sensitive binding is required.")
         missing = [name for name in analysis.tables if name.casefold() not in by_name]
         if missing:
             raise QueryRejected("Undiscovered source assets: " + ", ".join(missing))

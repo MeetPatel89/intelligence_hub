@@ -36,7 +36,7 @@ def reconcile(session, items, published: Model):
         f = findings.setdefault(ref, {
             "ref": ref, "label": doc.get("label") or doc.get("question") or doc["id"],
             "type": doc.get("contract", {}).get("kind") or ("relationship" if section else kind),
-            "layer": "business" if kind == "concept" else "logical", "queries": [],
+            "layer": "business" if kind in ("concept", "domain") else "logical", "queries": [],
             "evidence": {"directly_observed": not inferred, "schema_verified": kind != "concept",
                          "data_profiled": False, "semantically_inferred": inferred, "human_approved": False,
                          "behaviorally_verified": False, "conflicting_evidence": False}})
@@ -75,7 +75,7 @@ def reconcile(session, items, published: Model):
         analysis = Analysis.model_validate(item["analysis"])
         mode, impl, issues = lower(c, analysis, sql, questions[0], item["metadata"])
         sites = recipe_inputs(c, sql, item["dialect"], analysis) if mode == "verified_sql_backed" else {}
-        definition = {"artifact": artifact, "parameter_sites": sites, "scope": context["scope"] or "Original reporting question",
+        definition = {"artifact": artifact, "parameter_sites": sites, "source_assets": sorted(t["name"] for t in item["metadata"]), "scope": context["scope"] or "Original reporting question",
                       "owner": session["owner"], "tags": context["tags"], "connection": item["connection"],
                       "questions": list(dict.fromkeys(([old["question"]] if old and old["question"] else []) + questions)),
                       "dependencies": sorted(c.used), "mode": mode,
@@ -259,7 +259,39 @@ def reconcile(session, items, published: Model):
                           c.model.dataset(ref[8:])["source"]["table"].casefold() in {a.casefold() for a in obs["assets"]})
         if bindings:
             grouped[fingerprint([obs["candidate"], obs.get("target"), obs["label"].casefold(), obs["meaning"], bindings])].append((qid, obs, bindings))
+    # Equivalent source bindings do not prove that two descriptions mean the same
+    # thing. Put competing interpretations beside each other before either is staged.
+    names = defaultdict(list)
     for key, group in grouped.items():
+        obs = group[0][1]
+        if obs["candidate"] in ("concept", "property"):
+            names[obs["candidate"], obs["label"].casefold()].append(key)
+    adjudicated = set()
+    for (_, name), keys in names.items():
+        if len(keys) < 2:
+            continue
+        alternatives = [entry for key in keys for entry in grouped[key]]
+        qids = {qid for qid, _, _ in alternatives}
+        bindings = sorted({ref for _, _, links in alternatives for ref in links})
+        meanings = list(dict.fromkeys(obs["meaning"] for _, obs, _ in alternatives))
+        d = decision(("interpretations", sorted(keys)), f"Do these uses of {name} share one meaning?",
+                     "The imported questions support these interpretations: " + " / ".join(meanings),
+                     {"correct": "Provide one shared business definition", "separate": "Review the interpretations separately",
+                      "reject": "Discard these interpretations"}, bindings, qids)
+        if d["choice"] == "separate":
+            continue
+        adjudicated.update(keys)
+        if d["choice"] == "correct":
+            _, first, _ = alternatives[0]
+            ref = c.put("concept", {"id": "concept_" + fingerprint([domain, sorted(keys)])[:20],
+                        "domain": domain, "label": first["label"], "description": d["note"],
+                        "category": first["candidate"], "bindings": bindings})
+            for qid in qids:
+                query_refs[qid].add(ref)
+                finding(ref, qid, inferred=True)
+    for key, group in grouped.items():
+        if key in adjudicated:
+            continue
         qids = [q for q, _, _ in group]
         _, obs, bindings = group[0]
         if obs["candidate"] == "synonym":
@@ -336,4 +368,13 @@ def reconcile(session, items, published: Model):
     for ref, f in findings.items():
         before, after = refs.body_of(published, ref), refs.body_of(c.model, ref)
         f["action"] = "create" if before is None else "reuse" if before == after else "update"
+    for item in items:
+        qid = next(q for q, body in queries.items() if body["definition"]["artifact"] == item["artifact"])
+        for asset in item["metadata"]:
+            ref = "technical:" + asset["name"]
+            f = findings.setdefault(ref, {"ref": ref, "label": asset["name"], "type": asset.get("asset_type", "table"),
+                "layer": "technical", "queries": [], "action": "reuse", "evidence": {"directly_observed": True,
+                "schema_verified": True, "data_profiled": False, "semantically_inferred": False,
+                "human_approved": False, "behaviorally_verified": False, "conflicting_evidence": False}})
+            f["queries"].append(qid)
     return c.model, sorted(findings.values(), key=lambda f: (f["type"], f["label"])), list(decisions.values())

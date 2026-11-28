@@ -13,7 +13,7 @@ export type Decision = { id: string; title: string; detail: string; affected: st
 export type Artifact = { artifact: string; dialect: string; connection: string; questions: string[]; complete: boolean;
   issues: string[]; inference_status: string | null };
 export type Report = { query: string; mode: string; structural: string; reference: string; equivalence: string; columns?: string[];
-  snapshot?: string; rows?: number; group_tests?: Record<string,string>; business_test?: string; expected_rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
+  snapshot?: string; rows?: number; holdouts?: {question:string; expect:string; outcome:string; passed:boolean}[]; group_tests?: Record<string,string>; business_test?: string; expected_rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
 type Issue = { element: string; level: string; message: string };
 export type Workspace = Session & { queries: Artifact[]; findings: Finding[]; decisions: Decision[];
   current_version: number; approval: { by: string; at: string; digest: string } | null;
@@ -35,6 +35,11 @@ export function Load({ error, retry }: { error?: string | null; retry?: () => vo
   return error ? <p role="alert" className="studio-alert">{error} {retry && <button className="link" onClick={retry}>Retry</button>}</p> :
     <p role="status" className="muted">Loading…</p>;
 }
+export function SqlBlock({sql}: {sql: string}) {
+  const tokens = sql.split(/(--[^\n]*|'(?:''|[^'])*'|\b(?:select|distinct|from|join|left|inner|where|exists|and|or|on|as|in|group|by|order|case|when|then|else|end|count|having|union|null)\b)/gi);
+  return <pre className="sql"><code>{tokens.map((t,i) => i % 2 === 0 ? t :
+    <span key={i} className={t.startsWith("'") ? "sql-string" : t.startsWith("--") ? "sql-comment" : "sql-keyword"}>{t}</span>)}</code></pre>;
+}
 export function Advanced({ title, children }: { title: string; children: ReactNode }) {
   return <details className="studio-advanced"><summary>{title}</summary>{children}</details>;
 }
@@ -54,6 +59,9 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
     <span className="muted small">{pretty(b.contract?.kind || objectRef.split(":")[0])}</span>
     <h2>{b.label || b.question || b.id}</h2>
     {b.description && <p>{b.description}</p>}
+    {b.columns && objectRef.startsWith("technical:") && <Advanced title={`Physical columns (${b.columns.length})`}>
+      <table className="studio-table"><thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>Declared key</th></tr></thead>
+      <tbody>{b.columns.map(c => <tr key={c.name}><td>{c.name}</td><td>{c.type}</td><td>{c.nullable ? "Yes" : "No"}</td><td>{c.pk ? "Primary key" : "—"}</td></tr>)}</tbody></table></Advanced>}
     {b.row_meaning && <p>{b.row_meaning}</p>}
     {b.contract?.fields && <p>Count distinct combinations of {b.contract.fields.map((c: { field: string }) => c.field).join(", ")}. Retain null components.</p>}
     {b.contract?.conditions && <p>Every one of the {b.contract.conditions.length} matching conditions must hold. Cardinality is {b.contract.cardinality}.</p>}
@@ -61,12 +69,12 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
     {b.definition && <><p>{b.definition.scope} · {pretty(b.definition.mode)}</p>
       <Advanced title="Questions and approved inputs"><ul>{b.definition.questions.map((v: string) => <li key={v}>{v}</li>)}</ul>
         <p>Inputs: {Object.values(b.definition.inputs || {}).join(", ") || "None"}</p></Advanced></>}
-    {b.sql && <Advanced title="Original SQL"><pre className="sql">{b.sql}</pre></Advanced>}
+    {b.sql && <Advanced title="Original SQL"><SqlBlock sql={b.sql}/></Advanced>}
     {b.reporting_scope && <p>Reporting scope · {b.reporting_scope}</p>}
     {data.validation && <Advanced title="Validation and compiled variant"><p>Reference execution · {pretty(data.validation.reference)}</p>
       <p>Equivalence · {pretty(data.validation.equivalence)} · {data.validation.snapshot || "No source snapshot"}</p>
       {data.validation.limitation && <p>{data.validation.limitation}</p>}
-      {data.validation.compiled_sql && <pre className="sql">{data.validation.compiled_sql}</pre>}</Advanced>}
+      {data.validation.compiled_sql && <SqlBlock sql={data.validation.compiled_sql}/>}</Advanced>}
     <Advanced title="Dependencies and impact">
       <div className="studio-toolbar"><select aria-label="Dependency direction" value={direction} onChange={e => setDirection(e.target.value)}>
         <option value="upstream">Depends on</option><option value="downstream">Used by</option></select>
