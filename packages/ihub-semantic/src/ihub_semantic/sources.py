@@ -79,11 +79,13 @@ class SqlSource:
         allowed = {s.lower() for s in (SAMPLE_SCHEMA, self.schema) if s} if self.profile == "clinvar" else {"dbo"}
         if self.profile == "blank":
             allowed = {self.schema.lower()}
+        if self.profile == "local":
+            allowed = {"main", config.SOURCE_SCHEMA.lower()}
         if dialect == "sqlite":
             allowed.add("main")
 
         def set_schema(node):
-            if self.profile in ("clinvar", "blank") and (node.catalog or (node.db and node.db.lower() not in allowed)):
+            if self.profile in ("clinvar", "blank", "local") and (node.catalog or (node.db and node.db.lower() not in allowed)):
                 raise QueryRejected(f"{node.sql()} is outside the configured source schema")
             node.set("catalog", None)
             node.set("db", exp.to_identifier(schema) if schema else None)

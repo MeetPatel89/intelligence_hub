@@ -10,6 +10,7 @@ from sqlglot import exp
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import traverse_scope
 
+from .. import config
 from ..sources import QueryRejected, SqlSource, read_tree
 from .contracts import Contract
 
@@ -73,6 +74,8 @@ def inspect_query(sql: str, dialect: str, source: SqlSource, metadata: list[dict
         analysis.tables = sorted({table.name for table in tables})
         allowed = {s.casefold() for s in (source.schema, "main" if source.dialect == "sqlite" else None)
                    if s}
+        if source.profile == "local":
+            allowed.add(config.SOURCE_SCHEMA.casefold())
         if source.profile == "licensing":
             allowed.add("dbo")  # The licensing SQLite adapter maps this sample schema.
         for table in tables:

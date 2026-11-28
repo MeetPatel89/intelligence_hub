@@ -312,7 +312,7 @@ def seed_catalog() -> None:
     if CATALOG_DB.exists():
         CATALOG_DB.unlink()
     store.init()
-    if config.PROFILE == "blank":
+    if config.PROFILE in ("blank", "local"):
         return
     if config.PROFILE == "clinvar":
         from .clinvar_model import seed_elements as clinvar_elements
@@ -345,7 +345,7 @@ def seed_catalog() -> None:
 
 
 def _prepare_source(reset_local=False):
-    if config.PROFILE == "blank":
+    if config.PROFILE in ("blank", "local"):
         return
     if config.PROFILE == "clinvar":
         from .clinvar_fixture import load_sample, verify_sample

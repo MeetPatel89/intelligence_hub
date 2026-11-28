@@ -125,7 +125,7 @@ def status(request: Request):
         result["workbench_samples"] = workbench_samples()
         titles = ["Genetics catalog owner", "Genetics data developer", "Reviewer / steward", "Genetics analyst"]
         result["users"] = [{**user, "title": title} for user, title in zip(USERS, titles)]
-    elif config.PROFILE == "blank":
+    elif config.PROFILE in ("blank", "local"):
         result["workbench_samples"] = [{"name": "Custom query", "dialect": source.dialect,
                                          "question": "", "sql": ""}]
     if getattr(request.state, "identity", None):
