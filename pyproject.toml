@@ -1,30 +1,24 @@
 [project]
-name = "semantic-catalog-mirror"
+name = "intelligence-hub"
 version = "0.1.0"
-description = "Prototype of a BI-style semantic catalog with change sets, reference query extraction, a modeling assistant, and a correction loop."
-readme = "README.md"
-requires-python = ">=3.12"
-dependencies = [
-    "fastapi>=0.115",
-    "uvicorn>=0.32",
-    "sqlglot>=26",
-    "sqlalchemy>=2.0,<3",
-    "pyyaml>=6",
-    "httpx>=0.27",
-    "pydantic>=2.9",
-    "python-multipart>=0.0.12",
-    "python-dotenv>=1,<2",
-]
-
-[project.optional-dependencies]
-azure-sql = ["pyodbc>=5.2,<6", "azure-identity>=1.23,<2"]
+description = "Development workspace for Intelligence Hub"
+requires-python = ">=3.13"
+dependencies = ["catalog-app==0.1.0"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx>=0.27"]
 
 [tool.uv]
 package = false
 
+[tool.uv.workspace]
+members = ["packages/*", "apps/catalog"]
+
+[tool.uv.sources]
+ihub-semantic = { workspace = true }
+catalog-app = { workspace = true }
+
 [tool.pytest.ini_options]
-pythonpath = ["backend", "."]
-testpaths = ["backend/tests"]
+pythonpath = ["."]
+testpaths = ["packages", "apps/catalog/tests"]
+addopts = ["--import-mode=importlib"]

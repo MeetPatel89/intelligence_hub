@@ -4,8 +4,8 @@ A working prototype with two sample profiles and a default **blank** Azure SQL w
 
 ## Start the application locally
 
-Prerequisites: Python 3.12 or newer, `uv`, and Node.js with npm (Node.js 20 or newer).
-Run the following commands from the repository root (the directory containing this README and `main.py`).
+Prerequisites: Python 3.13 or newer, `uv`, and Node.js with npm (Node.js 20 or newer).
+Run the following commands from the repository root (the directory containing this README and `uv.lock`).
 
 ### First-time setup and start
 
@@ -14,13 +14,11 @@ Run the following commands from the repository root (the directory containing th
 uv sync
 
 # Install frontend dependencies and build the UI.
-cd frontend
-npm ci
-npm run build
-cd ..
+npm --prefix apps/catalog/ui ci
+npm --prefix apps/catalog/ui run build
 
 # Start the public-data walkthrough.
-CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run python main.py
+CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run catalog serve
 ```
 
 Open **http://127.0.0.1:8000** in your browser. This single server serves both the built UI and the API.
@@ -31,11 +29,11 @@ SQLite creates the sample tables and local catalog on first startup using the bu
 From the repository root, choose the profile you want to open.
 
 ```bash
-CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run python main.py    # Public ClinVar sample
-CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run python main.py  # Synthetic licensing walkthrough
+CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run catalog serve    # Public ClinVar sample
+CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run catalog serve  # Synthetic licensing walkthrough
 ```
 
-After changing frontend code, run `npm run build` inside `frontend/` again and restart the server.
+After changing frontend code, run `npm run build` inside `apps/catalog/ui/` again and restart the server.
 
 ## Producer licensing reference fixture
 
@@ -48,17 +46,17 @@ The `blank` profile connects Query workbench and Technical catalog to an existin
 An unset, empty or whitespace-only `CATALOG_PROFILE` also selects `blank`. This workspace defaults to `CATALOG_SOURCE=azure-sql` when the source is unset. Create your semantic objects through Technical catalog and Query workbench; demo content is loaded only when you explicitly select a demo profile.
 
 ```bash
-uv sync --extra azure-sql
-uv run --extra azure-sql python main.py login
-uv run --extra azure-sql python main.py check-source
-uv run --extra azure-sql python main.py
+uv sync --package catalog-app --extra azure-sql
+uv run --package catalog-app --extra azure-sql catalog login
+uv run --package catalog-app --extra azure-sql catalog check-source
+uv run --package catalog-app --extra azure-sql catalog serve
 ```
 
 For a remote terminal, use `login --device-code` and complete the Microsoft sign-in in your browser. The backend reads connection settings from `.env` and obtains access tokens through the Azure CLI session. Build the frontend using the setup commands above. [Connection setup, MFA behavior and detailed UI authoring walkthrough](docs/azure_sql_workspace.md)
 
 ## Public ClinVar sample
 
-The bundle contains six CFTR and PAH variants from NCBI's October 2026 archive. It includes each selected variant's current germline aggregate records (RCVs), their reported conditions and their germline submissions (SCVs). The data retains source spelling, accession versions and submitter names. The sample is for exploring catalog and query behavior. [Snapshot and checksums](samples/clinvar/manifest.json) · [NCBI ClinVar downloads](https://www.ncbi.nlm.nih.gov/clinvar/docs/downloads/)
+The bundle contains six CFTR and PAH variants from NCBI's October 2026 archive. It includes each selected variant's current germline aggregate records (RCVs), their reported conditions and their germline submissions (SCVs). The data retains source spelling, accession versions and submitter names. The sample is for exploring catalog and query behavior. [Snapshot and checksums](packages/ihub-semantic/src/ihub_semantic/assets/clinvar/manifest.json) · [NCBI ClinVar downloads](https://www.ncbi.nlm.nih.gov/clinvar/docs/downloads/)
 
 | Table | Rows | What one row represents |
 | --- | ---: | --- |
@@ -101,21 +99,21 @@ Driver={ODBC Driver 18 for SQL Server};Server=tcp:<server>.database.windows.net,
 ```bash
 export CATALOG_PROFILE=clinvar CATALOG_SOURCE=azure-sql
 # In the loader environment, with CATALOG_LOAD_DSN set
-uv run --extra azure-sql python main.py load-sample
+uv run --package catalog-app --extra azure-sql catalog load-sample
 # In the app environment, with CATALOG_SOURCE_DSN set
-uv run --extra azure-sql python main.py
+uv run --package catalog-app --extra azure-sql catalog serve
 ```
 
 `load-sample` creates and fills the five tables in a single transaction. A second run verifies the schema, keys and row contents and reports `verified`. Partial tables or conflicting data stop the load. App startup and reset use the reader to verify the snapshot. Authoring changes stay in `data/clinvar/catalog.db`. The local SQLite source lives at `data/clinvar/clinvar_source.db`. The licensing profile uses the original `data/catalog.db` and `data/demo_source.db` paths. Set `CATALOG_DATA_DIR` to choose a different base directory.
 
 ### Adding another SQL vendor
 
-Implement `SqlSource` and register the vendor in `active_source()`. The adapter supplies the SQLAlchemy engines, SQLGlot dialect, schema, parameter marker, read timeout and transaction lock. The fixture definition, CSV importer, discovery, business model and query workflows are shared. The SQLite and Azure SQL implementations are working examples for a future PostgreSQL adapter. [Source adapters](backend/catalog_app/sources.py) · [Schema and loader](backend/catalog_app/clinvar_fixture.py)
+Implement `SqlSource` and register the vendor in `active_source()`. The adapter supplies the SQLAlchemy engines, SQLGlot dialect, schema, parameter marker, read timeout and transaction lock. The fixture definition, CSV importer, discovery, business model and query workflows are shared. The SQLite and Azure SQL implementations are working examples for a future PostgreSQL adapter. [Source adapters](packages/ihub-semantic/src/ihub_semantic/sources.py) · [Schema and loader](packages/ihub-semantic/src/ihub_semantic/clinvar_fixture.py)
 
 The cross-vendor test exercises the CLI, HTTP API, example questions, workbench and query limits. It runs on SQLite by default. To include SQL Server or Azure SQL, supply `CATALOG_TEST_LOAD_DSN` and `CATALOG_TEST_SOURCE_DSN` for a dedicated integration database, then run the following command.
 
 ```bash
-uv run --extra azure-sql pytest backend/tests/test_clinvar.py
+uv run --package catalog-app --extra azure-sql pytest apps/catalog/tests/test_clinvar.py
 ```
 
 ## Development
@@ -127,13 +125,13 @@ After installing dependencies with the setup commands above, run these in two te
 Terminal 1, from the repository root (API on port 8000):
 
 ```bash
-uv run python main.py --reload
+uv run catalog serve --reload
 ```
 
 Terminal 2, from the repository root (React UI on port 5173):
 
 ```bash
-cd frontend
+cd apps/catalog/ui
 npm run dev
 ```
 
@@ -144,7 +142,7 @@ Open **http://localhost:5173** for frontend development. Vite forwards `/api` re
 To discard the active profile's local catalog edits, stop the server and start it with `--reset`. Set `CATALOG_PROFILE=clinvar` for the public sample.
 
 ```bash
-uv run python main.py --reset
+uv run catalog serve --reset
 ```
 
 Run backend tests separately from the repository root:
@@ -155,8 +153,8 @@ uv run pytest
 
 ### Startup troubleshooting
 
-- **The UI returns 404:** build it with `cd frontend`, `npm ci`, and `npm run build`, then return to the repository root
-  and restart `uv run python main.py`. The API mounts `frontend/dist` when it starts.
+- **The UI returns 404:** build it with `cd apps/catalog/ui`, `npm ci`, and `npm run build`, then return to the repository root
+  and restart `uv run catalog serve`. The API mounts `apps/catalog/ui/dist` when it starts.
 - **Port 8000 is already in use:** stop the existing app with Ctrl+C in its terminal before starting another copy.
 - **The development UI cannot reach the API:** keep both development terminals running; Vite expects the API on port 8000.
 
@@ -201,9 +199,9 @@ Run the five synthetic modeling workflow checks (explain, onboarding, descriptio
 regression example, and rejection memory) without changing the working catalog:
 
 ```bash
-PYTHONPATH=backend uv run python -m catalog_app.evaluate --output /tmp/catalog-evaluation.json
+uv run python -m ihub_semantic.evaluate --output /tmp/catalog-evaluation.json
 # Explicitly opt into the configured LLM for chat/interview/explain cases:
-PYTHONPATH=backend uv run python -m catalog_app.evaluate --llm --output /tmp/catalog-llm-evaluation.json
+uv run python -m ihub_semantic.evaluate --llm --output /tmp/catalog-llm-evaluation.json
 ```
 
 Each evaluation runs in a separate process with a temporary seeded database. A failed check returns a nonzero
@@ -250,7 +248,7 @@ certifications; substantive edits still invalidate their affected aspects, and a
 ## Architecture
 
 ```text
-frontend/ (React + Vite + React Flow)          backend/catalog_app/ (FastAPI)
+apps/catalog/ui/ (React + Vite + React Flow)          packages/ihub-semantic/src/ihub_semantic/ (FastAPI)
   pages: Home, Domain, Model view,               main.py        HTTP API, role guard
          Dataset editor, Query workbench,        store.py       change sets, proposals, publish, certification,
          Verify, Change sets, Issues, Technical                 questions, corrections, decision log (SQLite)

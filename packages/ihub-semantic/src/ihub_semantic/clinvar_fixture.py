@@ -9,10 +9,9 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy.dialects import mssql
 
-from .config import ROOT
 from .sources import SqlSource
 
-BUNDLE = ROOT / "samples" / "clinvar"
+BUNDLE = Path(__file__).with_name("assets") / "clinvar"
 
 
 def schema(namespace=None):
@@ -126,5 +125,5 @@ def verify_sample(source: SqlSource):
     with source.reader.connect() as conn:
         source.prepare_read(conn, 5)
         if not _existing(conn, metadata):
-            raise ValueError("Missing ClinVar sample. Run python main.py load-sample with the loader connection.")
+            raise ValueError("Missing ClinVar sample. Run catalog load-sample with the loader connection.")
         _verify(conn, metadata, read_bundle(metadata))

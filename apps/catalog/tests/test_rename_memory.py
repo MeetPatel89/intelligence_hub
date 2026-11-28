@@ -2,8 +2,8 @@
 
 import pytest
 
-from catalog_app import refs, store
-from catalog_app.main import RenameIn, rename_element
+from ihub_semantic import refs, store
+from catalog_api.app import RenameIn, rename_element
 
 DEV = {"name": "j.doe", "role": "developer"}
 

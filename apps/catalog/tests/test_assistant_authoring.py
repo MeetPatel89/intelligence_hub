@@ -6,9 +6,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from catalog_app import assistant, assistant_context, llm, retrieval, store
-from catalog_app.evaluate import run_evaluation
-from catalog_app.main import app
+from ihub_semantic import assistant, assistant_context, llm, retrieval, store
+from ihub_semantic.evaluate import run_evaluation
+from catalog_api.app import app
 
 DEV = {"name": "j.doe", "role": "developer"}
 STATUS = {"kind": "dataset", "id": "licenses", "sub": "fields/status"}

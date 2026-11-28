@@ -9,7 +9,7 @@ Leaving `CATALOG_PROFILE` unset, empty (`CATALOG_PROFILE=`), or containing only 
 Run commands from the repository root. This workspace already has Microsoft ODBC Driver 18 and Azure CLI installed. Install the Python dependencies and copy the connection template.
 
 ```bash
-uv sync --extra azure-sql
+uv sync --package catalog-app --extra azure-sql
 cp .env.example .env
 ```
 
@@ -56,7 +56,7 @@ Some Azure CLI dependencies use prerelease package versions, which is why that i
 On a desktop with a browser available to the backend's OS environment, run the login command.
 
 ```bash
-uv run --extra azure-sql python main.py login
+uv run --package catalog-app --extra azure-sql catalog login
 ```
 
 Azure CLI launches Microsoft sign-in in the browser. Select your account and complete the MFA challenge required by your organization. An existing Microsoft session can reduce the number of prompts. The command requests the Azure SQL scope and uses the tenant from `.env`. It permits identities that have database access without an Azure subscription. [Microsoft interactive sign-in documentation](https://learn.microsoft.com/en-us/cli/azure/authenticate-azure-cli-interactively)
@@ -64,7 +64,7 @@ Azure CLI launches Microsoft sign-in in the browser. Select your account and com
 For an SSH session, remote workspace or a machine where a browser cannot open, use device-code sign-in.
 
 ```bash
-uv run --extra azure-sql python main.py login --device-code
+uv run --package catalog-app --extra azure-sql catalog login --device-code
 ```
 
 The terminal displays a Microsoft URL and a temporary code. Open that URL in your browser, enter the code, choose your account and complete MFA. Keep the terminal command running until it reports success. This associates the CLI session on the backend machine with the identity you authenticated in the browser. Your tenant's Conditional Access policy must allow this flow. If it requires browser sign-in from a compliant device, run the backend and CLI in that permitted environment.
@@ -90,7 +90,7 @@ GRANT VIEW DEFINITION ON SCHEMA::dbo TO [your-entra-user-or-group];
 Run `CREATE USER` for a principal that still needs to be provisioned. The backend machine also needs network access through your Azure SQL firewall, VPN or private endpoint. Then run the connection check.
 
 ```bash
-uv run --extra azure-sql python main.py check-source
+uv run --package catalog-app --extra azure-sql catalog check-source
 ```
 
 The result shows the connected database, database user and login name. A successful result confirms the network path and authenticated database session. Opening Technical catalog in the next step checks table access and discovery.
@@ -100,9 +100,9 @@ The result shows the connected database, database user and login name. A success
 Build the frontend if needed, then start the backend.
 
 ```bash
-npm --prefix frontend ci
-npm --prefix frontend run build
-uv run --extra azure-sql python main.py
+npm --prefix apps/catalog/ui ci
+npm --prefix apps/catalog/ui run build
+uv run --package catalog-app --extra azure-sql catalog serve
 ```
 
 Open `http://127.0.0.1:8000`. The header should show published v0 and the Domain selector should offer **+ New domain…**. The authoring catalog is empty. Technical catalog discovers the tables already in the configured database and schema.
@@ -202,16 +202,16 @@ The fixture supplies 17 SQL reference questions with expected results. You can r
 
 ## Resume, reset and diagnose connection errors
 
-Restart with `uv run --extra azure-sql python main.py` to resume the local catalog. If Entra requests renewed authentication, run `login` again from the backend machine and retry the query. Stop and restart the backend after switching the Azure CLI account so pooled connections use the selected identity.
+Restart with `uv run --package catalog-app --extra azure-sql catalog serve` to resume the local catalog. If Entra requests renewed authentication, run `login` again from the backend machine and retry the query. Stop and restart the backend after switching the Azure CLI account so pooled connections use the selected identity.
 
-**Home → Reset local catalog** asks for confirmation and clears this blank workspace's local authoring history. The command-line equivalent is `uv run --extra azure-sql python main.py --reset`. It returns the catalog to version 0.
+**Home → Reset local catalog** asks for confirmation and clears this blank workspace's local authoring history. The command-line equivalent is `uv run --package catalog-app --extra azure-sql catalog serve --reset`. It returns the catalog to version 0.
 
 | Symptom | What to check |
 | --- | --- |
 | `az` executable unavailable | Ensure Azure CLI is installed and its executable directory is on the backend process's PATH. |
 | Could not obtain an Azure SQL token | Run `login`, complete MFA and confirm tenant and OS account. |
 | Device-code login blocked | Use browser login in an environment allowed by your tenant's Conditional Access policy. |
-| Browser reports AADSTS900144 with missing client_id | The bare authorization URL printed by Azure CLI lacks the query parameters used by automatic browser sign-in. Cancel that login with Ctrl+C and run `uv run --extra azure-sql python main.py login --device-code`. Open the device sign-in URL printed by this new command and enter its code. Azure CLI supplies its registered client ID. [Azure CLI maintainer explanation](https://github.com/Azure/azure-cli/issues/29364) |
+| Browser reports AADSTS900144 with missing client_id | The bare authorization URL printed by Azure CLI lacks the query parameters used by automatic browser sign-in. Cancel that login with Ctrl+C and run `uv run --package catalog-app --extra azure-sql catalog login --device-code`. Open the device sign-in URL printed by this new command and enter its code. Azure CLI supplies its registered client ID. [Azure CLI maintainer explanation](https://github.com/Azure/azure-cli/issues/29364) |
 | Login failed for token-identified principal | Confirm the Entra identity or group is provisioned in this specific database with the required permissions. |
 | Connection timeout or server unavailable | Confirm hostname, port, firewall, VPN and private DNS resolution. |
 | SELECT or metadata permission denied | Check grants for your database user or Entra group on the configured schema and tables. |
@@ -224,6 +224,6 @@ For an existing full ODBC connection string, use `CATALOG_AZURE_AUTH=dsn` and se
 To open a local sample while `.env` selects Azure SQL, set both profile and source explicitly for that process.
 
 ```bash
-CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run python main.py
-CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run python main.py
+CATALOG_PROFILE=clinvar CATALOG_SOURCE=sqlite uv run catalog serve
+CATALOG_PROFILE=licensing CATALOG_SOURCE=sqlite uv run catalog serve
 ```

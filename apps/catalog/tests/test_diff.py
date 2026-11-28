@@ -1,4 +1,4 @@
-from catalog_app.diff import apply, diff
+from ihub_semantic.diff import apply, diff
 
 
 def ds(**kw):

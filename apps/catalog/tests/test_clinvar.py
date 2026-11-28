@@ -12,10 +12,12 @@ import sys
 import pytest
 import sqlalchemy as sa
 
-from catalog_app.clinvar_fixture import BUNDLE, load_sample
-from catalog_app.sources import SQLiteSource
+from ihub_semantic.clinvar_fixture import BUNDLE, load_sample
+from ihub_semantic.sources import SQLiteSource
 
-ROOT = Path(__file__).resolve().parents[2]
+from ihub_semantic.config import PATHS
+
+ROOT = PATHS.home
 
 
 def fixture_rows(table):
@@ -25,10 +27,10 @@ def fixture_rows(table):
 
 def check_api():
     from fastapi.testclient import TestClient
-    from catalog_app import store
-    from catalog_app.main import app
-    from catalog_app.runtime import example_from_answer, run_example
-    from catalog_app.sources import active_source
+    from ihub_semantic import store
+    from catalog_api.app import app
+    from ihub_semantic.runtime import example_from_answer, run_example
+    from ihub_semantic.sources import active_source
 
     interpretations = fixture_rows("interpretations")
     submissions = fixture_rows("submissions")
@@ -123,7 +125,7 @@ def check_api():
         saved["expects"]["operations"][0]["qualify"]["filters"][0]["values"] = ["bad literal"]
         assert not run_example(saved, model)["passed"]
 
-        from catalog_app.rename import references, rewrite
+        from ihub_semantic.rename import references, rewrite
         ref = "dataset:interpretation_members/fields/condition_id"
         assert any(samples[0]["question"] in desc for desc in references(model, ref))
         renamed = rewrite(model, ref, "condition_key")
@@ -146,8 +148,7 @@ def check_api():
 
 @pytest.mark.parametrize("vendor", ["sqlite", "azure-sql"])
 def test_sample_profile(tmp_path, vendor):
-    env = dict(os.environ, CATALOG_PROFILE="clinvar", CATALOG_SOURCE=vendor, CATALOG_DATA_DIR=str(tmp_path),
-               PYTHONPATH=str(ROOT / "backend"))
+    env = dict(os.environ, CATALOG_PROFILE="clinvar", CATALOG_SOURCE=vendor, CATALOG_DATA_DIR=str(tmp_path))
     if vendor == "azure-sql":
         for target in ("CATALOG_SOURCE_DSN", "CATALOG_LOAD_DSN"):
             test_dsn = os.environ.get(target.replace("CATALOG_", "CATALOG_TEST_"))
@@ -155,7 +156,7 @@ def test_sample_profile(tmp_path, vendor):
                 pytest.skip("Set CATALOG_TEST_SOURCE_DSN and CATALOG_TEST_LOAD_DSN for an integration database")
             env[target] = test_dsn
     for i in range(2):
-        run = subprocess.run([sys.executable, "main.py", "load-sample"], cwd=ROOT, env=env,
+        run = subprocess.run([sys.executable, "-m", "catalog_api.cli", "load-sample"], cwd=ROOT, env=env,
                              capture_output=True, text=True, timeout=90, check=True)
         status = json.loads(run.stdout)["status"]
         assert status in (("verified",) if i else ("loaded", "verified"))
@@ -199,11 +200,11 @@ def test_loader_rejects_existing_data_or_schema_drift(tmp_path):
 
 
 def test_llm_plan_uses_catalog_mappings(monkeypatch):
-    from catalog_app import llm
-    from catalog_app.clinvar_model import P_LP, seed_elements
-    from catalog_app.model import Model
-    from catalog_app.models import KIND_MODELS
-    from catalog_app.planner import plan_llm
+    from ihub_semantic import llm
+    from ihub_semantic.clinvar_model import P_LP, seed_elements
+    from ihub_semantic.model import Model
+    from ihub_semantic.models import KIND_MODELS
+    from ihub_semantic.planner import plan_llm
 
     model = Model()
     for kind, record in seed_elements():
@@ -215,7 +216,7 @@ def test_llm_plan_uses_catalog_mappings(monkeypatch):
         monkeypatch.setattr(llm, "complete", lambda *args, **kwargs: json.dumps(proposal))
         return plan_llm(question, model, "clinvar", [])["plan"].filters[0].values
 
-    from catalog_app import config
+    from ihub_semantic import config
     monkeypatch.setattr(config, "CONNECTION", "clinvar")
     assert planned("Show P/LP interpretations", ["Pathogenic"]) == P_LP
     assert planned("Show Likely pathogenic interpretations", P_LP) == ["Likely pathogenic"]

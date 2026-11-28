@@ -7,12 +7,12 @@ import zipfile
 
 from fastapi.testclient import TestClient
 
-from catalog_app import refs, rename, store
-from catalog_app.extract import extract
-from catalog_app.main import app
-from catalog_app.runtime import ask, run_examples
-from catalog_app.validation import validate
-from catalog_app.yaml_io import export_zip, parse_documents, read_upload, to_yaml
+from ihub_semantic import refs, rename, store
+from ihub_semantic.extract import extract
+from catalog_api.app import app
+from ihub_semantic.runtime import ask, run_examples
+from ihub_semantic.validation import validate
+from ihub_semantic.yaml_io import export_zip, parse_documents, read_upload, to_yaml
 
 Q_OH_AH = "Get licenses for producer A9906586 in Ohio with accident and health"
 COVERS = "dataset:licenses/relationships/covers_product_line"

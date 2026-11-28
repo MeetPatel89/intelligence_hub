@@ -253,7 +253,7 @@ class AzureSqlSource(SqlSource):
             engine = sa.create_engine(url, hide_parameters=True, connect_args={"timeout": 10},
                                       pool_pre_ping=True, pool_recycle=3000)
         except ImportError as exc:
-            raise ValueError("Install the Azure SQL driver with uv sync --extra azure-sql") from exc
+            raise ValueError("Install the Azure SQL driver with uv sync --package catalog-app --extra azure-sql") from exc
         if auth == "cli":
             @sa.event.listens_for(engine, "do_connect")
             def add_token(dialect, connection_record, connection_args, connection_params):

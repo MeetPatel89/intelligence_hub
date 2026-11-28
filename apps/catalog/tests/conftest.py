@@ -10,7 +10,7 @@ os.environ.pop("EMBEDDING_MODEL", None)
 
 import pytest  # noqa: E402
 
-from catalog_app import seed  # noqa: E402
+from ihub_semantic import seed  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

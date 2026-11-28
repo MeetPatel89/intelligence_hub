@@ -2,12 +2,6 @@
 
 import argparse
 import json
-import sys
-from pathlib import Path
-
-BACKEND = Path(__file__).resolve().parent / "backend"
-sys.path.insert(0, str(BACKEND))
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -16,16 +10,16 @@ def main():
     parser.add_argument("--reset", action="store_true")
     parser.add_argument("--reload", action="store_true")
     args = parser.parse_args()
-    from catalog_app import config, seed
+    from ihub_semantic import config, seed
 
     if args.command in ("login", "check-source"):
         from sqlalchemy.exc import SQLAlchemyError
-        from catalog_app.sources import active_source
+        from ihub_semantic.sources import active_source
         try:
             if config.VENDOR != "azure-sql":
                 raise ValueError("Set CATALOG_SOURCE=azure-sql in .env or the environment.")
             if args.command == "login":
-                from catalog_app.azure_auth import login
+                from ihub_semantic.azure_auth import login
                 login(device_code=args.device_code)
             else:
                 result = active_source().query(
@@ -38,8 +32,8 @@ def main():
 
     if args.command == "load-sample":
         from sqlalchemy.exc import SQLAlchemyError
-        from catalog_app.clinvar_fixture import load_sample
-        from catalog_app.sources import active_source
+        from ihub_semantic.clinvar_fixture import load_sample
+        from ihub_semantic.sources import active_source
         if config.PROFILE != "clinvar":
             parser.error("Select the public sample with CATALOG_PROFILE=clinvar.")
         try:
@@ -52,7 +46,7 @@ def main():
     import uvicorn
     if args.reset:
         seed.reset()
-    uvicorn.run("catalog_app.main:app", host="127.0.0.1", port=8000, reload=args.reload, app_dir=str(BACKEND))
+    uvicorn.run("catalog_api.app:app", host="127.0.0.1", port=8000, reload=args.reload)
 
 
 if __name__ == "__main__":

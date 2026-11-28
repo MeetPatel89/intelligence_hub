@@ -1,6 +1,6 @@
 """Repeatable modeling-assistant evaluation, always in a disposable subprocess/database.
 
-Run: PYTHONPATH=backend python -m catalog_app.evaluate [--llm] [--output report.json]
+Run: python -m ihub_semantic.evaluate [--llm] [--output report.json]
 Cases are synthetic contract checks, not evidence of quality on production onboarding tasks.
 """
 
@@ -15,17 +15,16 @@ import sys
 import tempfile
 import time
 
-CASES = Path(__file__).resolve().parents[1] / "evals" / "modeling_tasks.json"
+CASES = Path(__file__).with_name("assets") / "modeling_tasks.json"
 
 
 def run_evaluation(use_llm: bool = False) -> dict:
     env = dict(os.environ)
     env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite")
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
     if not use_llm:
         for key in ("LLM_BASE_URL", "LLM_MODEL", "EMBEDDING_MODEL", "EMBEDDING_BASE_URL"):
             env.pop(key, None)
-    result = subprocess.run([sys.executable, "-c", "from catalog_app.evaluate import _worker; _worker()"],
+    result = subprocess.run([sys.executable, "-c", "from ihub_semantic.evaluate import _worker; _worker()"],
                             env=env, capture_output=True, text=True, timeout=900 if use_llm else 120)
     if result.returncode:
         raise RuntimeError("Evaluation subprocess failed: " + result.stderr[-2000:])

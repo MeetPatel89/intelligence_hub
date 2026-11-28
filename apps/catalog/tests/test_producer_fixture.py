@@ -4,7 +4,7 @@ import json
 import sqlite3
 from dataclasses import replace
 from datetime import date
-from pathlib import Path
+from ihub_semantic.config import PATHS
 
 import pytest
 
@@ -17,7 +17,7 @@ from samples.producer_licensing.reference import (
 from samples.producer_licensing.validate import validate
 
 SMOKE = Config(individuals=24, agencies=10)
-BUNDLE = Path(__file__).resolve().parents[2] / "samples" / "producer_licensing" / "baseline"
+BUNDLE = PATHS.home / "samples" / "producer_licensing" / "baseline"
 
 
 def test_default_bundle_reproduces_every_file(tmp_path):

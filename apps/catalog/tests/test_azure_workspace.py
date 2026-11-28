@@ -11,10 +11,12 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from catalog_app import azure_auth
-from catalog_app.sources import AzureSqlSource, QueryRejected
+from ihub_semantic import azure_auth
+from ihub_semantic.sources import AzureSqlSource, QueryRejected
 
-ROOT = Path(__file__).resolve().parents[2]
+from ihub_semantic.config import PATHS
+
+ROOT = PATHS.home
 
 
 @pytest.mark.parametrize("profile_line, expected_profile, expected_vendor", [
@@ -27,16 +29,14 @@ ROOT = Path(__file__).resolve().parents[2]
     ("CATALOG_PROFILE=clinvar", "clinvar", "sqlite"),
 ])
 def test_profile_defaults_to_blank(tmp_path, profile_line, expected_profile, expected_vendor):
-    module = tmp_path / "backend" / "catalog_app" / "config.py"
-    module.parent.mkdir(parents=True)
-    module.write_text((ROOT / "backend" / "catalog_app" / "config.py").read_text())
     (tmp_path / ".env").write_text(profile_line + "\n")
     env = {key: value for key, value in os.environ.items() if not key.startswith("CATALOG_")}
+    env["CATALOG_HOME"] = str(tmp_path)
     script = (
-        "import json, runpy, sys; c = runpy.run_path(sys.argv[1]); "
-        "print(json.dumps([c['PROFILE'], c['VENDOR'], str(c['CATALOG_DB'])]))"
+        "import json; from ihub_semantic import config as c; "
+        "print(json.dumps([c.PROFILE, c.VENDOR, str(c.CATALOG_DB)]))"
     )
-    result = subprocess.run([sys.executable, "-c", script, str(module)], env=env,
+    result = subprocess.run([sys.executable, "-c", script], env=env,
                             check=True, capture_output=True, text=True)
     profile, vendor, catalog = json.loads(result.stdout)
     assert (profile, vendor) == (expected_profile, expected_vendor)
@@ -48,12 +48,12 @@ def test_profile_defaults_to_blank(tmp_path, profile_line, expected_profile, exp
 
 def test_empty_profile_starts_empty_authoring_workspace(tmp_path):
     env = dict(os.environ, CATALOG_PROFILE="", CATALOG_SOURCE="azure-sql",
-               CATALOG_DATA_DIR=str(tmp_path), PYTHONPATH=str(ROOT / "backend"))
+               CATALOG_DATA_DIR=str(tmp_path))
     script = """
 from fastapi.testclient import TestClient
-from catalog_app.main import app
-from catalog_app import config
-from catalog_app.sources import AzureSqlSource
+from catalog_api.app import app
+from ihub_semantic import config
+from ihub_semantic.sources import AzureSqlSource
 
 def unexpected_connection(*args, **kwargs):
     raise AssertionError("Starting the blank UI must not connect to or seed the SQL source")
@@ -83,9 +83,6 @@ assert not config.SOURCE_DB.exists()
 
 
 def test_dotenv_loads_from_repository_root_and_preserves_exports(tmp_path):
-    module = tmp_path / "backend" / "catalog_app" / "config.py"
-    module.parent.mkdir(parents=True)
-    module.write_text((ROOT / "backend" / "catalog_app" / "config.py").read_text())
     (tmp_path / ".env").write_text(
         'CATALOG_PROFILE=blank\nCATALOG_SOURCE=azure-sql\nCATALOG_SOURCE_SCHEMA=dbo\n'
         'CATALOG_AZURE_DATABASE="Database with spaces"\n'
@@ -94,12 +91,13 @@ def test_dotenv_loads_from_repository_root_and_preserves_exports(tmp_path):
     elsewhere.mkdir()
     env = {key: value for key, value in os.environ.items() if not key.startswith("CATALOG_")}
     env["CATALOG_SOURCE_SCHEMA"] = "custom_schema"
+    env["CATALOG_HOME"] = str(tmp_path)
     script = (
-        "import json, os, runpy, sys; settings = runpy.run_path(sys.argv[1]); "
-        "print(json.dumps([settings['PROFILE'], settings['VENDOR'], settings['SOURCE_SCHEMA'], "
+        "import json, os; from ihub_semantic import config as settings; "
+        "print(json.dumps([settings.PROFILE, settings.VENDOR, settings.SOURCE_SCHEMA, "
         "os.environ['CATALOG_AZURE_DATABASE']]))"
     )
-    result = subprocess.run([sys.executable, "-c", script, str(module)], cwd=elsewhere, env=env,
+    result = subprocess.run([sys.executable, "-c", script], cwd=elsewhere, env=env,
                             check=True, capture_output=True, text=True)
     assert json.loads(result.stdout) == ["blank", "azure-sql", "custom_schema", "Database with spaces"]
 
@@ -170,7 +168,7 @@ def test_blank_schema_is_preserved_and_other_schemas_rejected():
 
 def check_blank_api():
     from fastapi.testclient import TestClient
-    from catalog_app.main import app
+    from catalog_api.app import app
 
     with TestClient(app) as client:
         def post(path, body):
@@ -227,10 +225,9 @@ def test_blank_workspace_api(tmp_path):
     if not dsn:
         pytest.skip("Set CATALOG_TEST_BLANK_DSN to a database with the seven baseline producer tables")
     env = dict(os.environ, CATALOG_PROFILE="blank", CATALOG_SOURCE="azure-sql", CATALOG_AZURE_AUTH="dsn",
-               CATALOG_SOURCE_DSN=dsn, CATALOG_SOURCE_SCHEMA="dbo", CATALOG_DATA_DIR=str(tmp_path),
-               PYTHONPATH=str(ROOT / "backend"))
+               CATALOG_SOURCE_DSN=dsn, CATALOG_SOURCE_SCHEMA="dbo", CATALOG_DATA_DIR=str(tmp_path))
     subprocess.run([sys.executable, __file__], env=env, cwd=ROOT, check=True, timeout=180)
-    check = subprocess.run([sys.executable, "main.py", "check-source"], env=env, cwd=ROOT,
+    check = subprocess.run([sys.executable, "-m", "catalog_api.cli", "check-source"], env=env, cwd=ROOT,
                            check=True, capture_output=True, text=True, timeout=30)
     assert json.loads(check.stdout)["columns"] == ["database_name", "database_user", "login_name"]
     assert (tmp_path / "blank" / "catalog.db").exists()

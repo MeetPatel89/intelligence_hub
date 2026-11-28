@@ -1,10 +1,10 @@
 """End-to-end flows from the design doc, run against the seeded synthetic licensing data."""
 
-from catalog_app import assistant, store
-from catalog_app.extract import extract
-from catalog_app.runtime import ask, impact, run_examples
-from catalog_app.validation import validate
-from catalog_app.yaml_io import parse_documents, to_yaml
+from ihub_semantic import assistant, store
+from ihub_semantic.extract import extract
+from ihub_semantic.runtime import ask, impact, run_examples
+from ihub_semantic.validation import validate
+from ihub_semantic.yaml_io import parse_documents, to_yaml
 
 Q_OH_AH = "Get licenses for producer A9906586 in Ohio with accident and health"
 REVIEWER = {"name": "r.kim", "role": "reviewer"}

@@ -28,7 +28,7 @@ def cli_credential():
     try:
         from azure.identity import AzureCliCredential
     except ImportError as exc:
-        raise ValueError("Install Entra support with uv sync --extra azure-sql.") from exc
+        raise ValueError("Install Entra support with uv sync --package catalog-app --extra azure-sql.") from exc
     return AzureCliCredential(tenant_id=os.environ.get("CATALOG_AZURE_TENANT_ID", ""))
 
 
@@ -38,7 +38,7 @@ def token_attributes(credential):
         token = credential.get_token(SQL_SCOPE).token.encode("utf-16-le")
     except ClientAuthenticationError as exc:
         raise ValueError(
-            "Could not obtain an Azure SQL token. Run uv run python main.py login in the same "
+            "Could not obtain an Azure SQL token. Run uv run catalog login in the same "
             "OS account and environment as the app, complete MFA, and retry. "
             "For a remote terminal use login --device-code. Check CATALOG_AZURE_TENANT_ID."
         ) from exc

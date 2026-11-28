@@ -10,20 +10,20 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 
-from . import assistant, llm, refs, rename, seed, store, technical
-from . import config
-from .sources import active_source
-from .compiler import q
-from .compare import compare
-from .db import QueryRejected, ROOT, run_source_query
-from .describe import KIND_LABELS
-from .diff import apply as apply_changes
-from .extract import extract, Extractor
-from .model import Model
-from .models import json_schema
-from .runtime import ask, example_from_answer, impact, run_examples
-from .validation import validate
-from .yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
+from ihub_semantic import assistant, llm, refs, rename, seed, store, technical
+from ihub_semantic import config
+from ihub_semantic.sources import active_source
+from ihub_semantic.compiler import q
+from ihub_semantic.compare import compare
+from ihub_semantic.db import QueryRejected, run_source_query
+from ihub_semantic.describe import KIND_LABELS
+from ihub_semantic.diff import apply as apply_changes
+from ihub_semantic.extract import extract, Extractor
+from ihub_semantic.model import Model
+from ihub_semantic.models import json_schema
+from ihub_semantic.runtime import ask, example_from_answer, impact, run_examples
+from ihub_semantic.validation import validate
+from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
 app = FastAPI(title="Semantic Catalog Prototype")
 
@@ -85,7 +85,7 @@ def status():
     result = {"version": store.published_version(), "llm": llm.info(), "users": USERS,
               "profile": config.PROFILE, "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
-        from .clinvar_model import workbench_samples
+        from ihub_semantic.clinvar_model import workbench_samples
         result["workbench_samples"] = workbench_samples()
         titles = ["Genetics catalog owner", "Genetics data developer", "Reviewer / steward", "Genetics analyst"]
         result["users"] = [{**user, "title": title} for user, title in zip(USERS, titles)]
@@ -414,7 +414,7 @@ def decisions(element: str | None = None):
 
 @app.get("/api/history/{kind}/{eid}")
 def history(kind: str, eid: str):
-    from .db import catalog_conn
+    from ihub_semantic.db import catalog_conn
     with catalog_conn() as c:
         return [dict(r) | {"body": None} for r in c.execute(
             "SELECT kind, id, revision, version, change_set_id, changed_at, changed_by FROM element_history "
@@ -821,6 +821,8 @@ def assistant_metrics(domain: str | None = None, user=Depends(editor)):
 
 # ---------------------------------------------------------------- static frontend (after `npm run build`)
 
-_dist = ROOT / "frontend" / "dist"
+_dist = Path(__file__).with_name("static")
+if not _dist.is_dir():
+    _dist = config.PATHS.home / "apps" / "catalog" / "ui" / "dist"
 if _dist.exists():
     app.mount("/", StaticFiles(directory=Path(_dist), html=True), name="frontend")
