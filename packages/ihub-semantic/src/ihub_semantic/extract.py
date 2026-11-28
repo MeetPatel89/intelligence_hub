@@ -708,12 +708,43 @@ class Extractor:
     def measures(self, select: exp.Select) -> None:
         aggs = [a for e in select.expressions for a in e.find_all(exp.AggFunc)]
         for a in aggs:
-            distinct = a.find(exp.Distinct)
+            evidence = []
+            detail = "This aggregate is kept only with the saved reference query."
+            distinct_count = isinstance(a, exp.Count) and isinstance(a.this, exp.Distinct)
+            if distinct_count:
+                detail += " COUNT(DISTINCT …) can hide a fan-out from a join. Verify which identity should be counted."
+            elif isinstance(a, exp.Count) and isinstance(a.this, (exp.Star, exp.Column)) and not a.expressions \
+                    and a.find_ancestor(exp.Select) is select and not a.find_ancestor(exp.Window, exp.Filter):
+                detail, evidence = self.row_count(a.this, select)
             self.add("measure", f"Aggregate {a.sql(dialect=self.dialect)}", node=a,
-                     severity="warning" if distinct else "info",
-                     detail=("COUNT(DISTINCT …) can hide a fan-out from a join. Confirm what is being counted "
-                             "(rows vs. identities) and whether qualification should replace the join."
-                             if distinct else "Candidate measure; confirm what one counted item is and at which grain."))
+                     severity="warning" if distinct_count else "info", detail=detail, evidence=evidence)
+
+    def row_count(self, argument: exp.Expression, select: exp.Select) -> tuple[str, list[str]]:
+        column = argument.name if isinstance(argument, exp.Column) else None
+        alias = self.col(argument)[0] if column else self.base_alias
+        ds = self.ds_for(alias)
+        if not ds or not (table := ds["source"].get("table")):
+            return "Identify the table-backed dataset being counted to verify this row count.", []
+        schema = self.schema.get(table.lower())
+        if schema is None:
+            return f"The source table for {ds['label']} is unavailable. Its row count could not be checked.", []
+        detail = f"The catalog answers counts by counting {ds['label']} dataset rows with the requested filters and grouping."
+        if select.args.get("joins"):
+            detail += " This SQL counts joined rows. Check repeated and unmatched rows when verifying the result."
+        where = f" WHERE {ds['population']}" if ds.get("population") else ""
+        source = f"FROM {q(table)} AS t{where}"
+        try:
+            if column:
+                name = next((c["name"] for c in schema["columns"] if c["name"].lower() == column.lower()), None)
+                if not name:
+                    return detail, [f"Could not find {column} in the discovered columns of {table}."]
+                detail += f" COUNT({column}) excludes NULL. Count rows where {column} is present to match it."
+                total, empty = run_source_query(f"SELECT COUNT(*), COUNT(*) - COUNT(t.{q(name)}) {source}")["rows"][0]
+                return detail, [f"{empty} of {total} dataset rows have {name} empty (NULL) before query filters or joins."]
+            total = run_source_query(f"SELECT COUNT(*) {source}")["rows"][0][0] if where else schema["row_count"]
+            return detail, [f"COUNT(*) includes all {total} dataset rows before query filters or joins."]
+        except QueryRejected:
+            return detail, ["The source could not provide row-count evidence for this dataset."]
 
     # ------------------------------------------------------------ save / promote
     def _ensure_output(self, select: exp.Select, alias: str | None, column: str) -> str:

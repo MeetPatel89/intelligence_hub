@@ -161,3 +161,24 @@ def test_compound_extraction_option_rolls_back_on_a_later_error():
     response = TestClient(app).post("/api/extract/apply", json={"option": option})
     assert response.status_code == 400
     assert store.list_change_sets() == before
+
+
+def test_count_findings_explain_star_nulls_and_other_aggregates():
+    from ihub_semantic.db import run_source_query
+
+    wb = {"sql": """SELECT COUNT(*), COUNT(l.TERMINATION_DATE), COUNT(l.AGENT_AGENCY_LIC_ID_C),
+                           COUNT(DISTINCT l.LIC_JURIS_ID_C), SUM(1), AVG(1)
+                    FROM PRODUCER_LICENSES l WHERE l.LIC_STATUS = 'A'""", "dialect": "sqlite"}
+    out = turn(FakeChatModel([call("parse_reference_query"), reply("Explained the counts.")]),
+               "Explain the counts", workbench=wb)
+    findings = {f["title"]: f for f in out["tool_log"][0]["result"]["findings"] if f["kind"] == "measure"}
+    total, present = run_source_query("SELECT COUNT(*), COUNT(TERMINATION_DATE) FROM PRODUCER_LICENSES")["rows"][0]
+    assert 0 < present < total
+    star = findings["Aggregate COUNT(*)"]
+    assert "counting Licenses dataset rows" in star["detail"] and str(total) in star["evidence"][0]
+    nullable = findings["Aggregate COUNT(l.TERMINATION_DATE)"]
+    assert "excludes NULL" in nullable["detail"] and f"{total - present} of {total}" in nullable["evidence"][0]
+    assert f"0 of {total}" in findings["Aggregate COUNT(l.AGENT_AGENCY_LIC_ID_C)"]["evidence"][0]
+    for name in ("COUNT(DISTINCT l.LIC_JURIS_ID_C)", "SUM(1)", "AVG(1)"):
+        assert "kept only with the saved reference query" in findings["Aggregate " + name]["detail"]
+    assert "fan-out" in findings["Aggregate COUNT(DISTINCT l.LIC_JURIS_ID_C)"]["detail"]
