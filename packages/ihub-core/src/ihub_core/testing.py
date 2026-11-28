@@ -3,15 +3,21 @@
 from collections.abc import Callable, Iterable, Sequence
 
 from .models import ChatCapabilities, ChatRequest, ChatResponse, Embeddings, Purpose, Usage
+from .tokens import ModelProfile, TokenCount, heuristic_request
 
 
 class FakeChatModel:
     def __init__(self, responses: Iterable[ChatResponse | Exception] | Callable[[ChatRequest], ChatResponse] = (),
-                 *, model_id="fake:chat", capabilities=ChatCapabilities(tools=True, json_output=True)):
+                 *, model_id="fake:chat", capabilities=ChatCapabilities(tools=True, json_output=True),
+                 profile=ModelProfile()):
         self.model_id = model_id
+        self.profile = profile
         self.capabilities = capabilities
         self.requests: list[ChatRequest] = []
         self._responses = responses if callable(responses) else iter(responses)
+
+    def count_tokens(self, request: ChatRequest) -> TokenCount:
+        return heuristic_request(request)
 
     def complete(self, request: ChatRequest) -> ChatResponse:
         self.requests.append(request)

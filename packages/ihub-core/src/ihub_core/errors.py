@@ -2,10 +2,14 @@
 
 from dataclasses import dataclass
 import math
+from .models import Usage
+from .tokens import CallStats
 
 
 class ProviderError(Exception):
     """A model call failed. Messages should be safe for operational logs."""
+    stats = CallStats(attempts=0)
+    usage = Usage(reported=False)
 
 
 class RateLimitError(ProviderError):

@@ -48,3 +48,20 @@ def test_discovery_requires_one_entry(monkeypatch):
             load_plugin("ihub.chat_models", "demo")
     monkeypatch.setattr(plugins, "entry_points", lambda **kw: [SimpleNamespace(load=lambda: str)])
     assert load_plugin("ihub.chat_models", "demo") is str
+
+
+def test_rolling_factor_replaces_prior_and_separate_usage_categories():
+    from ihub_core import Calibration, ModelProfile, TokenPrices
+    profile = ModelProfile(family="anthropic", factor_ceiling=1.5)
+    series = Calibration([1.1] * 19)
+    assert series.factor(profile) == 1.3
+    series.observe(10)
+    assert series.factor(profile) == 1.1
+    for _ in range(200):
+        series.observe(2)
+    assert len(series.samples) == 200 and series.factor(profile) == 1.5
+    usage = Usage(100, 20, cached_input_tokens=30, cache_write_tokens=10, reasoning_tokens=12)
+    assert usage.total_tokens == 120
+    assert TokenPrices(input=2, cached_input=.5, cache_write=3, output=4).micro_usd(usage) == 245
+    with pytest.raises(ValueError):
+        Usage(10, 1, cached_input_tokens=11)

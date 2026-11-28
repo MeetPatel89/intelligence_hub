@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 import json
 from typing import Any, Literal, Protocol
+from .tokens import CallStats, ModelProfile, TokenCount
 
 type Role = Literal["system", "user", "assistant", "tool"]
 type Purpose = Literal["document", "query"]
@@ -57,9 +58,29 @@ class Message:
 class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
+    cached_input_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    unattributed_tokens: int = 0
+    reported: bool = True
+
+    def __post_init__(self):
+        counts = (self.input_tokens, self.output_tokens, self.cached_input_tokens, self.cache_write_tokens,
+                  self.reasoning_tokens, self.unattributed_tokens)
+        if any(type(n) is not int or n < 0 for n in counts):
+            raise ValueError("Token usage must be nonnegative integers")
+        if self.cached_input_tokens + self.cache_write_tokens > self.input_tokens or self.reasoning_tokens > self.output_tokens:
+            raise ValueError("Usage breakdown exceeds its total")
+
+    @property
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens + self.unattributed_tokens
 
     def __add__(self, other: Usage) -> Usage:
-        return Usage(self.input_tokens + other.input_tokens, self.output_tokens + other.output_tokens)
+        return Usage(self.input_tokens + other.input_tokens, self.output_tokens + other.output_tokens,
+                     self.cached_input_tokens + other.cached_input_tokens, self.cache_write_tokens + other.cache_write_tokens,
+                     self.reasoning_tokens + other.reasoning_tokens, self.unattributed_tokens + other.unattributed_tokens,
+                     self.reported and other.reported)
 
 
 @dataclass(frozen=True)
@@ -76,23 +97,29 @@ class ChatRequest:
     messages: tuple[Message, ...]
     tools: tuple[ToolSpec, ...] = ()
     json_output: bool = False
+    max_output_tokens: int | None = None
 
 
 @dataclass(frozen=True)
 class ChatResponse:
     message: Message
-    usage: Usage = Usage()
+    usage: Usage = Usage(reported=False)
+    stats: CallStats = field(default=CallStats(), compare=False)
 
 
 @dataclass(frozen=True)
 class Embeddings:
     vectors: tuple[tuple[float, ...], ...]
-    usage: Usage = Usage()
+    usage: Usage = Usage(reported=False)
+    stats: CallStats = field(default=CallStats(), compare=False)
 
 
 class ChatModel(Protocol):
     model_id: str
     capabilities: ChatCapabilities
+    profile: ModelProfile
+
+    def count_tokens(self, request: ChatRequest) -> TokenCount: ...
 
     def complete(self, request: ChatRequest) -> ChatResponse: ...
     async def acomplete(self, request: ChatRequest) -> ChatResponse: ...
