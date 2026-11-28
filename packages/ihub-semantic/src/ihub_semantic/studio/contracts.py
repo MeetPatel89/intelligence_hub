@@ -123,6 +123,7 @@ class QueryDefinition(Contract):
     mode: Literal["fully_modeled", "verified_sql_backed", "evidence_only"]
     implementation: Annotated[Detail | CountMetric, Field(discriminator="kind")] | None = None
     dependencies: list[str] = Field(default_factory=list)
+    inputs: dict[str, str] = Field(default_factory=dict, description="Detail equality filter reference to approved input name")
     result_columns: list[str] = Field(default_factory=list)
     restrictions: Literal["approved_question_only"] = "approved_question_only"
 
