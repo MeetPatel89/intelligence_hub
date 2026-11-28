@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
+import { LICENSING_SAMPLES, newWorkbench, restoreWorkbench, type WorkbenchState } from "./workbench";
 
 export type Selection = { kind: string; id: string; sub?: string } | null;
 export type Route = { page: string; parts: string[]; query: URLSearchParams };
@@ -12,7 +13,9 @@ type Ctx = {
   csId: string | null;
   setCsId: (id: string | null) => void;
   model: any;
-  reloadModel: () => Promise<void>;
+  reloadModel: (cs?: string | null) => Promise<void>;
+  workbench: WorkbenchState;
+  setWorkbench: Dispatch<SetStateAction<WorkbenchState>>;
   selection: Selection;
   setSelection: (s: Selection) => void;
   route: Route;
@@ -64,6 +67,13 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   const prefix = status.profile === "licensing" ? "" : status.profile + ".";
   const [user, setUserState] = useState<User>(JSON.parse(localStorage.getItem("user") || "null") || { name: "j.doe", role: "developer" });
   const [csId, setCsIdState] = useState<string | null>(localStorage.getItem(prefix + "csId"));
+  const currentCs = useRef(csId);
+  const workbenchKey = status.profile + ".workbench";
+  const [workbench, setWorkbench] = useState(() => restoreWorkbench(workbenchKey, (status.workbench_samples || LICENSING_SAMPLES)[0]));
+  useEffect(() => {
+    try { localStorage.setItem(workbenchKey, JSON.stringify(workbench.query)); }
+    catch { /* The query stays available during navigation if storage is full or disabled. */ }
+  }, [workbenchKey, workbench.query]);
   const [model, setModel] = useState<any>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [route, setRoute] = useState<Route>(parseHash());
@@ -94,14 +104,15 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   };
 
   const setCsId = (id: string | null) => {
+    currentCs.current = id;
     if (id) localStorage.setItem(prefix + "csId", id);
     else localStorage.removeItem(prefix + "csId");
     setCsIdState(id);
   };
 
-  const reloadModel = useCallback(async () => {
-    const m = await api.get(`/api/model${qs({ cs: csId })}`);
-    setModel(m);
+  const reloadModel = useCallback(async (cs = csId) => {
+    const m = await api.get(`/api/model${qs({ cs })}`);
+    if (currentCs.current === cs) setModel(m);
   }, [csId]);
 
   useEffect(() => {
@@ -146,7 +157,11 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
       go(`datasets/${id}?tab=${t}`);
     } else if (kind === "verified_example") go("verify");
-    else if (kind === "reference_query") go("query");
+    else if (kind === "reference_query") {
+      const saved = model?.elements?.reference_query?.[id];
+      if (saved) setWorkbench(newWorkbench(saved));
+      go("query");
+    }
     else go("domain");
   };
 
@@ -156,17 +171,13 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       if (res.change_set_id !== csId) setCsId(res.change_set_id);
       if (res.proposal) toast(`Added to ${res.change_set_id}: ${res.proposal.summary}`);
       else toast("No change");
-      await reloadModelFor(res.change_set_id);
+      await reloadModel(res.change_set_id);
       setBump((b) => b + 1);
       return res;
     } catch (e: any) {
       toast(e.status === 409 ? "Conflict with the current draft — reload and retry" : e.message, "err");
       throw e;
     }
-  };
-
-  const reloadModelFor = async (cs: string | null) => {
-    setModel(await api.get(`/api/model${qs({ cs })}`));
   };
 
   const createDomain = async () => {
@@ -191,7 +202,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
         route, go, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab,
-        assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing,
+        assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing, workbench, setWorkbench,
       }}
     >
       {children}

@@ -129,7 +129,7 @@ def get_model(cs: str | None = None):
     model, conflicts = store.draft_model(cs)
     published = store.published_model()
     drafted = [r for r in refs.all_refs(model) if refs.body_of(published, r) != refs.body_of(model, r)]
-    return {**model.to_json(), "published_version": published.version,
+    return {**model.to_json(), "cs_id": cs, "draft_revision": refs.digest(model.elements), "published_version": published.version,
             "certifications": store.certification_status(published), "drafted": sorted(drafted),
             "conflicts": conflicts}
 

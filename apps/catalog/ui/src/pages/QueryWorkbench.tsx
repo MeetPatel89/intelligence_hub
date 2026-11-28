@@ -1,140 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
 import { Badge, DomainNotice, Grid, SqlView, Tabs } from "../components";
 
-type Sample = { name: string; dialect: string; question: string; sql: string };
-const SAMPLES: Sample[] = [
-  {
-    name: "Licensing variant 1 (T-SQL, LEFT JOIN, CASE EXISTS in WHERE)",
-    dialect: "tsql",
-    question: "Get licenses for producer A9906586 in Ohio with accident and health",
-    sql: `SELECT l.AGENT_AGENCY_LIC_ID_C, l.PRODUCER_USERID_C, l.LIC_JURIS_ID_C, loa.PROMPT_BUS_CODE, m.ProductLine
-FROM dbo.PRODUCER_LICENSES l
-JOIN dbo.PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
-LEFT JOIN dbo.RegEd_LOA_Codes_Licenses m
-  ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.[State] = l.LIC_JURIS_ID_C
-WHERE l.PRODUCER_USERID_C = 'A9906586'
-  AND l.LIC_JURIS_ID_C = 'OH'
-  AND m.Producer_Type = CASE WHEN EXISTS (SELECT 1 FROM dbo.PRODUCER_KEY d
-        WHERE d.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND d.PRODUCER_IND_ID = '1001')
-      THEN 'Agent' ELSE 'Agency' END
-  AND m.ProductLine IN ('AH')`,
-  },
-  {
-    name: "Licensing variant 2 (CASE EXISTS moved into ON)",
-    dialect: "tsql",
-    question: "Get licenses for producer A9906586 in Ohio with accident and health",
-    sql: `SELECT l.AGENT_AGENCY_LIC_ID_C, l.PRODUCER_USERID_C, l.LIC_JURIS_ID_C, loa.PROMPT_BUS_CODE, m.ProductLine
-FROM dbo.PRODUCER_LICENSES l
-JOIN dbo.PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
-LEFT JOIN dbo.RegEd_LOA_Codes_Licenses m
-  ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.[State] = l.LIC_JURIS_ID_C
- AND m.Producer_Type = CASE WHEN EXISTS (SELECT 1 FROM dbo.PRODUCER_KEY d
-        WHERE d.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND d.PRODUCER_IND_ID = '1001')
-      THEN 'Agent' ELSE 'Agency' END
-WHERE l.PRODUCER_USERID_C = 'A9906586'
-  AND l.LIC_JURIS_ID_C = 'OH'
-  AND m.ProductLine IN ('AH')`,
-  },
-  {
-    name: "Licensing variant 3 (inner join to key table, per-key-row CASE)",
-    dialect: "tsql",
-    question: "Get licenses for producer A9906586 in Ohio with accident and health",
-    sql: `SELECT l.AGENT_AGENCY_LIC_ID_C, l.PRODUCER_USERID_C, l.LIC_JURIS_ID_C, d.PRODUCER_IND_ID, m.ProductLine
-FROM dbo.PRODUCER_LICENSES l
-JOIN dbo.PRODUCER_KEY d ON d.PRODUCER_USERID_C = l.PRODUCER_USERID_C
-JOIN dbo.PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
-JOIN dbo.RegEd_LOA_Codes_Licenses m
-  ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.[State] = l.LIC_JURIS_ID_C
- AND m.Producer_Type = CASE d.PRODUCER_IND_ID WHEN '1001' THEN 'Agent' WHEN '1002' THEN 'Agency' END
-WHERE l.PRODUCER_USERID_C = 'A9906586'
-  AND l.LIC_JURIS_ID_C = 'OH'
-  AND m.ProductLine IN ('AH')`,
-  },
-  {
-    name: "Licensing variant 4 (pre-filtered derived table)",
-    dialect: "tsql",
-    question: "Get licenses for producer A9906586 in Ohio with accident and health",
-    sql: `SELECT l.AGENT_AGENCY_LIC_ID_C, l.PRODUCER_USERID_C, l.LIC_JURIS_ID_C, m.ProductLine
-FROM (SELECT * FROM dbo.PRODUCER_LICENSES
-      WHERE PRODUCER_USERID_C = 'A9906586' AND LIC_JURIS_ID_C = 'OH') l
-JOIN dbo.PRODUCER_KEY d ON d.PRODUCER_USERID_C = l.PRODUCER_USERID_C
-JOIN dbo.PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
-JOIN dbo.RegEd_LOA_Codes_Licenses m
-  ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.[State] = l.LIC_JURIS_ID_C
- AND m.Producer_Type = CASE d.PRODUCER_IND_ID WHEN '1001' THEN 'Agent' WHEN '1002' THEN 'Agency' END
-WHERE m.ProductLine IN ('AH')`,
-  },
-  {
-    name: "Holder type as written by another team",
-    dialect: "sqlite",
-    question: "Holder type per license",
-    sql: `SELECT l.AGENT_AGENCY_LIC_ID_C,
-  CASE WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY k
-                    WHERE k.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND k.PRODUCER_IND_ID = '1001') THEN 'Agent'
-       ELSE 'Agency' END AS holder_type
-FROM PRODUCER_LICENSES l`,
-  },
-  {
-    name: "Status names via CASE (value mapping)",
-    dialect: "sqlite",
-    question: "Active and suspended licenses",
-    sql: `SELECT l.AGENT_AGENCY_LIC_ID_C, l.LIC_JURIS_ID_C,
-  CASE l.LIC_STATUS WHEN 'A' THEN 'Active' WHEN 'S' THEN 'Suspended' WHEN 'T' THEN 'Terminated' END AS status_name
-FROM PRODUCER_LICENSES l
-WHERE l.LIC_STATUS IN ('A', 'S')`,
-  },
-  {
-    name: "Two-column join (table1/table2 pattern)",
-    dialect: "sqlite",
-    question: "Active appointments with a license in the same state",
-    sql: `SELECT a.APPOINTMENT_ID, a.STATE, a.STATUS, l.AGENT_AGENCY_LIC_ID_C, l.LIC_STATUS
-FROM PRODUCER_APPOINTMENTS a
-JOIN PRODUCER_LICENSES l
-  ON a.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND a.STATE = l.LIC_JURIS_ID_C
-WHERE a.STATUS = 'A'`,
-  },
-  {
-    name: "Producers with their active licenses (LEFT JOIN, technical condition)",
-    dialect: "sqlite",
-    question: "Producers and their active licenses",
-    sql: `SELECT p.PRODUCER_USERID_C, p.PRODUCER_NAME, l.AGENT_AGENCY_LIC_ID_C
-FROM PRODUCERS p
-LEFT JOIN PRODUCER_LICENSES l
-  ON l.PRODUCER_USERID_C = p.PRODUCER_USERID_C AND l.LIC_STATUS = 'A'`,
-  },
-  {
-    name: "COUNT(DISTINCT) over a fan-out join",
-    dialect: "sqlite",
-    question: "Licenses with LOAs by state",
-    sql: `SELECT l.LIC_JURIS_ID_C, COUNT(DISTINCT l.AGENT_AGENCY_LIC_ID_C) AS licenses
-FROM PRODUCER_LICENSES l
-JOIN PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
-GROUP BY l.LIC_JURIS_ID_C`,
-  },
-  {
-    name: "Latest license per producer and state (CTE + ROW_NUMBER)",
-    dialect: "sqlite",
-    question: "Latest license per producer and state",
-    sql: `WITH ranked AS (
-  SELECT l.PRODUCER_USERID_C, l.LIC_JURIS_ID_C, l.AGENT_AGENCY_LIC_ID_C, l.LIC_STATUS,
-         ROW_NUMBER() OVER (PARTITION BY l.PRODUCER_USERID_C, l.LIC_JURIS_ID_C
-                            ORDER BY l.AGENT_AGENCY_LIC_ID_C DESC) AS rn
-  FROM PRODUCER_LICENSES l)
-SELECT r.PRODUCER_USERID_C, r.LIC_JURIS_ID_C, r.AGENT_AGENCY_LIC_ID_C, r.LIC_STATUS
-FROM ranked r
-WHERE r.rn = 1`,
-  },
-  {
-    name: "Appointments and licenses stacked (UNION ALL)",
-    dialect: "sqlite",
-    question: "All producer records by state",
-    sql: `SELECT PRODUCER_USERID_C, STATE AS state_code, 'appointment' AS record_type FROM PRODUCER_APPOINTMENTS
-UNION ALL
-SELECT PRODUCER_USERID_C, LIC_JURIS_ID_C, 'license' FROM PRODUCER_LICENSES`,
-  },
-];
+import { findingKey, LICENSING_SAMPLES, newWorkbench, type Sample, type WorkbenchQuery } from "../workbench";
 
 const GROUPS: [string, string][] = [
   ["dataset", "Datasets"],
@@ -154,7 +23,7 @@ const DIALECTS = ["sqlite", "tsql", "snowflake", "postgres", "databricks"];
 
 export function QueryWorkbench() {
   const { status } = useApp();
-  const samples: Sample[] = status.workbench_samples || SAMPLES;
+  const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
   const compareCount = status.profile === "clinvar" ? 2 : 4;
   const [mode, setMode] = useState("Extract one query");
   return (
@@ -172,40 +41,43 @@ export function QueryWorkbench() {
 }
 
 function ExtractView({ samples }: { samples: Sample[] }) {
-  const { csId, setCsId, toast, refreshAll, domain, user } = useApp();
-  const [sql, setSql] = useState(samples[0].sql);
-  const [dialect, setDialect] = useState(samples[0].dialect);
-  const [question, setQuestion] = useState(samples[0].question);
-  const [result, setResult] = useState<any>(null);
+  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench } = useApp();
+  const { query, inspecting } = workbench;
+  const { sql, dialect, question } = query;
+  const scope = JSON.stringify([csId, domain]);
+  const revision = model.draft_revision;
+  const inScope = workbench.scope === scope;
+  const current = inScope && workbench.revision === revision && model.cs_id === csId;
+  const result = inspecting && current ? workbench.result : null;
+  const applied = inScope ? workbench.decisions : {};
   const [preview, setPreview] = useState<any>(null);
   const [hover, setHover] = useState<any>(null);
-  const [pinned, setPinned] = useState<any>(null);
-  // finding id → what was decided: the accepted option's label, or "" when dismissed as not needed
-  const [applied, setApplied] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const busy = applying || (inspecting && !current && !!domain);
   const readOnly = user.role === "viewer";
 
-  const load = (i: number) => {
-    const s = samples[i];
-    setSql(s.sql);
-    setDialect(s.dialect);
-    setQuestion(s.question);
-    setResult(null);
+  useEffect(() => {
+    if (!inspecting || current || !domain || model.cs_id !== csId || applying) return;
+    let live = true;
+    api.post("/api/extract", { ...query, cs_id: csId, domain }).then(data => {
+      if (live) setWorkbench(w => ({ ...w, result: data, revision, scope, decisions: w.scope === scope ? w.decisions : {} }));
+    }, e => {
+      if (live) {
+        setWorkbench(w => ({ ...w, inspecting: false, result: null }));
+        toast(e.message, "err");
+      }
+    });
+    return () => { live = false; };
+  }, [inspecting, current, query, revision, scope, csId, domain, model.cs_id, applying, setWorkbench, toast]);
+
+  const load = (q: WorkbenchQuery) => {
+    setWorkbench(newWorkbench(q));
     setPreview(null);
-    setApplied({});
+    setHover(null);
+    setPinned(null);
   };
-  const extract = async () => {
-    setBusy(true);
-    try {
-      setResult(await api.post("/api/extract", { sql, dialect, question, cs_id: csId, domain }));
-      setApplied({});
-    } catch (e: any) {
-      toast(e.message, "err");
-    } finally {
-      setBusy(false);
-    }
-  };
-  // Preview only, with bounded read access to the active source.
+  const extract = () => setWorkbench(w => ({ ...w, inspecting: true, revision: null }));
   const run = async () => {
     try {
       setPreview(await api.post("/api/extract/run", { sql, dialect }));
@@ -213,82 +85,84 @@ function ExtractView({ samples }: { samples: Sample[] }) {
       setPreview({ error: e.message });
     }
   };
-  const post = (f: any, opt: any, cs: string | null) =>
-    api.post("/api/extract/apply", {
-      cs_id: cs,
-      option: opt,
-      evidence: [`Reference query: ${question || "(no question)"}`, ...f.evidence.filter((e: any) => typeof e === "string")],
-    });
-  const apply = async (f: any, opt: any) => {
-    try {
-      const res = await post(f, opt, csId);
-      if (res.change_set_id !== csId) setCsId(res.change_set_id);
-      setApplied({ ...applied, [f.id]: opt.label });
-      toast(`${res.proposals.length} proposal(s) added to ${res.change_set_id}`);
-      refreshAll();
-    } catch (e: any) {
-      toast(e.status === 409 ? "Conflicts with the current draft (already applied?)" : e.message, "err");
-    }
-  };
 
   const findings = (result?.findings || []).slice().sort((a: any, b: any) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   const allSpans = findings.flatMap((f: any) => f.spans);
   const decisions = findings.filter((f: any) => f.options.length > 0);
-  const open = decisions.filter((f: any) => applied[f.id] === undefined);
+  const open = decisions.filter((f: any) => applied[findingKey(f)] === undefined);
   const safe = open.filter((f: any) => f.safe);
-  // "Safe" = no conflict with the published model and nobody has to confirm it (design 5.5).
-  const acceptSafe = async () => {
+  const apply = async (choices: { finding: any; option: any }[]) => {
+    if (busy) return;
+    setApplying(true);
     let cs = csId;
-    const done: Record<string, string> = {};
     let added = 0;
+    const done: Record<string, string> = {};
     try {
-      for (const f of safe) {
-        const res = await post(f, f.options[0], cs);
+      for (const { finding, option } of choices) {
+        const res = await api.post("/api/extract/apply", {
+          cs_id: cs, option, evidence: [`Reference query: ${question || "(no question)"}`, ...finding.evidence.filter((e: any) => typeof e === "string")],
+        });
         cs = res.change_set_id;
-        done[f.id] = f.options[0].label;
+        done[findingKey(finding)] = option.label;
         added += res.proposals.length;
       }
-      toast(`${added} proposal(s) from ${safe.length} safe finding(s) added to ${cs}`);
+      toast(`${added} proposal(s) added to ${cs}`);
     } catch (e: any) {
       toast(e.message, "err");
+    } finally {
+      // Keep successful decisions if a later option in a batch conflicts.
+      if (cs !== csId) setCsId(cs);
+      setWorkbench(w => w.query !== query ? w : ({
+        ...w, scope: JSON.stringify([cs, domain]), revision: null, decisions: { ...applied, ...done },
+      }));
+      try { await reloadModel(cs); } catch (e: any) { toast(e.message, "err"); }
+      refreshAll();
+      setApplying(false);
     }
-    setApplied({ ...applied, ...done });
-    if (cs && cs !== csId) setCsId(cs);
-    refreshAll();
   };
+  const saved = Object.values<any>(model.elements.reference_query).filter(q => q.domain === domain);
+  const matches = (q: WorkbenchQuery) => q.sql === sql && q.dialect === dialect && q.question === question;
+  const savedQuery = saved.find(matches);
+  const sampleIndex = samples.findIndex(matches);
   // Clicking highlighted SQL jumps to the first finding derived from that span.
   const jumpTo = ([s, e]: number[]) => {
     const f = findings.find((x: any) => x.spans.some(([a, b]: number[]) => a < e && b > s));
     if (!f) return;
-    setPinned(f);
+    setPinned(findingKey(f));
     document.getElementById(`finding-${f.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 
   return (
     <>
       <div className="row gap wrap">
-        <select onChange={(e) => load(Number(e.target.value))} defaultValue="0">
-          {samples.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
+        <select aria-label="Query picker" disabled={applying} value={savedQuery ? "saved:" + savedQuery.id : sampleIndex >= 0 ? "sample:" + sampleIndex : ""}
+          onChange={e => {
+            const [group, id] = e.target.value.split(":");
+            load(group === "saved" ? model.elements.reference_query[id] : samples[Number(id)]);
+          }}>
+          <option value="" disabled>Current query</option>
+          <optgroup label="Samples">{samples.map((s, i) => <option key={i} value={"sample:" + i}>{s.name}</option>)}</optgroup>
+          {saved.length > 0 && <optgroup label="Saved queries">{saved.map(q => <option key={q.id} value={"saved:" + q.id}>{q.question || q.id}</option>)}</optgroup>}
         </select>
-        <select value={dialect} onChange={(e) => setDialect(e.target.value)}>
+        <select aria-label="SQL dialect" disabled={applying} value={dialect} onChange={(e) => load({ ...query, dialect: e.target.value })}>
           {DIALECTS.map((d) => <option key={d}>{d}</option>)}
         </select>
-        <input className="grow" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Question this query answers (optional)" />
+        <input className="grow" value={question} disabled={applying} onChange={(e) => load({ ...query, question: e.target.value })} placeholder="Question this query answers (optional)" />
         <button className="btn" onClick={run} title="Preview the rows this query returns (read-only, at most 200 rows)">Run</button>
         <button className="btn primary" onClick={extract} disabled={busy || !domain || !sql.trim()}>{busy ? "Extracting…" : "Extract"}</button>
       </div>
       <div className="workbench">
         <div className="wb-left">
-          {result ? (
+          {inspecting && domain ? (
             <>
               <SqlView sql={sql} spans={allSpans} activeSpans={hover?.spans} onMarkClick={jumpTo} />
               <div className="row between small">
-                <button className="link" onClick={() => { setResult(null); setPinned(null); }}>Edit SQL</button>
+                <button className="link" disabled={applying} onClick={() => { setWorkbench(w => ({ ...w, inspecting: false, revision: null })); setPinned(null); }}>Edit SQL</button>
                 <span className="muted">Hover a proposal to see its SQL; click highlighted SQL to find its proposals.</span>
               </div>
             </>
           ) : (
-            <textarea className="code" value={sql} onChange={(e) => setSql(e.target.value)} spellCheck={false} />
+            <textarea className="code" value={sql} aria-label="Workbench SQL" onChange={(e) => load({ ...query, sql: e.target.value })} spellCheck={false} />
           )}
           {preview && (
             <div className="preview">
@@ -302,7 +176,7 @@ function ExtractView({ samples }: { samples: Sample[] }) {
         </div>
         <div className="wb-right">
           {result?.errors?.map((e: string, i: number) => <div key={i} className="err-text">{e}</div>)}
-          {!result && <div className="muted pad">Run Extract to see proposals.</div>}
+          {!result && <div className="muted pad" role="status">{busy ? "Refreshing findings…" : "Run Extract to see proposals."}</div>}
           {result && (
             <div className="row between small wrap">
               <span>
@@ -311,16 +185,16 @@ function ExtractView({ samples }: { samples: Sample[] }) {
                 {findings.filter((f: any) => f.severity === "conflict").length} conflict(s) with the published model
               </span>
               {safe.length > 0 && !readOnly && (
-                <button className="btn small" onClick={acceptSafe} title={"Accepts only findings with no conflict and no confirmation requirement:\n" + safe.map((f: any) => `• ${f.options[0].label}`).join("\n")}>
+                <button className="btn small" disabled={busy} onClick={() => apply(safe.map((finding: any) => ({ finding, option: finding.options[0] })))} title={"Accepts only findings with no conflict and no confirmation requirement:\n" + safe.map((f: any) => `• ${f.options[0].label}`).join("\n")}>
                   Accept all safe ({safe.length})
                 </button>
               )}
             </div>
           )}
           {findings.map((f: any, i: number) => (
-            <div key={f.id}>
+            <div key={findingKey(f)}>
               {(i === 0 || findings[i - 1].kind !== f.kind) && <h4 className="group-head">{GROUPS.find(([k]) => k === f.kind)?.[1] || f.kind}</h4>}
-            <div id={`finding-${f.id}`} className={`finding ${f.severity} ${pinned?.id === f.id ? "pinned" : ""}`} onMouseEnter={() => setHover(f)} onMouseLeave={() => setHover(null)}>
+            <div id={`finding-${f.id}`} className={`finding ${f.severity} ${pinned === findingKey(f) ? "pinned" : ""}`} onMouseEnter={() => setHover(f)} onMouseLeave={() => setHover(null)}>
               <div className="row between">
                 <b>{f.title}</b>
                 {f.severity !== "info" && <Badge kind={f.severity === "conflict" ? "err" : "warn"}>{f.severity === "conflict" ? "conflicts with published" : f.options.length ? "needs a decision" : "check"}</Badge>}
@@ -338,20 +212,20 @@ function ExtractView({ samples }: { samples: Sample[] }) {
                 ) : null,
               )}
               <div className="row gap wrap">
-                {applied[f.id] !== undefined ? (
+                {applied[findingKey(f)] !== undefined ? (
                   <>
-                    <Badge kind={applied[f.id] ? "ok" : ""}>{applied[f.id] ? `✓ ${applied[f.id]}` : "not needed"}</Badge>
-                    {!applied[f.id] && <button className="link tiny" onClick={() => { const { [f.id]: _, ...rest } = applied; setApplied(rest); }}>undo</button>}
+                    <Badge kind={applied[findingKey(f)] ? "ok" : ""}>{applied[findingKey(f)] ? `✓ ${applied[findingKey(f)]}` : "not needed"}</Badge>
+                    {!applied[findingKey(f)] && <button className="link tiny" disabled={busy} onClick={() => { const { [findingKey(f)]: _, ...rest } = applied; setWorkbench(w => ({ ...w, decisions: rest })); }}>undo</button>}
                   </>
                 ) : (
                   <>
                     {!readOnly && f.options.map((o: any) => (
-                      <button key={o.label} className="btn small" onClick={() => apply(f, o)}>
+                      <button key={o.label} className="btn small" disabled={busy} onClick={() => apply([{ finding: f, option: o }])}>
                         {o.label}
                         {o.needs_confirmation_by && <span className="muted tiny"> · needs {o.needs_confirmation_by.replace("_", " ")}</span>}
                       </button>
                     ))}
-                    {f.options.length > 0 && <button className="link tiny" onClick={() => setApplied({ ...applied, [f.id]: "" })}>Not needed</button>}
+                    {f.options.length > 0 && <button className="link tiny" disabled={busy} onClick={() => setWorkbench(w => ({ ...w, decisions: { ...applied, [findingKey(f)]: "" } }))}>Not needed</button>}
                   </>
                 )}
               </div>
