@@ -428,7 +428,7 @@ export function Collapsible({ title, children, open = false }: { title: ReactNod
   const [isOpen, setOpen] = useState(open);
   return (
     <div className="collapsible">
-      <button className="link" onClick={() => setOpen(!isOpen)}>
+      <button className="link" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
         {isOpen ? "▾" : "▸"} {title}
       </button>
       {isOpen && <div className="collapsible-body">{children}</div>}

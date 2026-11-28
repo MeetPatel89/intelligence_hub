@@ -2,6 +2,8 @@ import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { AnswerForm, Badge, Collapsible, Issues, ROLE_LABEL, refLabel } from "../components";
 
+import { DomainUsage } from "../usage";
+
 const DEMO = [
   ["Ask a question and find the mistake", "As m.chen (viewer), open Verify and ask the first example question. Five licenses come back; three have no product line. Report step 4 as “Wrong rows included”."],
   ["Triage with the assistant", "As r.kim (reviewer), open Issues and click “Draft fix”. The assistant proposes adding Qualify to the relationship and a regression example."],
@@ -127,6 +129,7 @@ export function Home() {
           <h3>Published model checks</h3>
           <Issues issues={validation || []} />
         </section>
+        {user.role !== "viewer" && <DomainUsage domain={domain} />}
         {user.role !== "viewer" && assistantMetrics && <section className="card wide">
           <Collapsible title="Assistant review outcomes">
             <p className="small muted">{assistantMetrics.runs} assistant turns in this domain. Acceptance uses reviewed proposals only; pending proposals are counted separately.</p>
