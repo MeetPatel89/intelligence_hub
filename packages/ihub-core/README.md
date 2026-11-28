@@ -11,6 +11,13 @@ tool calls. A tool call retains JSON argument text so a caller can return a
 validation error to the model. Tool results carry the originating call ID.
 Check the model's capabilities before requesting tools or JSON output.
 
+An assistant message can carry namespaced, JSON-compatible `provider_data`.
+Keep the returned message intact when appending it to the same model's history.
+The owning codec uses this opaque data to replay continuation items such as
+encrypted reasoning and tool calls in their original order. Other codecs
+ignore namespaces they do not own. Treat this data as model response content
+when choosing where to persist or log it. It is omitted from message reprs.
+
 Embedders distinguish document and query purposes and return ordered vectors
 with aggregate token usage. Collection identity includes dimensions, metric
 and embedding model. Query results sort by descending score, then ascending ID.

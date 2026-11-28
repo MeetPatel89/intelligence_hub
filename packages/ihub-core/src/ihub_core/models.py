@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from typing import Any, Literal, Protocol
 
@@ -42,6 +42,7 @@ class Message:
     content: tuple[TextPart, ...] = ()
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
+    provider_data: dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_text(cls, role: Role, text: str, *, tool_call_id: str | None = None):

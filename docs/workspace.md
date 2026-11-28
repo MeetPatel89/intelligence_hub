@@ -59,6 +59,10 @@ walks through ClinVar, the editor roles and SQL connection setup.
    translates those to its vendor's wire format. Explain mode checks write
    tools before invoking them. The offline assistant exercises the same
    proposal and owner-question APIs.
+   Keep returned assistant messages intact in the tool loop. Their opaque
+   `provider_data` can contain continuation items required by reasoning models.
+   The context budget includes this data and content capture treats it as
+   part of the response.
 4. UI edits, YAML imports, SQL extraction and assistant proposals meet in
    `store.add_proposal`. Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
