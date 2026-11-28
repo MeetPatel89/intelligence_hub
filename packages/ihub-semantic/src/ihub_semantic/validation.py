@@ -6,7 +6,9 @@ import re
 
 from pydantic import ValidationError
 
-from . import config
+from . import config, refs
+from .sources import active_source
+from .studio.contracts import dependencies
 from .compiler import dataset_select, q
 from .db import QueryRejected, run_source_query, source_schema
 from .model import Model
@@ -21,12 +23,24 @@ def _issue(level: str, element: str, message: str, check: str) -> dict:
 def validate_structure(model: Model) -> list[dict]:
     issues = []
     schema = {t["name"]: {c["name"] for c in t["columns"]} for t in source_schema()}
+    missing = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table") and ds["source"]["table"] not in schema}
+    if missing:
+        schema.update({t["name"]: {c["name"] for c in t["columns"]} for t in active_source().metadata(missing)})
     for kind, items in model.elements.items():
         for eid, body in items.items():
             try:
                 normalize(kind, body)
             except ValidationError as e:
                 issues.append(_issue("error", f"{kind}:{eid}", str(e).splitlines()[0], "schema"))
+                continue
+            if kind in ("concept", "rule") or (kind == "reference_query" and body.get("definition")):
+                if not model.get("domain", body["domain"]):
+                    issues.append(_issue("error", f"{kind}:{eid}", "Unknown domain", "references"))
+                for dep in dependencies(kind, body):
+                    target = refs.body_of(model, dep)
+                    if not target or (target.get("domain") and target["domain"] != body["domain"]):
+                        issues.append(_issue("error", f"{kind}:{eid}", f"Missing or out-of-scope dependency {dep}", "references"))
+
 
     for ds in model.all("dataset"):
         ref = f"dataset:{ds['id']}"

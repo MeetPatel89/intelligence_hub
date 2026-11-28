@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlglot import exp
 
 from .. import config, refs
-from ..extract import _conjuncts, discovered_dataset, humanize, slug
+from ..extract import _conjuncts, discovered_dataset
 from ..model import Model
 from ..models import normalize
 from .analysis import Analysis, fingerprint, parsed

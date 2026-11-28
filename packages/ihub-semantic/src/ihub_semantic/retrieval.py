@@ -41,12 +41,12 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
 
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,
-           limit: int = 8) -> dict:
+           limit: int = 8, tables: list[dict] | None = None) -> dict:
     if not terms(query):
         return {"hits": [], "mode": "lexical", "warnings": []}
     warnings = []
     try:
-        tables = source_schema()
+        tables = source_schema() if tables is None else tables
     except (ValueError, SQLAlchemyError):
         tables = []
         warnings.append("Source discovery is unavailable. Search covers local catalog definitions.")

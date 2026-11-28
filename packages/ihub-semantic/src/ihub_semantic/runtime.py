@@ -49,12 +49,18 @@ def apply_overrides(plan: Plan, model: Model, overrides: list[dict]) -> list[str
 
 
 def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False,
-        overrides: list[dict] | None = None) -> dict:
+        overrides: list[dict] | None = None, parameters: dict | None = None) -> dict:
+    from .studio.consumption import answer
     try:
+        recipe = answer(question, model, domain_id, parameters or {}, overrides)
+        if recipe is not None:
+            return recipe
+        if parameters:
+            return {"question": question, "error": "No approved recipe accepts these parameters for this question."}
         planned = plan_question(question, model, domain_id, prefer_llm)
         override_notes = apply_overrides(planned["plan"], model, overrides or [])
         result = execute_plan(planned["plan"], model)
-    except (PlanError, QueryRejected) as e:
+    except (PlanError, ValueError) as e:
         return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
     return {
         "question": question,
@@ -94,6 +100,8 @@ def example_from_answer(question: str, model: Model, origin: str, note: str = ""
     res = ask(question, model, domain_id)
     if res.get("error"):
         raise ValueError(res["error"])
+    if res["planner"] == "published_recipe":
+        raise ValueError("Review the reference execution and expected results in Knowledge Studio")
     plan = res["plan"]
     ops = expected_operations(Plan.model_validate(plan))
     ds = model.dataset(plan["dataset"])

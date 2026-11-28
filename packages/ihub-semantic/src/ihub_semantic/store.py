@@ -8,7 +8,8 @@ import uuid
 from datetime import datetime, timezone
 
 from . import refs, rename
-from .db import catalog_conn
+from .db import catalog_conn, catalog_transaction
+from .studio import persistence as studio_store
 from .describe import describe_change
 from .diff import apply, diff, get_at, parse_dotted, set_at
 from .model import Model
@@ -77,7 +78,7 @@ def new_id(prefix: str) -> str:
 
 def init() -> None:
     with catalog_conn() as c:
-        c.executescript(SCHEMA)
+        c.executescript(SCHEMA + studio_store.SCHEMA)
 
 
 def _j(v):
@@ -178,6 +179,7 @@ def list_change_sets(status: str | None = None) -> list[dict]:
 
 
 def update_change_set(cs_id: str, **fields) -> None:
+    studio_store.guard(cs_id)
     with catalog_conn() as c:
         for k, v in fields.items():
             c.execute(f"UPDATE change_sets SET {k} = ? WHERE id = ?", (v, cs_id))
@@ -187,6 +189,7 @@ def review_change_set(cs_id: str, user: str, role: str, decision: str, note: str
     """Record an approval or a request for changes; the latest review per person counts."""
     if decision not in ("approve", "request_changes"):
         raise ValueError("decision must be approve or request_changes")
+    studio_store.guard(cs_id)
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")
@@ -300,6 +303,7 @@ def merge_proposal(
     Changes whose base value differs from the current draft are conflicts: each becomes its own proposal
     with status "conflict", kept out of the draft until someone chooses between theirs and current.
     Returns (proposal for the clean changes or None, conflict proposals)."""
+    studio_store.guard(cs_id)
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")
@@ -347,6 +351,7 @@ def resolve_conflict(pid: str, choice: str, user: str) -> dict:
     p = get_proposal(pid)
     if not p:
         raise ValueError("Proposal not found")
+    studio_store.guard(p["change_set_id"])
     if p["status"] == "conflict":
         if choice == "theirs" and not p["conflict"].get("resolvable", True):
             raise ValueError("The element this change applies to no longer exists; keep the current state")
@@ -407,6 +412,7 @@ def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str =
     p = get_proposal(pid)
     if not p:
         raise ValueError("Proposal not found")
+    studio_store.guard(p["change_set_id"])
     cs = get_change_set(p["change_set_id"])
     if not cs or cs["status"] != "open":
         raise ValueError("Only proposals in an open change set can be reviewed")
@@ -483,6 +489,12 @@ def assistant_metrics(domain: str | None = None) -> dict:
 
 
 def publish_change_set(cs_id: str, user: str, waiver: str | None = None) -> int:
+    with catalog_transaction():
+        return _publish_change_set(cs_id, user, waiver)
+
+
+def _publish_change_set(cs_id: str, user: str, waiver: str | None) -> int:
+    studio_store.guard(cs_id)
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")
@@ -556,6 +568,7 @@ def publish_change_set(cs_id: str, user: str, waiver: str | None = None) -> int:
 
 
 def record_rename(cs_id: str, old_ref: str, new_ref: str) -> None:
+    studio_store.guard(cs_id)
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")

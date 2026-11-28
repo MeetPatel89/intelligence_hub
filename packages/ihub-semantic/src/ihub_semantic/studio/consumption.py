@@ -1,0 +1,72 @@
+"""Publish-time receipts bind exact approved questions to the executable dependency closure."""
+from __future__ import annotations
+
+import re
+
+from .. import refs
+from ..db import catalog_conn
+from ..retrieval import search
+from ..sources import active_source
+from .analysis import inspect_query, parsed, physical_tables
+from .compiler import compile_query
+
+
+def normalized(question):
+    return " ".join(question.casefold().strip().rstrip("?").split())
+
+
+def answer(question, model, domain, parameters, overrides):
+    from .workflow import schema_signature, signature
+    queries = [q for q in model.all("reference_query") if q.get("definition") and (not domain or q["domain"] == domain)]
+    if not queries:
+        return None
+    text = normalized(question)
+    exact = [q for q in queries if text in {normalized(v) for v in q["definition"]["questions"]}]
+    ranked = search(model, question, domain=domain, kinds=["reference_query"], limit=10, tables=[])["hits"]
+    if not exact:
+        visible = {h["ref"] for h in ranked}
+        words = set(re.findall(r"\w+", text)) - {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
+        for q in queries:
+            if "reference_query:" + q["id"] not in visible:
+                continue
+            for v in q["definition"]["questions"]:
+                known = set(re.findall(r"\w+", normalized(v))) - {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
+                if len(known) >= 2 and known <= words:
+                    return {"question": question, "error": "This variation is outside the approved reporting question. Clarify the requested scope."}
+        return None
+    if len(exact) != 1:
+        return {"question": question, "error": "Several query definitions match. Select a domain or clarify the reporting question."}
+    q = exact[0]
+    definition = q["definition"]
+    ref = "reference_query:" + q["id"]
+    def blocked(reason, **detail):
+        return {"question": question, "error": reason, "element": ref, **detail}
+    if model.version is None or overrides or definition["mode"] == "evidence_only":
+        return blocked("This question requires an approved published implementation within its reviewed scope.")
+    with catalog_conn() as c:
+        receipt = c.execute("SELECT * FROM studio_releases WHERE query_id=? AND signature=? AND version<=? ORDER BY version DESC LIMIT 1",
+                            (q["id"], signature(model, q), model.version)).fetchone()
+    if not receipt:
+        return blocked("This definition or its dependencies need validation and approval in Knowledge Studio.")
+    if set(parameters) != set(definition.get("inputs", {}).values()):
+        inputs = []
+        for r, name in definition["inputs"].items():
+            pred = refs.body_of(model, r)["contract"]
+            inputs.append({"name": name, "label": model.field(**{"ds_id": pred["field"]["dataset"],
+                           "field_id": pred["field"]["field"]})["label"], "type": "text" if pred["members"][0]["string"] else "integer"})
+        return blocked("Supply the approved inputs for this question.", inputs=inputs)
+    source = active_source()
+    meta = source.metadata({t.name for t in physical_tables(parsed(q["sql"], q["dialect"]))})
+    if schema_signature(meta) != receipt["schema_hash"]:
+        return blocked("The source schema has changed. Revalidate this recipe in Knowledge Studio.")
+    evidence = inspect_query(q["sql"], q["dialect"], source, meta)
+    if evidence.errors or evidence.restrictions:
+        return blocked("Source authorization or query coverage changed. Revalidate this recipe.")
+    sql, args = compile_query(model, q, parameters)
+    result = source.query(sql, args, dialect=q["dialect"], trace=True)
+    return {**result, "question": question, "plan": {"query": q["id"]}, "planner": "published_recipe",
+            "grain": "Metric-specific reporting tuple" if (definition["implementation"] or {}).get("kind") == "metric"
+            else "Rows of the approved query", "row_count": len(result["rows"]), "overrides": [],
+            "model_version": model.version, "notes": [definition["scope"]],
+            "columns": [{"key": col, "label": col} for col in result["columns"]],
+            "steps": [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{receipt['version']}"}]}
