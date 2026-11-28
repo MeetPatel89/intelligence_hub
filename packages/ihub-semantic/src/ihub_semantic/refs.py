@@ -11,6 +11,7 @@ import json
 
 from .diff import ORDER
 from .model import Model
+from .studio.contracts import dependencies
 
 ALL = ("meaning", "contract", "implementation")
 SUB_KINDS = {"fields": "field", "relationships": "relationship"}
@@ -133,6 +134,9 @@ def deps(model: Model, ref: str, aspect: str) -> dict[str, str]:
             for i in body["identity"]:
                 f = model.field(eid, i)
                 out[f"Field {body['label']} › {f['label'] if f else i}"] = _impl(f)
+    elif kind in ("rule", "concept", "reference_query"):
+        for dep in dependencies(kind, body):
+            out[dep] = body_of(model, dep)
     elif kind == "verified_example":
         ds = model.dataset(body["expects"]["dataset"])
         if ds:

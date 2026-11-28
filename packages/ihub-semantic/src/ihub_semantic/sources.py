@@ -155,17 +155,28 @@ class SqlSource:
         return result
 
     def discover(self):
+        return self._discover(None, count=True)
+
+    def metadata(self, names: set[str]):
+        """Inspect only named tables or views, without reading source records."""
+        return self._discover({n.casefold() for n in names}, count=False) if names else []
+
+    def _discover(self, names: set[str] | None, *, count: bool):
         with self.reader.connect() as conn:
             self.prepare_read(conn, DEFAULT_TIMEOUT_S)
             ins = sa.inspect(conn)
             tables = []
-            for name in sorted(ins.get_table_names(schema=self.schema)):
+            physical = set(ins.get_table_names(schema=self.schema))
+            views = set(ins.get_view_names(schema=self.schema)) if names is not None else set()
+            for name in sorted(physical | views):
+                if names is not None and name.casefold() not in names:
+                    continue
                 cols = ins.get_columns(name, schema=self.schema)
                 pk = ins.get_pk_constraint(name, schema=self.schema)["constrained_columns"]
                 fks = ins.get_foreign_keys(name, schema=self.schema)
                 tbl = sa.table(name, schema=self.schema)
-                count = conn.scalar(sa.select(sa.func.count()).select_from(tbl))
-                tables.append({"name": name, "row_count": count,
+                row_count = conn.scalar(sa.select(sa.func.count()).select_from(tbl)) if count else None
+                tables.append({"name": name, "row_count": row_count,
                                "columns": [{"name": c["name"], "type": str(c["type"]), "nullable": c["nullable"],
                                             "pk": c["name"] in pk} for c in cols],
                                "foreign_keys": [{"column": a, "ref_table": fk["referred_table"], "ref_column": b}

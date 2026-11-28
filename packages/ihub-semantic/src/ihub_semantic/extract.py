@@ -65,6 +65,17 @@ def _sql_literal(v: str) -> str:
     return "'" + v.replace("'", "''") + "'"
 
 
+def discovered_dataset(t: dict, domain: str) -> dict:
+    ds_id = slug(t["name"])
+    return {
+        "id": ds_id, "label": humanize(t["name"]).title(), "domain": domain,
+        "source": {"connection": CONNECTION, "table": t["name"]}, "row_meaning": "",
+        "identity": [slug(c["name"]) for c in t["columns"] if c["pk"]],
+        "fields": [{"id": slug(c["name"]), "label": humanize(c["name"]), "source": c["name"]} for c in t["columns"]],
+        "settings": {"default_columns": [slug(c["name"]) for c in t["columns"][:5]]},
+    }
+
+
 class Extractor:
     def __init__(self, sql: str, dialect: str, model: Model, question: str = "", domain: str | None = None):
         self.sql, self.dialect, self.model, self.question = sql, dialect, model, question
@@ -308,14 +319,8 @@ class Extractor:
         if not t:
             self.add("warning", f"Table {src.name} is not in the technical catalog", node=src, severity="warning")
             return
-        ds_id = slug(t["name"])
-        body = {
-            "id": ds_id, "label": humanize(t["name"]).title(), "domain": self.domain,
-            "source": {"connection": CONNECTION, "table": t["name"]}, "row_meaning": "",
-            "identity": [slug(c["name"]) for c in t["columns"] if c["pk"]],
-            "fields": [{"id": slug(c["name"]), "label": humanize(c["name"]), "source": c["name"]} for c in t["columns"]],
-            "settings": {"default_columns": [slug(c["name"]) for c in t["columns"][:5]]},
-        }
+        body = discovered_dataset(t, self.domain)
+        ds_id = body["id"]
         self.add("dataset", f"{t['name']} is not published yet", node=src, severity="warning",
                  detail=f"{t['row_count']} rows, {len(t['columns'])} columns. Publishing it lets the rest of this "
                         "query be extracted; row meaning and identity still need confirmation.",

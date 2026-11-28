@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field as PField, PositiveInt
 
+from .studio.contracts import Concept, QueryDefinition, Rule
+
 RelationshipUse = Literal["qualify", "exclude", "enrich", "expand"]
 Cardinality = Literal["one_to_one", "many_to_one", "one_to_many", "many_to_many"]
 
@@ -114,6 +116,7 @@ class ReferenceQuery(Strict):
     question: str = ""
     dialect: str = "sqlite"
     sql: str
+    definition: QueryDefinition | None = None
     parameters: list[QueryParameter] = PField(default_factory=list)
     role: Literal["evidence", "implementation"] = "evidence"
     implements: str | None = None
@@ -152,6 +155,8 @@ KIND_MODELS: dict[str, type[Strict]] = {
     "vocabulary": Vocabulary,
     "dataset": Dataset,
     "reference_query": ReferenceQuery,
+    "rule": Rule,
+    "concept": Concept,
     "verified_example": VerifiedExample,
     "convention": Convention,
 }
@@ -161,6 +166,8 @@ KIND_YAML_NAMES = {
     "vocabulary": "Vocabulary",
     "dataset": "Dataset",
     "reference_query": "ReferenceQuery",
+    "rule": "Rule",
+    "concept": "Concept",
     "verified_example": "VerifiedExample",
     "convention": "Convention",
 }
@@ -171,6 +178,8 @@ KIND_FOLDERS = {
     "vocabulary": "vocab",
     "dataset": "datasets",
     "reference_query": "queries",
+    "rule": "rules",
+    "concept": "concepts",
     "verified_example": "tests",
     "convention": "conventions",
 }
@@ -178,7 +187,10 @@ KIND_FOLDERS = {
 
 def normalize(kind: str, body: dict) -> dict:
     """Validate and return the canonical JSON form stored in the catalog."""
-    return KIND_MODELS[kind].model_validate(body).model_dump(mode="json")
+    result = KIND_MODELS[kind].model_validate(body).model_dump(mode="json")
+    if kind == "reference_query" and result["definition"] is None:
+        del result["definition"]  # Preserve the wire format of existing queries.
+    return result
 
 
 def json_schema() -> dict:

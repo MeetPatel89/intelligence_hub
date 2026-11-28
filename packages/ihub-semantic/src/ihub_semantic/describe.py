@@ -56,6 +56,8 @@ KIND_LABELS = {
     "vocabulary": "Value set",
     "dataset": "Dataset",
     "reference_query": "Reference query",
+    "rule": "Model rule",
+    "concept": "Business concept",
     "verified_example": "Verified example",
     "convention": "Convention",
 }

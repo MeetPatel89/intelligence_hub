@@ -13,7 +13,7 @@ import yaml
 from pydantic import ValidationError
 
 from .model import Model
-from .models import KIND_FOLDERS, KIND_MODELS, KIND_YAML_NAMES, YAML_NAME_KINDS
+from .models import KIND_FOLDERS, KIND_MODELS, KIND_YAML_NAMES, YAML_NAME_KINDS, normalize
 
 
 class _Dumper(yaml.SafeDumper):
@@ -31,6 +31,8 @@ _Dumper.add_representer(str, _str_presenter)
 
 def _compact(kind: str, body: dict) -> dict:
     """Drop defaults so files only contain what an author decided."""
+    if kind == "rule" or (kind == "reference_query" and body.get("definition")):
+        return normalize(kind, body)  # Include nested contract discriminators.
     return KIND_MODELS[kind].model_validate(body).model_dump(mode="json", exclude_defaults=True)
 
 
@@ -70,7 +72,7 @@ def externalize_sql(kind: str, doc: dict) -> tuple[dict, dict[str, str]]:
     for holder, stem in _sql_slots(kind, doc):
         sql = holder.get("sql")
         if isinstance(sql, str) and "\n" in sql.strip():
-            files[f"sql/{stem}.sql"] = sql.rstrip("\n") + "\n"
+            files[f"sql/{stem}.sql"] = sql if doc.get("definition") else sql.rstrip("\n") + "\n"
             holder["sql"] = f"../sql/{stem}.sql"
     return doc, files
 
@@ -89,7 +91,7 @@ def resolve_sql_files(kind: str, doc: dict, sql_files: dict[str, str] | None, fi
                            f"SQL file {name} is referenced but was not uploaded; upload a zip that includes it "
                            f"or inline the SQL"})
         else:
-            holder["sql"] = text.rstrip("\n")
+            holder["sql"] = text if doc.get("definition") else text.rstrip("\n")
     return errors
 
 
@@ -135,7 +137,7 @@ def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str
             errors += [{**m, "doc": n} for m in missing]
             continue
         try:
-            body = KIND_MODELS[kind].model_validate(d).model_dump(mode="json")
+            body = normalize(kind, d)
         except ValidationError as e:
             for err in e.errors():
                 loc = ".".join(str(x) for x in err["loc"])
