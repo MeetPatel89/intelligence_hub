@@ -1,0 +1,17 @@
+[project]
+name = "ihub-metiq"
+version = "0.1.0"
+description = "Isolated MetIQ provider plugin for Intelligence Hub"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = ["ihub-core==0.1.0", "ihub-providers==0.1.0"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project.entry-points."ihub.chat_models"]
+metiq = "ihub_metiq:chat_model"
+
+[project.entry-points."ihub.embedders"]
+metiq = "ihub_metiq:embedder"

@@ -6,6 +6,7 @@ requires-python = ">=3.13"
 members = [
     "catalog-app",
     "ihub-core",
+    "ihub-metiq",
     "ihub-providers",
     "ihub-semantic",
     "intelligence-hub",
@@ -443,6 +444,21 @@ wheels = [
 name = "ihub-core"
 version = "0.1.0"
 source = { editable = "packages/ihub-core" }
+
+[[package]]
+name = "ihub-metiq"
+version = "0.1.0"
+source = { editable = "packages/ihub-metiq" }
+dependencies = [
+    { name = "ihub-core" },
+    { name = "ihub-providers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ihub-core", editable = "packages/ihub-core" },
+    { name = "ihub-providers", editable = "packages/ihub-providers" },
+]
 
 [[package]]
 name = "ihub-providers"
