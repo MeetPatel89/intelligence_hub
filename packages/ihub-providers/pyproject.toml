@@ -1,7 +1,7 @@
 [project]
 name = "ihub-providers"
 version = "0.1.0"
-description = "HTTP adapter kit with OpenAI-compatible and Anthropic codecs"
+description = "HTTP adapter kit for OpenAI Responses, Chat Completions, embeddings and Anthropic"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = ["ihub-core==0.1.0", "httpx>=0.27,<1"]

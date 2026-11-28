@@ -10,7 +10,7 @@ dependency closure. The root project supplies the local development environment.
 | Distribution | Owns | Guide |
 | --- | --- | --- |
 | `ihub-core` | Model requests, responses, capabilities, embeddings, filters, vector records, telemetry protocols, retry policy, entry-point lookup and fakes | [Core contracts](../packages/ihub-core/README.md) |
-| `ihub-providers` | HTTP pools, concurrency, deadlines, retries, batching, model factories, OpenAI-compatible and Anthropic codecs | [Provider kit](../packages/ihub-providers/README.md) |
+| `ihub-providers` | HTTP pools, concurrency, deadlines, retries, batching, model factories, OpenAI Responses, Chat Completions compatibility, embeddings and Anthropic codecs | [Provider kit](../packages/ihub-providers/README.md) |
 | `ihub-metiq` | Company settings, gateway headers, response parsing and provisional chat | [MetIQ plugin](../packages/ihub-metiq/README.md) |
 | `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
 | `ihub-observability` | Logging and recording sinks, content capture and completed-call records | [Observability](../packages/ihub-observability/README.md) |
@@ -63,6 +63,9 @@ walks through ClinVar, the editor roles and SQL connection setup.
    `provider_data` can contain continuation items required by reasoning models.
    The context budget includes this data and content capture treats it as
    part of the response.
+   The OpenAI Responses codec sends this history as ordered input items with
+   `store: false`. It uses function `call_id` values to connect calls and
+   results. The UI supplies text history when starting another HTTP request.
 4. UI edits, YAML imports, SQL extraction and assistant proposals meet in
    `store.add_proposal`. Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
@@ -105,6 +108,21 @@ the wire format required by existing gateways. The provider guide covers
 reasoning continuation, function calling and JSON output.
 [OpenAI provider kit](../packages/ihub-providers/README.md)
 
+The neutral `ChatModel` and `ChatRequest` names describe generation across
+providers. The `openai` chat entry point constructs `OpenAIResponsesCodec`
+in `ihub_providers.responses`. The `openai-chat` entry point constructs
+`OpenAIChatCodec` in `ihub_providers.openai`. Their shared binding configures
+the base URL and key. The OpenAI embedder has its own entry point and codec.
+The Responses codec requests a JSON object through `text.format`, retains
+the current tool schemas with `strict: false` and uses model generation defaults.
+
+For an existing named `openai:<model>` configuration, confirm the endpoint
+serves Responses. A Chat Completions endpoint uses `openai-chat:<model>`.
+An explicit named selector overrides legacy selection, and explicit `OPENAI_*`
+settings override legacy defaults for named models. The app's settings module
+keeps independent chat and embedding configuration. Restart the app after
+changing these values. [Configuration examples and migration](../apps/catalog/README.md#model-selection-and-startup)
+
 ## Extend an integration
 
 For a model provider, implement a pure codec that builds the request, parses a
@@ -115,6 +133,13 @@ or `ihub.embedders` in the distribution metadata. Supply representative
 success, malformed-response and retry fixtures. Reinstall after changing entry
 points so Python can discover the updated metadata. The app can then select
 the provider with `provider:model`.
+
+For a provider with continuation items, keep them in a JSON-compatible
+namespace under `Message.provider_data` and replay them in the owning codec.
+Use the neutral message's text and tool-call fields in domain logic. Include
+a multi-call tool-loop fixture that verifies item ordering and call-ID matching,
+along with error behavior for incomplete responses. The OpenAI Responses
+codec and `packages/ihub-providers/tests/test_responses.py` provide an example.
 
 For a new vector backend, implement the seven `VectorStore` operations and
 run the shared conformance suite against a fresh store per test. Preserve
@@ -149,6 +174,12 @@ use local JSON fixtures. The two live SQL integration cases opt in via
 `CATALOG_TEST_BLANK_DSN`, or the pair `CATALOG_TEST_SOURCE_DSN` and
 `CATALOG_TEST_LOAD_DSN`, for dedicated integration databases.
 [Azure workspace setup](azure_sql_workspace.md)
+
+For a focused Responses integration check, run
+`uv run pytest packages/ihub-providers/tests apps/catalog/tests/test_wiring.py`.
+These fixtures verify the API selector, credentials, sync and async calls,
+reasoning replay, JSON planning and legacy gateway compatibility. Live OpenAI
+endpoint verification remains pending.
 
 The modeling evaluator launches a fresh process and temporary database. Its
 default checks are deterministic. Add `--output report.json` to save its

@@ -1,6 +1,6 @@
 # Intelligence Hub
 
-Intelligence Hub is a Python 3.13+ workspace of independently installable model, storage, retrieval and catalog packages. The catalog application has two sample profiles and a default **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](agentic_app_design_handoff.md)
+Intelligence Hub is a Python 3.13+ workspace of independently installable model, storage, retrieval and catalog packages. The catalog application has two sample profiles and a default **blank** Azure SQL workspace for building your own catalog through the UI. The **ClinVar** profile models public human genetics records and runs on SQLite or Azure SQL. The **licensing** profile runs the original synthetic producer-licensing walkthrough on SQLite. Authoring history is stored in a local catalog. [UI and authoring design](docs/semantic_catalog_ui_and_authoring_design.md) · [Agentic app design](docs/agentic_app_design_handoff.md)
 
 The [developer onboarding guide](docs/workspace.md) covers the packages, runtime flow, configuration, tests and wheel builds.
 
@@ -164,16 +164,38 @@ uv run tools/check.py
 
 The catalog starts offline. To select a model, use its installed provider name
 and deployment ID. A tool-capable chat model enables free-form authoring.
-A JSON-capable model enables LLM planning in Verify.
+A JSON-capable model enables LLM planning in Verify. For a new OpenAI
+integration, select `openai:<model>` to use the Responses API.
 
 ```bash
 export IHUB_CHAT_MODEL=openai:your-chat-model
-export OPENAI_BASE_URL=https://your-gateway.example/v1
 export OPENAI_API_KEY=...
+# Optional for a gateway that serves Responses.
+# export OPENAI_BASE_URL=https://your-gateway.example/v1
 ```
 
-The existing `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings still
-work. Chat and embeddings can use different providers. [Catalog settings and precedence](apps/catalog/README.md)
+The default OpenAI API root is `https://api.openai.com/v1`. Choose the
+selector that matches the generation API served by your endpoint.
+
+| Generation selector | API | Endpoint relative to the API root |
+| --- | --- | --- |
+| `openai:<model>` | OpenAI Responses | `POST /responses` |
+| `openai-chat:<model>` | Chat Completions | `POST /chat/completions` |
+| `anthropic:<model>` | Anthropic Messages | `POST /messages` |
+
+For a Chat Completions gateway, set `IHUB_CHAT_MODEL=openai-chat:<model>`
+and its `OPENAI_BASE_URL` and `OPENAI_API_KEY`. The historical combination of
+`LLM_MODEL` and `LLM_BASE_URL`, with optional `LLM_API_KEY`, selects this
+compatibility adapter. An explicit `IHUB_CHAT_MODEL` takes priority. Chat
+and embeddings can use different providers. Restart the server after changing
+model configuration. [Catalog settings and migration](apps/catalog/README.md#model-selection-and-startup)
+
+Responses uses application-owned history with `store: false`. During each
+assistant tool loop, returned messages retain the complete output items,
+including encrypted reasoning and function-call IDs. The planner requests a
+JSON object through `text.format`. The neutral Python `ChatModel` and
+`ChatRequest` contracts cover generation across the supported APIs.
+[Provider behavior and continuation](packages/ihub-providers/README.md)
 
 There is no login. The persona switcher in the header sends `X-User` / `X-Role` headers:
 `a.patel` business owner, `j.doe` developer, `r.kim` reviewer, `m.chen` viewer (read-only).
@@ -189,17 +211,30 @@ become explicitly abbreviated excerpts. The assistant's **What I looked at** pan
 retrieval mode. Explain mode is read-only, including when the model requests a write tool.
 
 Catalog retrieval ranks business names, aliases, definitions, examples and discovered technical objects, scoped to
-the active domain. It works offline. To combine lexical ranking with semantic vectors, configure an
-[OpenAI-compatible embeddings endpoint](https://developers.openai.com/api/reference/resources/embeddings/methods/create):
+the active domain. It works offline. To combine lexical ranking with semantic
+vectors using OpenAI, select an embedding model alongside the generation model.
+It uses `POST /embeddings` at the configured `OPENAI_BASE_URL`.
+
+```bash
+export IHUB_EMBEDDING_MODEL=openai:your-embedding-model
+export OPENAI_API_KEY=...
+```
+
+Select another installed embedding plugin with `IHUB_EMBEDDING_MODEL=provider:model`.
+For independent generation and embedding gateways, the catalog also supports
+the historical embedding settings.
 
 ```bash
 export EMBEDDING_MODEL=your-embedding-model
-# Optional overrides; otherwise these use LLM_BASE_URL and LLM_API_KEY.
-export EMBEDDING_BASE_URL=https://.../v1
+export EMBEDDING_BASE_URL=https://your-embedding-gateway.example/v1
 export EMBEDDING_API_KEY=...
 ```
 
-Alternatively select a plugin with `IHUB_EMBEDDING_MODEL=provider:model`.
+`EMBEDDING_BASE_URL` falls back to `LLM_BASE_URL`, and `EMBEDDING_API_KEY`
+falls back to `LLM_API_KEY`. An explicit `IHUB_EMBEDDING_MODEL` takes
+priority, with `OPENAI_*` settings overriding those legacy defaults for
+the named OpenAI embedder. [Embedding settings and precedence](apps/catalog/README.md#model-selection-and-startup)
+
 Vectors are stored in disposable NumPy collections under each profile's `vectors/` directory.
 An endpoint, model and search scope identify a collection. Changed draft definitions are re-embedded.
 Deleted objects disappear from results. A provider failure yields lexical hits and a warning. Optional embeddings send catalog metadata to the configured endpoint.

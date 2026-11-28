@@ -187,7 +187,27 @@ The dataset editor's **Code** tab offers YAML editing through the UI. Saving cre
 
 Open **Verify / ask**, choose the draft or published model, enter a question supported by the definitions you created and click **Ask**. Inspect the interpretation, generated SQL, relationships and result rows. Save a correct answer as a verified example, then review and publish that proposal.
 
-The SQL Run and Extract workflow works with the built-in rules. The optional LLM switch in Verify uses the LLM configuration documented in the root README. The rule planner recognizes a limited set of catalog-based question patterns. Complex questions can require an LLM or additional modeling. Start with the datasets, business labels and value sets you have reviewed. [LLM configuration](../README.md#optional-llm-configuration)
+The SQL Run and Extract workflow works with the built-in rules. The optional LLM switch in Verify uses the model configuration documented in the root README. For OpenAI Responses, add the following settings to `.env` and restart the backend.
+
+```dotenv
+IHUB_CHAT_MODEL=openai:your-chat-model
+OPENAI_API_KEY=your-model-api-key
+```
+
+The OpenAI API root defaults to `https://api.openai.com/v1`. A gateway serving
+Responses can supply `OPENAI_BASE_URL` with its API root and version prefix.
+A Chat Completions gateway uses `IHUB_CHAT_MODEL=openai-chat:your-chat-model`
+with its `OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` plus
+`LLM_BASE_URL` settings select the Chat Completions adapter. The Azure SQL
+connection uses the configured SQL identity, and model calls use the selected
+provider's credentials. [Model configuration and migration](../apps/catalog/README.md#model-selection-and-startup)
+
+The assistant uses Responses function calls and preserves reasoning items
+within each request's tool loop. Verify's planner requests JSON-object output.
+The rule planner recognizes a limited set of catalog-based question patterns.
+Complex questions can require an LLM or additional modeling. Start with the
+datasets, business labels and value sets you have reviewed.
+[LLM setup and retrieval](../README.md#optional-llm-configuration)
 
 **Compare variants** lets you paste two or more queries that should answer the same question. In a blank workspace, use **+ Add a query** to add the second variant. Comparisons against the semantic model become more informative after you define the base dataset and identity. Review differences in returned keys and multiplicity before creating counterexample tests.
 

@@ -8,6 +8,14 @@ gateway's API root. Set `OCP_APIM_SUBSCRIPTION_KEY` for
 only credential. When both are configured, the two headers keep their
 respective values.
 
+Select the company plugin with `IHUB_CHAT_MODEL=metiq:<model>` or
+`IHUB_EMBEDDING_MODEL=metiq:<model>` after installing it in the application.
+Generation and embeddings can use different providers. For example,
+`IHUB_CHAT_MODEL=openai:<model>` selects OpenAI Responses while
+`IHUB_EMBEDDING_MODEL=metiq:<model>` uses the company embedding route.
+OpenAI generation uses `OPENAI_*` settings and MetIQ uses the company settings
+above. [Catalog provider selection](../../apps/catalog/README.md#model-selection-and-startup)
+
 An embedding call posts one `{"text": "..."}` to `embeddings/<model>`,
 then decodes `value` and `tokensUsed`. Batching, tracing and concurrency
 are supplied by ihub-providers. The retry policy allows five attempts with a
@@ -16,7 +24,8 @@ seconds. The larger of that duration and Retry-After is the minimum server wait.
 
 The chat codec is provisional. Its fixture assumes `POST chat/<model>`,
 a messages array, and a string `value` response. It advertises single-turn
-text only. The catalog uses offline authoring and planning with this profile.
+text only. The catalog uses offline authoring and planning when this
+provisional codec is selected for chat.
 Before enabling more capabilities, compare a sanitized company request and
 response with the fixtures and run a live single-text embedding and chat call
 on the company network. The repository contains synthetic examples only.

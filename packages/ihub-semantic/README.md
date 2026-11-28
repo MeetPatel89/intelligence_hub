@@ -29,6 +29,18 @@ against the typed plan, then checks it with the catalog compiler. Provider
 errors retain the existing assistant error response and rule-based planner
 fallback. Human review and the proposal pipeline apply to every model.
 
+The catalog application selects OpenAI Responses with `IHUB_CHAT_MODEL=openai:<model>`
+and a Chat Completions gateway with `IHUB_CHAT_MODEL=openai-chat:<model>`.
+Both implement the neutral `ChatModel` contract. The assistant keeps each
+returned message intact during its tool loop, including opaque `provider_data`
+needed for reasoning continuation. The context budget includes that data.
+The Responses provider uses `store: false` and application-owned history.
+The UI sends text history on subsequent HTTP requests, while each request's
+tool loop retains complete provider output. The planner's JSON-object request
+maps to Responses `text.format` through the selected codec.
+[Application configuration](../../apps/catalog/README.md#model-selection-and-startup) ·
+[Provider continuation contract](../ihub-providers/README.md#openai-conversation-state)
+
 `python -m ihub_semantic.evaluate` runs the bundled cases offline in a
 subprocess against a disposable catalog. With `--llm`, the worker resolves
 the installed application's `ihub.semantic_wiring/catalog` entry point

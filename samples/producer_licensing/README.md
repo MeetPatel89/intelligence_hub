@@ -37,6 +37,12 @@ The separately maintained [walkthrough reload script](reload_walkthrough.sql) cl
 
 To start with an empty catalog and model your own SQL through the UI, select the blank Azure SQL workspace and follow the authoring walkthrough. [Entra sign-in and building a catalog from scratch](../../docs/azure_sql_workspace.md)
 
+For the catalog's optional model integration, `IHUB_CHAT_MODEL=openai:<model>`
+uses OpenAI Responses. A Chat Completions gateway uses `openai-chat:<model>`.
+Both use `OPENAI_BASE_URL` and `OPENAI_API_KEY`. The fixture's reference SQL
+and expected counts provide the checks for either integration.
+[Model configuration](../../README.md#optional-llm-configuration)
+
 Give the agent the natural-language `input` from an evaluation item and compare its numeric answer with `expectedOutput`. Each item includes the intended grain and a read-only reference query. Python calculates the expected counts from the generated records. Running `verify.sql` compares SQL results with those counts. [17 evaluation questions and answers](baseline/evaluations.json)
 
 | Question or distinction | Baseline answer |
