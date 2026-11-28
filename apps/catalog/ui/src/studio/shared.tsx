@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { api, qs } from "../api";
 import { useLoad } from "../state";
+import { Dependencies } from "./Dependencies";
 
 export type Session = {
   id: string; domain: string; title: string; state: string; owner: string; updated_at: string;
@@ -50,11 +51,8 @@ export function Pager({ offset, total, set, size = 30 }: { offset: number; total
 }
 export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?: string; path: (r: string) => string }) {
   const [data, retry, , error] = useLoad(() => api.get("/api/studio/object" + qs({ ref: objectRef, session_id: sid })), [objectRef, sid]);
-  const [direction, setDirection] = useState("upstream");
-  const [filter, setFilter] = useState("");
   if (error || !data || data.ref !== objectRef) return <Load error={error} retry={retry}/>;
   const b = data.body;
-  const deps = data[direction].filter((d: { label: string; ref: string }) => (d.label + d.ref).toLowerCase().includes(filter.toLowerCase()));
   return <section className="studio-panel inspector" aria-label="Definition details">
     <span className="muted small">{pretty(b.contract?.kind || objectRef.split(":")[0])}</span>
     <h2>{b.label || b.question || b.id}</h2>
@@ -76,10 +74,8 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
       {data.validation.limitation && <p>{data.validation.limitation}</p>}
       {data.validation.compiled_sql && <SqlBlock sql={data.validation.compiled_sql}/>}</Advanced>}
     <Advanced title="Dependencies and impact">
-      <div className="studio-toolbar"><select aria-label="Dependency direction" value={direction} onChange={e => setDirection(e.target.value)}>
-        <option value="upstream">Depends on</option><option value="downstream">Used by</option></select>
-        <input aria-label="Filter dependencies" placeholder="Filter by name or type" value={filter} onChange={e => setFilter(e.target.value)}/></div>
-      {deps.length ? <ul className="studio-tree">{deps.map((d: {ref: string; label: string}) => <li key={d.ref}><Link path={path(d.ref)}>{d.label}</Link></li>)}</ul> : <p>No matching dependencies.</p>}
+      <Dependencies focus={{ref: objectRef, label: b.label || b.question || b.id}} upstream={data.upstream}
+        downstream={data.downstream} session={sid} url={ref => href(path(ref))}/>
     </Advanced>
     <Advanced title="Structured definition"><pre>{JSON.stringify(b, null, 2)}</pre></Advanced>
     {!!data.changes.length && <Advanced title="Proposed changes"><pre>{JSON.stringify(data.changes, null, 2)}</pre></Advanced>}

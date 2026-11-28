@@ -66,7 +66,14 @@ test("review both imported queries, restore the session, publish and answer", as
   await page.getByRole("button",{name:"Publish model"}).click();
   await expect(page.getByRole("heading",{name:/Published in catalog v/})).toBeVisible();
   await page.getByRole("link",{name:"Open query library"}).click();
-  await expect(page.getByRole("link",{name:/How many active agent/})).toBeVisible();
+  await page.getByRole("link",{name:/How many active agent/}).click();
+  await page.getByText("Dependencies and impact", {exact:true}).click();
+  await page.getByRole("button",{name:"Show diagram"}).click();
+  const graph = page.getByRole("region",{name:"Dependency diagram"});
+  await graph.getByRole("button",{name:/^Expand dependencies of /}).first().click();
+  await expect(graph.getByRole("button",{name:/^Collapse dependencies of /})).toBeVisible();
+  await expect(page.getByText(/Showing .+ related definitions at the next level|no further dependencies in this direction/)).toBeVisible();
+  await page.getByRole("button",{name:"Show list"}).click();
   await page.getByRole("link", {name:"Verify / ask",exact:true}).click();
   const question = page.locator("main form").first();
   await question.locator("input").fill("How many active agent licenses are there?");

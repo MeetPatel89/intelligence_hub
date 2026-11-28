@@ -55,6 +55,11 @@
 .decision-card > * + * {margin-top:12px;} .decision-card label.studio-option {font-weight:400;}
 .decision-card legend {font-weight:600;padding:12px 0;}
 .studio-tree {list-style:none;padding-left:14px;} .studio-tree li {border-left:1px solid #a3b3c8;padding:4px 10px;}
+.studio-dependencies {display:grid; gap:10px; min-width:0;}
+.studio-dependency-graph {height:clamp(280px,48vh,450px); border:1px solid var(--border); border-radius:8px; overflow:hidden;}
+.studio-dependency-graph .react-flow__node {width:190px; border-color:#a1acbb; border-radius:6px; padding:8px 10px; color:var(--text);}
+.studio-dependency-graph .studio-graph-focus {background:#eef4ff; border-color:var(--accent);}
+.studio-dependency-graph .react-flow__node .link {display:block; margin:4px auto 0; font-size:12px;}
 .studio .sr-only {position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden;}
 @media (max-width:760px) {
   .studio {padding:16px;gap:15px;} .studio-landing-head {align-items:start;flex-direction:column;}

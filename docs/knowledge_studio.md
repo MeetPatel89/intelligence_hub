@@ -213,6 +213,10 @@ The importer previews batches and can reopen registered queries. Session URLs
 restore any of the Queries, Findings, Review, Validate and Publish stages.
 The shared object inspector exposes evidence, source schema, structured
 definitions, dependencies, SQL variants and review history on demand. The
+dependency inspector has a keyboard-accessible list and a React Flow diagram.
+Both support direction, name, type and layer filters. Expand a neighboring
+definition in the diagram to inspect a second level or open its detail page.
+The inspector pages neighborhoods with more than eight direct references. The
 published library and decision inbox paginate. Sources, dataset diagrams,
 Verify / ask and catalog history link to their existing workspaces.
 
@@ -246,8 +250,9 @@ npm --prefix apps/catalog/ui run test:studio
 ```
 
 The browser test starts its own disposable source and catalog. It covers
-upload, session restoration, targeted decisions, grouping approval, reference
-comparison, final approval, publication and answering. It runs an axe scan on
+upload, recovery from a failed analysis request, session restoration, targeted
+decisions, grouping approval, reference comparison, final approval, publication,
+dependency navigation and answering. It runs an axe scan on
 the landing page and checks mobile overflow.
 
 The declarative compiler covers raw projections, scalar literal filters,

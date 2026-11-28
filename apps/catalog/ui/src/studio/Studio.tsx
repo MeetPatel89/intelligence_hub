@@ -44,7 +44,7 @@ function Landing() {
   const sessions = data.sessions.filter(s => filter === "all" || (filter === "attention" ? s.open || s.state === "failed" || s.state === "repair_required" :
     !["published","cancelled"].includes(s.state)));
   const outstanding = data.sessions.filter(s => !["cancelled","published"].includes(s.state) && (s.open || s.error || s.state === "ready"));
-  return <div className="studio"><header className="studio-landing-head"><div><span className="studio-context">{model.elements.domain[domain]?.label || "Catalog workspace"}</span>
+  return <div className="studio"><header className="studio-landing-head"><div>{model.elements.domain[domain]?.label && <span className="studio-context">{model.elements.domain[domain].label}</span>}
     <h1>Knowledge Studio</h1><p>Build and maintain the business knowledge your data agent uses.</p></div>
     {["developer","reviewer"].includes(user.role) && <Link path="studio/import" primary>Build from queries</Link>}</header>
     <section className="studio-panel"><div className="studio-section-title"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
