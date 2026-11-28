@@ -12,11 +12,11 @@ from .analysis import parsed
 from .compiler import compile_query, reference_values
 
 
-def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS):
+def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=None):
     definition = query["definition"]
     report = {"query": query["id"], "mode": definition["mode"], "at": store.now(),
               "structural": "passed", "equivalence": "not_applicable", "reference": "not_run",
-              "snapshot": None, "columns": [], "rows": None}
+              "business_test": "not_run" if expected else "not_applicable", "snapshot": None, "columns": [], "rows": None}
     if definition["mode"] == "evidence_only":
         return report
     params = reference_values(model, definition)
@@ -24,7 +24,7 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS):
     report["compiled_sql"] = compiled
     ordered = bool(parsed(query["sql"], query["dialect"]).args.get("order"))
     checks = [(query["sql"], ())]
-    if definition["mode"] == "fully_modeled":
+    if definition["mode"] == "fully_modeled" or definition.get("inputs"):
         checks.append((compiled, bindings))
     with source.reader.connect() as conn:
         source.prepare_read(conn, DEFAULT_TIMEOUT_S)
@@ -55,6 +55,11 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS):
             results.append((columns, typed if ordered else Counter(typed)))
             if len(results) == 1:
                 report.update(columns=columns, rows=len(rows), reference="passed")
+                if expected is not None:
+                    values = [tuple((type(v).__name__, v) for v in row) for row in expected["rows"]]
+                    match = values == typed if expected["ordered"] else Counter(values) == Counter(typed)
+                    report["business_test"] = "passed" if match and expected["columns"] == columns else "failed"
+                    report["expected_rows"] = len(values)
                 if (definition.get("implementation") or {}).get("kind") == "metric" and rows:
                     report["reference_count"] = rows[0][0]
             elif "reference_count" in report and rows:
@@ -64,3 +69,45 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS):
         if results[0] != results[1]:
             report["limitation"] = "Output columns, typed values, order or row multiplicities differ."
     return report
+
+
+def profile_rules(model, findings, source):
+    """Aggregate evidence about observed reference-key multiplicity and mapping coverage."""
+    from .compiler import Compiler
+    from .contracts import MappedColumn, MatchingRule, Rule
+    from .. import refs
+    profiles = []
+    mapped = set()
+    for f in findings:
+        if f["type"] != "relationship" or not f["ref"].startswith("rule:"):
+            continue
+        rule = Rule.model_validate(refs.body_of(model, f["ref"])).contract
+        if not isinstance(rule, MatchingRule):
+            continue
+        compiler = Compiler(model, source.dialect, {}, {})
+        target = compiler.table(rule.target)
+        keys = [compiler.column(t.right) for t in rule.conditions]
+        present = " AND ".join(f"{k} IS NOT NULL" for k in keys)
+        counts = f"SELECT COUNT(*) AS n FROM {target} WHERE {present} GROUP BY {', '.join(keys)}"
+        sql = f"SELECT COUNT(*) AS keys_seen, COALESCE(MAX(n),0) AS max_matches FROM ({counts}) AS key_counts"
+        result = source.query(sql, max_rows=1, dialect=source.dialect)["rows"][0]
+        profiles.append({"ref": f["ref"], "kind": "lookup_multiplicity", "at": store.now(), "dataset": rule.target,
+                         "keys_seen": result[0], "max_matches": result[1],
+                         "limitation": "Non-null target keys visible to the source principal at profiling time. Future uniqueness is unverified."})
+        for pair in rule.conditions:
+            for col in (pair.left, pair.right):
+                key = (col.dataset, col.field, col.vocabulary)
+                if not col.vocabulary or key in mapped:
+                    continue
+                mapped.add(key)
+                compiler = Compiler(model, source.dialect, {}, {})
+                table = compiler.table(col.dataset)
+                raw = compiler.column(MappedColumn(dataset=col.dataset, field=col.field))
+                expr = compiler.column(col)
+                counts = source.query(f"SELECT COUNT(*) AS total, COUNT({raw}) AS present, COUNT({expr}) AS mapped FROM {table}",
+                                      max_rows=1, dialect=source.dialect)["rows"][0]
+                profiles.append({"ref": "vocabulary:" + col.vocabulary, "kind": "mapping_coverage", "at": store.now(),
+                                 "dataset": col.dataset, "field": col.field, "rows": counts[0],
+                                 "nulls": counts[0]-counts[1], "unmapped_non_null": counts[1]-counts[2],
+                                 "limitation": "Counts describe the visible population at profiling time."})
+    return profiles

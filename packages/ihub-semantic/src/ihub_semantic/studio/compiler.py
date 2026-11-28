@@ -150,8 +150,31 @@ def compile_query(model: Model, query: dict, parameters: dict | None = None) -> 
         raise ValueError("The query belongs to a different source")
     if set(parameters or {}) != set(definition.inputs.values()):
         raise ValueError("Expected approved parameters: " + (", ".join(definition.inputs.values()) or "none"))
-    if definition.mode == "verified_sql_backed" and not definition.inputs:
-        return query["sql"], ()
+    if definition.mode == "verified_sql_backed":
+        sql = query["sql"]
+        bindings = []
+        replacements = []
+        for ref, name in definition.inputs.items():
+            spec = Compiler(model, query["dialect"], {}, {}).rule(ref, ValueFilter)
+            value = (parameters or {})[name]
+            if spec.operator != "equals" or len(spec.members) != 1 or type(value) is not (str if spec.members[0].string else int):
+                raise ValueError(f"Invalid input for {name}")
+            sites = definition.parameter_sites.get(ref)
+            if not sites:
+                raise ValueError("The approved input has no immutable SQL binding")
+            for start, end in sites:
+                if not 0 <= start < end <= len(sql) or sql[start:end] != literal(spec.members[0], query["dialect"]):
+                    raise ValueError("The input no longer matches the reference SQL literal")
+                replacements.append((start, end, value))
+        last = 0
+        chunks = []
+        for start, end, value in sorted(replacements):
+            if start < last:
+                raise ValueError("Overlapping SQL input bindings")
+            chunks.extend((sql[last:start], "?"))
+            last = end
+            bindings.append(value)
+        return "".join(chunks) + sql[last:], tuple(bindings)
     if definition.mode != "fully_modeled" or not definition.implementation:
         raise ValueError("This query is available as evidence only")
     compiler = Compiler(model, query["dialect"], definition.inputs, parameters or {})

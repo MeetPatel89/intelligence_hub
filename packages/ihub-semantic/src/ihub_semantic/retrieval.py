@@ -28,7 +28,11 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
             domains = {body["domain"]} if body.get("domain") else {eid} if kind == "domain" else set()
             if kind == "vocabulary":
                 domains = vocab_domains.get(eid, set())
-            add(refs.make(kind, eid), kind, body, domains)
+            indexed = body
+            if kind == "reference_query" and (definition := body.get("definition")):
+                indexed = {k: body[k] for k in ("id", "question", "domain")}
+                indexed.update({k: definition.get(k) for k in ("questions", "scope", "dependencies", "mode", "tags")})
+            add(refs.make(kind, eid), kind, indexed, domains)
             if kind == "dataset":
                 for sub, name in (("fields", "field"), ("relationships", "relationship")):
                     for child in body[sub]:
@@ -41,7 +45,7 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
 
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,
-           limit: int = 8, tables: list[dict] | None = None) -> dict:
+           limit: int = 8, tables: list[dict] | None = None, published_recipes: bool = False) -> dict:
     if not terms(query):
         return {"hits": [], "mode": "lexical", "warnings": []}
     warnings = []
@@ -54,6 +58,10 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
                if (not domain or not d["domains"] or domain in d["domains"]) and (not kinds or d["kind"] in kinds)}
     services = ai.current()
     scope = json.dumps([services.embedding_namespace, domain, sorted(set(kinds or []))])
+    if published_recipes:
+        # A prepared collection belongs to this immutable set of query documents.
+        # A concurrent draft or another publication can build its own collection.
+        scope += ":recipes:" + refs.digest([(ref, d["text"]) for ref, d in sorted(visible.items())])
     result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
                               query, namespace=scope, limit=max(1, min(limit, 30)),
                               embedder=services.embedder, store=services.store)

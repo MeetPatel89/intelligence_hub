@@ -15,6 +15,7 @@ function ArtifactDetail({ sid, id }: { sid: string; id: string }) {
   if (err || !item || item.artifact !== id) return <Load error={err} retry={reload}/>;
   return <section className="studio-panel"><h2>{item.questions[0]}</h2><p>{item.connection} · {pretty(item.dialect)}</p>
     <Advanced title="Original SQL"><pre className="sql">{item.sql}</pre></Advanced>
+    {item.expected && <Advanced title="Supplied expected result"><pre>{JSON.stringify(item.expected,null,2)}</pre></Advanced>}
     {item.analysis && <><p>Source assets: {item.analysis.tables.join(", ") || "None bound"}</p>
       {[...item.analysis.errors, ...item.analysis.restrictions].map(v => <p key={v} className="studio-alert">{v}</p>)}
       <Advanced title="SQL structure and source bindings"><pre>{JSON.stringify({scopes:item.analysis.scopes, metadata:item.metadata, ast:item.analysis.ast}, null, 2)}</pre></Advanced>
@@ -107,14 +108,16 @@ function Validate({ s, act, busy, selected }: StageProps) {
     {s.open > 0 && <p><Link path={path(s,"review")}>Resolve {s.open} open decisions</Link> before validating.</p>}
     {!report ? <p role="status" className="studio-empty">{s.state === "validating" ? "Checking bindings, compiling queries and comparing source results…" : "Validation has not run for this revision."}</p> :
       <><p><Status value={report.passed ? "passed" : "failed"}/> · {date(report.at)}</p>
-        <div className="studio-scroll"><table className="studio-table"><thead><tr><th>Query</th><th>Structure</th><th>Reference</th><th>Equivalence</th></tr></thead>
+        <div className="studio-scroll"><table className="studio-table"><thead><tr><th>Query</th><th>Structure</th><th>Reference</th><th>Equivalence</th><th>Business test</th></tr></thead>
           <tbody>{report.queries.map(r => <tr key={r.query}><td><Link path={path(s,"validate",r.query)}>{s.findings.find(f => f.ref === "reference_query:"+r.query)?.label || r.query}</Link>
-            <small>{pretty(r.mode)}</small></td><td>{pretty(r.structural)}</td><td>{pretty(r.reference)}</td><td>{pretty(r.equivalence)}</td></tr>)}</tbody></table></div>
+            <small>{pretty(r.mode)}</small></td><td>{pretty(r.structural)}</td><td>{pretty(r.reference)}</td><td>{pretty(r.equivalence)}</td><td>{pretty(r.business_test || "not_run")}</td></tr>)}</tbody></table></div>
         {query && <section className="studio-panel"><h3>Reference comparison</h3><p>{query.snapshot || "No comparison snapshot"} · {query.rows ?? "—"} result rows</p>
           {query.reference_count !== undefined && <p>Reference count <b>{query.reference_count}</b> · Compiled count <b>{query.compiled_count ?? "—"}</b></p>}
           {query.limitation && <p className="studio-alert">{query.limitation}</p>}
           {query.compiled_sql && <Advanced title="Executable SQL"><pre className="sql">{query.compiled_sql}</pre></Advanced>}</section>}
         <Advanced title="Source checks and regression results">{[...report.structural,...report.profiling].map((i,n) => <p key={n}><b>{pretty(i.level)}</b> · {i.message}</p>)}
+          {report.profiles?.map(p => <p key={p.ref}><Link path={path(s,"findings",p.ref)}>{pretty(p.kind)}</Link> · {p.kind === "lookup_multiplicity" ?
+            `Up to ${p.max_matches} rows per key across ${p.keys_seen} keys.` : `${p.unmapped_non_null} unmapped non-null values across ${p.rows} rows.`} {p.limitation}</p>)}
           <p>{report.regression_failures.length} catalog regression failures</p></Advanced></>}
   </>;
 }

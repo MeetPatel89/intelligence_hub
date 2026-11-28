@@ -40,7 +40,8 @@ def preview(file: UploadFile = File(...), dialect: Literal["tsql", "sqlite"] = F
     if not isinstance(rows, list) or not 1 <= len(rows) <= 64 or any(not isinstance(r, dict) for r in rows):
         raise ValueError("Use a list of 1 to 64 question and SQL records")
     return [{"question": r.get("question") or "", "sql": r.get("sql") or "",
-             "connection": r.get("connection") or config.CONNECTION, "dialect": r.get("dialect") or dialect} for r in rows]
+             "connection": r.get("connection") or config.CONNECTION, "dialect": r.get("dialect") or dialect,
+             **({"expected": r["expected"]} if r.get("expected") is not None else {})} for r in rows]
 
 
 @router.post("/sessions", status_code=201)

@@ -6,7 +6,7 @@ from contextvars import ContextVar
 import json
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from .. import config
 from ..db import catalog_conn
@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS studio_artifacts (
 CREATE TABLE IF NOT EXISTS studio_items (
  session_id TEXT NOT NULL, artifact TEXT NOT NULL, questions TEXT NOT NULL,
  analysis TEXT, metadata TEXT, inference TEXT, PRIMARY KEY(session_id,artifact));
+CREATE TABLE IF NOT EXISTS studio_expectations (
+ session_id TEXT NOT NULL, artifact TEXT NOT NULL, spec TEXT NOT NULL, PRIMARY KEY(session_id,artifact));
 CREATE TABLE IF NOT EXISTS studio_changesets (cs_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS studio_events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -59,7 +61,20 @@ def guard(cs_id: str):
         raise PermissionDenied("Review and publish this managed change set in its Knowledge Studio session")
 
 
+class ExpectedResult(Contract):
+    columns: list[str] = Field(min_length=1, max_length=50)
+    rows: list[list[str | int | float | bool | None]] = Field(max_length=200)
+    ordered: bool = False
+
+    @model_validator(mode="after")
+    def shape(self):
+        if any(len(row) != len(self.columns) for row in self.rows) or len(self.model_dump_json()) > 32_000:
+            raise ValueError("Expected results must match the column list and fit in 32 KB")
+        return self
+
+
 class ImportItem(Contract):
+    expected: ExpectedResult | None = None
     question: str = Field(min_length=1, max_length=2000)
     sql: str = Field(min_length=1, max_length=64_000)
     dialect: Literal["tsql", "sqlite"]
@@ -106,7 +121,7 @@ class DecisionInput(Revision):
 
 
 JSON_FIELDS = {"context", "findings", "decisions", "report", "approval", "questions", "analysis", "metadata",
-               "inference", "data"}
+               "inference", "data", "expected"}
 
 
 def record(row):
@@ -128,8 +143,8 @@ def session(sid: str):
 def items(sid: str):
     with catalog_conn() as c:
         return [record(r) for r in c.execute("""
-          SELECT i.*,a.sql,a.connection,a.dialect FROM studio_items i JOIN studio_artifacts a ON a.id=i.artifact
-          WHERE session_id=? ORDER BY i.rowid""", (sid,))]
+          SELECT i.*,a.sql,a.connection,a.dialect,e.spec AS expected FROM studio_items i JOIN studio_artifacts a ON a.id=i.artifact
+          LEFT JOIN studio_expectations e ON e.session_id=i.session_id AND e.artifact=i.artifact WHERE i.session_id=? ORDER BY i.rowid""", (sid,))]
 
 
 def events(sid: str, after=0):

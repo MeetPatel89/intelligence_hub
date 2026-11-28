@@ -17,10 +17,10 @@ from ..sources import active_source
 from ..validation import validate_data, validate_structure
 from . import persistence as db
 from .analysis import fingerprint, inspect_query, parsed, physical_tables
-from .contracts import dependencies
+from .provenance import schema_signature, signature
 from .inference import infer
 from .reconcile import reconcile
-from .verification import verify
+from .verification import profile_rules, verify
 
 
 class Stale(ValueError):
@@ -52,6 +52,14 @@ def register(sid, queries):
             c.execute("INSERT OR IGNORE INTO studio_artifacts VALUES(?,?,?,?)", (aid, q.connection, q.dialect, q.sql))
             row = c.execute("SELECT questions FROM studio_items WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
             questions = json.loads(row[0]) if row else []
+            if q.expected is not None:
+                spec = q.expected.model_dump_json()
+                previous = c.execute("SELECT spec FROM studio_expectations WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
+                if previous and spec != previous[0]:
+                    raise ValueError("The registered expected result is immutable. Import a separately reviewed case.")
+                if not previous:
+                    c.execute("INSERT INTO studio_expectations VALUES(?,?,?)", (sid, aid, spec))
+                    changed = True
             if q.question.strip() in questions:
                 continue
             questions.append(q.question.strip())
@@ -125,7 +133,7 @@ def details(sid):
     records = db.items(sid)
     return {**summary(s), "context": s["context"], "findings": s["findings"], "decisions": s["decisions"],
             "report": s["report"], "approval": s["approval"], "current_version": store.published_version(),
-            "queries": [{k: v for k, v in item.items() if k not in ("analysis", "metadata", "sql", "inference")} |
+            "queries": [{k: v for k, v in item.items() if k not in ("analysis", "metadata", "sql", "inference", "expected")} |
                         {"complete": item["analysis"] is not None,
                          "issues": (item["analysis"] or {}).get("errors", []),
                          "inference_status": (item["inference"] or {}).get("status")} for item in records],
@@ -261,34 +269,14 @@ def decide(sid, did, body: db.DecisionInput, actor):
         if body.choice in ("correct", "assign") and not body.note.strip():
             raise ValueError("Provide the corrected interpretation or assignee")
         d.update(status=status, choice=body.choice, note=body.note.strip(), actor=actor["name"])
+        model, findings, reviewed = reconcile(s, db.items(sid), store.published_model())
+        cs = stage(s, model, findings, actor["name"])
         db.update(sid, "decision", actor["name"], {"decision": did, "choice": body.choice, "note": body.note.strip()},
-                  state="awaiting_review", decisions=s["decisions"], approval=None, report=None)
+                  state="awaiting_review", decisions=reviewed, cs_id=cs, findings=findings, approval=None, report=None)
         store.add_decision(d["affected"][0] if d["affected"] else "reference_query:" + d["queries"][0],
                            "studio_review", d["title"] + " — " + (d["options"].get(body.choice) or body.choice)
                            + (" — " + body.note if body.note else ""), ref=sid, author=actor["name"])
     return details(sid)
-
-
-def schema_signature(metadata):
-    return fingerprint(sorted(({k: v for k, v in t.items() if k != "row_count"} for t in metadata), key=lambda t: t["name"]))
-
-
-def signature(model, query):
-    seen = {}
-    def visit(ref):
-        if ref in seen:
-            return
-        doc = refs.body_of(model, ref)
-        if not doc:
-            raise ValueError(f"Missing dependency {ref}")
-        seen[ref] = doc
-        kind, eid, section, _ = refs.parse(ref)
-        if section:
-            visit(f"{kind}:{eid}")
-        for dep in dependencies(kind, doc):
-            visit(dep)
-    visit("reference_query:" + query["id"])
-    return fingerprint(seen)
 
 
 def draft_digest(cs, decisions, report):
@@ -311,6 +299,11 @@ def validate_session(sid, token, actor):
     scoped = {f["ref"][8:] for f in findings if f["type"] == "dataset"}
     structural = validate_structure(model)
     profiling = validate_data(model, scoped)
+    try:
+        profiles = profile_rules(model, findings, source)
+    except (ValueError, SQLAlchemyError):
+        profiles = []
+        profiling.append({"element": s["id"], "level": "error", "message": "Source profiling could not complete within the configured permissions and limits."})
     regression = [r for r in impact(store.published_model(), model) if r["after"] and not r["after"]["passed"]]
     reports = []
     queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "reference_query"]
@@ -324,7 +317,7 @@ def validate_session(sid, token, actor):
                 current = inspect_query(q["sql"], q["dialect"], source, meta)
                 if current.errors or current.restrictions or schema_signature(meta) != schema_signature(item["metadata"]):
                     raise ValueError("Source bindings changed. Analyze the query again.")
-            report = verify(q, model, source)
+            report = verify(q, model, source, expected=item["expected"])
         except (ValueError, SQLAlchemyError, SqlglotError) as exc:
             message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, SQLAlchemyError) else "Source comparison could not complete on a consistent read"
             report = {"query": q["id"], "mode": q["definition"]["mode"], "structural": "failed",
@@ -333,8 +326,19 @@ def validate_session(sid, token, actor):
         reports.append(report)
     passed = not regression and not any(i["level"] == "error" for i in structural + profiling) and all(
         r["structural"] == "passed" and (r["mode"] == "evidence_only" or r["reference"] == "passed")
-        and (r["mode"] != "fully_modeled" or r["equivalence"] == "passed") for r in reports)
-    results = {"at": store.now(), "passed": passed, "queries": reports, "structural": structural,
+        and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") != "failed" for r in reports)
+    retrieval_mode = "not_run"
+    if passed and queries:
+        search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["reference_query"],
+                               tables=[], published_recipes=True)
+        retrieval_mode = search_result["mode"]
+    compared = {r["query"] for r in reports if r["equivalence"] == "passed"}
+    for finding in findings:
+        finding["evidence"]["behaviorally_verified"] = bool(set(finding["queries"]) & compared)
+        finding["evidence"]["data_profiled"] = any(p["ref"] == finding["ref"] for p in profiles)
+        finding["evidence"]["human_approved"] = any(d["status"] == "resolved" and finding["ref"] in d["affected"]
+                                                     for d in decisions)
+    results = {"profiles": profiles, "retrieval_mode": retrieval_mode, "at": store.now(), "passed": passed, "queries": reports, "structural": structural,
                "profiling": profiling, "profile_scope": sorted(scoped), "regression_failures": [r["id"] for r in regression]}
     with catalog_transaction():
         check_token(sid, token)
@@ -415,8 +419,7 @@ def publish(sid, revision, actor):
             q = model.get("reference_query", r["query"])
             if "reference_query:" + q["id"] not in docs:
                 raise ValueError("Published query is missing from retrieval projection")
-            if q["definition"]["mode"] != "evidence_only":
-                c.execute("INSERT OR REPLACE INTO studio_releases VALUES(?,?,?,?,?)",
-                          (version, q["id"], signature(model, q), r["schema_hash"], sid))
+            c.execute("INSERT OR REPLACE INTO studio_releases VALUES(?,?,?,?,?)",
+                      (version, q["id"], signature(model, q), r["schema_hash"], sid))
         db.update(sid, "published", actor["name"], {"version": version, "changeset": cs}, state="published")
     return details(sid)

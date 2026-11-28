@@ -9,7 +9,8 @@ from ..model import Model
 from ..models import normalize
 from .analysis import Analysis, fingerprint
 from .contracts import Detail
-from .modeling import Candidates, lower
+from .modeling import Candidates, lower, recipe_inputs
+from .provenance import receipt, schema_signature
 
 
 def query_key(domain: str, artifact: str) -> str:
@@ -73,12 +74,15 @@ def reconcile(session, items, published: Model):
         c.used = set()
         analysis = Analysis.model_validate(item["analysis"])
         mode, impl, issues = lower(c, analysis, sql, questions[0], item["metadata"])
-        definition = {"artifact": artifact, "scope": context["scope"] or "Original reporting question",
+        sites = recipe_inputs(c, sql, item["dialect"], analysis) if mode == "verified_sql_backed" else {}
+        definition = {"artifact": artifact, "parameter_sites": sites, "scope": context["scope"] or "Original reporting question",
                       "owner": session["owner"], "tags": context["tags"], "connection": item["connection"],
                       "questions": list(dict.fromkeys(([old["question"]] if old and old["question"] else []) + questions)),
                       "dependencies": sorted(c.used), "mode": mode,
                       "implementation": impl.model_dump() if impl else None}
-        if old and old.get("definition"):
+        release = receipt(published, old) if old and old.get("definition") else None
+        approved = bool(release and release["schema_hash"] == schema_signature(item["metadata"]))
+        if approved:
             # Preserve approved scope, bindings, parameters and labels on subsequent imports.
             definition = deepcopy(old["definition"])
             definition["questions"] = list(dict.fromkeys(definition["questions"] + questions))
@@ -100,10 +104,10 @@ def reconcile(session, items, published: Model):
                     for side in eq.values():
                         if side.get("vocabulary"):
                             mappings[side["dataset"], side["field"]] = side["vocabulary"]
-        already = bool(old and old.get("definition") == queries[qid]["definition"])
+        already = approved and old.get("definition") == queries[qid]["definition"]
         if not already:
-            if isinstance(impl, Detail) and not (old or {}).get("definition"):
-                for ref in impl.where:
+            if (isinstance(impl, Detail) or sites) and not approved:
+                for ref in (impl.where if isinstance(impl, Detail) else sites):
                     spec = refs.body_of(c.model, ref)["contract"]
                     val = spec["members"][0]
                     if spec["operator"] != "equals" or not (val["string"] or val["text"].isdigit()):
@@ -112,7 +116,7 @@ def reconcile(session, items, published: Model):
                     label = c.model.field(field["dataset"], field["field"])["label"]
                     d = decision(("input", qid, ref), f"How should {label} be supplied?",
                                  f"The original question uses {val['text']!r} for {label}. A runtime input lets "
-                                 "the caller supply a value while preserving every other condition.",
+                                 "the caller supply a value while preserving every other condition. Keep security and tenant restrictions fixed.",
                                  {"fixed": "Keep the observed reporting restriction", "input": "Require a caller input",
                                   "evidence": "Retain this query as evidence"}, [ref], [qid])
                     if d["choice"] == "input":
@@ -130,6 +134,16 @@ def reconcile(session, items, published: Model):
                 elif d["choice"] == "correct":
                     queries[qid]["definition"]["scope"] = d["note"]
             inferred.extend((qid, o) for o in item["inference"]["observations"])
+
+        if item.get("expected") and queries[qid]["definition"]["mode"] != "evidence_only":
+            test = item["expected"]
+            d = decision(("expected", qid, fingerprint(test)), "Confirm the business expectation",
+                         f"The supplied reference contains {len(test['rows'])} rows and columns {', '.join(test['columns'])}. "
+                         "Confirm these expected values for the submitted query and reporting scope.",
+                         {"confirm": "Test against these expected results", "evidence": "Retain as evidence until corrected"},
+                         [], [qid])
+            if d["choice"] == "evidence":
+                evidence_only([qid])
 
     # Reuse the explicit CASE mapping as supporting evidence for related literal comparisons.
     # Eligibility still compares the original source literal.

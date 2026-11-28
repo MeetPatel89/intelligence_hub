@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from functools import cached_property, lru_cache
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -170,6 +171,14 @@ class SqlSource:
             tables = []
             physical = set(ins.get_table_names(schema=self.schema))
             views = set(ins.get_view_names(schema=self.schema)) if names is not None else set()
+            source_id = ""
+            if names is not None:
+                if self.dialect == "sqlite":
+                    location = str(self.path.resolve())
+                else:
+                    server, database = conn.exec_driver_sql("SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')), DB_NAME()").one()
+                    location = f"{server}/{database}/{self.schema}"
+                source_id = hashlib.sha256(location.encode()).hexdigest()
             for name in sorted(physical | views):
                 if names is not None and name.casefold() not in names:
                     continue
@@ -183,6 +192,8 @@ class SqlSource:
                                             "pk": c["name"] in pk} for c in cols],
                                "foreign_keys": [{"column": a, "ref_table": fk["referred_table"], "ref_column": b}
                                                 for fk in fks for a, b in zip(fk["constrained_columns"], fk["referred_columns"])]})
+                if names is not None:
+                    tables[-1].update(source_id=source_id, asset_type="view" if name in views else "table")
             return tables
 
 

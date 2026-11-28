@@ -199,6 +199,8 @@ class Lowering:
         only(inner, "expressions", "from_", "where", "distinct")
         if not inner.args.get("distinct") or any(inner.args["distinct"].args.values()):
             raise Unsupported("Expected a SELECT DISTINCT projection")
+        if not inner.args.get("from_"):
+            raise Unsupported("The distinct projection needs a bound source")
         base = self.source(inner.args["from_"].this)
         fields = []
         for output in inner.expressions:
@@ -215,6 +217,8 @@ class Lowering:
                                               or isinstance(exists.expressions[0], exp.Literal)):
             raise Unsupported("The EXISTS projection requires SQL-backed evaluation")
         self.aliases.clear()  # The inner SELECT source alias is out of scope.
+        if not exists.args.get("from_"):
+            raise Unsupported("The related-record predicate needs a bound source")
         target = self.source(exists.args["from_"].this)
         if target == base:
             raise Unsupported("A self-correlated metric requires distinct source roles")
@@ -287,3 +291,32 @@ def lower(candidates: Candidates, analysis: Analysis, sql: str, question: str, m
         return "verified_sql_backed", None, [str(exc)]
     candidates.model, candidates.used = work.model, candidates.used | work.used
     return "fully_modeled", plan, []
+
+
+def recipe_inputs(candidates: Candidates, sql: str, dialect: str, analysis: Analysis):
+    """Offer only direct literal equalities in a top-level, conjunctive WHERE over physical sources."""
+    tree = parsed(sql, dialect)
+    sites = {}
+    if not isinstance(tree, exp.Select) or not tree.args.get("where") or not tree.args.get("from_"):
+        return sites
+    lowering = Lowering(candidates, {})
+    bound_sources = analysis.scopes[-1].sources if analysis.scopes else {}
+    for node in [tree.args["from_"].this, *(j.this for j in tree.args.get("joins", []))]:
+        if not isinstance(node, exp.Table) or not isinstance(bound_sources.get(node.alias_or_name.casefold()), str):
+            return {}
+        ds = next((d for d in candidates.model.datasets(candidates.domain) if (d["source"].get("table") or "").casefold() == node.name.casefold()), None)
+        if not ds:
+            return {}
+        lowering.aliases[node.alias_or_name.casefold()] = ds
+    for term in parts(tree.args.get("where")):
+        if not isinstance(term, exp.EQ) or not isinstance(term.left, exp.Column) or not isinstance(term.right, exp.Literal):
+            continue
+        literal = term.right
+        if not (literal.is_string or literal.this.isdigit()) or "start" not in literal.meta:
+            continue
+        try:
+            ref = lowering.population(term)
+        except Unsupported:
+            continue
+        sites.setdefault(ref, []).append((literal.meta["start"], literal.meta["end"] + 1))
+    return sites

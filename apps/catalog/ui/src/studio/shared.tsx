@@ -13,11 +13,11 @@ export type Decision = { id: string; title: string; detail: string; affected: st
 export type Artifact = { artifact: string; dialect: string; connection: string; questions: string[]; complete: boolean;
   issues: string[]; inference_status: string | null };
 export type Report = { query: string; mode: string; structural: string; reference: string; equivalence: string; columns?: string[];
-  snapshot?: string; rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
+  snapshot?: string; rows?: number; business_test?: string; expected_rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
 type Issue = { element: string; level: string; message: string };
 export type Workspace = Session & { queries: Artifact[]; findings: Finding[]; decisions: Decision[];
   current_version: number; approval: { by: string; at: string; digest: string } | null;
-  report: { at: string; passed: boolean; queries: Report[]; structural: Issue[]; profiling: Issue[]; regression_failures: string[] } | null;
+  report: { at: string; passed: boolean; queries: Report[]; structural: Issue[]; profiling: Issue[]; profiles?: {ref:string; kind:string; max_matches?:number; keys_seen?:number; rows?:number; unmapped_non_null?:number; limitation:string}[]; regression_failures: string[] } | null;
   change_set: { published_version: number | null } | null };
 export type Overview = { connection: string; counts: Record<string, number>; sessions: Session[]; version: number };
 export const pretty = (s: string) => (s || "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
