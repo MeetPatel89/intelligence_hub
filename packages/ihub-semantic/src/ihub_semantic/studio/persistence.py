@@ -113,11 +113,15 @@ def record(row):
     return {key: json.loads(value) if key in JSON_FIELDS and value is not None else value for key, value in dict(row).items()}
 
 
+class MissingSession(LookupError):
+    pass
+
+
 def session(sid: str):
     with catalog_conn() as c:
         row = c.execute("SELECT * FROM studio_sessions WHERE id=?", (sid,)).fetchone()
     if not row:
-        raise LookupError("Modeling session not found")
+        raise MissingSession("Modeling session not found")
     return record(row)
 
 

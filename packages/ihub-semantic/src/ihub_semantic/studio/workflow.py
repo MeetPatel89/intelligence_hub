@@ -249,7 +249,7 @@ def decide(sid, did, body: db.DecisionInput, actor):
         changed_base(s)
         d = next((d for d in s["decisions"] if d["id"] == did), None)
         if not d:
-            raise LookupError("The decision is no longer current")
+            raise db.MissingSession("The decision is no longer current")
         permit(actor, "developer", "business_owner", "reviewer")
         if body.choice in ("assign", "defer", "unknown"):
             status = {"assign": "assigned", "defer": "deferred", "unknown": "unknown"}[body.choice]

@@ -126,6 +126,13 @@ def model_at_version(version: int) -> Model:
     return m
 
 
+def element_history(kind: str, eid: str) -> list[dict]:
+    with catalog_conn() as c:
+        return [dict(r) | {"body": None} for r in c.execute(
+            "SELECT kind, id, revision, version, change_set_id, changed_at, changed_by FROM element_history "
+            "WHERE kind = ? AND id = ? ORDER BY revision DESC", (kind, eid))]
+
+
 def versions() -> list[dict]:
     with catalog_conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM versions ORDER BY version DESC")]

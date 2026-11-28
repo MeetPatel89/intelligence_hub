@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 import difflib
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
@@ -28,6 +28,10 @@ from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
 from .wiring import open_services
+from .auth import current_user, editor, gateway_identity
+from .studio import router as studio_router
+from ihub_semantic.studio.workflow import Stale
+from ihub_semantic.studio.persistence import MissingSession
 
 
 @asynccontextmanager
@@ -42,6 +46,14 @@ app = FastAPI(title="Semantic Catalog Prototype", lifespan=lifespan)
 
 @app.middleware("http")
 async def bind_services(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        try:
+            request.state.identity = gateway_identity(request)
+        except store.PermissionDenied as exc:
+            return JSONResponse(status_code=403, content={"detail": str(exc)})
+        identity = request.state.identity
+        if identity and request.url.path == "/api/admin/reset":
+            return JSONResponse(status_code=403, content={"detail": "Reset is disabled for managed workspaces"})
     with ai.use(getattr(request.state, "services", ai.current())):
         return await call_next(request)
 
@@ -53,16 +65,17 @@ USERS = [
 ]
 
 
-def current_user(x_user: str | None = Header(default=None), x_role: str | None = Header(default=None)) -> dict:
-    return {"name": x_user or "j.doe", "role": x_role or "developer"}
+app.include_router(studio_router)
 
 
-def editor(user: dict = Depends(current_user)) -> dict:
-    """Design 2.1: viewers can ask questions and report issues, but never change the model."""
-    if user["role"] == "viewer":
-        raise store.PermissionDenied("Viewers can ask questions and report issues, but cannot change the model. "
-                                     "Switch to a business owner, developer or reviewer.")
-    return user
+@app.exception_handler(MissingSession)
+def _studio_missing(_: Request, exc: MissingSession):
+    return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+
+@app.exception_handler(Stale)
+def _studio_conflict(_: Request, exc: Stale):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.exception_handler(store.ConflictError)
@@ -103,7 +116,7 @@ def _database(_: Request, e: DBAPIError):
 # ---------------------------------------------------------------- status, model, schema
 
 @app.get("/api/status")
-def status():
+def status(request: Request):
     source = active_source()
     result = {"version": store.published_version(), "llm": ai.current().info(), "users": USERS,
               "profile": config.PROFILE, "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
@@ -115,6 +128,8 @@ def status():
     elif config.PROFILE == "blank":
         result["workbench_samples"] = [{"name": "Custom query", "dialect": source.dialect,
                                          "question": "", "sql": ""}]
+    if getattr(request.state, "identity", None):
+        result.update(identity=request.state.identity, users=[request.state.identity])
     return result
 
 
@@ -437,11 +452,7 @@ def decisions(element: str | None = None):
 
 @app.get("/api/history/{kind}/{eid}")
 def history(kind: str, eid: str):
-    from ihub_semantic.db import catalog_conn
-    with catalog_conn() as c:
-        return [dict(r) | {"body": None} for r in c.execute(
-            "SELECT kind, id, revision, version, change_set_id, changed_at, changed_by FROM element_history "
-            "WHERE kind = ? AND id = ? ORDER BY revision DESC", (kind, eid))]
+    return store.element_history(kind, eid)
 
 
 # ---------------------------------------------------------------- questions ("needs input from")
@@ -729,6 +740,7 @@ class AskIn(BaseModel):
     use_llm: bool = False
     domain: str | None = None
     overrides: list[dict] = []
+    parameters: dict[str, str | int] = Field(default_factory=dict)
 
 
 @app.post("/api/ask")
@@ -736,7 +748,7 @@ def run_ask(body: AskIn):
     """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
     shown in the interpretation and never stored."""
     return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
-               overrides=body.overrides)
+               overrides=body.overrides, parameters=body.parameters)
 
 
 @app.get("/api/examples/run")
