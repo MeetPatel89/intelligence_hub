@@ -182,3 +182,36 @@ def test_count_findings_explain_star_nulls_and_other_aggregates():
     for name in ("COUNT(DISTINCT l.LIC_JURIS_ID_C)", "SUM(1)", "AVG(1)"):
         assert "kept only with the saved reference query" in findings["Aggregate " + name]["detail"]
     assert "fan-out" in findings["Aggregate COUNT(DISTINCT l.LIC_JURIS_ID_C)"]["detail"]
+
+
+def test_concurrent_draft_edit_invalidates_a_previously_parsed_option():
+    cs = store.create_change_set("Check concurrent edits", "j.doe")["id"]
+    wb = {"sql": "SELECT l.LIC_STATUS FROM PRODUCER_LICENSES l WHERE l.LIC_STATUS = 'A'", "dialect": "sqlite"}
+
+    def respond(request):
+        last = request.messages[-1]
+        if last.role == "user":
+            return call("parse_reference_query")
+        result = json.loads(last.text)
+        if "findings" in result:
+            f = next(f for f in result["findings"] if f["kind"] == "filter")
+            ds = store.get_model(cs).dataset("licenses")
+            store.add_proposal(cs, "dataset", "licenses", after={**ds, "population": "t.LIC_STATUS = 'T'"})
+            return call("apply_extraction_option", finding_id=f["id"], title=f["title"], option_index=0)
+        assert "Stale finding" in result["error"]
+        return reply("The population changed. Review the new findings.")
+
+    out = turn(FakeChatModel(respond), "Apply the filter", workbench=wb, cs_id=cs)
+    assert not out["proposals"] and len(store.list_proposals(cs)) == 1
+    assert store.get_model(cs).dataset("licenses")["population"] == "t.LIC_STATUS = 'T'"
+
+
+def test_offline_ask_about_a_finding_beyond_first_page():
+    counts = [f"COUNT(*) AS n{i}" for i in range(40)] + ["COUNT(TERMINATION_DATE) AS dated"]
+    wb = {"sql": "SELECT " + ", ".join(counts) + " FROM PRODUCER_LICENSES", "dialect": "sqlite"}
+    title = "Aggregate COUNT(TERMINATION_DATE)"
+    parsed = turn(FakeChatModel([call("parse_reference_query"), reply("Parsed.")]), "Inspect", workbench=wb)
+    first = parsed["tool_log"][0]["result"]
+    assert first["next_offset"] and title not in {f["title"] for f in first["findings"]}
+    out = turn(None, f"Explain the finding “{title}” in my query.", workbench=wb)
+    assert not out["llm"] and title in out["reply"] and "empty (NULL)" in out["reply"]

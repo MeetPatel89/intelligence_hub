@@ -93,7 +93,8 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
      "parameters": {"type": "object", "properties": {"table": {"type": "string"}, "offset": OFFSET}, "required": ["table"]}},
     {"name": "parse_reference_query", "description": "Inspect findings and numbered options. Defaults to the workbench SQL, dialect and question.",
      "parameters": {"type": "object", "properties": {"sql": {"type": "string"}, "dialect": {"type": "string"},
-                                                     "question": {"type": "string"}, "offset": OFFSET}}},
+                                                     "question": {"type": "string"}, "offset": OFFSET,
+                                                     "title": {"type": "string", "description": "Return only findings with this exact title."}}}},
     {"name": "apply_extraction_option", "description": "Stage an option from the last parsed query or current workbench as pending proposals for review.",
      "parameters": {"type": "object", "properties": {"finding_id": {"type": "string"}, "title": {"type": "string"},
          "option_index": {"type": "integer", "minimum": 0}}, "required": ["finding_id", "title", "option_index"]}},
@@ -180,8 +181,11 @@ def _reference_query(args: dict, ctx: Ctx) -> dict:
     sql = args.get("sql", wb.get("sql", ""))
     if not isinstance(sql, str) or not sql.strip():
         raise ValueError("Enter SQL in Query workbench or supply sql to parse_reference_query.")
-    return {"sql": sql, "dialect": args.get("dialect") or wb.get("dialect") or active_source().dialect,
-            "question": args.get("question", wb.get("question", ""))}
+    dialect = args.get("dialect") or wb.get("dialect") or active_source().dialect
+    question = args.get("question", wb.get("question", ""))
+    if not isinstance(dialect, str) or not isinstance(question, str):
+        raise ValueError("Supply the SQL dialect and question as text.")
+    return {"sql": sql, "dialect": dialect, "question": question}
 
 
 def _parse_query(args: dict, ctx: Ctx, model: Model) -> dict:
@@ -189,10 +193,11 @@ def _parse_query(args: dict, ctx: Ctx, model: Model) -> dict:
     query = ctx.parsed_query if previous_page and ctx.parsed_query else _reference_query(args, ctx)
     ctx.parsed_query = query
     res = extract(**query, model=model, domain=ctx.domain)
+    matches = [f for f in res["findings"] if "title" not in args or f["title"] == args["title"]]
     findings = [{k: f[k] for k in ("id", "kind", "title", "detail", "severity", "conflict", "spans")} | {
         "evidence": [e for e in f["evidence"] if isinstance(e, str)],
         "options": [{"index": i, "label": o["label"], "needs_confirmation_by": o.get("needs_confirmation_by") or "developer"}
-                    for i, o in enumerate(f["options"])]} for f in res["findings"]]
+                    for i, o in enumerate(f["options"])]} for f in matches]
     return _page("findings", findings, args.get("offset", 0), errors=res["errors"], dialect=query["dialect"], domain=ctx.domain)
 
 
@@ -380,7 +385,7 @@ def _llm_loop(chat_model: ChatModel, built: dict, ctx: Ctx, mode: str = "chat") 
             except (ValueError, TypeError) as error:
                 args, result = {}, {"error": str(error)}
             ctx.log.append({"tool": name, "args": args, "result": result})
-            payload = json.dumps(result, default=str)
+            payload = json.dumps(result, default=str, ensure_ascii=False, separators=(",", ":"))
             if assistant_context.token_cost(payload) > 6000:
                 payload = json.dumps({"truncated": True, "note": "Result is too large; use a more specific request.",
                                       "available_keys": list(result)})
@@ -411,9 +416,12 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
     if ctx.workbench is not None:
         if not ctx.workbench.get("sql", "").strip():
             return "Enter trusted SQL in the workbench and add the question it answers."
-        parsed = _tool(ctx, "parse_reference_query", {})
+        focus = re.match(r"Explain the finding “(.+?)” in my query\.", text, re.S)
+        parsed = _tool(ctx, "parse_reference_query", {"title": focus[1]} if focus else {})
         if parsed.get("error") or parsed["errors"]:
             return parsed.get("error") or "\n".join(parsed["errors"])
+        if focus and not parsed["findings"]:
+            return "This finding changed. Extract the current query and choose the finding again."
         for finding in parsed["findings"]:
             if finding["title"] in text:
                 return "\n".join(filter(None, [finding["title"], finding["detail"], *finding["evidence"],
