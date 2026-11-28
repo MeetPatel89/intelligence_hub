@@ -31,6 +31,8 @@ sqlcmd -S "$SQL_SERVER" -d "$SQL_DATABASE" -G -b -i data_reference_artefacts/pro
 
 The CSVs preserve leading zeros and use the literal `\N` for SQL NULL. Dates use ISO 8601. Agents and agencies draw system-generated, digit-only `PRODUCER_USERID_C` values from a common sequence stored as `VARCHAR(50)`. Identify the role through `PRODUCER_KEY.PRODUCER_IND_ID`. The loader preserves IDs 1001 and 1002 even if the database identity sequence has advanced.
 
+The separately maintained [walkthrough reload script](reload_walkthrough.sql) clears the seven tables in a dedicated demo database and loads additional Agency mappings. Its counts differ from the generated baseline and its verification manifest.
+
 ## Test the agent
 
 To start with an empty catalog and model your own SQL through the UI, select the blank Azure SQL workspace and follow the authoring walkthrough. [Entra sign-in and building a catalog from scratch](../../docs/azure_sql_workspace.md)

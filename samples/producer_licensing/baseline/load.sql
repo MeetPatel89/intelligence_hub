@@ -1,18 +1,23 @@
 -- Isolated fixture database. Apply the supplied DDL once before running.
--- Clears the seven fixture tables, then reloads them, so the script can be rerun.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 DECLARE @explicit_indicator_ids BIT = 0;
 BEGIN TRY
 BEGIN TRANSACTION;
-TRUNCATE TABLE dbo.[AGENT_CONTRACTS];
-TRUNCATE TABLE dbo.[AGENCY_CONTRACTS];
-TRUNCATE TABLE dbo.[PRODUCER_LOA];
-TRUNCATE TABLE dbo.[PRODUCER_LICENSES];
-TRUNCATE TABLE dbo.[RegEd_LOA_Codes_Licenses];
-TRUNCATE TABLE dbo.[PRODUCER_IND];
--- PRODUCER_KEY is referenced by foreign keys, so SQL Server rejects TRUNCATE.
-DELETE FROM dbo.[PRODUCER_KEY];
+IF EXISTS (SELECT 1 FROM dbo.[PRODUCER_IND] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.PRODUCER_IND.', 1;
+IF EXISTS (SELECT 1 FROM dbo.[PRODUCER_KEY] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.PRODUCER_KEY.', 1;
+IF EXISTS (SELECT 1 FROM dbo.[RegEd_LOA_Codes_Licenses] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.RegEd_LOA_Codes_Licenses.', 1;
+IF EXISTS (SELECT 1 FROM dbo.[PRODUCER_LICENSES] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.PRODUCER_LICENSES.', 1;
+IF EXISTS (SELECT 1 FROM dbo.[PRODUCER_LOA] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.PRODUCER_LOA.', 1;
+IF EXISTS (SELECT 1 FROM dbo.[AGENCY_CONTRACTS] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.AGENCY_CONTRACTS.', 1;
+IF EXISTS (SELECT 1 FROM dbo.[AGENT_CONTRACTS] WITH (TABLOCKX, HOLDLOCK))
+    THROW 51000, 'Fixture load requires empty dbo.AGENT_CONTRACTS.', 1;
 SET IDENTITY_INSERT dbo.[PRODUCER_IND] ON;
 SET @explicit_indicator_ids = 1;
 INSERT INTO dbo.[PRODUCER_IND] ([PRODUCER_IND_ID], [MODIFIED_TIME], [MODIFIED_BY], [INSERTED_TIME], [INSERTED_BY], [PRODUCER_SHORT_NAME], [PRODUCER_DESC]) VALUES
@@ -1126,56 +1131,31 @@ INSERT INTO dbo.[PRODUCER_KEY] ([MODIFIED_TIME], [MODIFIED_BY], [INSERTED_TIME],
 ('2025-12-10T09:55:42', 'SYN_IMPORT', '2025-12-10T09:55:42', 'SYN_IMPORT', '10000066', 1002),
 ('2025-12-28T02:41:01', 'SYN_REVIEW', '2025-12-28T02:41:01', 'SYN_IMPORT', '10000865', 1002);
 INSERT INTO dbo.[RegEd_LOA_Codes_Licenses] ([State], [ProductLine], [RegEd_LOA_Codes], [RegEd_Line_Of_Authority], [Producer_Type]) VALUES
-('AL', 'SYN_HEALTH', 'LOA_AL_A', 'Accident & Health', 'Individual'),
-('AL', 'SYN_LIFE', 'LOA_AL_SYN_LIFE', 'Synthetic life', 'Individual'),
-('AL', 'SYN_HEALTH', 'LOA_AL_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('AL', 'SYN_PC', 'LOA_AL_SYN_PC', 'Synthetic pc', 'Individual'),
-('CA', 'SYN_LIFE', 'LOA_CA_SYN_LIFE', 'Synthetic life', 'Individual'),
-('CA', 'SYN_HEALTH', 'LOA_CA_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('CA', 'SYN_PC', 'LOA_CA_SYN_PC', 'Synthetic pc', 'Individual'),
-('FL', 'SYN_LIFE', 'LOA_FL_SYN_LIFE', 'Synthetic life', 'Individual'),
-('FL', 'SYN_HEALTH', 'LOA_FL_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('FL', 'SYN_PC', 'LOA_FL_SYN_PC', 'Synthetic pc', 'Individual'),
-('GA', 'SYN_LIFE', 'LOA_GA_SYN_LIFE', 'Synthetic life', 'Individual'),
-('GA', 'SYN_HEALTH', 'LOA_GA_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('GA', 'SYN_PC', 'LOA_GA_SYN_PC', 'Synthetic pc', 'Individual'),
-('NC', 'SYN_LIFE', 'LOA_NC_SYN_LIFE', 'Synthetic life', 'Individual'),
-('NC', 'SYN_HEALTH', 'LOA_NC_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('NC', 'SYN_PC', 'LOA_NC_SYN_PC', 'Synthetic pc', 'Individual'),
-('NY', 'SYN_LIFE', 'LOA_NY_SYN_LIFE', 'Synthetic life', 'Individual'),
-('NY', 'SYN_HEALTH', 'LOA_NY_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('NY', 'SYN_PC', 'LOA_NY_SYN_PC', 'Synthetic pc', 'Individual'),
-('TX', 'SYN_LIFE', 'LOA_TX_SYN_LIFE', 'Synthetic life', 'Individual'),
-('TX', 'SYN_HEALTH', 'LOA_TX_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('TX', 'SYN_PC', 'LOA_TX_SYN_PC', 'Synthetic pc', 'Individual'),
-('VA', 'SYN_LIFE', 'LOA_VA_SYN_LIFE', 'Synthetic life', 'Individual'),
-('VA', 'SYN_HEALTH', 'LOA_VA_SYN_HEALTH', 'Synthetic health', 'Individual'),
-('VA', 'SYN_PC', 'LOA_VA_SYN_PC', 'Synthetic pc', 'Individual'),
-('AL', 'SYN_HEALTH', 'LOA_AL_A', 'Accident & Health', 'Agency'),
-('AL', 'SYN_LIFE', 'LOA_AL_SYN_LIFE', 'Synthetic life', 'Agency'),
-('AL', 'SYN_HEALTH', 'LOA_AL_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('AL', 'SYN_PC', 'LOA_AL_SYN_PC', 'Synthetic pc', 'Agency'),
-('CA', 'SYN_LIFE', 'LOA_CA_SYN_LIFE', 'Synthetic life', 'Agency'),
-('CA', 'SYN_HEALTH', 'LOA_CA_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('CA', 'SYN_PC', 'LOA_CA_SYN_PC', 'Synthetic pc', 'Agency'),
-('FL', 'SYN_LIFE', 'LOA_FL_SYN_LIFE', 'Synthetic life', 'Agency'),
-('FL', 'SYN_HEALTH', 'LOA_FL_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('FL', 'SYN_PC', 'LOA_FL_SYN_PC', 'Synthetic pc', 'Agency'),
-('GA', 'SYN_LIFE', 'LOA_GA_SYN_LIFE', 'Synthetic life', 'Agency'),
-('GA', 'SYN_HEALTH', 'LOA_GA_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('GA', 'SYN_PC', 'LOA_GA_SYN_PC', 'Synthetic pc', 'Agency'),
-('NC', 'SYN_LIFE', 'LOA_NC_SYN_LIFE', 'Synthetic life', 'Agency'),
-('NC', 'SYN_HEALTH', 'LOA_NC_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('NC', 'SYN_PC', 'LOA_NC_SYN_PC', 'Synthetic pc', 'Agency'),
-('NY', 'SYN_LIFE', 'LOA_NY_SYN_LIFE', 'Synthetic life', 'Agency'),
-('NY', 'SYN_HEALTH', 'LOA_NY_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('NY', 'SYN_PC', 'LOA_NY_SYN_PC', 'Synthetic pc', 'Agency'),
-('TX', 'SYN_LIFE', 'LOA_TX_SYN_LIFE', 'Synthetic life', 'Agency'),
-('TX', 'SYN_HEALTH', 'LOA_TX_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('TX', 'SYN_PC', 'LOA_TX_SYN_PC', 'Synthetic pc', 'Agency'),
-('VA', 'SYN_LIFE', 'LOA_VA_SYN_LIFE', 'Synthetic life', 'Agency'),
-('VA', 'SYN_HEALTH', 'LOA_VA_SYN_HEALTH', 'Synthetic health', 'Agency'),
-('VA', 'SYN_PC', 'LOA_VA_SYN_PC', 'Synthetic pc', 'Agency');
+('AL', 'SYN_HEALTH', 'LOA_AL_A', 'Accident & Health', 'SYN_INDIVIDUAL'),
+('AL', 'SYN_LIFE', 'LOA_AL_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('AL', 'SYN_HEALTH', 'LOA_AL_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('AL', 'SYN_PC', 'LOA_AL_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('CA', 'SYN_LIFE', 'LOA_CA_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('CA', 'SYN_HEALTH', 'LOA_CA_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('CA', 'SYN_PC', 'LOA_CA_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('FL', 'SYN_LIFE', 'LOA_FL_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('FL', 'SYN_HEALTH', 'LOA_FL_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('FL', 'SYN_PC', 'LOA_FL_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('GA', 'SYN_LIFE', 'LOA_GA_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('GA', 'SYN_HEALTH', 'LOA_GA_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('GA', 'SYN_PC', 'LOA_GA_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('NC', 'SYN_LIFE', 'LOA_NC_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('NC', 'SYN_HEALTH', 'LOA_NC_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('NC', 'SYN_PC', 'LOA_NC_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('NY', 'SYN_LIFE', 'LOA_NY_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('NY', 'SYN_HEALTH', 'LOA_NY_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('NY', 'SYN_PC', 'LOA_NY_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('TX', 'SYN_LIFE', 'LOA_TX_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('TX', 'SYN_HEALTH', 'LOA_TX_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('TX', 'SYN_PC', 'LOA_TX_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL'),
+('VA', 'SYN_LIFE', 'LOA_VA_SYN_LIFE', 'Synthetic life', 'SYN_INDIVIDUAL'),
+('VA', 'SYN_HEALTH', 'LOA_VA_SYN_HEALTH', 'Synthetic health', 'SYN_INDIVIDUAL'),
+('VA', 'SYN_PC', 'LOA_VA_SYN_PC', 'Synthetic pc', 'SYN_INDIVIDUAL');
 INSERT INTO dbo.[PRODUCER_LICENSES] ([MODIFIED_TIME], [MODIFIED_BY], [INSERTED_TIME], [INSERTED_BY], [PRODUCER_USERID_C], [AGENT_AGENCY_LIC_ID_C], [LIC_JURIS_ID_C], [LICENSE_TYPE_C], [LICENSE_NO_C], [RESI_JURIS_I], [TRAN_EFT_DATE_D], [LIC_STATUS_C], [RENEWAL_DATE_D], [ORG_LIC_EFF_DATE_D], [CE_RENEWAL_DATE_D], [TRAN_REQ_DATE_D], [LIC_TERM_DATE_D], [LIC_NOTES], [END_Z], [HOME_STATE_C], [DO_NOT_RENEW_I]) VALUES
 ('2025-10-03T19:59:27', 'SYN_IMPORT', '2025-10-01T19:59:27', 'SYN_IMPORT', '10000282', 8000000001, 'AL', 'LTP_AL_B', '00000172', 'Y', '2024-02-04', 7013, '2026-01-01', NULL, NULL, '2024-01-09', NULL, 'Producer''s synthetic review', NULL, 'Y', 'Y'),
 ('2025-12-19T16:56:39', 'SYN_IMPORT', '2025-12-19T16:56:39', 'SYN_IMPORT', '10000282', 8000000002, 'AL', 'LTP_AL_B', '00000172', 'Y', '2024-06-01', 7013, '2026-01-31', NULL, NULL, '2024-05-04', NULL, 'Synthetic import', NULL, 'Y', 'N'),
