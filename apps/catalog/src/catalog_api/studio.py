@@ -4,7 +4,7 @@ import io
 import json
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
 
 from ihub_semantic import ai, config, refs, store
 from ihub_semantic.diff import diff
@@ -39,6 +39,8 @@ def preview(file: UploadFile = File(...), dialect: Literal["tsql", "sqlite"] = F
         raise ValueError("Choose a SQL, CSV or JSON file")
     if not isinstance(rows, list) or not 1 <= len(rows) <= 64 or any(not isinstance(r, dict) for r in rows):
         raise ValueError("Use a list of 1 to 64 question and SQL records")
+    if any(not isinstance(r.get(k, ""), (str, type(None))) for r in rows for k in ("question", "sql", "connection", "dialect")):
+        raise ValueError("Questions, SQL, source and dialect must be text")
     return [{"question": r.get("question") or "", "sql": r.get("sql") or "",
              "connection": r.get("connection") or config.CONNECTION, "dialect": r.get("dialect") or dialect,
              **({"expected": r["expected"]} if r.get("expected") is not None else {})} for r in rows]
@@ -129,7 +131,9 @@ def neighborhood(model, ref):
 def object_detail(ref: str, session_id: str | None = None):
     published = store.published_model()
     cs = db.session(session_id)["cs_id"] if session_id else None
-    model = store.get_model(cs) if cs else published
+    change_set = store.get_change_set(cs) if cs else None
+    model = (store.model_at_version(change_set["published_version"]) if change_set and change_set["status"] == "published"
+             else store.get_model(cs) if cs else published)
     doc = refs.body_of(model, ref)
     if doc is None:
         raise HTTPException(404, "Definition not found")
@@ -138,7 +142,16 @@ def object_detail(ref: str, session_id: str | None = None):
         value = refs.body_of(model, r) or {}
         return {"ref": r, "label": value.get("label") or value.get("question") or r}
     before = refs.body_of(published, ref)
-    return {"ref": ref, "body": doc, "changes": diff(before, doc), "before": before,
+    validation = None
+    if kind == "reference_query" and doc.get("definition"):
+        if session_id:
+            verification = db.session(session_id)["report"]
+        else:
+            from ihub_semantic.studio.provenance import receipt
+            attestation = receipt(model, doc)
+            verification = db.session(attestation["session_id"])["report"] if attestation else None
+        validation = next((r for r in (verification or {}).get("queries", []) if r["query"] == eid), None)
+    return {"ref": ref, "body": doc, "validation": validation, "changes": diff(before, doc), "before": before,
             "upstream": [label(r) for r in neighborhood(model, ref)],
             "downstream": [label(r) for r in refs.all_refs(model) if ref in neighborhood(model, r)],
             "history": store.element_history(kind, eid), "decisions": store.list_decisions(ref)}
@@ -160,10 +173,51 @@ def library(q: str = "", domain: str | None = None, kind: str | None = None, mod
                 continue
             label = body.get("label") or body.get("question") or body["id"]
             text = [label, body.get("description", ""), *d.get("questions", []), *d.get("dependencies", []),
-                    d.get("scope", ""), d.get("connection", ""), *body.get("aliases", [])]
+                    d.get("scope", ""), d.get("connection", ""), *body.get("aliases", []),
+                    *((refs.body_of(model, r) or {}).get("label", "") for r in d.get("dependencies", []))]
             if q and q.casefold() not in " ".join(text).casefold():
                 continue
             rows.append({"ref": f"{k}:{body['id']}", "type": (body.get("contract") or {}).get("kind", k), "label": label,
                          "mode": d.get("mode", "evidence_only") if k == "reference_query" else None})
     rows.sort(key=lambda r: (r["label"].casefold(), r["ref"]))
     return {"total": len(rows), "rows": rows[offset:offset+limit]}
+
+
+@router.get("/inbox")
+def inbox(domain: str | None = None, offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100)):
+    from ihub_semantic.db import catalog_conn
+    with catalog_conn() as c:
+        scope = """FROM studio_sessions s, json_each(s.decisions) d
+                   WHERE s.state NOT IN ('cancelled','published') AND (? IS NULL OR s.domain=?)
+                   AND json_extract(d.value,'$.status') != 'resolved'"""
+        count = c.execute("SELECT count(*) " + scope, (domain, domain)).fetchone()[0]
+        rows = c.execute("SELECT s.id,s.title,d.value " + scope +
+                         " ORDER BY s.updated_at DESC, s.id, d.key LIMIT ? OFFSET ?", (domain, domain, limit, offset))
+        return {"total": count, "rows": [{"session": r["id"], "session_title": r["title"], **json.loads(r["value"])} for r in rows]}
+
+
+@router.get("/sessions/{sid}/events/stream")
+async def event_stream(sid: str, request: Request, after: int = Query(0, ge=0)):
+    import asyncio
+    from starlette.concurrency import run_in_threadpool
+    from starlette.responses import StreamingResponse
+    await run_in_threadpool(db.session, sid)
+    last_id = request.headers.get("Last-Event-ID", "")
+    cursor = max(after, int(last_id)) if last_id.isdecimal() else after
+    async def generate():
+        nonlocal cursor
+        while not await request.is_disconnected():
+            batch = await run_in_threadpool(db.events, sid, cursor)
+            for event in batch:
+                cursor = event["seq"]
+                yield f"id: {cursor}\nevent: progress\ndata: {json.dumps(event)}\n\n"
+            if len(batch) == 100:
+                continue
+            current = await run_in_threadpool(db.session, sid)
+            if current["state"] not in ("analyzing", "validating") and not batch:
+                break
+            if not batch:
+                yield ": waiting\n\n"
+            await asyncio.sleep(0.5)
+    return StreamingResponse(generate(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

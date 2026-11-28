@@ -154,3 +154,73 @@ def test_input_files_and_gateway(monkeypatch):
     headers = dict(REVIEWER, **{"X-Catalog-Gateway-Key": "test-boundary"})
     assert http.get("/api/studio", headers=headers).status_code == 200
     assert http.post("/api/admin/reset", headers=headers).status_code == 403
+
+
+def test_sql_backed_inputs_and_business_expectations():
+    q = dict(Q, sql="SELECT COUNT(*) AS total FROM dbo.PRODUCER_LICENSES a WHERE a.LIC_JURIS_ID_C = 'GA'")
+    from ihub_semantic.db import run_source_query
+    expected = run_source_query(q["sql"], dialect="tsql")
+    q["expected"] = {"columns": expected["columns"], "rows": expected["rows"]}
+    s = analyze(create([q]))
+    s = ready(resolve(s, lambda d: "input" if "input" in d["options"] else "confirm"))
+    r = s["report"]["queries"][0]
+    assert (r["mode"], r["equivalence"], r["business_test"]) == ("verified_sql_backed", "passed", "passed")
+    action(action(s, "approve", REVIEWER), "publish", REVIEWER)
+    query = next(q for q in store.published_model().all("reference_query") if q.get("definition"))
+    name = next(iter(query["definition"]["inputs"].values()))
+    answer = post("/api/ask", {"question": Q["question"], "parameters": {name: "OH"}})
+    assert answer["params"] == ["OH"] and answer["rows"] == run_source_query(
+        "SELECT COUNT(*) FROM PRODUCER_LICENSES WHERE LIC_JURIS_ID_C=?", ["OH"])["rows"]
+    # Immutable SQL still contains the exact original reference value.
+    assert query["sql"] == q["sql"] and query["definition"]["result_columns"] == ["total"]
+
+
+def test_business_mismatch_blocks_release():
+    q = dict(Q, expected={"columns": ["LICENSE_NUMBER"], "rows": [["Not a fixture license"]]})
+    s = resolve(analyze(create([q])))
+    action(s, "validate", status=202)
+    s = detail(s)
+    assert s["state"] == "repair_required"
+    assert s["report"]["queries"][0]["equivalence"] == "passed" and s["report"]["queries"][0]["business_test"] == "failed"
+    action(s, "approve", REVIEWER, 409)
+
+
+def test_changed_schema_and_stale_worker_cannot_publish():
+    import sqlite3
+    from ihub_semantic.config import SOURCE_DB
+    s = action(ready(resolve(analyze(create()))), "approve", REVIEWER)
+    with sqlite3.connect(SOURCE_DB) as conn:
+        conn.execute("ALTER TABLE PRODUCER_LICENSES ADD COLUMN fixture_drift TEXT")
+    action(s, "publish", REVIEWER, 409)
+    s = detail(s)
+    assert s["state"] == "repair_required" and s["approval"] is None
+    action(s, "publish", REVIEWER, 409)
+
+
+def test_invalid_model_output_is_retained_as_failed_inference():
+    bad = {"observations": [{"label": "Made up binding", "meaning": "Unverified", "candidate": "concept",
+                             "ast_nodes": [999999], "assets": ["unregistered"], "uncertainty": ""}]}
+    model = FakeChatModel([ChatResponse(Message.from_text("assistant", json.dumps(bad)))])
+    s = create(infer=True)
+    with ai.use(ai.Services(chat=model)):
+        token = workflow.reserve(s["id"], s["revision"], "analyze", {"name": "author", "role": "developer"})
+        workflow.work(s["id"], token, "analyze", "author")
+    assert detail(s)["queries"][0]["inference_status"] == "inference_failed"
+    assert not any(d["title"] == "Made up binding" for d in detail(s)["decisions"])
+
+
+def test_concurrent_publications_and_replayable_events():
+    from concurrent.futures import ThreadPoolExecutor
+    a = action(ready(resolve(analyze(create(key="a")))), "approve", REVIEWER)
+    b = action(ready(resolve(analyze(create(key="b")))), "approve", REVIEWER)
+    def publish(s):
+        return http.post(f"/api/studio/sessions/{s['id']}/publish", json={"revision": s["revision"]}, headers=REVIEWER)
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(publish, [a, b]))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    winner = next(r.json() for r in responses if r.status_code == 200)
+    url = f"/api/studio/sessions/{winner['id']}/events"
+    events = http.get(url).json()
+    assert len({e["seq"] for e in events}) == len(events)
+    stream = http.get(url + "/stream", headers={"Last-Event-ID": str(events[-2]["seq"])})
+    assert stream.text.count("event: progress") == 1 and "published" in stream.text

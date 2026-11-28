@@ -25,6 +25,17 @@ function Library({ selected }: { selected: string }) {
     {selected && <ObjectDetail key={selected} objectRef={selected} path={route}/>}
   </div>;
 }
+function Inbox() {
+  const {domain} = useApp();
+  const [offset, setOffset] = useState(0);
+  const [data, reload, , error] = useLoad(() => api.get("/api/studio/inbox" + qs({domain,offset,limit:30})), [domain,offset]);
+  return <div className="studio"><Link path="studio">Knowledge Studio</Link><h1>Decision inbox</h1>
+    {error || !data ? <Load error={error} retry={reload}/> : <>
+      <div className="studio-panel flush">{data.rows.length ? data.rows.map(d => <div className="studio-list-row" key={d.session+d.id}>
+        <div><Link path={`studio/${d.session}/review/${d.id}`}>{d.title}</Link><small>{d.session_title} · {pretty(d.role)}{d.status === "assigned" && " · "+d.note}</small></div>
+        <Status value={d.status}/></div>) : <p className="studio-empty">All decisions have been resolved.</p>}</div>
+      <Pager offset={offset} total={data.total} set={setOffset}/></>}</div>;
+}
 function Landing() {
   const { user, domain, model } = useApp();
   const [data, reload, , error] = useLoad<Overview>(() => api.get("/api/studio"+qs({domain})), [domain]);
@@ -46,7 +57,7 @@ function Landing() {
           <small>{s.total} {s.total === 1 ? "query" : "queries"} · Updated {date(s.updated_at)}</small></div><Status value={s.state}/></div>)}</div> :
         <div className="studio-empty">{data.sessions.length ? "No sessions in this view." : "Your first modeling session starts with a business question and its SQL."}</div>}
       <Pager offset={offset} total={sessions.length} set={setOffset}/></section>
-    {outstanding.length > 0 && <section><h2>Needs attention</h2><div className="studio-panel flush">{outstanding.slice(0,10).map(s =>
+    {outstanding.length > 0 && <section><div className="studio-section-title"><h2>Needs attention</h2><Link path="studio/inbox">Open decision inbox</Link></div><div className="studio-panel flush">{outstanding.slice(0,10).map(s =>
       <div className="studio-list-row" key={s.id}><Link path={`studio/${s.id}/${s.open ? "review" : s.error ? "queries" : "publish"}`}>{s.title}</Link>
         <small>{s.error ? "Analysis needs attention" : s.open ? `${s.open} decisions to review` : "Ready for final review"}</small></div>)}</div></section>}
     <section><h2>Explore knowledge</h2><div className="studio-explore">{[["studio/library","Query library and catalog"],["technical","Source metadata"],["model","Dataset relationships"],
@@ -56,6 +67,7 @@ export function Studio() {
   const { route } = useApp();
   const [,id,stage,item] = route.parts;
   if (!id) return <Landing/>;
+  if (id === "inbox") return <Inbox/>;
   if (id === "import") return <Import/>;
   if (id === "library") return <Library selected={decodeURIComponent(stage || "")}/>;
   return <SessionPage key={id} id={id} stage={stage || "queries"} selected={decodeURIComponent(item || "")}/>;

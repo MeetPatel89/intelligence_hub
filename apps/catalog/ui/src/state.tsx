@@ -161,6 +161,9 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
       go(`datasets/${id}?tab=${t}`);
     } else if (kind === "verified_example") go("verify");
+    else if (kind === "concept" || kind === "rule" || (kind === "reference_query" && model?.elements?.reference_query?.[id]?.definition)) {
+      go("studio/library/" + encodeURIComponent(ref));
+    }
     else if (kind === "reference_query") {
       const saved = model?.elements?.reference_query?.[id];
       if (saved) setWorkbench(newWorkbench(saved));
