@@ -1,0 +1,1 @@
+{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"t1","type":"function","function":{"name":"look","arguments":"{\"id\":1}"}}]}}],"usage":{"prompt_tokens":6,"completion_tokens":2}}

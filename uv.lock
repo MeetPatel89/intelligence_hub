@@ -6,6 +6,7 @@ requires-python = ">=3.13"
 members = [
     "catalog-app",
     "ihub-core",
+    "ihub-providers",
     "ihub-semantic",
     "intelligence-hub",
 ]
@@ -442,6 +443,21 @@ wheels = [
 name = "ihub-core"
 version = "0.1.0"
 source = { editable = "packages/ihub-core" }
+
+[[package]]
+name = "ihub-providers"
+version = "0.1.0"
+source = { editable = "packages/ihub-providers" }
+dependencies = [
+    { name = "httpx" },
+    { name = "ihub-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "ihub-core", editable = "packages/ihub-core" },
+]
 
 [[package]]
 name = "ihub-semantic"
