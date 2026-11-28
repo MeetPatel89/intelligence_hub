@@ -85,6 +85,55 @@ def test_legacy_chat_configuration_uses_responses():
     transport.close()
 
 
+def test_responses_context_refresh_keeps_completed_tool_receipts_without_orphan_outputs():
+    settings = Settings.from_env({"IHUB_CHAT_MODEL": "openai:fixture", "OPENAI_API_KEY": "fixture-key"})
+    tool_args = [
+        ("get_element", {"kind": "dataset", "id": "licenses"}),
+        ("propose_change", {"kind": "dataset", "element_id": "licenses",
+            "edits": [{"op": "set", "path": "row_meaning", "value": "One producer license line"}],
+            "evidence": ["The user supplied the row meaning."], "needs_confirmation_by": "business_owner"}),
+        ("get_memory", {"element": "dataset:licenses"}),
+    ]
+    outputs = [[
+        {"type": "reasoning", "id": f"rs_{i}", "summary": [], "encrypted_content": "opaque" * 3520},
+        {"type": "function_call", "id": f"fc_{i}", "call_id": f"call_{i}",
+         "name": name, "arguments": json.dumps(args)},
+    ] for i, (name, args) in enumerate(tool_args)]
+    requests = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        # Every result belongs to a preceding call within this request's intact
+        # exchange. A refreshed request carries observations as ordinary text.
+        call_ids = set()
+        for item in body["input"]:
+            if item.get("type") == "function_call":
+                call_ids.add(item["call_id"])
+            if item.get("type") == "function_call_output":
+                assert item["call_id"] in call_ids
+        requests.append(body)
+        output = outputs[len(requests) - 1] if len(requests) <= 3 else [
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Draft saved."}]}]
+        return httpx.Response(200, json={"status": "completed", "output": output,
+                                        "usage": {"input_tokens": 1234, "output_tokens": 100}})
+
+    transport = HttpTransport(transport=httpx.MockTransport(handle))
+    with open_services(settings, transport=transport):
+        result = assistant.chat([
+            {"role": "user", "content": "Explain the query."},
+            {"role": "assistant", "content": "One row has no recorded business meaning."},
+            {"role": "user", "content": "Define one row as one producer license line."}],
+            {"domain": "producer_licensing"}, None, {"name": "Developer", "role": "developer"},
+            workbench={"sql": "SELECT COUNT(l.AGENT_AGENCY_LIC_ID_C) FROM PRODUCER_LICENSES l", "dialect": "tsql"})
+    transport.close()
+    assert result["reply"] == "Draft saved." and len(result["proposals"]) == 1
+    assert result["context_budget"]["continuation_restarts"] >= 1
+    assert result["context_budget"]["provider_usage"] == {"input_tokens": 4936, "output_tokens": 400}
+    assert requests[1]["input"][-3:-1] == outputs[0]
+    assert all(item.get("type") not in ("function_call", "function_call_output") for item in requests[2]["input"])
+    assert result["proposals"][0]["id"] in json.dumps(requests[2]["input"])
+
+
 def test_lifespan_propagates_capabilities_to_sync_routes(monkeypatch):
     monkeypatch.setenv("IHUB_CHAT_MODEL", "anthropic:fixture")
     with TestClient(app) as client:

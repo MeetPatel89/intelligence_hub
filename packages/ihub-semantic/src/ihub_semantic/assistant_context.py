@@ -172,22 +172,17 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
     required = [s for s in sections if s["required"]]
     required_cost = request_cost([prompt(required)] + latest, tools)
     blocked = required_cost > budget
-    selected_sections = list(required)
+    # Leave room for returned tool data and opaque provider continuation items.
+    # Required SQL and definitions always take precedence over this soft reserve.
+    reserve = min(12288, budget // 3, max(0, budget - required_cost))
+    context_limit = budget - reserve
     omitted = []
-    for section in sections:
-        if section["required"]:
-            continue
-        candidate = sorted(selected_sections + [section], key=lambda s: s["priority"])
-        if not blocked and request_cost([prompt(candidate)] + latest, tools) <= budget:
-            selected_sections = candidate
-        else:
-            omitted.append(section["title"])
     history = list(latest)
     recent_start = len(messages) - 1
     if not blocked:
         for index in range(len(messages) - 2, max(-1, len(messages) - 8), -1):
             candidate = [messages[index]] + history
-            if request_cost([prompt(selected_sections)] + candidate, tools) > budget:
+            if request_cost([prompt(required)] + candidate, tools) > context_limit:
                 break
             history = candidate
             recent_start = index
@@ -197,16 +192,29 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         excerpts = [{"role": m["role"], "excerpt": m["content"][:240]} for m in older[-12:]]
         summary = {"role": "assistant", "content": "Earlier conversation excerpts (abbreviated; may omit details):\n"
                    + json.dumps(excerpts, ensure_ascii=False)}
-        if request_cost([prompt(selected_sections), summary] + history, tools) <= budget:
+        if request_cost([prompt(required), summary] + history, tools) <= context_limit:
             history.insert(0, summary)
         else:
             summary = None
     if older and not summary:
         omitted.append(f"Conversation history ({len(older)} older turns)")
+    # Recent conversation is more useful to a follow-up than additional search hits.
+    selected_sections = list(required)
+    for section in sections:
+        if section["required"]:
+            continue
+        candidate = sorted(selected_sections + [section], key=lambda s: s["priority"])
+        if not blocked and request_cost([prompt(candidate)] + history, tools) <= context_limit:
+            selected_sections = candidate
+        else:
+            omitted.append(section["title"])
     used = request_cost([prompt(selected_sections)] + history, tools)
     return {"system": system, "context": "\n\n".join(s["text"] for s in selected_sections),
             "sections": [s["title"] for s in selected_sections], "messages": history,
+            "required_context": "\n\n".join(s["text"] for s in required),
+            "required_sections": [s["title"] for s in required],
             "retrieval": {"mode": retrieved["mode"], "refs": [h["ref"] for h in retrieved["hits"]],
                           "warnings": retrieved["warnings"]},
             "budget": {"limit": budget, "used": used, "estimator": "utf8_upper_bound", "blocked": blocked,
-                       "required": required_cost, "omitted": omitted, "history_summarized": bool(summary)}}
+                       "required": required_cost, "tool_reserve": reserve,
+                       "omitted": omitted, "history_summarized": bool(summary)}}

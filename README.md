@@ -215,9 +215,11 @@ on a finding for an explanation, or ask it to stage a particular option for revi
 tables and columns, parse the current SQL and propose the option with evidence and a confirming role.
 `ASSISTANT_INPUT_TOKEN_BUDGET` defaults to `32768`. It uses a conservative UTF-8 byte estimate plus message/tool
 overhead, not a model-specific tokenizer. Required definitions are kept whole; an oversized request stops before
-calling the LLM and asks for a narrower selection. Recent messages stay verbatim when they fit, and older messages
-become explicitly abbreviated excerpts. The assistant's **What I looked at** panel shows the budget, omissions and
-retrieval mode. Explain mode is read-only, including when the model requests a write tool.
+calling the LLM and asks for a narrower selection. Initial context reserves room for tool results and provider
+continuation data. Recent messages take priority over optional search results, and older messages become explicitly
+abbreviated excerpts. Large completed tool exchanges can refresh from recorded observations and saved mutation
+receipts, with at most two restarts per turn. The assistant's **What I looked at** panel shows the budget,
+omissions and retrieval mode. Explain mode is read-only, including when the model requests a write tool.
 
 Catalog retrieval ranks business names, aliases, definitions, examples and discovered technical objects, scoped to
 the active domain. It works offline. To combine lexical ranking with semantic

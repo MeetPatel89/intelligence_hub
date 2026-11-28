@@ -41,6 +41,29 @@ source cannot be discovered.
   `describe_table` returns discovered columns, keys and references for one
   table. For paged results, pass `next_offset` back as `offset`.
 
+The assistant's default `ASSISTANT_INPUT_TOKEN_BUDGET` is `32768`, measured
+with a conservative UTF-8 byte estimate including tool schemas and provider
+continuation data. Initial context reserves up to one third of this allowance
+(capped at 12,288 units) for tool exchanges. Required definitions remain whole,
+and recent conversation takes priority over optional catalog search results.
+If a tool exchange outgrows the allowance, optional context is removed first.
+After all outstanding tools finish, the assistant can start a fresh exchange
+from their recorded observations and every mutation receipt. It retains recent
+conversation when it fits, explicitly counts omitted read results, and permits
+at most two such restarts within the existing eight-call loop. Active exchanges
+always replay returned assistant messages intact. A restart replaces completed
+exchanges as a whole. Previously executed writes retain their proposal or
+question identifiers, and the assistant is instructed to reuse those receipts.
+
+The response's `context_budget` records initial size, the largest prospective
+request (`peak`), the current size (`used`), model calls, continuation restarts,
+peak provider-data and tool-result bytes, and reported provider token totals.
+The prospective peak may exceed the limit when context was reduced before
+sending. `exhausted` identifies a budget stop after tool execution. Provider
+token totals cover successful calls across this HTTP turn and are available
+only when supplied by the provider. These additive JSON fields use the existing
+assistant run record and require no storage migration.
+
 ## Embedding the catalog in another application
 
 The domain imports model and vector contracts from `ihub_core` and ranking

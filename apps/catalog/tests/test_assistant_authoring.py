@@ -5,7 +5,7 @@ import json
 import httpx
 from fastapi.testclient import TestClient
 
-from ihub_core import ChatCapabilities, ChatResponse, Message, ToolCall, UnavailableError
+from ihub_core import ChatCapabilities, ChatResponse, Message, ToolCall, UnavailableError, Usage
 from ihub_core.testing import FakeChatModel, FakeEmbedder
 from ihub_providers import HttpTransport
 from ihub_semantic import ai, assistant, assistant_context, retrieval, store
@@ -52,6 +52,86 @@ def test_long_conversation_keeps_current_turn_and_required_data_with_bounded_his
     assert built["budget"]["used"] <= built["budget"]["limit"]
     assert built["budget"]["history_summarized"] or any("Conversation history" in s for s in built["budget"]["omitted"])
     assert len(built["messages"]) < len(history)
+
+
+def test_recent_conversation_precedes_optional_retrieval_and_reserves_tool_space(monkeypatch):
+    monkeypatch.setattr(retrieval, "search", lambda *args, **kwargs: {
+        "hits": [{"ref": f"dataset:candidate_{i}", "summary": "retrieved detail " * 300} for i in range(10)],
+        "mode": "lexical", "warnings": []})
+    history = [
+        {"role": "user", "content": "Explain the license grain."},
+        {"role": "assistant", "content": "One source row still needs an agreed business meaning."},
+        {"role": "user", "content": "Use the license line identifier to describe one source row."},
+    ]
+    built = assistant.build_context(STATUS, None, store.published_model(), DEV, history)
+    assert built["messages"] == history
+    assert built["budget"]["used"] <= built["budget"]["limit"] - built["budget"]["tool_reserve"]
+    assert any("Catalog candidate" in title for title in built["budget"]["omitted"])
+
+
+def test_tool_context_refresh_retains_write_receipts_and_returns_followup_answer():
+    calls = [
+        ToolCall("read", "get_element", '{"kind":"dataset","id":"licenses"}'),
+        ToolCall("draft", "propose_change", json.dumps({
+            "kind": "dataset", "element_id": "licenses",
+            "edits": [{"op": "set", "path": "row_meaning", "value": "One producer license line"}],
+            "evidence": ["The user defined one row as a producer license line."],
+            "needs_confirmation_by": "business_owner"})),
+        ToolCall("memory", "get_memory", '{"element":"dataset:licenses"}'),
+    ]
+    responses = [ChatResponse(Message("assistant", tool_calls=(call,),
+                 provider_data={"test.reasoning": "encrypted-continuation-" * 800}), Usage(1000, 100)) for call in calls]
+    fake = FakeChatModel(responses + [ChatResponse(Message.from_text(
+        "assistant", "Drafted the row meaning for business-owner review."), Usage(1200, 200))])
+    history = [
+        {"role": "user", "content": "Explain the finding about producer license rows."},
+        {"role": "assistant", "content": "The dataset does not yet define what one row represents."},
+        {"role": "user", "content": "I want one row to indicate one producer license line."},
+    ]
+    wb = {"sql": "SELECT COUNT(l.AGENT_AGENCY_LIC_ID_C) FROM PRODUCER_LICENSES l", "dialect": "tsql"}
+    with ai.use(ai.Services(chat=fake)):
+        out = assistant.chat(history, {"domain": "producer_licensing"}, None, DEV, workbench=wb)
+    assert out["reply"] == "Drafted the row meaning for business-owner review."
+    assert len(out["proposals"]) == 1 and len(out["tool_log"]) == 3
+    assert out["proposals"][0]["status"] == "pending"
+    assert store.published_model().dataset("licenses")["row_meaning"] != "One producer license line"
+    assert out["context_budget"]["continuation_restarts"] >= 1
+    assert out["context_budget"]["peak"] > out["context_budget"]["limit"]
+    assert out["context_budget"]["model_calls"] == 4
+    assert out["context_budget"]["provider_usage"] == {"input_tokens": 4200, "output_tokens": 500}
+    assert out["context_budget"]["peak_provider_data_bytes"] > 32768
+    for request in fake.requests:
+        assert assistant_context.request_cost(request.messages, request.tools) <= assistant_context.input_budget()
+    # Each active provider exchange is replayed intact until a fresh request replaces
+    # completed exchanges with recorded tool observations and mutation receipts.
+    assert fake.requests[1].messages[-2] is responses[0].message
+    final_context = "\n".join(message.text for message in fake.requests[-1].messages)
+    assert out["proposals"][0]["id"] in final_context
+    assert history[-1]["content"] in final_context and wb["sql"] in final_context
+    assert history[-2]["content"] in final_context
+    with store.catalog_conn() as conn:
+        recorded = conn.execute("SELECT budget FROM assistant_runs WHERE id = ?", (out["run_id"],)).fetchone()
+    assert json.loads(recorded["budget"]) == out["context_budget"]
+
+
+def test_repeated_context_refresh_is_bounded_and_records_the_exhausted_size():
+    calls = [ToolCall("draft", "propose_change", json.dumps({
+        "kind": "dataset", "element_id": "licenses",
+        "edits": [{"op": "set", "path": "row_meaning", "value": "One producer license line"}],
+        "evidence": ["User supplied the row meaning."], "needs_confirmation_by": "business_owner"})),
+        ToolCall("read1", "get_memory", '{"element":"dataset:licenses"}'),
+        ToolCall("read2", "get_memory", '{"element":"dataset:licenses"}')]
+    fake = FakeChatModel([ChatResponse(Message("assistant", tool_calls=(call,),
+        provider_data={"test.reasoning": "opaque" * 10000})) for call in calls])
+    with ai.use(ai.Services(chat=fake)):
+        out = assistant.chat([{"role": "user", "content": "Draft the supplied row meaning."}], STATUS, None, DEV)
+    budget = out["context_budget"]
+    assert budget["exhausted"] and budget["used"] > budget["limit"]
+    assert budget["peak"] >= budget["used"] and budget["continuation_restarts"] == 2
+    assert len(fake.requests) == 3 and len(out["proposals"]) == 1
+    assert "saved for review" in out["reply"]
+    for request in fake.requests:
+        assert assistant_context.request_cost(request.messages, request.tools) <= budget["limit"]
 
 
 def test_explain_cannot_create_proposals_even_when_model_calls_write_tool():

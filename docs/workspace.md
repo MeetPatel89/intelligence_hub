@@ -101,6 +101,12 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    `provider_data` can contain continuation items required by reasoning models.
    The context budget includes this data and content capture treats it as
    part of the response.
+   Initial context reserves room for tools and prioritizes recent conversation
+   over optional search results. A large completed tool exchange can trigger
+   a fresh exchange carrying recorded observations and mutation receipts.
+   There are at most two restarts per turn. Active provider messages remain
+   intact until that exchange completes. Run budgets distinguish prospective
+   peak size, the current input estimate, and provider-reported token totals.
    The OpenAI Responses codec sends this history as ordered input items with
    `store: false`. It uses function `call_id` values to connect calls and
    results. The UI supplies text history when starting another HTTP request.
@@ -258,7 +264,10 @@ use local JSON fixtures. The two live SQL integration cases opt in via
 For a focused Responses integration check, run
 `uv run pytest packages/ihub-providers/tests apps/catalog/tests/test_wiring.py`.
 These fixtures verify the API selector, credentials, sync and async calls,
-reasoning replay, JSON planning and legacy configuration mapping.
+reasoning replay, bounded context refresh with saved mutation receipts,
+JSON planning and legacy configuration mapping. The assistant authoring tests
+also exercise conversational priority, reserved tool space and exhausted-budget
+accounting using synthetic continuation data.
 
 The November 28, 2026 browser check used disposable local authoring catalogs.
 On licensing SQLite it covered dataset onboarding, refreshed findings,
