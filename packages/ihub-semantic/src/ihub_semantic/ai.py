@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from ihub_core import ChatModel, Embedder, NoOpTelemetry, Telemetry, VectorStore
+from .budgets import RunBudget
 
 
 @dataclass(frozen=True)
@@ -14,6 +15,13 @@ class Services:
     store: VectorStore | None = None
     telemetry: Telemetry = field(default_factory=NoOpTelemetry)
     embedding_namespace: str = "catalog"
+    budget: RunBudget | None = None
+
+    def __post_init__(self):
+        if self.embedder is not None:
+            from .accounting import MeteredEmbedder
+            if not isinstance(self.embedder, MeteredEmbedder):
+                object.__setattr__(self, "embedder", MeteredEmbedder(self.embedder))
 
     def info(self) -> dict:
         caps = self.chat.capabilities if self.chat else None

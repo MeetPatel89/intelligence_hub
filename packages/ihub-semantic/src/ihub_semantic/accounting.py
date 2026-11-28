@@ -1,0 +1,324 @@
+"""Estimate, admit and reconcile model calls against one run's independent budgets."""
+from __future__ import annotations
+
+from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass, replace
+from decimal import Decimal
+import math
+from threading import RLock
+from time import monotonic
+from uuid import uuid4
+
+from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelProfile, ProviderError, TokenCount, Usage
+from ihub_core.tokens import Calibration, heuristic_request, heuristic_text, percentile
+
+from . import ai, usage_ledger
+from .budgets import BudgetStop, RunBudget, payload_bytes
+
+
+@dataclass(frozen=True)
+class Estimate:
+    raw: TokenCount
+    tokens: int
+    factor: float
+    opaque_tokens: int = 0
+    # Appended text and prior usage let us reconcile the observed retention ratio.
+    appended: int | None = None
+    previous_usage: Usage | None = None
+
+    @property
+    def anchored(self):
+        return self.previous_usage is not None
+
+
+@dataclass
+class History:
+    ratios: Calibration
+    outputs: deque
+    retention: deque
+
+    @classmethod
+    def load(cls, model_id, operation, method):
+        ratios, outputs, retained, _ = usage_ledger.recent(model_id, operation, method)
+        return cls(Calibration(ratios), deque(outputs, maxlen=200), deque(retained, maxlen=200))
+
+    def retained(self, output: int | None, profile: ModelProfile) -> int:
+        if output is None:
+            output = percentile(self.outputs, .95) or profile.opaque_reserve
+        ratio = percentile(self.retention, .95) if len(self.retention) >= self.ratios.minimum else 1.
+        return math.ceil(output * ratio)
+
+
+@dataclass(frozen=True)
+class Reservation:
+    tokens: int
+    cost: int
+    output: int
+    started: float
+
+
+class TokenAccountant:
+    def __init__(self, feature: str, *, run_id=None, author=None, domain=None, limits=None):
+        services = ai.current()
+        self.model = services.chat
+        self.profile = getattr(self.model, "profile", ModelProfile())
+        self.limits = limits or services.budget or RunBudget.from_env()
+        self.feature, self.author, self.domain = feature, author, domain
+        self.run_id = run_id or "RUN-" + uuid4().hex
+        self.started = monotonic()
+        self._lock = RLock()
+        self._history: dict[tuple, History] = {}
+        self._anchor: tuple[ChatRequest, ChatResponse] | None = None
+        # Key by object identity and keep a strong reference until the run ends.
+        self._outputs: dict[int, tuple] = {}
+        self.calls = []
+        self.usage = Usage()
+        self.execution_tokens = self.spent = self.pending_tokens = self.pending_cost = 0
+        self.model_calls = 0
+        self.stop_reason = "completed"
+
+    def history(self, model_id, operation, method):
+        key = (model_id, operation, method)
+        with self._lock:
+            if key not in self._history:
+                self._history[key] = History.load(*key)
+            return self._history[key]
+
+    def reset_anchor(self):
+        self._anchor = None
+
+    def _local(self, request):
+        counter = getattr(self.model, "estimate_tokens", None) or getattr(self.model, "count_tokens", heuristic_request)
+        return counter(request)
+
+    def estimate(self, request: ChatRequest, *, native=False) -> Estimate:
+        count = self.model.count_tokens(request) if native and getattr(self.model, "native_count", False) else self._local(request)
+        if count.method == "provider":
+            return Estimate(count, count.tokens, 1.)
+        model_id = getattr(self.model, "model_id", "offline")
+        history = self.history(model_id, "chat", count.method)
+        factor = history.ratios.factor(self.profile)
+        opaque = sum(history.retained(self._outputs.get(id(m), (None, None))[1], self.profile)
+                     for m in request.messages if m.provider_data)
+        if self.feature == "assistant" and self._anchor:
+            prev, response = self._anchor
+            n = len(prev.messages)
+            if (prev.tools == request.tools and prev.json_output == request.json_output and
+                    request.messages[:n] == prev.messages and len(request.messages) > n and
+                    request.messages[n] is response.message):
+                suffix = ChatRequest(request.messages[n+1:])
+                if not any(m.provider_data for m in suffix.messages):
+                    delta = max(0, self._local(suffix).tokens - self._local(ChatRequest(())).tokens)
+                    appended = math.ceil(delta * factor)
+                    retained = history.retained(response.usage.output_tokens, self.profile)
+                    return Estimate(count, response.usage.input_tokens + retained + appended, factor,
+                                    opaque, appended, response.usage)
+        return Estimate(count, math.ceil(count.tokens * factor) + opaque, factor, opaque)
+
+    def request_bytes(self, request):
+        size = getattr(self.model, "request_bytes", None)
+        return size(request) if size else payload_bytes(request)
+
+    def check_time(self):
+        if self.limits.max_seconds is not None and monotonic() - self.started >= self.limits.max_seconds:
+            raise BudgetStop("iterations", "The run reached its time limit.")
+
+    def check_execution(self):
+        self.check_time()
+        if self.limits.max_run_tokens is not None and self.execution_tokens >= self.limits.max_run_tokens:
+            raise BudgetStop("execution", "The run reached its token limit.")
+        if self.limits.max_cost_micro_usd is not None and self.spent >= self.limits.max_cost_micro_usd:
+            raise BudgetStop("execution", "The run reached its cost limit.")
+
+    def _reserve(self, client, operation, estimate, wire_bytes, output):
+        with self._lock:
+            self.check_execution()
+            if wire_bytes > self.limits.max_request_bytes:
+                raise BudgetStop("payload", "The request exceeds the HTTP payload limit.")
+            if operation == "chat" and self.model_calls >= self.limits.max_model_calls:
+                raise BudgetStop("iterations", "The run reached its model call limit.")
+            if self.limits.max_run_tokens is not None:
+                available = self.limits.max_run_tokens - self.execution_tokens - self.pending_tokens - estimate.tokens
+                if available < (1 if output else 0):
+                    raise BudgetStop("execution", "The next request would exceed the run token limit.")
+                output = min(output, available)
+            profile = getattr(client, "profile", ModelProfile())
+            cost = 0
+            if self.limits.max_cost_micro_usd is not None:
+                self.limits.validate_prices(client.model_id, profile)
+                rates = profile.prices
+                input_cost = max(rates.input, rates.cached_input, rates.cache_write) * estimate.tokens
+                available = Decimal(self.limits.max_cost_micro_usd - self.spent - self.pending_cost) - input_cost
+                if available < 0 or (output and available < rates.output):
+                    raise BudgetStop("execution", "The next request would exceed the run cost limit.")
+                if rates.output:
+                    output = min(output, int(available / rates.output))
+                cost = math.ceil(input_cost + rates.output * output)
+            reservation = Reservation(estimate.tokens + output, cost, output, monotonic())
+            self.pending_tokens += reservation.tokens
+            self.pending_cost += cost
+            if operation == "chat":
+                self.model_calls += 1
+            return reservation
+
+    def _finish(self, client, operation, estimate, reservation, usage, stats, *, error=None, output_estimate=0):
+        profile = getattr(client, "profile", ModelProfile())
+        split = usage.reported and not usage.unattributed_tokens
+        if usage.reported:
+            charged = usage
+            source = "reported" if split else "total_only"
+        elif error in ("ContextLengthError", "AuthenticationError", "RateLimitError", "InvalidRequestError"):
+            charged, source = Usage(), "rejected"
+        else:
+            charged, source = Usage(estimate.tokens, output_estimate), "estimated"
+        cost = profile.prices.micro_usd(charged) if profile.prices else None
+        retained = None
+        if not error and split and estimate.anchored and estimate.previous_usage.output_tokens > 0:
+            previous = estimate.previous_usage
+            retained = min(1., max(0., (usage.input_tokens - previous.input_tokens - estimate.appended) / previous.output_tokens))
+        row = {"run_id": self.run_id, "feature": self.feature, "operation": operation, "model": client.model_id,
+               "author": self.author, "domain": self.domain, "raw_estimate": estimate.raw.tokens,
+               "estimated_input": estimate.tokens, "method": estimate.raw.method, "factor": estimate.factor,
+               "opaque_messages": estimate.raw.opaque_messages, "opaque_tokens": estimate.opaque_tokens,
+               "anchored": int(estimate.anchored), "retention_sample": retained, "usage_source": source,
+               **{k: (v if usage.reported else None) for k, v in asdict(usage).items() if k != "reported"},
+               "execution_tokens": charged.total_tokens, "input_error": estimate.tokens - usage.input_tokens if split else None,
+               "cost_micro_usd": cost, "cost_estimated": int(cost is not None and source in ("total_only", "estimated")),
+               **asdict(stats), "duration_ms": round((monotonic() - reservation.started) * 1000, 3), "error": error}
+        with self._lock:
+            hist = self.history(client.model_id, operation, estimate.raw.method)
+            row["id"] = usage_ledger.record(row)
+            self.calls.append(row)
+            self.pending_tokens -= reservation.tokens
+            self.pending_cost -= reservation.cost
+            self.execution_tokens += charged.total_tokens
+            self.spent += cost or 0
+            if usage.reported:
+                self.usage += usage
+            if not error and split:
+                if not estimate.raw.opaque_messages and estimate.raw.tokens and estimate.raw.method != "provider":
+                    hist.ratios.observe(usage.input_tokens / estimate.raw.tokens)
+                if usage.output_tokens:
+                    hist.outputs.append(usage.output_tokens)
+                if retained is not None:
+                    hist.retention.append(retained)
+
+    def complete(self, request: ChatRequest, estimate: Estimate | None = None) -> ChatResponse:
+        cap = min(request.max_output_tokens or self.limits.output_reserve(self.profile), self.limits.output_reserve(self.profile))
+        request = replace(request, max_output_tokens=cap)
+        wire = self.request_bytes(request)
+        if wire > self.limits.max_request_bytes:
+            raise BudgetStop("payload", "The request exceeds the HTTP payload limit.")
+        estimate = estimate or self.estimate(request, native=True)
+        if estimate.tokens > self.limits.capacity(self.profile, tools=bool(request.tools)):
+            raise BudgetStop("context", "The request exceeds the model input capacity.")
+        reservation = self._reserve(self.model, "chat", estimate, wire, cap)
+        request = replace(request, max_output_tokens=reservation.output)
+        try:
+            response = self.model.complete(request)
+        except Exception as exc:
+            self._finish(self.model, "chat", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
+                         getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            raise
+        fallback = 0
+        if not response.usage.reported:
+            visible = replace(response.message, provider_data={})
+            fallback = max(1, self._local(ChatRequest((visible,))).tokens - self._local(ChatRequest(())).tokens)
+            if response.message.provider_data:
+                hist = self.history(self.model.model_id, "chat", estimate.raw.method)
+                fallback = max(fallback, math.ceil(percentile(hist.outputs, .95) or self.profile.opaque_reserve))
+            fallback = min(fallback, reservation.output)
+        self._finish(self.model, "chat", estimate, reservation, response.usage, response.stats, output_estimate=fallback)
+        if self.feature == "assistant":
+            known = response.usage.reported and not response.usage.unattributed_tokens
+            if response.message.provider_data:
+                self._outputs[id(response.message)] = (response.message, response.usage.output_tokens if known else None)
+            self._anchor = (request, response) if known else None
+        return response
+
+    def summary(self):
+        return {"run_id": self.run_id, "stop_reason": self.stop_reason, "model_calls": self.model_calls,
+                "execution_tokens": self.execution_tokens, "provider_usage": {k: v for k, v in asdict(self.usage).items() if k != "reported"},
+                "cost_micro_usd": self.spent if all(c["cost_micro_usd"] is not None for c in self.calls) else None,
+                "priced_micro_usd": self.spent, "estimated_usage": any(c["usage_source"] == "estimated" for c in self.calls),
+                "request_bytes": sum(c["request_bytes"] for c in self.calls), "response_bytes": sum(c["response_bytes"] for c in self.calls),
+                "calls": self.calls}
+
+
+_active = ContextVar[TokenAccountant | None]("model_usage_run", default=None)
+
+
+@contextmanager
+def run(feature, *, author=None, domain=None, run_id=None):
+    active = _active.get()
+    if active is not None:
+        yield active
+        return
+    accountant = TokenAccountant(feature, author=author, domain=domain, run_id=run_id)
+    token = _active.set(accountant)
+    try:
+        yield accountant
+    finally:
+        _active.reset(token)
+
+
+class MeteredEmbedder:
+    def __init__(self, client):
+        self.client = client
+        self.model_id = client.model_id
+        self.max_batch_size = client.max_batch_size
+        self.profile = getattr(client, "profile", ModelProfile())
+
+    @property
+    def counting_method(self):
+        return getattr(self.client, "counting_method", "heuristic")
+
+    @contextmanager
+    def _batch(self, batch, purpose):
+        with run("retrieval") as accountant:
+            count = (self.client.count_texts(batch) if hasattr(self.client, "count_texts")
+                     else TokenCount(sum(heuristic_text(t) for t in batch), "heuristic"))
+            history = accountant.history(self.model_id, "embedding", count.method)
+            factor = history.ratios.factor(self.profile)
+            estimate = Estimate(count, math.ceil(count.tokens * factor), factor)
+            size = self.client.embedding_bytes(batch, purpose) if hasattr(self.client, "embedding_bytes") else payload_bytes(batch)
+            reservation = accountant._reserve(self, "embedding", estimate, size, 0)
+            try:
+                yield lambda result: accountant._finish(self, "embedding", estimate, reservation, result.usage, result.stats)
+            except ProviderError as exc:
+                accountant._finish(self, "embedding", estimate, reservation, exc.usage, exc.stats, error=type(exc).__name__)
+                raise
+
+    def embed(self, texts, *, purpose="document"):
+        parts = []
+        with run("retrieval"):
+            for start in range(0, len(texts), self.max_batch_size):
+                batch = texts[start:start + self.max_batch_size]
+                with self._batch(batch, purpose) as record:
+                    result = self.client.embed(batch, purpose=purpose)
+                    record(result)
+                    parts.append(result)
+        return self._combine(parts)
+
+    async def aembed(self, texts, *, purpose="document"):
+        parts = []
+        with run("retrieval"):
+            for start in range(0, len(texts), self.max_batch_size):
+                batch = texts[start:start + self.max_batch_size]
+                with self._batch(batch, purpose) as record:
+                    result = await self.client.aembed(batch, purpose=purpose)
+                    record(result)
+                    parts.append(result)
+        return self._combine(parts)
+
+    @staticmethod
+    def _combine(parts):
+        usage, stats = Usage(), CallStats(0)
+        vectors = []
+        for part in parts:
+            usage += part.usage
+            stats += part.stats
+            vectors.extend(part.vectors)
+        return Embeddings(tuple(vectors), usage, stats)

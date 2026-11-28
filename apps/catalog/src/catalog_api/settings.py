@@ -2,7 +2,33 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+import json
 import os
+from pathlib import Path
+from ihub_core import ModelProfile, TokenPrices
+from ihub_semantic.budgets import RunBudget
+
+
+def load_profiles(path: str | None) -> dict[str, ModelProfile]:
+    if not path:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Expected an object keyed by provider:model")
+        profiles = {}
+        for name, spec in data.items():
+            provider, separator, model = name.partition(":")
+            if not (provider and separator and model and isinstance(spec, dict)):
+                raise ValueError("Expected a profile object keyed by provider:model")
+            options = dict(spec)
+            options.setdefault("family", provider if provider in ("openai", "anthropic") else None)
+            if options.get("prices") is not None:
+                options["prices"] = TokenPrices(**options["prices"])
+            profiles[name] = ModelProfile(**options)
+        return profiles
+    except (ValueError, TypeError, OSError) as exc:
+        raise ValueError(f"Invalid IHUB_MODEL_PROFILES_FILE: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -17,6 +43,8 @@ class Settings:
     timeout: float = 90
     proxy: str | None = field(default=None, repr=False)
     ca_bundle: str | None = None
+    profiles: Mapping[str, ModelProfile] = field(default_factory=dict)
+    budget: RunBudget = field(default_factory=RunBudget)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
@@ -39,7 +67,12 @@ class Settings:
         telemetry = env.get("IHUB_TELEMETRY", "noop")
         if telemetry not in ("noop", "logging"):
             raise ValueError("IHUB_TELEMETRY must be noop or logging")
+        profiles = load_profiles(env.get("IHUB_MODEL_PROFILES_FILE"))
+        budget = RunBudget.from_env(env)
+        for name in (chat, embed):
+            if name:
+                budget.validate_prices(name, profiles.get(name, ModelProfile()))
         return cls(chat, embed, chat_env, embed_env, telemetry,
                    env.get("IHUB_CAPTURE_CONTENT", "").lower() in ("true", "1", "yes"),
                    int(env.get("IHUB_MAX_CONCURRENCY", "8")), float(env.get("IHUB_HTTP_TIMEOUT", "90")),
-                   env.get("IHUB_HTTP_PROXY"), env.get("IHUB_CA_BUNDLE"))
+                   env.get("IHUB_HTTP_PROXY"), env.get("IHUB_CA_BUNDLE"), profiles, budget)

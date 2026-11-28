@@ -1,0 +1,102 @@
+"""Token estimation, usage reconciliation and deployment-specific limits."""
+import asyncio
+import json
+
+import pytest
+
+from ihub_core import ChatRequest, ChatResponse, Message, ModelProfile, TokenCount, Usage
+from ihub_core.testing import FakeChatModel, FakeEmbedder
+from ihub_semantic import accounting, ai, store, usage_ledger
+from ihub_semantic.budgets import BudgetStop, RunBudget
+from catalog_api.settings import Settings
+
+
+class MeasuredChat(FakeChatModel):
+    def count_tokens(self, request):
+        return TokenCount(3 + sum(len(m.text) for m in request.messages if not m.provider_data),
+                          "tokenizer", sum(bool(m.provider_data) for m in request.messages))
+
+
+def test_calibration_survives_reopening_and_opaque_anchors_reset():
+    model = MeasuredChat(lambda _: ChatResponse(Message("assistant", provider_data={"opaque": "x" * 30000}), Usage(30, 8)))
+    request = ChatRequest((Message.from_text("user", "x" * 17),))
+    with ai.use(ai.Services(chat=model)):
+        first = accounting.TokenAccountant("planner", limits=RunBudget(max_model_calls=25))
+        for _ in range(20):
+            response = first.complete(request)
+        assert first.calls[0]["factor"] == 1.15 and first.calls[0]["estimated_input"] == 23
+        second = accounting.TokenAccountant("assistant")
+        assert second.estimate(request).factor == 1.5
+        response = second.complete(request)
+        next_request = ChatRequest((*request.messages, response.message, Message.from_text("tool", "abcd", tool_call_id="t")))
+        est = second.estimate(next_request)
+        assert est.anchored and est.tokens == 30 + 8 + 6
+        second.complete(next_request)
+        second.reset_anchor()
+        est = second.estimate(next_request)
+        assert not est.anchored and est.tokens == 36 + 8
+        assert second.calls[1]["retention_sample"] == 0
+        ratios, _, _, _ = usage_ledger.recent(model.model_id, "chat", "tokenizer")
+        assert len(ratios) == 21
+        unknown = ChatRequest((Message("assistant", provider_data={"state": "private"}),))
+        assert second.estimate(unknown).opaque_tokens == 8  # historical p95
+    with store.catalog_conn() as conn:
+        rows = conn.execute("SELECT * FROM model_calls").fetchall()
+        assert len(rows) == 22 and "private" not in str([dict(row) for row in rows])
+
+
+def test_missing_and_total_only_usage_and_independent_run_allowance():
+    msg = Message.from_text("assistant", "abc")
+    model = MeasuredChat([ChatResponse(msg), ChatResponse(msg, Usage(unattributed_tokens=4)), ChatResponse(msg, Usage(100, 10))])
+    request = ChatRequest((Message.from_text("user", "Hello"),))
+    with ai.use(ai.Services(chat=model)):
+        account = accounting.TokenAccountant("planner", limits=RunBudget(input_ceiling=20, max_run_tokens=60))
+        assert account.estimate(ChatRequest((Message("assistant", provider_data={"state": "private"}),))).opaque_tokens == 1024
+        account.complete(request)
+        assert account.calls[-1]["usage_source"] == "estimated" and account.calls[-1]["input_tokens"] is None
+        account.complete(request)
+        assert account.calls[-1]["input_tokens"] == 0 and account.calls[-1]["execution_tokens"] == 4
+        account.complete(request)
+        with pytest.raises(BudgetStop, match="token limit"):
+            account.check_execution()
+        assert account.calls[-1]["cost_micro_usd"] is None
+        assert model.requests[0].max_output_tokens == 50
+        assert len(usage_ledger.recent(model.model_id, "chat", "tokenizer")[0]) == 1
+
+
+def test_metered_embeddings_use_parent_run_for_sync_and_async_batches():
+    fake = FakeEmbedder(lambda _: [1., 0.], max_batch_size=2)
+    with ai.use(ai.Services(embedder=fake)) as services, accounting.run("assistant", author="owner", domain="domain") as acc:
+        result = services.embedder.embed(["a", "b", "c"])
+        asyncio.run(services.embedder.aembed(["x"], purpose="query"))
+        assert result.usage.input_tokens == 3 and acc.execution_tokens == 4 and acc.model_calls == 0
+        assert len(acc.calls) == 3 and {c["run_id"] for c in acc.calls} == {acc.run_id}
+    usage = usage_ledger.summary("author", domain="domain")
+    group, = usage["groups"]
+    assert group["name"] == "owner" and group["calls"] == 3 and group["unpriced_calls"] == 3
+
+
+def test_profile_file_cost_cap_and_cost_at_time_of_call(tmp_path):
+    path = tmp_path / "models.json"
+    name = "openai:corp"
+    env = {"IHUB_CHAT_MODEL": name, "IHUB_MODEL_PROFILES_FILE": str(path), "ASSISTANT_MAX_RUN_COST_USD": ".0002"}
+    path.write_text(json.dumps({name: {"family": "anthropic", "context_window": 20000, "max_output_tokens": 5000}}))
+    with pytest.raises(ValueError, match="requires configured prices"):
+        Settings.from_env(env)
+    data = json.loads(path.read_text())
+    data[name]["prices"] = {"input": 2, "output": 5, "cached_input": 1, "cache_write": 3}
+    path.write_text(json.dumps(data))
+    settings = Settings.from_env(env)
+    profile = settings.profiles[name]
+    assert isinstance(profile, ModelProfile) and profile.safety_margin == .30
+    assert settings.budget.capacity(profile, tools=True) == 12952
+    model = MeasuredChat([ChatResponse(Message.from_text("assistant", "done"), Usage(50, 15, 5, 2))],
+                         model_id=name, profile=profile)
+    with ai.use(ai.Services(chat=model, budget=settings.budget)):
+        account = accounting.TokenAccountant("planner")
+        request = ChatRequest((Message.from_text("user", "query"),))
+        account.complete(request)
+        assert model.requests[0].max_output_tokens == 33
+        assert account.spent == 172
+        with pytest.raises(BudgetStop, match="cost limit"):
+            account.complete(request)

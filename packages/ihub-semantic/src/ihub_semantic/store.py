@@ -7,7 +7,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
-from . import refs, rename
+from . import refs, rename, usage_ledger
 from .db import catalog_conn, catalog_transaction
 from .studio import persistence as studio_store
 from .describe import describe_change
@@ -78,7 +78,7 @@ def new_id(prefix: str) -> str:
 
 def init() -> None:
     with catalog_conn() as c:
-        c.executescript(SCHEMA + studio_store.SCHEMA)
+        c.executescript(SCHEMA + studio_store.SCHEMA + usage_ledger.SCHEMA)
 
 
 def _j(v):
@@ -448,8 +448,9 @@ def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str =
 
 
 def record_assistant_run(*, cs_id: str | None, author: str, domain: str | None, mode: str, selection: dict | None,
-                         model: str, prompt_digest: str, proposals: list[str], questions: list[str], budget: dict) -> str:
-    run_id = new_id("RUN")
+                         model: str, prompt_digest: str, proposals: list[str], questions: list[str], budget: dict,
+                         run_id: str | None = None) -> str:
+    run_id = run_id or new_id("RUN")
     with catalog_conn() as c:
         c.execute("INSERT INTO assistant_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                   (run_id, cs_id, author, domain, mode, _j(selection), model, prompt_digest,

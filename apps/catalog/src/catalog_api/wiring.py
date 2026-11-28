@@ -25,14 +25,15 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
             transport = HttpTransport(timeout=settings.timeout, max_concurrency=settings.concurrency,
                                       proxy=settings.proxy, ca_bundle=settings.ca_bundle)
             stack.callback(transport.close)
-        chat = (create_chat_model(settings.chat_model, env=settings.chat_env, transport=transport, telemetry=telemetry)
+        chat = (create_chat_model(settings.chat_model, env=settings.chat_env, transport=transport, telemetry=telemetry,
+                                  profile=settings.profiles.get(settings.chat_model))
                 if settings.chat_model else None)
         embedder, store, namespace = None, None, "catalog"
         if settings.embedding_model:
             embedder = create_embedder(settings.embedding_model, env=settings.embedding_env,
-                                       transport=transport, telemetry=telemetry)
+                                       transport=transport, telemetry=telemetry, profile=settings.profiles.get(settings.embedding_model))
             endpoint = embedder.binding.base_url.rstrip("/")
             namespace = hashlib.sha256(endpoint.encode()).hexdigest()
             store = NumpyVectorStore(directory if directory is not None else config.DATA_DIR / "vectors")
-        with ai.use(ai.Services(chat, embedder, store, telemetry, namespace)) as services:
+        with ai.use(ai.Services(chat, embedder, store, telemetry, namespace, settings.budget)) as services:
             yield services
