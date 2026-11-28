@@ -115,6 +115,19 @@ items, and `IHUB_CAPTURE_CONTENT=true` includes them in captured telemetry.
 The UI supplies text history on later HTTP requests. Each request assembles
 fresh catalog context and preserves complete output through its own tool loop.
 
+`ASSISTANT_INPUT_TOKEN_BUDGET` defaults to `32768` conservative UTF-8 units,
+including tool definitions and provider continuation data. Initial context
+reserves space for tools and prioritizes recent conversation over optional
+search results. Completed tool exchanges can refresh from recorded results
+and saved mutation receipts up to twice per turn. The **What I looked at**
+panel shows the largest input estimate, peak provider continuation and tool
+result bytes, context refreshes, model request count, and token totals when
+the provider reports them. The largest estimate includes context reduced
+before sending, while reported tokens cover successful requests across the
+turn. The full required SQL and catalog definitions retain the hard budget
+check. Existing assistant run JSON records accept these additional diagnostics
+without a database migration. Restart the backend to load this behavior.
+
 The planner requests a JSON object through `text.format`. Function definitions
 use `strict: false` to retain the existing optional and arbitrary-object tool
 schemas. Generation options use model defaults. Provider refusals and incomplete

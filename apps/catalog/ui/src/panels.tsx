@@ -143,6 +143,19 @@ function Assistant({ hidden }: { hidden: boolean }) {
                 {m.result.context_budget && <div className="small muted">
                   Context estimate: {m.result.context_budget.used.toLocaleString()} / {m.result.context_budget.limit.toLocaleString()}
                   {" "}(conservative UTF-8 estimate). Retrieval: {m.result.retrieval?.mode || "lexical"}.
+                  {m.result.context_budget.model_calls != null && <div>
+                    Model requests {m.result.context_budget.model_calls.toLocaleString()}
+                    {" · "}Largest input estimate {m.result.context_budget.peak.toLocaleString()}
+                    {" · "}Context refreshes {m.result.context_budget.continuation_restarts.toLocaleString()}
+                  </div>}
+                  {m.result.context_budget.peak_provider_data_bytes != null && <div>
+                    At the largest estimate, provider continuation data used {m.result.context_budget.peak_provider_data_bytes.toLocaleString()} bytes
+                    {" and tool results used "}{m.result.context_budget.peak_tool_result_bytes.toLocaleString()} bytes.
+                  </div>}
+                  {m.result.context_budget.provider_usage?.input_tokens > 0 && <div>
+                    Reported tokens across requests {m.result.context_budget.provider_usage.input_tokens.toLocaleString()} input
+                    {" · "}{m.result.context_budget.provider_usage.output_tokens.toLocaleString()} output.
+                  </div>}
                   {m.result.context_budget.history_summarized && " Older conversation shown as excerpts."}
                   {m.result.context_budget.omitted?.length > 0 && <div>Omitted to fit: {m.result.context_budget.omitted.join(" · ")}</div>}
                   {m.result.retrieval?.warnings?.map((warning: string) => <div key={warning}>{warning}</div>)}
