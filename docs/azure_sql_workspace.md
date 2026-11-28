@@ -96,6 +96,12 @@ uv run --package catalog-app --extra azure-sql catalog check-source
 
 The result shows the connected database, database user and login name. A successful result confirms the network path and authenticated database session. Opening Technical catalog in the next step checks table access and discovery.
 
+The blank UI can start and retain local authoring access before the SQL source
+is available. Technical catalog shows a persistent error with recovery steps
+when sign-in or source access fails. After fixing the connection or renewing
+sign-in, use **Retry connection** to reload the tables. An empty table list is
+shown only after a successful discovery that found no tables in the schema.
+
 ## Open the empty workspace
 
 Build the frontend if needed, then start the backend.

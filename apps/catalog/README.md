@@ -13,6 +13,13 @@ CLI authentication. Those host tools and the sign-in session are separate
 from Python package installation.
 [Connection setup](../../docs/azure_sql_workspace.md)
 
+The blank workspace starts without opening a remote SQL connection so local
+catalog history stays available during connection or sign-in failures. Technical
+catalog retains source-loading errors in an alert with a **Retry connection**
+action. Missing dependencies and expired CLI sign-in return recovery steps as
+JSON errors. Database discovery failures return HTTP 503 with connection and
+sign-in guidance, without raw driver details. A successful retry reloads tables.
+
 From the workspace root, run `npm --prefix apps/catalog/ui ci` and
 `npm --prefix apps/catalog/ui run build` before serving the UI or building
 the application wheel. Hatch includes the Vite output as `catalog_api/static`.

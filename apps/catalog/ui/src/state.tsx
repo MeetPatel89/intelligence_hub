@@ -181,22 +181,29 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   );
 }
 
-export function useLoad<T = any>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, boolean] {
+export function useLoad<T = any>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, boolean, string | null] {
   const { bump, toast } = useApp();
   const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
     let live = true;
     setLoading(true);
+    setError(null);
     fn()
       .then((d) => live && setData(d))
-      .catch((e) => toast(e.message, "err"))
+      .catch((e) => {
+        if (live) {
+          setError(e.message);
+          toast(e.message, "err");
+        }
+      })
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, bump, n]);
-  return [data, () => setN((x) => x + 1), loading];
+  return [data, () => setN((x) => x + 1), loading, error];
 }

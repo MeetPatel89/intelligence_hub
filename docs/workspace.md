@@ -208,6 +208,24 @@ default installation loses those dependencies. They do not require sign-in or
 connect to a live database. Keep the blank workspace's local startup independent
 of the remote database so users can still access their authoring history.
 
+`apps/catalog/tests/test_source_readiness.py` starts blank workspaces in fresh
+processes and simulates a missing Entra package, missing ODBC Python driver and
+failed token acquisition. Each case checks that status and local authoring still
+work while source discovery and query preview return actionable errors. A
+database-discovery failure also verifies HTTP 503 guidance and a successful
+retry. These checks use fake credentials and failures. Actual tenant sign-in,
+network access and database grants require a live connection check.
+
+Technical catalog exposes `useLoad`'s fourth return value as a persistent error
+alert with a retry action. Keep failed source loading distinct from an empty
+schema. The source label describes the configured source and does not assert
+that authentication or connectivity has succeeded.
+
+When checking source-loading changes in the browser, exercise failed sign-in
+and unavailable-source responses. Confirm the alert remains after the toast
+disappears, then retry with both a populated schema and an empty schema. The
+alert must clear after success, and failures must not appear as an empty schema.
+
 For a focused loop, run `uv run pytest packages/ihub-providers/tests` or
 `uv run pytest apps/catalog/tests/test_assistant_authoring.py`. Provider tests
 use local JSON fixtures. The two live SQL integration cases opt in via

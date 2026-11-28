@@ -5,7 +5,7 @@ import { Badge, Grid } from "../components";
 
 export function Technical() {
   const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
-  const [tables] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId })}`), [csId]);
+  const [tables, reloadTables, loading, error] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId })}`), [csId]);
   const [sel, setSel] = useState<string | null>(null);
   const [sample, setSample] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);
@@ -34,8 +34,17 @@ export function Technical() {
   return (
     <div className="page">
       <h2>Technical catalog</h2>
-      <div className="muted small">{status.profile === "blank" ? "Connected source" : status.profile === "clinvar" ? "ClinVar · October 2026" : "Producer licensing demo"} · {status.source === "azure-sql" ? "Azure SQL" : "SQLite"}{status.schema && ` · ${status.schema}`}</div>
-      <div className="split">
+      <div className="muted small">{status.profile === "blank" ? "Configured source" : status.profile === "clinvar" ? "ClinVar · October 2026" : "Producer licensing demo"} · {status.source === "azure-sql" ? "Azure SQL" : "SQLite"}{status.schema && ` · ${status.schema}`}</div>
+      {error && (
+        <div className="card" role="alert">
+          <h3>Could not load source tables</h3>
+          <p className="err-text">{error}</p>
+          <button className="btn" onClick={reloadTables}>Retry connection</button>
+        </div>
+      )}
+      {loading && <div className="muted pad" role="status">Loading source tables…</div>}
+      {!error && !loading && tables?.length === 0 && <div className="card">No tables found in the configured schema.</div>}
+      {!error && <div className="split">
         <div className="grid-wrap tall"><table className="grid">
           <thead><tr><th>Table</th><th>Rows</th><th>Published as</th></tr></thead>
           <tbody>
@@ -76,7 +85,7 @@ export function Technical() {
             {sample && <><h4>Sample</h4><Grid columns={sample.columns} rows={sample.rows} /></>}
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

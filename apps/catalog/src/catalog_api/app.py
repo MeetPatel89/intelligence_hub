@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
+from sqlalchemy.exc import DBAPIError
 
 from ihub_semantic import ai, assistant, refs, rename, seed, store, technical
 from ihub_semantic import config
@@ -87,6 +88,16 @@ def _value(_: Request, e: ValueError):
 @app.exception_handler(QueryRejected)
 def _rejected(_: Request, e: QueryRejected):
     return JSONResponse(status_code=400, content={"detail": str(e)})
+
+
+@app.exception_handler(DBAPIError)
+def _database(_: Request, e: DBAPIError):
+    return JSONResponse(status_code=503, content={"detail": (
+        "Could not access the configured SQL source. Check the server, database, "
+        "network access, ODBC driver and database permissions. For Azure SQL with "
+        "CLI authentication, run uv run catalog login in the backend's OS account, "
+        "complete sign-in and retry. For a remote terminal use login --device-code."
+    )})
 
 
 # ---------------------------------------------------------------- status, model, schema
