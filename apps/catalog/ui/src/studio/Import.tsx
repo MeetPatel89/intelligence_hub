@@ -4,8 +4,8 @@ import { useApp, useLoad } from "../state";
 import { Advanced, Link, Load, type Overview, type Workspace } from "./shared";
 
 type Pair = { question: string; sql: string; dialect: string; connection: string };
-export function Import({ session }: { session?: Workspace }) {
-  const { status, model, domain, user, go } = useApp();
+export function Import({ session, onSaved }: { session?: Workspace; onSaved?: () => void }) {
+  const { status, model, domain, user, go, toast } = useApp();
   const [overview, reload, , error] = useLoad<Overview>(() => api.get("/api/studio"), []);
   const [title, setTitle] = useState("");
   const [dom, setDom] = useState(domain);
@@ -17,16 +17,14 @@ export function Import({ session }: { session?: Workspace }) {
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState("");
   const file = useRef<HTMLInputElement>(null);
-  const key = useRef(crypto.randomUUID());
+  const request = useRef<{ payload: string; key: string } | null>(null);
   const saved = Object.values<any>(model.elements.reference_query).filter(q => q.domain === (session?.domain || dom));
   if (error || !overview) return <Load error={error} retry={reload}/>;
   const add = (incoming: Pair[]) => {
     setRows(old => [...old.filter(r => r.question || r.sql), ...incoming]);
-    key.current = crypto.randomUUID();
   };
   const set = (i: number, change: Partial<Pair>) => {
     setRows(old => old.map((r, n) => n === i ? { ...r, ...change } : r));
-    key.current = crypto.randomUUID();
   };
   const upload = async (files: FileList | null) => {
     if (!files) return;
@@ -46,14 +44,23 @@ export function Import({ session }: { session?: Workspace }) {
     e.preventDefault(); setBusy(true); setIssue("");
     try {
       const queries = rows.map(r => ({ ...r, connection: r.connection || overview.connection }));
+      const body = { title: title.trim(), domain: dom || "general",
+        domain_label: model.elements.domain[dom]?.label || dom || "General", scope, documentation, infer, queries };
+      const payload = JSON.stringify(body);
+      if (request.current?.payload !== payload) request.current = { payload, key: crypto.randomUUID() };
       const s = session
         ? await api.post(`/api/studio/sessions/${session.id}/queries`, { revision: session.revision, queries })
-        : await api.post("/api/studio/sessions", { title: title.trim(), domain: dom || "general",
-          domain_label: model.elements.domain[dom]?.label || dom || "General", scope, documentation, infer,
-          request_key: key.current, queries });
+        : await api.post("/api/studio/sessions", { ...body, request_key: request.current.key });
+      if (s.state === "draft") {
+        try {
+          await api.post(`/api/studio/sessions/${s.id}/analyze`, { revision: s.revision });
+        } catch (e) {
+          const message = e instanceof Error ? e.message : "Check the session status and retry.";
+          toast(`Queries saved. Analysis request failed. ${message}`, "err");
+        }
+      }
+      onSaved?.();
       go(`studio/${s.id}/queries`);
-      await api.post(`/api/studio/sessions/${s.id}/analyze`, { revision: s.revision });
-      window.dispatchEvent(new Event("studio-updated"));
     } catch (e: any) { setIssue(e.message); }
     finally { setBusy(false); }
   };

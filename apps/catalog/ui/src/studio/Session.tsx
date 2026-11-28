@@ -159,9 +159,8 @@ export function SessionPage({ id, stage, selected }: { id:string; stage:string; 
     const timer = window.setTimeout(reload, 900);
     return () => window.clearTimeout(timer);
   }, [running,loading,error,s?.revision]);
-  useEffect(() => { window.addEventListener("studio-updated",reload); return () => window.removeEventListener("studio-updated",reload); }, [reload]);
   if (error || !s || s.id !== id) return <div className="studio"><Load error={error} retry={reload}/></div>;
-  if (stage === "import") return <Import session={s}/>;
+  if (stage === "import") return <Import session={s} onSaved={reload}/>;
   const act: Act = async (action, extra = {}) => {
     setBusy(true);setIssue("");
     try { await api.post(`/api/studio/sessions/${id}/${action}`, { revision:s.revision,...extra });
