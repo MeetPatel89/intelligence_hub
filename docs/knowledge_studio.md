@@ -175,6 +175,10 @@ available. Consumption checks the approved question, inputs, definition,
 dependency and source fingerprints before reading the source. Revert through
 the existing version-to-change-set workflow. Receipts cover the specific
 approved content and cannot authorize later edits.
+The existing catalog retirement status also applies to a Studio recipe.
+Reimporting the same retired query preserves it as evidence. The inspector
+compares a published session with its own base revision and retains the
+reviewed diff when the catalog moves forward.
 
 ## HTTP contracts
 

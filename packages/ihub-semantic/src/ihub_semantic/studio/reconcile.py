@@ -73,7 +73,14 @@ def reconcile(session, items, published: Model):
         qid = old["id"] if old else query_key(domain, artifact)
         c.used = set()
         analysis = Analysis.model_validate(item["analysis"])
-        mode, impl, issues = lower(c, analysis, sql, questions[0], item["metadata"])
+        retired = old is not None and old.get("status") == "retired"
+        if retired:
+            mode, impl = "evidence_only", None
+            issues = [*analysis.errors, *analysis.restrictions, "This query is retired in the published catalog."]
+            prior_refs = (old.get("definition") or {}).get("dependencies", [])
+            c.used = {r for r in prior_refs if r.startswith(("dataset:", "concept:")) and refs.body_of(c.model, r)}
+        else:
+            mode, impl, issues = lower(c, analysis, sql, questions[0], item["metadata"])
         sites = recipe_inputs(c, sql, item["dialect"], analysis) if mode == "verified_sql_backed" else {}
         definition = {"artifact": artifact, "parameter_sites": sites, "source_assets": sorted(t["name"] for t in item["metadata"]), "scope": context["scope"] or "Original reporting question",
                       "owner": session["owner"], "tags": context["tags"], "connection": item["connection"],
@@ -81,12 +88,17 @@ def reconcile(session, items, published: Model):
                       "dependencies": sorted(c.used), "mode": mode,
                       "implementation": impl.model_dump() if impl else None}
         release = receipt(published, old) if old and old.get("definition") else None
-        approved = bool(release and release["schema_hash"] == schema_signature(item["metadata"]))
+        approved = bool(release and release["schema_hash"] == schema_signature(item["metadata"])
+                        and (not retired or old["definition"]["mode"] == "evidence_only"))
         if approved:
             # Preserve approved scope, bindings, parameters and labels on subsequent imports.
             definition = deepcopy(old["definition"])
             definition["questions"] = list(dict.fromkeys(definition["questions"] + questions))
             c.used = set(definition["dependencies"])
+        elif retired and old.get("definition"):
+            definition = {**deepcopy(old["definition"]), "mode": mode, "implementation": None, "inputs": {},
+                          "parameter_sites": {}, "dependencies": sorted(c.used),
+                          "questions": list(dict.fromkeys(old["definition"]["questions"] + questions))}
         q = {**(old or {}), "id": qid, "domain": domain, "question": old["question"] if old else questions[0],
              "sql": sql, "dialect": item["dialect"], "definition": definition}
         queries[qid] = normalize("reference_query", q)
@@ -109,7 +121,7 @@ def reconcile(session, items, published: Model):
                 if proj.column and proj.column.vocabulary:
                     mappings[proj.column.dataset, proj.column.field].add(proj.column.vocabulary)
         already = approved and old.get("definition") == queries[qid]["definition"]
-        if not already:
+        if not already and not retired:
             if (isinstance(impl, Detail) or sites) and not approved:
                 for ref in (impl.where if isinstance(impl, Detail) else sites):
                     spec = refs.body_of(c.model, ref)["contract"]

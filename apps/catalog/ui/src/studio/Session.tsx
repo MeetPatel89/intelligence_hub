@@ -142,7 +142,8 @@ function Publish({ s, act, busy }: StageProps) {
       ["Catalog baseline", done ? `Published v${s.change_set?.published_version}` : s.current_version === s.base_version ? `Current at v${s.base_version}` : "Changed · analyze again"],
       ["Exact revision approval",s.approval ? `Approved by ${s.approval.by}` : "Awaiting reviewer"],
     ].map(([label,value]) => <div className="studio-list-row" key={label}><span>{label}</span><b>{value}</b></div>)}</section>
-    {s.cs_id && <Advanced title="Review proposed changes">{s.findings.map(f => <p key={f.ref}>{pretty(f.action)} · <Link path={path(s,"findings",f.ref)}>{f.label}</Link></p>)}</Advanced>}
+    {s.cs_id && <Advanced title="Review proposed changes"><Link path={`changesets/${s.cs_id}`}>Open catalog change set</Link>
+      {s.findings.map(f => <p key={f.ref}>{pretty(f.action)} · <Link path={path(s,"findings",f.ref)}>{f.label}</Link></p>)}</Advanced>}
     {!done && <div className="studio-toolbar"><button className="btn" disabled={busy || !reviewer || s.state !== "ready" || s.base_version !== s.current_version}
       onClick={() => act("approve")}>Approve this revision</button><button className="btn primary"
       disabled={busy || !reviewer || s.state !== "approved" || s.base_version !== s.current_version} onClick={() => act("publish")}>Publish model</button>

@@ -96,6 +96,23 @@ def describe_change(kind: str, before_doc: dict | None, after_doc: dict | None, 
     doc = after_doc or before_doc or {}
     name = doc.get("label") or doc.get("question") or doc.get("id") or ""
     head = f'{KIND_LABELS.get(kind, kind)} "{name}"'
+    if kind == "rule":
+        contract = doc.get("contract", {})
+        if contract.get("kind") == "value_set" and (not path or path == ["contract", "members"]) and after_doc:
+            def literals(rule):
+                return [repr(v["text"]) if v["string"] else v["text"]
+                        for v in (rule or {}).get("contract", {}).get("members", [])]
+            before, after = literals(before_doc), literals(after_doc)
+            added = [v for v in after if v not in before]
+            removed = [v for v in before if v not in after]
+            sentences = ([f'Include {", ".join(added)} in "{name}".'] if added else [])
+            if removed:
+                sentences.append(f'Remove {", ".join(removed)} from "{name}".')
+            if sentences:
+                return " ".join(sentences)
+        if contract.get("kind") == "count_distinct_tuples" and (not path or path == ["contract", "fields"]) and after_doc:
+            names = ", ".join(f["field"].replace("_", " ") for f in contract["fields"])
+            return f'Count distinct combinations of {names} for "{name}". Keep raw values and null components.'
     if not path:
         if change["before"] is None:
             return f"Add {head}"

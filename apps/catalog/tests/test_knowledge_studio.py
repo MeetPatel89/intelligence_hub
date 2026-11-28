@@ -98,6 +98,32 @@ def test_scoped_publication_and_incremental_reuse():
     assert not any(q.get("definition") for q in store.published_model().all("reference_query"))
 
 
+def test_retired_query_remains_evidence_and_its_historical_diff_remains_reviewable():
+    s = action(action(ready(resolve(analyze(create()))), "approve", REVIEWER), "publish", REVIEWER)
+    query = next(q for q in store.published_model().all("reference_query") if q.get("definition"))
+    ref = "reference_query:" + query["id"]
+    params = {"session_id": s["id"], "ref": ref}
+    original = http.get("/api/studio/object", params=params).json()
+    assert original["before"] is None and original["descriptions"][0].startswith("Add Reference query")
+
+    cs = store.create_change_set("Retire legacy reporting", "steward")["id"]
+    p = store.add_proposal(cs, "reference_query", query["id"], after={**query, "status": "retired"},
+                           channel="manual", author="steward")
+    store.decide_proposal(p["id"], "accept", "steward", "reviewer")
+    post(f"/api/changesets/{cs}/publish", {}, REVIEWER)
+    task = {"domain": query["domain"], "question": query["question"]}
+    assert "retired" in post("/api/ask", task)["error"]
+    again = analyze(create(key="retired-import"))
+    assert again["open"] == 0
+    again = ready(again)
+    assert again["report"]["queries"][0]["mode"] == "evidence_only"
+    action(action(again, "approve", REVIEWER), "publish", REVIEWER)
+    assert "retired" in post("/api/ask", task)["error"]
+    historical = http.get("/api/studio/object", params=params).json()
+    assert historical["changes"] == original["changes"]
+    assert historical["body"]["definition"]["mode"] == "fully_modeled"
+
+
 def test_concurrent_import_requires_reconciliation():
     s = analyze(create())
     s = action(ready(resolve(s)), "approve", REVIEWER)

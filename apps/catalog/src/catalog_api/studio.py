@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
 
 from ihub_semantic import ai, config, refs, store
+from ihub_semantic.describe import describe_change
 from ihub_semantic.diff import diff
 from ihub_semantic.studio import persistence as db, workflow
 from ihub_semantic.studio.contracts import dependencies
@@ -148,7 +149,9 @@ def object_detail(ref: str, session_id: str | None = None):
     def label(r):
         value = refs.body_of(model, r) or {}
         return {"ref": r, "label": value.get("label") or value.get("question") or r}
-    before = doc if kind == "technical" else refs.body_of(published, ref)
+    base = store.model_at_version(change_set["base_version"]) if change_set else published
+    before = doc if kind == "technical" else refs.body_of(base, ref)
+    changes = diff(before, doc)
     validation = None
     if kind == "reference_query" and doc.get("definition"):
         if session_id:
@@ -158,7 +161,8 @@ def object_detail(ref: str, session_id: str | None = None):
             attestation = receipt(model, doc)
             verification = db.session(attestation["session_id"])["report"] if attestation else None
         validation = next((r for r in (verification or {}).get("queries", []) if r["query"] == eid), None)
-    return {"ref": ref, "body": doc, "validation": validation, "changes": diff(before, doc), "before": before,
+    return {"ref": ref, "body": doc, "validation": validation, "changes": changes, "before": before,
+            "descriptions": [describe_change(kind, before, doc, change) for change in changes],
             "upstream": [label(r) for r in neighborhood(model, ref)],
             "downstream": [label(r) for r in refs.all_refs(model) if ref in neighborhood(model, r)],
             "history": store.element_history(kind, eid), "decisions": store.list_decisions(ref)}

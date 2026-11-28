@@ -52,6 +52,8 @@ def select_recipe(question, model, domain, dimension=None) -> Selection:
         return Selection(clarification="Several query definitions match. Select a domain or clarify the reporting question.")
     q = exact[0]
     definition = q["definition"]
+    if q.get("status") == "retired":
+        return Selection(q, "This query definition has been retired from use.")
     if definition["mode"] == "evidence_only":
         return Selection(q, "This query is available as evidence only.")
     impl = definition["implementation"] or {}

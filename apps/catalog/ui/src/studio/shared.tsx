@@ -78,7 +78,9 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
         downstream={data.downstream} session={sid} url={ref => href(path(ref))}/>
     </Advanced>
     <Advanced title="Structured definition"><pre>{JSON.stringify(b, null, 2)}</pre></Advanced>
-    {!!data.changes.length && <Advanced title="Proposed changes"><pre>{JSON.stringify(data.changes, null, 2)}</pre></Advanced>}
+    {!!data.changes.length && <Advanced title="Changes from the base revision">
+      <ul>{data.descriptions.map((change: string, i: number) => <li key={i}>{change}</li>)}</ul>
+      <Advanced title="Structured diff"><pre>{JSON.stringify(data.changes, null, 2)}</pre></Advanced></Advanced>}
     <Advanced title="Revision and review history">{data.history.length + data.decisions.length ? <>
       {data.history.map((r: any) => <p key={r.revision}>v{r.version} · {r.changed_by} · {date(r.changed_at)}</p>)}
       {data.decisions.map((d: any) => <p key={d.id}>{d.text} · {d.author}</p>)}</> : <p>No published revisions.</p>}</Advanced>
