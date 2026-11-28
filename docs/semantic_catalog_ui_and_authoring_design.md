@@ -467,8 +467,8 @@ Parsing uses a dialect-aware SQL parser (sqlglot is a good fit for a Python back
 | `CASE` involving `EXISTS`, several columns, or other tables | **Calculated field** whose implementation is the reviewed SQL expression | Expression and dependencies | Meaning and output values (e.g., Holder producer type: Individual / Agency / empty) |
 | `IN (...)` / `=` against code columns | Candidate canonical values and literals for the field's Values panel | Literals | Business names for codes |
 | `SELECT` list | Candidate default columns (ordered), and output contract if promoted | Columns and order | Which are defaults vs. incidental |
-| `GROUP BY` + aggregates | Candidate **measure** with its grain | Aggregate function, grouped columns | What is being counted (rows vs. identities) |
-| `COUNT(DISTINCT ...)` | Candidate measure **plus a warning** | Expression | Whether DISTINCT is the intended identity or masking fan-out (handoff Section 6) |
+| `COUNT(*)` or `COUNT(column)` on a table-backed dataset | Count dataset rows with the appropriate filters and grouping | Dataset row count and, for a counted column, the number of SQL NULLs | Verify population, grouping and join multiplicity |
+| Distinct counts, sums and other aggregates | Retain the expression with the saved query | Aggregate function and grouped columns | For DISTINCT, verify the intended identity and check for join fan-out |
 | CTE / derived table | Candidate derived dataset, or kept inside a promoted query | Structure | Whether it has independent meaning |
 | Window function, `ROW_NUMBER() ... = 1` | Candidate **survivor / normalization rule** on a dataset | Partition and order columns | Whether it defines the dataset's grain; tie-breaking completeness |
 | `UNION [ALL]` | Candidate dataset with a union implementation | Branches | Row meaning and whether duplicates across branches are expected |
@@ -589,7 +589,9 @@ The query planner requests JSON-object output through Responses `text.format`.
 Function definitions use `strict: false` to preserve the existing optional and
 arbitrary-object schemas. Refusals and incomplete responses enter the current
 assistant error handling or planner fallback. Local HTTP fixtures verify the
-provider and catalog integration. Live OpenAI endpoint verification remains pending.
+provider and catalog integration. A live OpenAI Responses workbench turn
+also exercised a function call and the reply grounded in the tool result.
+[Verification record](workspace.md#check-a-change)
 
 ### 6.2 Context assembly
 
@@ -599,6 +601,7 @@ Context is assembled per turn, deterministically where possible, within a token 
 |---|---|---|
 | 1 | System prompt: modeling role, hard rules, proposal format | Fixed, versioned with the app |
 | 2 | Current selection: the element's full definition and certification state | By stable ID |
+| 2 | Query workbench SQL, dialect, question and active domain | Required in full when supplied. An empty catalog gets a first-step note. |
 | 3 | Active change set: pending proposals and open questions | By change set ID |
 | 4 | Required dependencies of the selection (related datasets, mappings, SQL it references) | Dependency graph, by ID — not subject to top-k cutoff |
 | 5 | Element memory: decision log and rejected proposals for the selected elements (Section 7) | By element ID |
@@ -635,16 +638,20 @@ Rules:
 |---|---|---|
 | `search_catalog(query, kinds, domain)` | Read | Technical objects and model elements |
 | `get_element(id)` | Read | Full definition, certification, dependents |
-| `sample_values(column, n)` | Read (bounded source query) | Respects data access of the **current user** |
+| `sample_values(column, n)` | Read (bounded source query) | Reads the named column through the configured source connection |
 | `profile_column(column)` | Read (bounded) | Null rate, distinct count, top values |
 | `check_cardinality(left, right, match_pairs)` | Read (bounded) | Uniqueness per side, match rate, distribution |
-| `parse_reference_query(sql, dialect)` | Read | Same extractor as the Query workbench |
-| `run_verification(question or plan, target)` | Read (bounded) | Against draft change set or published model |
+| `list_source_tables`, `describe_table(table)` | Read | Discover table names, dataset mappings, row counts, columns and keys |
+| `parse_reference_query` | Read | Defaults to the workbench query and dialect, then the source dialect. Returns evidence and indexed options scoped to the active domain. |
+| `apply_extraction_option(finding_id, title, option_index)` | Stages proposals | Re-extracts against the latest draft, checks the option and records a confirming role. Explain mode refuses this action. |
+| `run_question(question)` | Read (bounded) | Runs a business question against the selected draft or published model |
 | `propose_change(element, change, evidence, needs_confirmation_by)` | Writes a **proposal** into the active change set | Never accepts or publishes |
 | `ask_owner(element, question, options, blocking)` | Creates a **question** in an inbox | Section 2.3 |
 | `get_memory(element_ids, domain)` | Read | Decisions, rejections, conventions |
 
-No tool can accept, certify, or publish. Data access for profiling and sampling uses the current user's permissions, so the assistant cannot reveal data the user could not query themselves.
+The assistant stages proposals for human review. Source discovery, profiling
+and sampling use the backend's configured database identity. The persona in
+the UI determines authoring and review permissions in the local catalog.
 
 ### 6.4 Modes
 

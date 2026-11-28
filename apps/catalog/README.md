@@ -32,6 +32,21 @@ root and standalone installs default to the working directory.
 precedence over values in `.env`. See the repository README for SQL
 credentials, available profiles and the authoring workflow.
 
+Query workbench and Technical catalog offer **Create domain** when the
+workspace has none. In the single-query editor, taking an extraction option
+refreshes findings against the draft. You can leave to edit a dataset and
+return to the same SQL. The browser retains the SQL, dialect and question per
+profile on reload. **Saved queries** comes from the active domain's catalog
+definitions and includes pending changes in the selected change set.
+
+`POST /api/assistant` and its context preview accept, for example,
+`"workbench": {"sql": "SELECT COUNT(*) FROM permits", "dialect": "tsql", "question": "How many permits?"}`.
+**Ask assistant** sends a finding as an explanation request. Follow-up
+requests can propose an extraction option for review. The backend includes
+the current workbench SQL in model context and logs provider exceptions while
+returning a short category and recovery advice to the panel.
+[Workbench walkthrough](../../docs/azure_sql_workspace.md#discuss-a-workbench-finding)
+
 ## Model selection and startup
 
 FastAPI's lifespan creates the services in `catalog_api.wiring.open_services`.

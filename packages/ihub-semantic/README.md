@@ -15,6 +15,32 @@ The public ClinVar snapshot and the modeling evaluation cases ship inside the wh
 The source databases, catalog history and credentials belong to the deployment.
 See the repository README for profile setup and the end-to-end walkthrough.
 
+## Workbench authoring
+
+Pass `workbench={"sql": ..., "dialect": ..., "question": ...}` to
+`assistant.chat` to discuss the editor's query. The context builder includes
+this section in full or stops the model call if required context exceeds the
+budget. An empty catalog or an active domain with no datasets gets guidance
+for the first authoring step. Local catalog context remains available if the
+source cannot be discovered.
+
+- `parse_reference_query` defaults to the workbench SQL and question.
+  An explicit dialect overrides the editor dialect, which defaults to the source
+  dialect when absent. The result includes findings, text evidence, SQL spans,
+  indexed options and the role that confirms each assistant proposal. Use
+  `title` to focus on a specific finding or `next_offset` to read more findings.
+- `apply_extraction_option(finding_id, title, option_index)` extracts the last
+  parsed query again against the current draft in the active domain. A stale
+  ID, title or invalid index yields a tool error before any write. The tool
+  chooses the proposal bodies on the server. It uses the same
+  `extract.apply_option` transaction as the HTTP route. Every proposal for
+  one option is staged together. Assistant options default to developer
+  confirmation when the extractor specifies no role. Explain mode refuses
+  this tool. Follow-up turns begin with fresh workbench context.
+- `list_source_tables` returns names, row counts and dataset mappings.
+  `describe_table` returns discovered columns, keys and references for one
+  table. For paged results, pass `next_offset` back as `offset`.
+
 ## Embedding the catalog in another application
 
 The domain imports model and vector contracts from `ihub_core` and ranking
@@ -28,8 +54,9 @@ around a request or test to supply implementations. Nested contexts restore
 the previous services on exit. The assistant enters its native tool loop when
 the model supports tools. The planner requests a JSON object, validates it
 against the typed plan, then checks it with the catalog compiler. Provider
-errors retain the existing assistant error response and rule-based planner
-fallback. Human review and the proposal pipeline apply to every model.
+errors give the assistant a categorized reply and the planner a rule-based
+fallback. The backend logs the exception. Human review and the proposal
+pipeline apply to every model.
 
 The catalog application selects OpenAI Responses with `IHUB_CHAT_MODEL=openai:<model>`.
 Historical `LLM_MODEL` plus `LLM_BASE_URL` settings also select Responses.

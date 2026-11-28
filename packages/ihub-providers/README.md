@@ -102,7 +102,10 @@ incomplete and malformed responses, retries and shared transport admission.
 Separate fixtures cover embeddings and Anthropic. The
 catalog wiring tests exercise its assistant tool loop and JSON planner with
 the installed Responses entry point. These checks use local HTTP fixtures.
-Live OpenAI endpoint verification remains pending.
+A live catalog workbench turn also exercised Responses function calling and
+the model's reply after it received the extraction result. JSON planning,
+embeddings and error cases are verified with fixtures.
+[Verification scope and sample result](../../docs/workspace.md#check-a-change)
 
 ## Anthropic Messages
 

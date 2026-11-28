@@ -112,6 +112,28 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    resolves catalog references into SQL and `runtime.py` executes the query
    through the chosen source. The API returns both the results and their trace.
 
+### Follow a workbench edit
+
+`CatalogProvider` owns the editor and its last extraction. The per-profile
+`<profile>.workbench` browser storage entry holds only SQL, dialect and question.
+Findings and decisions live in memory. The query picker's saved entries come from
+`model.elements.reference_query` in the selected domain and change set.
+
+`GET /api/model` includes `cs_id` and a `draft_revision` fingerprint of the
+model elements. Returning to the workbench checks the current revision. The
+extract view refreshes findings after an option is staged or the revision
+changes. A decision belongs to this query, domain and change set and uses
+the finding kind, title and SQL spans so it can survive renumbering. The
+server's finding ID serves a different purpose. It identifies the particular
+query, finding and options the assistant is permitted to act on.
+
+`POST /api/assistant` and `/api/assistant/context` accept an optional
+`workbench` object with `sql`, `dialect` and `question`. The panel sends it
+from the single-query editor. The full query counts against the required
+context budget. Extraction and Technical catalog discovery use the backend's
+configured source identity. Applying an extracted option writes to the
+local catalog. [Semantic tool contracts](../packages/ihub-semantic/README.md#workbench-authoring)
+
 ## Configuration and data ownership
 
 The historical catalog configuration is loaded when its `config.py` is first
@@ -227,7 +249,7 @@ disappears, then retry with both a populated schema and an empty schema. The
 alert must clear after success, and failures must not appear as an empty schema.
 
 For a focused loop, run `uv run pytest packages/ihub-providers/tests` or
-`uv run pytest apps/catalog/tests/test_assistant_authoring.py`. Provider tests
+`uv run pytest apps/catalog/tests/test_assistant_authoring.py apps/catalog/tests/test_workbench_assistant.py`. Provider tests
 use local JSON fixtures. The two live SQL integration cases opt in via
 `CATALOG_TEST_BLANK_DSN`, or the pair `CATALOG_TEST_SOURCE_DSN` and
 `CATALOG_TEST_LOAD_DSN`, for dedicated integration databases.
@@ -236,8 +258,18 @@ use local JSON fixtures. The two live SQL integration cases opt in via
 For a focused Responses integration check, run
 `uv run pytest packages/ihub-providers/tests apps/catalog/tests/test_wiring.py`.
 These fixtures verify the API selector, credentials, sync and async calls,
-reasoning replay, JSON planning and legacy configuration mapping. Live OpenAI
-endpoint verification remains pending.
+reasoning replay, JSON planning and legacy configuration mapping.
+
+The November 28, 2026 browser check used disposable local authoring catalogs.
+On licensing SQLite it covered dataset onboarding, refreshed findings,
+decisions across reruns, reopening a saved query, reload and edits from
+another session. A live OpenAI Responses turn from **Ask assistant** called
+`parse_reference_query` on the sample licensing SQL and correctly reported
+22 present termination dates in 136 rows. Live model verification covered
+this generation and tool round trip. JSON planning and embeddings have
+fixture coverage. On blank Azure SQL, both pages showed the domain prerequisite,
+creation preserved the editor, and the COUNT evidence after onboarding
+matched a read-only preview using the configured Entra session.
 
 The modeling evaluator launches a fresh process and temporary database. Its
 default checks are deterministic. Add `--output report.json` to save its

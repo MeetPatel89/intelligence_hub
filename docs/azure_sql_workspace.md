@@ -119,16 +119,16 @@ The persona selector controls the prototype's authoring roles. The Azure SQL con
 ## Create your domain
 
 1. Select **j.doe — Developer** in the top-right persona selector.
-2. In the header's **Domain** selector, choose **+ New domain…**.
+2. In **Query workbench** or **Technical catalog**, choose **Create domain** in the notice above the workspace. You can also use **Domain → + New domain…** in the header.
 3. Enter a business-area name, such as `Producer licensing`. The app derives its ID from the name.
-4. The app creates a change set and a domain proposal. Keep that change set active while building the domain.
+4. The app selects the proposed domain and opens a change set if needed. Creating it from the notice keeps you on the same page with your SQL or table selection. Keep that change set active while building the domain.
 5. Open **Domain & values**, enter its purpose and save with **Save to change set**. You can add example questions as you decide which questions your model should support.
 
 The active change set gives you a draft view of proposed definitions. The header's published option lets you view the last published version. You can build and inspect the draft before accepting its proposals.
 
 ## Run your SQL in Query workbench
 
-The UI calls the query lab **Query workbench**. Open it from the left navigation. The blank profile starts with an empty custom query and the `tsql` dialect selected.
+Open **Query workbench** from the left navigation. On first use the blank profile starts with an empty custom query and the `tsql` dialect. The browser remembers your SQL, dialect and question for each profile, including across reloads. Findings and local decisions survive navigation within the tab. After a browser reload, click **Extract** to reconstruct findings for the current draft.
 
 1. Paste a trusted SELECT query, including any CTEs or joins it needs.
 2. Keep **tsql** selected for Azure SQL syntax such as `TOP`, bracketed identifiers and T-SQL date functions.
@@ -153,11 +153,13 @@ The supplied baseline returns 1,000 agents for 1001 and 100 agencies for 1002. B
 
 Click **Extract** to inspect findings derived from your SQL. Each finding identifies its SQL evidence and offers specific actions.
 
-1. On the first extraction, physical tables can appear as **is not published yet** findings. Choose **Publish as draft dataset** for the tables you want to model.
+1. On the first extraction, physical tables can appear as **is not published yet** findings. Choose **Publish as draft dataset** for a table you want to model. Findings refresh automatically against the resulting change set. After the query's tables are mapped, the extractor can show their filters, value mappings and relationships.
 2. Open each new dataset from the left navigation. In **Overview**, give it a business name, a description and a precise answer to **What does one row represent?**. Confirm the fields under **What identifies a row?** against the actual data.
 3. In **Fields**, give the useful columns business names and aliases, arrange default columns and retain the source-column bindings. Save your edits.
-4. Return to Query workbench, paste the same SQL and question again, and click **Extract** using the same active change set. The editor starts fresh when you leave and reopen this page. The extractor can now refer to the draft datasets when proposing relationships, filters and value mappings.
-5. Read the evidence and choose the action that represents the business rule. Use **Not needed** for findings you choose to leave out. **Accept all safe** adds eligible findings to the draft, and excludes decisions about onboarding a new dataset or findings requiring confirmation.
+4. Return to **Query workbench** in the same change set. Your query is still open. If you or another editor changed the draft, the findings refresh when you return.
+5. Read the evidence and choose the action that represents the business rule. **Not needed** dismisses a finding and **undo** brings it back. **Accept all safe** stages the eligible options in sequence and refreshes the findings. Table onboarding and options requiring confirmation remain individual decisions. On repeated extractions of this query, matching findings keep their decisions in this draft.
+
+For a table-backed dataset, the catalog answers counts by counting dataset rows with the applicable filters and grouping. The `COUNT(*)` finding reports the dataset population. `COUNT(column)` also reports how many of those rows have a SQL NULL in the column. Filter to rows with the column present to reproduce that count. The evidence describes the dataset before this query's filters and joins. Verify the effect of joins on row counts. Other aggregates, including sums, averages and distinct counts, stay with the saved SQL.
 
 The **Publish as draft dataset** action creates a local semantic definition. The final **Publish** action happens in Change sets after review.
 
@@ -184,7 +186,13 @@ Inspect the **Value mappings** finding and choose its value-set action. Then ope
 
 Use the same flow with your trusted status queries. For this fixture, license status `7011` means Terminated and `7013` means Active. Individual contract status `'93874864'` means Terminated and `'9992143'` means Completed in the baseline encoding. Each field needs the mapping for its own domain. The reference pack provides the full lists and their provenance. [Canonical values and literal mappings](../data_reference_artefacts/producer_synthetic_data_reference_pack/02_value_mappings.md)
 
-**Save as reference query (evidence)** records the SQL and its question as reviewed evidence. **Promote to a query-backed dataset** additionally makes its result usable as a dataset. Choose the action appropriate to the query you are modeling.
+Under **Keep this query**, **Save as reference query (evidence)** proposes the SQL, dialect and question in the active change set. Use the query picker's **Saved queries** group to reopen a reference query from the active domain, including one staged in the current draft. **Promote to a query-backed dataset** additionally makes the result usable as a dataset.
+
+## Discuss a workbench finding
+
+Choose **Ask assistant** on a finding for a read-only explanation. The panel shows the current query under **Working on**. A message sent from **Extract one query** includes the editor's SQL, dialect and question. With a tool-capable model, these are part of the request to the configured provider. Dataset pages use the selected catalog element as context.
+
+To stage a change, send a new message naming the option, for example, “Propose the dataset for the first unmapped table in this query.” The assistant reads the latest draft, rechecks the finding and stages its server-generated proposals with evidence and a confirming role. If a finding has changed, ask it to inspect the query again. Review proposals in the active change set. With the model off, the panel can still explain extraction findings and you can apply their options directly in the workbench.
 
 ## Validate, review and publish
 

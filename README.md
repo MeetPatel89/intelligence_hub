@@ -210,6 +210,9 @@ There is no login. The persona switcher in the header sends `X-User` / `X-Role` 
 
 The assistant assembles the selected element, certification, draft proposals/questions, required dependencies,
 element decisions, domain conventions, search candidates and conversation history in the design's priority order.
+On **Query workbench**, it also receives the SQL, dialect, question and active domain. Choose **Ask assistant**
+on a finding for an explanation, or ask it to stage a particular option for review. It can inspect source
+tables and columns, parse the current SQL and propose the option with evidence and a confirming role.
 `ASSISTANT_INPUT_TOKEN_BUDGET` defaults to `32768`. It uses a conservative UTF-8 byte estimate plus message/tool
 overhead, not a model-specific tokenizer. Required definitions are kept whole; an oversized request stops before
 calling the LLM and asks for a narrower selection. Recent messages stay verbatim when they fit, and older messages
@@ -278,9 +281,10 @@ certifications; substantive edits still invalidate their affected aspects, and a
 3. **Review and publish.** Open the change set: business-language diff, YAML diff, impact (5 rows → 2). Accept and publish.
    The same question now returns 2 rows and the issue is resolved. As `m.chen`, Home says the report was fixed and in
    which version.
-4. **Paste SQL.** As `j.doe`, open *Query workbench*, pick a sample, *Run* to preview it and *Extract*; *Accept all safe* takes
-   what needs no decision. The "Holder type as written by another team" sample conflicts with the published rule and shows
-   the crosstab evidence.
+4. **Extract trusted SQL.** As `j.doe`, open *Query workbench*, pick a sample, choose *Run* to preview it and click *Extract*.
+   In an empty workspace, *Create domain* enables extraction. Staging an option or choosing *Accept all safe* refreshes
+   the findings against the draft. You can leave to edit a dataset and return to the query. Choose *Save as reference
+   query (evidence)* to put it in the active domain's *Saved queries* picker.
 5. **Compare variants.** *Query workbench* → *Compare variants* → *Compare*. The four licensing queries are compared on
    structure and on every producer/state in the data; the cases that tell them apart (no key row, both key rows) become
    counterexample tests for the semantics you pick.
@@ -325,8 +329,8 @@ What is worth carrying into the main project:
 | 2 Roles, certification, questions | Role guard (viewer read-only); certification per dataset, field, relationship and value set, per aspect; states Draft / Uncertified / Certified / Stale (a dependency changed) / Failing (check or verified example fails); role inbox; answers become proposals; confirmed published renames carry certifications and decisions while preserving staleness | — |
 | 3 Screens | All nine screens, right panel (Assistant / Inspector with dependents), header search, change set selector, domain selector with a second seeded domain; review with approve / request changes; conflicts shown base / proposed / current with one-click resolution | — |
 | 4 Model as code | Code tab round-trip (YAML/JSON), zip export/import with base version and three-way merge, tombstones, unknown-key rejection, JSON Schema, long SQL in `sql/*.sql` files, rename detection with reference updates | Git sync; Ossie adapter |
-| 5 Reference query | Extraction with span linking both ways, evidence, conflicts; Run preview; "Accept all safe"; CTE, UNION, window (survivor rule) and pre-filtered derived-table findings; save as evidence, promote to a query-backed dataset or relationship; compare view for several variants with counterexample tests | Batch mode (many files / query history) |
-| 6 Assistant | Bounded context with full required dependencies and abbreviated older history; lexical + optional embedding retrieval; 10 tools; read-only explain; interview / fix; proposals with evidence and required confirmation; owner questions; review-outcome metrics; isolated synthetic evaluation CLI | Production-derived evaluation cases and model-specific token accounting |
+| 5 Reference query | SQL preview, linked spans and draft-aware findings, bulk safe options, COUNT evidence, saved queries per domain, CTE/UNION/window analysis, promotion to datasets or relationships, comparison with counterexample tests | Batch mode (many files / query history) |
+| 6 Assistant | Required workbench and selection context, lexical and optional embedding retrieval, source discovery, extraction and proposal tools, read-only explanations, owner questions, review metrics, synthetic evaluations | Production-derived evaluation cases and model-specific token accounting |
 | 7 Memory | Published model, verified examples as publish gates, decision log incl. rejections with "element changed since recorded" flags, conventions, correction loop with reporter notification, session overrides (never saved), one-click counterexample from a rejection | — |
 
 The catalog store uses SQLite. The prototype also uses a rule-based planner for a small question grammar and header-based identity.

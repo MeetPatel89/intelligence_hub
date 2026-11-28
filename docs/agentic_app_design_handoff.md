@@ -460,7 +460,9 @@ tool schemas through `strict: false`. [Provider wire and continuation contract](
 
 Provider verification uses local HTTP fixtures. The catalog integration tests
 exercise the real assistant tool loop and JSON planner through Responses.
-Live OpenAI endpoint verification remains pending. MetIQ chat capabilities
+One live OpenAI Responses assistant turn also exercised workbench context,
+function calling and continuation with the tool result.
+[Verification record](workspace.md#check-a-change). MetIQ chat capabilities
 remain provisional pending company endpoint confirmation.
 [MetIQ configuration and validation](../packages/ihub-metiq/README.md)
 
