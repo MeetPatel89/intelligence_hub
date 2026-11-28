@@ -15,6 +15,7 @@ package = false
 members = ["packages/*", "apps/catalog"]
 
 [tool.uv.sources]
+ihub-core = { workspace = true }
 ihub-semantic = { workspace = true }
 catalog-app = { workspace = true }
 

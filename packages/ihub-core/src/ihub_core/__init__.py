@@ -1,0 +1,22 @@
+"""Public Intelligence Hub contracts. This package requires only Python 3.13+."""
+
+from .errors import (
+    AuthenticationError, ContentFilterError, ContextLengthError, InvalidRequestError, MissingDependencyError,
+    ProviderError, ProviderTimeoutError, RateLimitError, ResponseFormatError, RetryPolicy, UnavailableError,
+)
+from .models import (
+    ChatCapabilities, ChatModel, ChatRequest, ChatResponse, Embedder, Embeddings, Message, Purpose,
+    Role, TextPart, ToolCall, ToolSpec, Usage,
+)
+from .plugins import load_plugin
+from .telemetry import NoOpTelemetry, Span, Telemetry
+from .vectors import And, Collection, Eq, Filter, In, Metric, Not, Or, Scalar, VectorHit, VectorRecord, VectorStore, matches
+
+__all__ = [
+    "And", "AuthenticationError", "ChatCapabilities", "ChatModel", "ChatRequest", "ChatResponse", "Collection",
+    "ContentFilterError", "ContextLengthError", "Embedder", "Embeddings", "Eq", "Filter", "In", "InvalidRequestError",
+    "Message", "Metric", "MissingDependencyError", "NoOpTelemetry", "Not", "Or", "ProviderError",
+    "ProviderTimeoutError", "Purpose", "RateLimitError", "ResponseFormatError", "RetryPolicy", "Role", "Scalar",
+    "Span", "Telemetry", "TextPart", "ToolCall", "ToolSpec", "UnavailableError", "Usage", "VectorHit", "VectorRecord",
+    "VectorStore", "load_plugin", "matches",
+]

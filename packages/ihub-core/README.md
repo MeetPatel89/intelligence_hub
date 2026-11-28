@@ -1,0 +1,22 @@
+# ihub-core
+
+Import public types from `ihub_core`. This is the dependency root for all hub
+packages and has no runtime dependencies. Consumers accept the structural
+`ChatModel`, `Embedder`, `VectorStore` and `Telemetry` protocols.
+Changes to this API follow semantic versioning.
+
+Construct a `ChatRequest` from a tuple of messages. Use `Message.from_text`
+for user, system and tool turns. Assistant responses carry typed text parts and
+tool calls. A tool call retains JSON argument text so a caller can return a
+validation error to the model. Tool results carry the originating call ID.
+Check the model's capabilities before requesting tools or JSON output.
+
+Embedders distinguish document and query purposes and return ordered vectors
+with aggregate token usage. Collection identity includes dimensions, metric
+and embedding model. Query results sort by descending score, then ascending ID.
+Filters compose over scalar metadata. Missing keys fail equality and membership.
+
+`RetryPolicy` expresses a total per-call budget in seconds. Only rate limits,
+timeouts and unavailable services are retryable. `load_plugin(group, name)`
+loads exactly one installed entry point. Tests can inject `FakeChatModel` with
+a script or callback and `FakeEmbedder` with a deterministic text encoder.
