@@ -95,6 +95,16 @@ selects another collection. A deployment can rebuild that directory from its
 catalog and source metadata. Keep the authoring database when replacing the
 derived index. [Configuration variables and precedence](../apps/catalog/README.md)
 
+Use `IHUB_CHAT_MODEL=openai:<model>` for OpenAI Responses. Select
+`openai-chat:<model>` for a Chat Completions gateway. Both selectors use
+`OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` and
+`LLM_BASE_URL` settings select the Chat Completions adapter. Embeddings
+continue to use `openai:<model>` with the embeddings endpoint. This selection
+lets new integrations follow the Responses recommendation while preserving
+the wire format required by existing gateways. The provider guide covers
+reasoning continuation, function calling and JSON output.
+[OpenAI provider kit](../packages/ihub-providers/README.md)
+
 ## Extend an integration
 
 For a model provider, implement a pure codec that builds the request, parses a

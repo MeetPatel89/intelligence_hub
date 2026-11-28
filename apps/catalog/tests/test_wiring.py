@@ -7,14 +7,14 @@ from catalog_api.app import app
 from catalog_api.settings import Settings
 from catalog_api.wiring import open_services
 from ihub_providers import HttpTransport
-from ihub_semantic import ai, retrieval, store
+from ihub_semantic import ai, assistant, planner, retrieval, store
 
 
 def test_precedence_and_independent_legacy_endpoints():
     env = {"LLM_BASE_URL": "https://chat.invalid/v1", "LLM_API_KEY": "chat-key", "LLM_MODEL": "old",
            "EMBEDDING_MODEL": "vec", "EMBEDDING_BASE_URL": "https://embed.invalid/v1", "EMBEDDING_API_KEY": "emb-key"}
     settings = Settings.from_env(env)
-    assert settings.chat_model == "openai:old" and settings.embedding_model == "openai:vec"
+    assert settings.chat_model == "openai-chat:old" and settings.embedding_model == "openai:vec"
     assert settings.chat_env["OPENAI_BASE_URL"] == env["LLM_BASE_URL"]
     assert settings.embedding_env["OPENAI_BASE_URL"] == env["EMBEDDING_BASE_URL"]
     assert settings.embedding_env["OPENAI_API_KEY"] == env["EMBEDDING_API_KEY"]
@@ -22,6 +22,62 @@ def test_precedence_and_independent_legacy_endpoints():
                                       "OPENAI_BASE_URL": "https://new.invalid/v1"})
     assert modern.chat_model == "anthropic:new" and modern.embedding_env["OPENAI_BASE_URL"] == "https://new.invalid/v1"
     assert Settings.from_env({"LLM_MODEL": "missing-endpoint"}).chat_model is None
+
+
+def test_explicit_openai_selector_uses_responses_with_legacy_credentials():
+    settings = Settings.from_env({"IHUB_CHAT_MODEL": "openai:new", "LLM_MODEL": "old",
+                                  "LLM_BASE_URL": "https://gateway.invalid/v1", "LLM_API_KEY": "legacy-key"})
+    assert settings.chat_model == "openai:new"
+    assert settings.chat_env["OPENAI_API_KEY"] == "legacy-key"
+
+    calls = []
+    output = [
+        {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque-fixture"},
+        {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "get_memory",
+         "arguments": '{"element":"dataset:licenses/fields/status"}'},
+    ]
+
+    def handle(request):
+        assert request.url == "https://gateway.invalid/v1/responses"
+        assert request.headers["authorization"] == "Bearer legacy-key"
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            return httpx.Response(200, json={"status": "completed", "output": output})
+        text = '{"dataset":"licenses","columns":["status"]}' if "text" in body else "Ready"
+        return httpx.Response(200, json={"status": "completed", "output": [
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}]})
+
+    transport = HttpTransport(transport=httpx.MockTransport(handle))
+    with open_services(settings, transport=transport):
+        result = assistant.chat([{"role": "user", "content": "Read the status field's decision history"}],
+                                {"kind": "dataset", "id": "licenses", "sub": "fields/status"}, None,
+                                {"name": "Developer", "role": "developer"})
+        assert result["llm"] and result["reply"] == "Ready"
+        assert result["tool_log"][0]["tool"] == "get_memory"
+        assert calls[1]["input"][:-1] == calls[0]["input"] + output
+        assert calls[1]["input"][-1]["type"] == "function_call_output"
+        assert calls[1]["input"][-1]["call_id"] == "call_1"
+        planned = planner.plan_llm("List license statuses", store.published_model(), None, [])
+        assert planned["planner"] == "llm" and planned["plan"].columns == ["status"]
+        assert calls[2]["text"] == {"format": {"type": "json_object"}}
+    transport.close()
+
+
+def test_legacy_chat_configuration_keeps_chat_completions_wire_format():
+    settings = Settings.from_env({"LLM_MODEL": "old", "LLM_BASE_URL": "https://gateway.invalid/v1"})
+
+    def handle(request):
+        assert request.url.path == "/v1/chat/completions"
+        assert "messages" in json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Ready"}, "finish_reason": "stop"}]})
+
+    transport = HttpTransport(transport=httpx.MockTransport(handle))
+    with open_services(settings, transport=transport):
+        result = assistant.chat([{"role": "user", "content": "Hello"}], None, None,
+                                {"name": "Developer", "role": "developer"})
+        assert result["llm"] and result["reply"] == "Ready"
+    transport.close()
 
 
 def test_lifespan_propagates_capabilities_to_sync_routes(monkeypatch):
