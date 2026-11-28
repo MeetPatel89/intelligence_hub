@@ -40,9 +40,9 @@ a script or callback and `FakeEmbedder` with a deterministic text encoder.
 
 Model profiles describe a deployment's context and output limits, token encoding,
 safety margin, optional native counting and optional prices in USD per million
-tokens. A chat model exposes its profile and counts the input to a ChatRequest.
-A TokenCount identifies the method and the number of opaque messages. Usage
+tokens. A chat model exposes its profile and counts the input to a `ChatRequest`.
+A `TokenCount` identifies the method and the number of opaque messages. Usage
 includes cache reads and writes within input and reasoning within output.
-Total-only reports use unattributed_tokens. A response with missing usage sets
-reported to false. CallStats records HTTP attempts and body bytes across retries.
-Calibration learns a bounded rolling percentile using only caller-supplied samples.
+Total-only reports use `unattributed_tokens`. A response with missing usage sets
+`reported=False`. `CallStats` records HTTP attempts and body bytes across retries.
+`Calibration` learns a bounded rolling percentile using only caller-supplied samples.

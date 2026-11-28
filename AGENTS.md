@@ -26,8 +26,9 @@ OpenAI embeddings use the separate `openai` embedder entry point.
 `ChatModel` and `ChatRequest` are provider-neutral generation contracts.
 Preserve returned assistant `Message` objects when extending tool-loop
 history. The Responses codec replays their `provider_data` to carry forward
-encrypted reasoning and function calls. The assistant budget and opt-in
-telemetry content capture include this data. See the
+encrypted reasoning and function calls. Route generation and embedding usage through the semantic accountant.
+Estimate opaque continuation state from retained output usage. Count HTTP bytes
+separately for payload limits. Opt-in content capture includes continuation items. See the
 [provider guide](packages/ihub-providers/README.md) for the wire contract,
 state ownership and fixture-based verification.
 

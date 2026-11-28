@@ -213,13 +213,12 @@ element decisions, domain conventions, search candidates and conversation histor
 On **Query workbench**, it also receives the SQL, dialect, question and active domain. Choose **Ask assistant**
 on a finding for an explanation, or ask it to stage a particular option for review. It can inspect source
 tables and columns, parse the current SQL and propose the option with evidence and a confirming role.
-`ASSISTANT_INPUT_TOKEN_BUDGET` defaults to `32768`. It uses a conservative UTF-8 byte estimate plus message/tool
-overhead, not a model-specific tokenizer. Required definitions are kept whole; an oversized request stops before
-calling the LLM and asks for a narrower selection. Initial context reserves room for tool results and provider
-continuation data. Recent messages take priority over optional search results, and older messages become explicitly
-abbreviated excerpts. Large completed tool exchanges can refresh from recorded observations and saved mutation
-receipts, with at most two restarts per turn. The assistant's **What I looked at** panel shows the budget,
-omissions and retrieval mode. Explain mode is read-only, including when the model requests a write tool.
+The assistant estimates each request in model tokens and reconciles it with the provider's reported usage.
+Without a configured model window, the input allowance is 32,768 tokens. Recent conversation and required
+definitions take priority over optional search results. Under pressure, the assistant can shorten earlier reads
+and resume from saved proposal and question receipts. **What I looked at** shows the largest input, the usage
+for each call, and total turn consumption. Editors can see domain usage on Home. Explain mode remains read-only.
+[Deployment settings and workbench replay](docs/workspace.md#token-accounting-and-run-limits)
 
 Catalog retrieval ranks business names, aliases, definitions, examples and discovered technical objects, scoped to
 the active domain. It works offline. To combine lexical ranking with semantic
@@ -332,7 +331,7 @@ What is worth carrying into the main project:
 | 3 Screens | All nine screens, right panel (Assistant / Inspector with dependents), header search, change set selector, domain selector with a second seeded domain; review with approve / request changes; conflicts shown base / proposed / current with one-click resolution | — |
 | 4 Model as code | Code tab round-trip (YAML/JSON), zip export/import with base version and three-way merge, tombstones, unknown-key rejection, JSON Schema, long SQL in `sql/*.sql` files, rename detection with reference updates | Git sync; Ossie adapter |
 | 5 Reference query | SQL preview, linked spans and draft-aware findings, bulk safe options, COUNT evidence, saved queries per domain, CTE/UNION/window analysis, promotion to datasets or relationships, comparison with counterexample tests | Batch mode (many files / query history) |
-| 6 Assistant | Required workbench and selection context, lexical and optional embedding retrieval, source discovery, extraction and proposal tools, read-only explanations, owner questions, review metrics, synthetic evaluations | Production-derived evaluation cases and model-specific token accounting |
+| 6 Assistant | Required workbench and selection context, lexical and optional embedding retrieval, source discovery, extraction and proposal tools, read-only explanations, owner questions, review metrics, model-aware token accounting, synthetic evaluations | Production-derived evaluation cases |
 | 7 Memory | Published model, verified examples as publish gates, decision log incl. rejections with "element changed since recorded" flags, conventions, correction loop with reporter notification, session overrides (never saved), one-click counterexample from a rejection | — |
 
 The catalog store uses SQLite. The prototype also uses a rule-based planner for a small question grammar and header-based identity.

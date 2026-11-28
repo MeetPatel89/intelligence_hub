@@ -41,28 +41,29 @@ source cannot be discovered.
   `describe_table` returns discovered columns, keys and references for one
   table. For paged results, pass `next_offset` back as `offset`.
 
-The assistant's default `ASSISTANT_INPUT_TOKEN_BUDGET` is `32768`, measured
-with a conservative UTF-8 byte estimate including tool schemas and provider
-continuation data. Initial context reserves up to one third of this allowance
-(capped at 12,288 units) for tool exchanges. Required definitions remain whole,
-and recent conversation takes priority over optional catalog search results.
-If a tool exchange outgrows the allowance, optional context is removed first.
-After all outstanding tools finish, the assistant can start a fresh exchange
-from their recorded observations and every mutation receipt. It retains recent
-conversation when it fits, explicitly counts omitted read results, and permits
-at most two such restarts within the existing eight-call loop. Active exchanges
-always replay returned assistant messages intact. A restart replaces completed
-exchanges as a whole. Previously executed writes retain their proposal or
-question identifiers, and the assistant is instructed to reuse those receipts.
+`accounting.run` scopes a `TokenAccountant` to an assistant turn, planner invocation or Studio artifact.
+Nested retrieval and metered embedding batches contribute to the same run. Studio queries in a batch
+remain independent. Standalone retrieval creates its own run. Each provider attempt uses the remaining
+run deadline. An in-flight source tool can finish before the workflow checks its deadline again.
 
-The response's `context_budget` records initial size, the largest prospective
-request (`peak`), the current size (`used`), model calls, continuation restarts,
-peak provider-data and tool-result bytes, and reported provider token totals.
-The prospective peak may exceed the limit when context was reduced before
-sending. `exhausted` identifies a budget stop after tool execution. Provider
-token totals cover successful calls across this HTTP turn and are available
-only when supplied by the provider. These additive JSON fields use the existing
-assistant run record and require no storage migration.
+The accountant seeds its local correction from the most recent 200 eligible ledger samples per model,
+operation and counting method. Until 20 samples exist, it uses the configured prior. The learned p95
+ratio replaces the prior and is clamped to the profile ceiling. For an intact assistant exchange,
+the last reported input anchors the next estimate. New text and estimated retained output are added
+once. After compaction, a fresh estimate includes a separate allowance for each opaque message.
+Missing output usage falls back to historical p95 output, then the profile reserve.
+
+At 75% of capacity the assistant drops optional context and can shorten completed read results.
+At the hard limit it can restart from saved observations and write receipts, then trim earlier history.
+Active assistant messages and tool call IDs stay paired. A provider context rejection can trigger at
+most two compact-and-retry attempts. Oversized required evidence remains available in the draft.
+
+Catalog initialization adds the `model_calls` table and indexes to existing SQLite catalogs. Rows contain
+numeric measurements, feature, model, run, actor, domain and sanitized error class. Prompts, SQL,
+continuation payloads and returned source records are excluded. Per-call measurement is available even
+if a later step stops. Assistant records link to those calls through their existing run ID. Version 2 of
+the assistant budget includes estimates, usage, soft and hard limits, compactions and the stop reason.
+Historical run records keep their original units. [Budget settings and replay](../../docs/workspace.md#token-accounting-and-run-limits)
 
 ## Embedding the catalog in another application
 
@@ -85,7 +86,7 @@ The catalog application selects OpenAI Responses with `IHUB_CHAT_MODEL=openai:<m
 Historical `LLM_MODEL` plus `LLM_BASE_URL` settings also select Responses.
 The provider implements the neutral `ChatModel` contract. The assistant keeps each
 returned message intact during its tool loop, including opaque `provider_data`
-needed for reasoning continuation. The context budget includes that data.
+needed for reasoning continuation. The accountant estimates its retained tokens from output usage.
 The Responses provider uses `store: false` and application-owned history.
 The UI sends text history on subsequent HTTP requests, while each request's
 tool loop retains complete provider output. The planner's JSON-object request

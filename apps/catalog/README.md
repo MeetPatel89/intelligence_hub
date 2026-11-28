@@ -110,27 +110,28 @@ The `openai` generation codec sends `POST /responses` with `store: false`
 and requests encrypted reasoning items. The assistant keeps each returned
 message intact during its tool loop. Its `provider_data` holds the ordered
 output items, including reasoning, message phases and function calls. Tool
-results use the response's `call_id`. The context budget includes these
-items, and `IHUB_CAPTURE_CONTENT=true` includes them in captured telemetry.
+results use the response's `call_id`. Output usage informs their retained-token estimate.
+Enabling `IHUB_CAPTURE_CONTENT=true` includes these items in captured telemetry.
 The UI supplies text history on later HTTP requests. Each request assembles
 fresh catalog context and preserves complete output through its own tool loop.
 
-`ASSISTANT_INPUT_TOKEN_BUDGET` defaults to `32768` conservative UTF-8 units,
-including tool definitions and provider continuation data. Initial context
-reserves space for tools and prioritizes recent conversation over optional
-search results. Completed tool exchanges can refresh from recorded results
-and saved mutation receipts up to twice per turn. The **What I looked at**
-panel shows the largest input estimate, peak provider continuation and tool
-result bytes, context refreshes, model request count, and token totals when
-the provider reports them. The largest estimate includes context reduced
-before sending, while reported tokens cover successful requests across the
-turn. The full required SQL and catalog definitions retain the hard budget
-check. Existing assistant run JSON records accept these additional diagnostics
-without a database migration. Restart the backend to load this behavior.
+Set `IHUB_MODEL_PROFILES_FILE` to a JSON file keyed by the exact chat or embedding model ID to configure
+its context window, output reserve, encoding, initial margin, native counting and prices. The default
+input allowance is 32,768 tokens when the window is unknown. `ASSISTANT_INPUT_TOKEN_BUDGET` is an
+optional ceiling. Restart the backend after changing settings.
+
+`GET /api/status` exposes the active counting method under `token_counting.chat` and
+`token_counting.embedding` for configured clients. Editors can query `GET /api/usage` with
+`group_by=feature|model|author|day` and an optional `domain`. The response contains `groups`
+with cumulative execution, attempts, pricing coverage and errors, and `calibration` with sample
+counts, factors and median/p95 absolute percentage error within the requested scope. A null price
+indicates missing rates. On Home the usage summary follows the selected domain. In the assistant,
+expand **What I looked at** to inspect estimates and reported usage per call, turn totals, and context reductions.
+[All budget controls, pricing units and replay instructions](../../docs/workspace.md#token-accounting-and-run-limits)
 
 The planner requests a JSON object through `text.format`. Function definitions
 use `strict: false` to retain the existing optional and arbitrary-object tool
-schemas. Generation options use model defaults. Provider refusals and incomplete
+schemas. The accountant supplies the output limit for each generation request. Provider refusals and incomplete
 responses enter the existing assistant error handling or planner fallback.
 [Response parsing, errors and continuation](../../packages/ihub-providers/README.md#openai-conversation-state)
 

@@ -99,12 +99,12 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    proposal and owner-question APIs.
    Keep returned assistant messages intact in the tool loop. Their opaque
    `provider_data` can contain continuation items required by reasoning models.
-   The context budget includes this data and content capture treats it as
-   part of the response.
+   Reported output usage supplies the retention estimate for these items.
+   Opt-in content capture treats them as part of the response.
    Initial context reserves room for tools and prioritizes recent conversation
    over optional search results. A large completed tool exchange can trigger
    a fresh exchange carrying recorded observations and mutation receipts.
-   There are at most two restarts per turn. Active provider messages remain
+   The default allows two restarts per turn. Active provider messages remain
    intact until that exchange completes. Run budgets distinguish prospective
    peak size, the current input estimate, and provider-reported token totals.
    The OpenAI Responses codec sends this history as ordered input items with
@@ -312,3 +312,99 @@ documented in the [implementation and operations guide](knowledge_studio.md).
 Run a disposable two-query workspace with
 `uv run python samples/producer_licensing/studio_demo.py` after building the UI.
 The dedicated browser check is `npm --prefix apps/catalog/ui run test:studio`.
+
+## Token accounting and run limits
+
+Core defines the measurement contracts. Providers count the formatted request and return usage and
+transport statistics. The semantic accountant budgets each assistant turn, planner request, Studio
+query analysis and standalone retrieval. The catalog app selects deployment profiles at startup.
+
+Local tokenization is the default. Encoding resolution tries the profile, tiktoken's model mapping,
+then `o200k_base`. Anthropic uses a proxy encoding and a separate calibration series. Prepopulate
+`TIKTOKEN_CACHE_DIR` with the deployment's encoding for offline use. If the encoding cannot load,
+the client switches to a Unicode character estimate. A profile can opt in to the provider's counting
+endpoint. Failure switches the client to local estimation for its lifetime. Inspect the active
+method for each configured model at `/api/status`.
+
+Set `IHUB_MODEL_PROFILES_FILE` to a JSON object keyed by the configured `provider:model`.
+An alias can specify its underlying family independently of the wire API. This minimal example
+selects an encoding and family for an internal deployment.
+
+```json
+{
+  "openai:internal-chat": {
+    "family": "openai",
+    "encoding": "o200k_base",
+    "native_count": false
+  }
+}
+```
+
+| Profile field | Meaning |
+| --- | --- |
+| `context_window`, `max_output_tokens` | Deployment limits in tokens. Capacity subtracts the output reserve and, for tool-enabled requests, the tool-result reserve. With a known window and no explicit output size, the reserve is the smaller of 4,096 or one quarter of the window. |
+| `safety_margin`, `factor_ceiling` | Cold-start margin defaults to 0.15 for OpenAI and 0.30 for Anthropic. At 20 eligible observations the rolling p95 ratio replaces the margin. The correction is bounded between 1 and the ceiling (default 3). |
+| `opaque_reserve` | Starting allowance per unknown continuation, default 1,024 tokens. Reported output and historical retention take precedence. |
+| `prices` | USD per million tokens. Supply `input` and `output` from the deployment contract. Optional `cached_input` and `cache_write` default to the ordinary input rate. |
+
+| Environment setting | Default | Scope |
+| --- | ---: | --- |
+| `ASSISTANT_INPUT_TOKEN_BUDGET` | Unset | Optional per-request input ceiling. Without a model window the input allowance is 32,768 tokens. |
+| `ASSISTANT_TOOL_RESULT_RESERVE_TOKENS` | 2,048 | Context space reserved within a configured window for tool use. |
+| `ASSISTANT_CONTEXT_SOFT_RATIO` | 0.75 | Fraction of input capacity at which optional context and older read results can be reduced. |
+| `ASSISTANT_MAX_RUN_TOKENS`, `ASSISTANT_MAX_RUN_COST_USD` | Unset | Independent cumulative limits, including embeddings and estimated usage when a report is missing. |
+| `ASSISTANT_MAX_MODEL_CALLS`, `ASSISTANT_MAX_TOOL_CALLS` | 8, 24 | Generation and tool invocations per run. Transport retries are tracked separately. |
+| `ASSISTANT_MAX_CONTEXT_REFRESHES`, `ASSISTANT_MAX_CONTEXT_RETRIES` | 2, 2 | Fresh exchanges and retries after a provider context rejection. Provider context retries are capped at two. |
+| `ASSISTANT_MAX_RUN_SECONDS` | Unset | Wall-clock limit shared with provider slot waits, timeouts and retries. |
+| `ASSISTANT_MAX_REQUEST_BYTES`, `ASSISTANT_MAX_TOOL_RESULT_BYTES` | 4,194,304 and 6,000 | Encoded HTTP request body limit and byte limit for an individual recorded tool result. |
+
+Prices are recorded in micro-USD at call time. A cost cap requires prices for every selected model,
+including the embedder. A completed call with missing usage charges estimated tokens. Admission
+rejections for authentication, rate, invalid input or context size are recorded separately at zero
+tokens when no usage is supplied. An uncertain transport failure records an estimated charge.
+A total-only report contributes to execution without supplying an input calibration sample. Its cost,
+when rates exist, is a conservative estimate using the highest configured rate. Estimates can differ
+from subsequent provider measurements. Reconciliation records any overrun and stops further model or
+tool work. The assistant retains already-created proposal and question IDs.
+
+### Replaying the workbench conversation
+
+The offline Responses fixture exercises ordered encrypted reasoning, function calls and results using
+an injected encoder and synthetic provider usage. These are measurements from the regression test.
+The byte column reproduces the previous counter on the exact messages and tool schemas sent.
+
+| Fixture call | Former byte estimate | Corrected input estimate (tokens) | Fixture reported input (tokens) |
+| ---: | ---: | ---: | ---: |
+| 1 | 17,052 | 5,046 | 2,650 |
+| 2 | 41,936 | 3,706 | 3,250 |
+| 3 | 64,154 | 3,418 | 3,520 |
+| 4 | 89,059 | 4,591 | 3,770 |
+
+The four calls completed with one pending proposal and zero context restarts. Each tool result retained
+its original call ID. The last request carried all three encrypted reasoning items.
+
+The November 28, 2026 opt-in live replay used the configured `openai:gpt-6-luna` endpoint with local tiktoken, lexical
+retrieval, a temporary SQLite licensing catalog and a 32,768-token input allowance. The first turn
+asked about the missing row meaning. The second supplied the license-line identifier. Both turns
+completed with zero context restarts. The live model did not create a proposal in this run.
+
+| Live turn | Call | Former byte estimate | Corrected input estimate (tokens) | Provider-reported input (tokens) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 17,243 | 5,376 | 3,436 |
+| 1 | 2 | 24,607 | 4,297 | 4,142 |
+| 2 | 1 | 16,773 | 5,113 | 3,311 |
+| 2 | 2 | 29,661 | 5,575 | 5,178 |
+| 2 | 3 | 36,943 | 5,546 | 5,510 |
+
+Run the fixture offline or explicitly opt into a live call with the configured deployment. The live
+script creates disposable sample data and prints numeric diagnostics. Provider responses and tool
+choices can vary between runs.
+
+```bash
+uv sync --frozen
+uv run pytest -q -s apps/catalog/tests/test_wiring.py -k responses_opaque_replay
+IHUB_LIVE_TOKEN_REPLAY=1 uv run tools/replay_token_usage.py
+uv run tools/check.py
+npm --prefix apps/catalog/ui run build
+npm --prefix apps/catalog/ui run test:studio
+```
