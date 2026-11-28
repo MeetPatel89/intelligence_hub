@@ -99,6 +99,10 @@ class ChatRequest:
     json_output: bool = False
     max_output_tokens: int | None = None
 
+    def __post_init__(self):
+        if self.max_output_tokens is not None and (type(self.max_output_tokens) is not int or self.max_output_tokens < 1):
+            raise ValueError("max_output_tokens must be a positive integer")
+
 
 @dataclass(frozen=True)
 class ChatResponse:

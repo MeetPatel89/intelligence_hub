@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import Sequence
 from contextlib import contextmanager
-from ihub_core.errors import run_deadline
 from dataclasses import replace
 import math
 from time import monotonic, sleep
@@ -12,6 +11,7 @@ from ihub_core import (
     CallStats, ChatRequest, ChatResponse, Embeddings, InvalidRequestError, ModelProfile, NoOpTelemetry, ProviderError,
     ProviderTimeoutError, Purpose, ResponseFormatError, RetryPolicy, Telemetry, TokenCount, Usage, load_plugin,
 )
+from ihub_core.errors import run_deadline
 from ihub_core.tokens import heuristic_request
 from .codec import Binding, EmbeddingRequest, HttpResult
 from .counting import LocalCounter
@@ -41,12 +41,19 @@ class Runner:
             raise codec.error(result)
         try:
             return codec.parse(result, request)
-        except ProviderError as exc:
-            if hasattr(codec, "usage") and isinstance(result.body, dict):
-                exc.usage = codec.usage(result.body)
-            raise
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError) as exc:
             raise ResponseFormatError("Malformed provider response") from exc
+
+    def _failure_stats(self, error: ProviderError, response: HttpResult | None, stats: CallStats) -> CallStats:
+        if response is None:
+            stats += CallStats()
+        elif isinstance(response.body, dict) and (usage := getattr(self.binding.codec, "usage", None)):
+            try:
+                error.usage = usage(response.body)
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                pass  # Malformed usage cannot replace the original provider error.
+        error.stats = stats
+        return stats
 
     def _deadline(self) -> float:
         deadline = monotonic() + self.retry.deadline
@@ -83,9 +90,7 @@ class Runner:
                     finish(result)
                     return result
                 except ProviderError as exc:
-                    if response is None:
-                        stats += CallStats()
-                    exc.stats = stats
+                    stats = self._failure_stats(exc, response, stats)
                     sleep(self._delay(exc, attempt, deadline))
 
     async def arun(self, operation, request):
@@ -105,9 +110,7 @@ class Runner:
                     finish(result)
                     return result
                 except ProviderError as exc:
-                    if response is None:
-                        stats += CallStats()
-                    exc.stats = stats
+                    stats = self._failure_stats(exc, response, stats)
                     await asyncio.sleep(self._delay(exc, attempt, deadline))
 
     def close(self):

@@ -3,9 +3,28 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from ihub_core import ChatRequest, Message, ModelProfile, ToolCall, ToolSpec, Usage
-from ihub_providers import HttpTransport, create_chat_model
+from ihub_core import ChatRequest, Message, ModelProfile, ResponseFormatError, RetryPolicy, ToolCall, ToolSpec, Usage
+from ihub_providers import HttpTransport, create_chat_model, create_embedder
 from ihub_providers import counting
+
+
+def test_invalid_embedding_retains_usage_and_transport_stats_across_retries():
+    requests = []
+    def respond(request):
+        requests.append(request)
+        if len(requests) == 1:
+            return httpx.Response(503, json={"error": {"code": "unavailable"}})
+        return httpx.Response(200, json={"data": [], "usage": {"prompt_tokens": 42}})
+    transport = HttpTransport(transport=httpx.MockTransport(respond))
+    client = create_embedder("openai:fixture", env={}, transport=transport, retry=RetryPolicy(base_delay=0))
+    try:
+        with pytest.raises(ResponseFormatError) as failure:
+            client.embed(["a"])
+        assert failure.value.usage == Usage(42)
+        assert failure.value.stats.attempts == 2
+        assert failure.value.stats.request_bytes == sum(len(r.content) for r in requests)
+    finally:
+        transport.close()
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])

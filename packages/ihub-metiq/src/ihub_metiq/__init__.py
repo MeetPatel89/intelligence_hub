@@ -66,11 +66,15 @@ class MetIQEmbeddingCodec:
             raise InvalidRequestError("MetIQ accepts one text per embedding request")
         return HttpCall("POST", "embeddings/" + quote(self.model, safe=""), {"text": request.texts[0]})
 
+    @staticmethod
+    def usage(body):
+        return Usage(int(body.get("tokensUsed", 0)), reported="tokensUsed" in body)
+
     def parse(self, result: HttpResult, request: EmbeddingRequest) -> Embeddings:
         vector = result.body["value"]
         if not isinstance(vector, list):
             raise ResponseFormatError("Expected a MetIQ embedding array")
-        return Embeddings((tuple(map(float, vector)),), Usage(int(result.body["tokensUsed"])))
+        return Embeddings((tuple(map(float, vector)),), self.usage(result.body))
 
 
 class MetIQChatCodec:
@@ -85,12 +89,15 @@ class MetIQChatCodec:
         return HttpCall("POST", "chat/" + quote(self.model, safe=""),
                         {"messages": [{"role": m.role, "content": m.text} for m in request.messages]})
 
+    @staticmethod
+    def usage(body):
+        return Usage(unattributed_tokens=int(body.get("tokensUsed", 0)), reported="tokensUsed" in body)
+
     def parse(self, result: HttpResult, request: ChatRequest) -> ChatResponse:
         value = result.body["value"]
         if not isinstance(value, str):
             raise ResponseFormatError("Expected MetIQ chat text")
-        return ChatResponse(Message.from_text("assistant", value),
-                            Usage(unattributed_tokens=int(result.body.get("tokensUsed", 0)), reported="tokensUsed" in result.body))
+        return ChatResponse(Message.from_text("assistant", value), self.usage(result.body))
 
 
 def chat_model(model, env=None):

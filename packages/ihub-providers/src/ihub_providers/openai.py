@@ -17,13 +17,17 @@ class OpenAIEmbeddingCodec:
     def build(self, request: EmbeddingRequest) -> HttpCall:
         return HttpCall("POST", "embeddings", {"model": self.model, "input": list(request.texts)})
 
+    @staticmethod
+    def usage(body):
+        usage = body.get("usage") or {}
+        return Usage(int(usage.get("prompt_tokens", 0)), reported="prompt_tokens" in usage)
+
     def parse(self, result: HttpResult, request: EmbeddingRequest) -> Embeddings:
         rows = sorted(result.body["data"], key=lambda row: row["index"])
         if [row["index"] for row in rows] != list(range(len(request.texts))):
             raise ResponseFormatError("Embedding indexes do not match the request")
-        usage = result.body.get("usage") or {}
         return Embeddings(tuple(tuple(map(float, r["embedding"])) for r in rows),
-                          Usage(int(usage.get("prompt_tokens", 0)), reported="prompt_tokens" in usage))
+                          self.usage(result.body))
 
 
 def _bind(codec, env):

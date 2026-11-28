@@ -26,6 +26,8 @@ The chat codec is provisional. Its fixture assumes `POST chat/<model>`,
 a messages array, and a string `value` response. It advertises single-turn
 text only. The catalog uses offline authoring and planning when this
 provisional codec is selected for chat.
+Chat `tokensUsed` contributes to run consumption as an unattributed total. Embedding
+`tokensUsed` counts as input. If a response omits usage, the catalog marks its charge as estimated.
 Before enabling more capabilities, compare a sanitized company request and
 response with the fixtures and run a live single-text embedding and chat call
 on the company network. The repository contains synthetic examples only.

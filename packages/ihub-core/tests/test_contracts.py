@@ -65,3 +65,5 @@ def test_rolling_factor_replaces_prior_and_separate_usage_categories():
     assert TokenPrices(input=2, cached_input=.5, cache_write=3, output=4).micro_usd(usage) == 245
     with pytest.raises(ValueError):
         Usage(10, 1, cached_input_tokens=11)
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        ChatRequest((), max_output_tokens=0)
