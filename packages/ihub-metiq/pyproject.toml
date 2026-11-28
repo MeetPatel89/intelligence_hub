@@ -15,3 +15,6 @@ metiq = "ihub_metiq:chat_model"
 
 [project.entry-points."ihub.embedders"]
 metiq = "ihub_metiq:embedder"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

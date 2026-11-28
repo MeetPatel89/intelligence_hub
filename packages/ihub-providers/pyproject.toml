@@ -16,3 +16,6 @@ anthropic = "ihub_providers.anthropic:chat_model"
 
 [project.entry-points."ihub.embedders"]
 openai = "ihub_providers.openai:embedder"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

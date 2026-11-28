@@ -119,7 +119,13 @@ uv run python -m ihub_semantic.evaluate
 The Python check verifies the lockfile, runs Ruff and checks imports against
 the workspace layers. It checks the core's imports against the standard
 library. It runs each member's tests in its own installed, non-editable
-environment with the locked pytest version and declared dependencies. Vector
+environment with the locked pytest version and declared dependencies. Member
+cache keys cover Python sources, metadata and bundled assets, so an edit
+rebuilds the local wheel used by the isolated checks. Include new asset
+directories in the owning member's `tool.uv.cache-keys`.
+[uv local build caching](https://docs.astral.sh/uv/concepts/cache/#dynamic-metadata)
+
+Vector
 storage runs both with and without NumPy. The last pass installs all workspace
 members and extras and runs the full suite. Use `uv run --python 3.14 tools/check.py` to repeat the check on another installed interpreter.
 

@@ -12,3 +12,6 @@ build-backend = "hatchling.build"
 
 [project.optional-dependencies]
 numpy = ["numpy>=2.1"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

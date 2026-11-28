@@ -39,3 +39,6 @@ artifacts = ["ui/dist/**"]
 only-include = ["src/catalog_api", "ui/dist"]
 artifacts = ["ui/dist/**"]
 sources = {"src" = "", "ui/dist" = "catalog_api/static"}
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }, { file = "ui/dist/**/*" }]

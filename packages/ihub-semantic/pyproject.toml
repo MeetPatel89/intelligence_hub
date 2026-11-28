@@ -12,3 +12,6 @@ build-backend = "hatchling.build"
 
 [project.optional-dependencies]
 azure-sql = ["pyodbc>=5.2,<6", "azure-identity>=1.23,<2"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }, { file = "src/ihub_semantic/assets/**/*" }]
