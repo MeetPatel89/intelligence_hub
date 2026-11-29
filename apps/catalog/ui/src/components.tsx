@@ -1,6 +1,6 @@
 import { useDialogs } from "./ui/Dialog";
-import { useState, type ReactNode } from "react";
-import { Badge, Button, Card, DataTable } from "./ui";
+import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Badge, Button, Card, DataTable, Link, isPlainClick } from "./ui";
 export { Badge, Disclosure as Collapsible, Tabs } from "./ui";
 import { api } from "./api";
 import { useApp, useLoad } from "./state";
@@ -41,6 +41,16 @@ export function refLabel(model: any, ref: string | null | undefined): string {
     return `${base} › ${sub?.label || subId}`;
   }
   return base;
+}
+
+export function RefLink({ targetRef, tab, onClick, ...props }: ComponentPropsWithoutRef<"a"> & { targetRef: string; tab?: string }) {
+  const { refPath, openRef } = useApp();
+  return <Link {...props} path={refPath(targetRef, tab)} onClick={event => {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
+    openRef(targetRef, tab);
+    onClick?.(event);
+  }} />;
 }
 
 /** Minimal rendering for assistant text: **bold** and *emphasis*, nothing else. */

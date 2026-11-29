@@ -24,6 +24,7 @@ type Ctx = {
   route: Route;
   go: (hash: string) => void;
   /** Navigate to the exact place an element reference (e.g. dataset:licenses/fields/status) is edited. */
+  refPath: (ref: string, tab?: string) => string;
   openRef: (ref: string, tab?: string) => void;
   toast: (msg: string, kind?: "ok" | "err") => void;
   toasts: { id: number; msg: string; kind: string }[];
@@ -199,25 +200,32 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     window.location.hash = hash.startsWith("#") ? hash : `#/${hash}`;
   };
 
+  const refPath = (ref: string, tab?: string) => {
+    const [kind, rest = ""] = ref.split(":");
+    const [id, section] = rest.split("/");
+    if (kind === "dataset") {
+      const t = tab || (section === "fields" ? "Fields" : section === "relationships" ? "Relationships" : "Overview");
+      return `datasets/${id}?tab=${t}`;
+    }
+    if (kind === "verified_example") return "verify";
+    if (kind === "concept" || kind === "rule" || (kind === "reference_query" && model?.elements?.reference_query?.[id]?.definition)) {
+      return "studio/library/" + encodeURIComponent(ref);
+    }
+    return kind === "reference_query" ? "studio/import?resume=1" : "domain";
+  };
+
   const openRef = (ref: string, tab?: string) => {
     const [kind, rest = ""] = ref.split(":");
     const [id, section, subId] = rest.split("/");
     const owner = kind === "domain" ? id : model?.elements?.[kind]?.[id]?.domain;
     if (owner && owner !== domain && model?.elements?.domain?.[owner]) setDomain(owner);
     if (kind === "dataset") {
-      const t = tab || (section === "fields" ? "Fields" : section === "relationships" ? "Relationships" : "Overview");
       setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
-      go(`datasets/${id}?tab=${t}`);
-    } else if (kind === "verified_example") go("verify");
-    else if (kind === "concept" || kind === "rule" || (kind === "reference_query" && model?.elements?.reference_query?.[id]?.definition)) {
-      go("studio/library/" + encodeURIComponent(ref));
-    }
-    else if (kind === "reference_query") {
+    } else if (kind === "reference_query") {
       const saved = model?.elements?.reference_query?.[id];
-      if (saved) setWorkbench(newWorkbench(saved));
-      go("studio/import?resume=1");
+      if (saved && !saved.definition) setWorkbench(newWorkbench(saved));
     }
-    else go("domain");
+    go(refPath(ref, tab));
   };
 
   const edit = async (kind: string, elementId: string, after: any, summary?: string, extra: any = {}) => {
@@ -257,7 +265,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     <AppContext.Provider
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
-        route, go, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
+        route, go, refPath, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
         assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing, workbench, setWorkbench,
         studioFocus, setStudioFocus, studioSource, setStudioSource,
       }}

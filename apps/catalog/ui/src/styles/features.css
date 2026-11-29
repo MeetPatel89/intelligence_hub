@@ -52,15 +52,14 @@ pre.diff .del { background: var(--danger-soft); color: var(--danger-fg); }
 .demo li { margin: var(--space-1) 0; }
 
 /* right panel */
-.right .tabs { padding: 0 var(--space-2); }
-.right .panel-close { margin-right: var(--space-3); }
 .assistant-context { overflow-wrap: anywhere; }
-.right > .assistant, .right > .inspector { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: var(--space-2) var(--space-3); gap: var(--space-2); overflow: auto; }
+.right > .assistant, .right > .inspector { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: var(--space-3); gap: var(--space-3); overflow: auto; overflow-wrap: anywhere; }
 .right > .assistant[hidden] { display: none; }
-.messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: var(--space-2); min-height: var(--size-120); }
+.messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
 .msg { border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); flex-shrink: 0; overflow-wrap: anywhere; }
 .msg.user { background: var(--accent-soft); align-self: flex-end; max-width: 90%; }
 .msg.assistant { background: var(--surface-subtle); }
+.assistant-composer { padding-top: var(--space-2); border-top: var(--line) solid var(--border); }
 .msg-text { white-space: pre-wrap; }
 .question { border: var(--line) solid var(--warning-border); background: var(--warning-soft); border-radius: var(--radius-md); padding: var(--space-2) var(--space-2); font-size: var(--text-sm); }
 .decisions { font-size: var(--text-sm); }
@@ -75,21 +74,8 @@ pre.diff .del { background: var(--danger-soft); color: var(--danger-fg); }
 .group-head { margin: var(--space-2) 0 var(--space-1); text-transform: uppercase; letter-spacing: 0.04em; font-size: var(--text-xs); color: var(--text-muted); }
 .finding.pinned { box-shadow: 0 0 0 var(--line-strong) var(--highlight-active); }
 pre.sql mark { cursor: pointer; }
-.nav a .badge { float: right; }
 h5 { margin: var(--space-3) 0 var(--line-strong); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
-.search { position: relative; }
-.search input { width: var(--size-240); }
-.search-results {
-  position: absolute; top: 100%; left: 0; z-index: 40; width: var(--size-420); max-width: calc(100vw - var(--space-8)); background: var(--surface); border: var(--line) solid var(--border); border-radius: var(--radius-md);
-  box-shadow: var(--shadow); margin-top: var(--line-strong);
-}
-.search-results a { display: block; padding: var(--space-2) var(--space-3); color: var(--text); }
-.search-results a:hover { background: var(--accent-soft); text-decoration: none; }
-
 @media (max-width: 75.0em) {
-  .nav { width: var(--size-160); }
-  .right { width: var(--size-320); }
-  .header { flex-wrap: wrap; gap: var(--space-2); }
   .workbench, .split { grid-template-columns: minmax(0, 1fr); }
   .wb-left { position: static; }
 }
@@ -143,23 +129,12 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
   .conflict-view .three { grid-template-columns: 1fr; }
 }
 
-/* The panel overlays the workspace when there is not room for three columns. */
 @media (max-width: 75.0em) {
-  .right { position: absolute; inset: 0 0 0 auto; width: min(var(--size-380), 100%); z-index: 30; box-shadow: var(--shadow); }
   .ds-header { flex-direction: column; }
   .page .row.between, .toolbar { flex-wrap: wrap; gap: var(--space-2); }
 }
 
 @media (max-width: 43.75em) {
-  .header { padding: var(--space-2) var(--space-3); }
-  .header .spacer { display: none; }
-  .header > .check, .cs-select, .search { width: 100%; }
-  .header > .check select, .cs-select select { flex: 1; max-width: none; }
-  .search input { width: 100%; }
-  .body { flex-direction: column; }
-  .nav { display: flex; width: 100%; padding: 0; border-right: 0; border-bottom: var(--line) solid var(--border); }
-  .nav > div { display: flex; flex-shrink: 0; }
-  .nav a, .nav a.sub { padding: var(--space-3) var(--space-3); white-space: nowrap; }
   .main { min-height: 0; }
   .page { padding: var(--space-3) var(--space-3) var(--space-6); }
   .page .row, .modal .row, .list-row, .proposal-head, .savebar { flex-wrap: wrap; gap: var(--space-2); }

@@ -1,0 +1,81 @@
+import { api } from "../api";
+import { ROLE_LABEL } from "../components";
+import { useApp, useLoad } from "../state";
+import { Badge, Button, IconButton, Link } from "../ui";
+import { useDialogs } from "../ui/Dialog";
+import { Menu, MessageSquare, Plus } from "../ui/icons";
+import { Search } from "./Search";
+
+export function Header({ navigationOpen, onToggleNavigation }: {
+  navigationOpen: boolean; onToggleNavigation: () => void;
+}) {
+  const { user, setUser, users, csId, setCsId, status, go, model, domain, setDomain, createDomain, toast,
+    rightTab, setRightTab, openAssistant } = useApp();
+  const { prompt } = useDialogs();
+  const [open] = useLoad(() => api.get("/api/changesets?status=open"), [csId]);
+  const count = (c: any) => (c.counts?.pending || 0) + (c.counts?.conflict || 0);
+  const active = (open || []).find((c: any) => c.id === csId);
+  const domains: any[] = model ? Object.values(model.elements.domain) : [];
+
+  const newChangeSet = async () => {
+    const title = await prompt({ title: "New change set", label: "Change set title", action: "Create" });
+    if (title === null) return;
+    try {
+      const cs = await api.post("/api/changesets", { title });
+      setCsId(cs.id);
+    } catch (error: any) {
+      toast(error.message, "err");
+    }
+  };
+  const pickDomain = async (id: string) => {
+    if (id !== "__new__") {
+      setDomain(id);
+      go("home");
+    } else if (await createDomain()) {
+      go("domain");
+    }
+  };
+
+  return <header className="shell-header">
+    <IconButton id="navigation-toggle" className="navigation-toggle" label="Menu"
+      aria-controls="catalog-navigation" aria-expanded={navigationOpen} onClick={onToggleNavigation}>
+      <Menu aria-hidden="true" />
+    </IconButton>
+    <label className="header-control domain-control">
+      <span>Domain</span>
+      <select value={domain} onChange={event => pickDomain(event.target.value)}>
+        {domains.length === 0 && <option value="">…</option>}
+        {domains.map(d => <option key={d.id} value={d.id}>{d.label}{model.drafted.includes(`domain:${d.id}`) ? " (draft)" : ""}</option>)}
+        {user.role !== "viewer" && <option value="__new__">+ New domain…</option>}
+      </select>
+    </label>
+    <div className={`change-set-control ${csId ? "draft" : ""}`}>
+      <label className="header-control">
+        <span>Change set</span>
+        <select value={csId || ""} onChange={event => setCsId(event.target.value || null)}>
+          <option value="">— published v{status?.version} (edits start a new one) —</option>
+          {csId && !active && <option value={csId}>{csId}</option>}
+          {(open || []).map((c: any) => <option key={c.id} value={c.id}>{c.id}: {c.title} ({count(c)} to review)</option>)}
+        </select>
+      </label>
+      {csId && <>
+        {active && <Badge tone="draft" title={`${count(active)} to review`} aria-label={`${count(active)} to review`}>{count(active)}</Badge>}
+        <Link path={`changesets/${csId}`} variant="default" size="small">Review</Link>
+      </>}
+      <IconButton label="New change set" size="small" onClick={newChangeSet}><Plus aria-hidden="true" /></IconButton>
+    </div>
+    <Search />
+    <div className="persona-control">
+      {user.role !== "viewer" && <Button id="assistant-toggle" aria-controls="catalog-side-panel" aria-expanded={rightTab !== "hidden"}
+        onClick={() => rightTab === "assistant" ? setRightTab("hidden") : openAssistant()}>
+        <MessageSquare aria-hidden="true" />Assistant
+      </Button>}
+      {user.role === "viewer" && <Badge tone="warning" title="Viewers can ask questions and report issues; they cannot change the model">read-only</Badge>}
+      <select className="user-select" disabled={!!status.identity} aria-label="Persona" value={user.name}
+        onChange={event => setUser(users.find(u => u.name === event.target.value)!)}
+        title="Switch persona to see role-based behavior">
+        {users.map(u => <option key={u.name} value={u.name}>{u.name} — {ROLE_LABEL[u.role]}</option>)}
+      </select>
+    </div>
+  </header>;
+}

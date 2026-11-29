@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, qs } from "./api";
 import { selectionFromRef, useApp, useLoad, type Selection } from "./state";
-import { AnswerForm, Badge, CertBadges, Collapsible, ProposalCards, ROLE_LABEL, RichText, Tabs, refLabel } from "./components";
+import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, RichText, refLabel } from "./components";
 
+import { Badge, Button, Disclosure, EmptyState, IconButton, LoadState, Tabs } from "./ui";
+import { MessageSquare, X } from "./ui/icons";
 import { RunUsage } from "./usage";
 
 export function RightPanel() {
@@ -15,9 +17,9 @@ export function RightPanel() {
     <aside id="catalog-side-panel" className="right" aria-label="Catalog side panel" hidden={rightTab === "hidden"} onKeyDown={event => {
       if (event.key === "Escape" && !event.defaultPrevented) close();
     }}>
-      <div className="row">
-        <div className="grow"><Tabs tabs={["assistant", "inspector"]} active={rightTab} onChange={setRightTab} /></div>
-        <button className="link panel-close" type="button" onClick={close} aria-label="Close side panel">Close</button>
+      <div className="panel-header">
+        <div className="grow"><Tabs label="Side panel tabs" tabs={["Assistant", "Inspector"]} active={rightTab === "assistant" ? "Assistant" : "Inspector"} onChange={tab => setRightTab(tab.toLowerCase())} /></div>
+        <IconButton label="Close side panel" size="small" variant="text" onClick={close}><X aria-hidden="true" /></IconButton>
       </div>
       <Assistant key={user.name + ":" + user.role} hidden={rightTab !== "assistant"} />
       {rightTab === "inspector" && <Inspector />}
@@ -146,12 +148,12 @@ function Assistant({ hidden }: { hidden: boolean }) {
       </div>
       <div className="messages" role="log" aria-label="Assistant conversation">
         {messages.length === 0 && (
-          <div className="muted small pad">
+          <EmptyState>
             {query ? "Ask about this SQL, its findings, or which draft change to make next."
               : inStudio ? "Ask about a business question, a query, or a definition you’re editing."
               : !targetDomain ? "Start by naming the business area you want to model."
               : "Select a dataset to discuss its fields, relationships and questions for its owners."}
-          </div>
+          </EmptyState>
         )}
         {messages.map((m, i) => (
           <div key={i} className={`msg ${m.role}`}>
@@ -161,12 +163,12 @@ function Assistant({ hidden }: { hidden: boolean }) {
               (q: any) =>
                 q && (
                   <div key={q.id} className="question-chip">
-                    ❓ Asked {ROLE_LABEL[q.ask_role]}: {q.text}
+                    <MessageSquare className="inline-icon" aria-hidden="true" /> Asked {ROLE_LABEL[q.ask_role]}: {q.text}
                   </div>
                 ),
             )}
             {m.result && (
-              <Collapsible title={<span className="small muted">What I looked at ({m.result.context_sections.length} context sections, {m.result.tool_log.length} tool calls)</span>}>
+              <Disclosure title={<span className="small muted">What I looked at ({m.result.context_sections.length} context sections, {m.result.tool_log.length} tool calls)</span>}>
                 <div className="small">
                   <b>Context:</b> {m.result.context_sections.join(" · ")}
                 </div>
@@ -178,22 +180,22 @@ function Assistant({ hidden }: { hidden: boolean }) {
                     {t.tool}({JSON.stringify(t.args).slice(0, 120)})
                   </div>
                 ))}
-              </Collapsible>
+              </Disclosure>
             )}
           </div>
         ))}
-        {busy && <div className="muted small">Thinking…</div>}
+        {busy && <LoadState label="Thinking…" />}
         <div ref={endRef} />
       </div>
       <div className="chips">
         {chips.map((c) => (
-          <button key={c} className="chip" onClick={() => send(c)} disabled={busy || wrongDraft}>
+          <Button key={c} className="chip" onClick={() => send(c)} disabled={busy || wrongDraft}>
             {c}
-          </button>
+          </Button>
         ))}
       </div>
       <form
-        className="row gap"
+        className="row gap assistant-composer"
         onSubmit={(e) => {
           e.preventDefault();
           send(input, true);
@@ -201,9 +203,9 @@ function Assistant({ hidden }: { hidden: boolean }) {
       >
         <input id="assistant-composer" className="grow" value={input} onChange={(e) => setInput(e.target.value)}
           aria-label="Message to assistant" placeholder="Ask the modeling assistant…" />
-        <button className="btn primary" disabled={busy || wrongDraft || !input.trim()}>
+        <Button type="submit" variant="primary" disabled={busy || wrongDraft || !input.trim()}>
           Send
-        </button>
+        </Button>
       </form>
     </div>
   );
@@ -254,16 +256,16 @@ function Inspector() {
           )}
         </div>
       ))}
-      <div className="row gap">
-        <input className="grow" value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ask someone about this…" />
-        <select value={askRole} onChange={(e) => setAskRole(e.target.value)}>
+      <div className="row gap wrap">
+        <input className="grow" aria-label="Question for a catalog owner" value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ask someone about this…" />
+        <select aria-label="Route question to role" value={askRole} onChange={(e) => setAskRole(e.target.value)}>
           <option value="business_owner">business owner</option>
           <option value="developer">developer</option>
           <option value="reviewer">reviewer</option>
         </select>
-        <button className="btn small" disabled={!askText} onClick={ask}>
+        <Button size="small" disabled={!askText} onClick={ask}>
           Ask
-        </button>
+        </Button>
       </div>
       <h5>Used by</h5>
       {usedBy.length === 0 && <div className="muted small">Nothing depends on this yet.</div>}
