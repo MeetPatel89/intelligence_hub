@@ -1,0 +1,22 @@
+html {
+  font-family: var(--font-system);
+  font-size: var(--text-md);
+  color: var(--text);
+  background: var(--bg);
+  line-height: 1.5;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+h2 { margin: 0 0 var(--space-2); font-size: var(--text-xl); }
+h3 { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-lg); }
+h4 { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-sm); }
+a { color: var(--accent); cursor: pointer; text-decoration: none; }
+a:hover { text-decoration: underline; }
+input, select, textarea {
+  font: inherit; border: var(--line) solid var(--border); border-radius: var(--radius-md); padding: var(--space-1) var(--space-2); background: var(--surface); color: var(--text);
+}
+textarea { resize: vertical; width: 100%; }
+
+h1 { margin: 0; font-size: var(--text-2xl); line-height: 1.2; }
+button { font: inherit; }
+:focus-visible { outline: var(--line-strong) solid var(--accent); outline-offset: var(--line-strong); }
