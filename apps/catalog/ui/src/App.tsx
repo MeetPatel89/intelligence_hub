@@ -7,6 +7,7 @@ import { RightPanel } from "./panels";
 import { Studio } from "./studio/Studio";
 import { Home } from "./pages/Home";
 import { ModelView } from "./pages/ModelView";
+import { Datasets } from "./pages/Datasets";
 import { DatasetEditor } from "./pages/DatasetEditor";
 
 import { Verify } from "./pages/Verify";
@@ -25,7 +26,9 @@ function RoutePage() {
     case "model":
       return <ModelView />;
     case "datasets":
-      return <DatasetEditor id={route.parts[1]} tab={route.query.get("tab") || "Overview"} />;
+      return route.parts[1]
+        ? <DatasetEditor id={route.parts[1]} tab={route.query.get("tab") || "Overview"} />
+        : <Datasets />;
     case "verify":
       return <Verify />;
     case "changesets":

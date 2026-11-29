@@ -53,6 +53,13 @@ type Ctx = {
 const AppContext = createContext<Ctx>(null as any);
 export const useApp = () => useContext(AppContext);
 
+export function useDomainDatasets() {
+  const { model, domain } = useApp();
+  return Object.values<{ id: string; label: string; domain: string; row_meaning?: string }>(model?.elements.dataset || {})
+    .filter(dataset => dataset.domain === domain)
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /** Associate assistant context with the current page, even when the panel is closed. */
 export function useStudioFocus(focus?: StudioFocus) {
   const { route, setStudioFocus } = useApp();

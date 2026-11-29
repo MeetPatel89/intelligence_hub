@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api";
-import { useApp, useLoad } from "../state";
+import { useApp, useDomainDatasets, useLoad } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
 import { Activity, BookOpen, CircleAlert, Database, FlaskConical, GitBranch, Home, Layers, Network, X } from "../ui/icons";
 
@@ -25,10 +25,9 @@ const groups = [
 ];
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { route, model, domain, user, status } = useApp();
+  const { route, model, user, status } = useApp();
   const brand = useRef<HTMLDivElement>(null);
-  const datasets = Object.values<any>(model?.elements.dataset || {}).filter(d => d.domain === domain)
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const datasets = useDomainDatasets();
   const [corrections] = useLoad(() => api.get("/api/corrections"), []);
   const openIssues = (corrections || []).filter((c: any) => !["resolved", "wont_fix"].includes(c.status)).length;
 
@@ -62,10 +61,10 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           <p>{label}</p>
           {entries.filter(entry => entry.page !== "studio" || user.role !== "viewer").map(({ page, label: name, Icon }) => {
             const isDatasets = page === "datasets";
-            const path = isDatasets ? (datasets.length ? `datasets/${datasets[0].id}` : "technical") : page;
+            const current = route.page === page && (!isDatasets || !route.parts[1]);
             return <div key={page}>
-              <Link path={path} className={`nav-link ${route.page === page ? "active" : ""}`}
-                aria-current={route.page === page && !isDatasets ? "page" : undefined}
+              <Link path={page} className={`nav-link ${route.page === page ? "active" : ""}`}
+                aria-current={current ? "page" : undefined}
                 onClick={event => { if (isPlainClick(event)) onClose(); }}>
                 <Icon aria-hidden="true" /><span>{name}</span>
                 {page === "issues" && openIssues > 0 && <Badge tone="warning">{openIssues}</Badge>}

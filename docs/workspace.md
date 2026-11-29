@@ -225,6 +225,8 @@ TypeScript and Vite. The check rejects hex color declarations and pixel font
 sizes outside `ui/src/styles/tokens.css`. Run it on its own while editing CSS.
 The Playwright suite visits catalog and Studio routes at desktop and mobile
 widths and checks for page errors, horizontal overflow and text contrast.
+It also checks that opening **Datasets** for an empty domain uses the catalog
+model and leaves source discovery to the **Technical catalog** link.
 [Catalog UI development](../apps/catalog/README.md#react-ui)
 
 The Python check verifies the lockfile, runs Ruff and checks imports against

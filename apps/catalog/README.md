@@ -33,6 +33,9 @@ The Catalog and Knowledge Studio share the shell, page layouts and components in
 and `useDialogs()` for prompts and confirmations. Keep selects native and attach
 field hints as descriptions with `aria-describedby`.
 
+**Datasets** lists the semantic datasets for the selected domain and change set.
+Use **Technical catalog** to discover source tables and add them to a draft.
+
 Use the semantic tokens in `ui/src/styles/tokens.css` for colors, font sizes,
 spacing and radii. Put common component styles in `components.css`, workspace
 layout in `layout.css` and catalog-specific styles in `features.css`. The

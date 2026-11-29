@@ -69,6 +69,7 @@ test.describe("catalog shell routes", () => {
         { name: "studio", path: "studio", heading: "Knowledge Studio", ready: "Modeling sessions" },
         { name: "domain", path: "domain", heading: model.elements.domain.general.label },
         { name: "model", path: "model", heading: "Model view" },
+        { name: "datasets", path: "datasets", heading: "Datasets" },
         { name: "dataset", path: datasetRoute, heading: dataset.label },
         ...["Fields", "Relationships", "Values", "Checks", "Code"].map(tab => ({
           name: `dataset-${tab.toLowerCase()}`, path: `${datasetRoute}?tab=${tab}`, heading: dataset.label,
@@ -121,6 +122,55 @@ test.describe("catalog shell routes", () => {
       }
     });
   }
+});
+
+test("opens the selected domain's datasets without loading source tables", async ({ page, request }) => {
+  const { id: cs } = await json(await request.post("/api/changesets", {
+    headers: developer, data: { title: "Dataset navigation" },
+  }));
+  const empty = "navigation_empty";
+  const populated = "navigation_populated";
+  const edit = async (kind: string, after: { id: string; [key: string]: unknown }) =>
+    json(await request.post("/api/edit", {
+      headers: developer, data: { kind, cs_id: cs, element_id: after.id, after },
+    }));
+  await edit("domain", { id: empty, label: "Empty domain" });
+  await edit("domain", { id: populated, label: "Populated domain" });
+  await edit("dataset", {
+    id: "navigation_licenses", label: "License rows", domain: populated, row_meaning: "One source license row",
+    source: { connection: "local", table: "PRODUCER_LICENSES" },
+    fields: [{ id: "license_id", label: "License ID", source: "AGENT_AGENCY_LIC_ID_C" }],
+  });
+
+  await page.addInitScript(({ cs, empty }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", empty);
+  }, { cs, empty });
+  const sourceRequests: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/technical/tables") sourceRequests.push(request.url());
+  });
+  await page.goto("/#/home");
+  const navigation = page.getByRole("navigation", { name: "Workspace navigation" });
+  const datasets = navigation.getByRole("link", { name: "Datasets", exact: true });
+  const main = page.getByRole("main");
+  await datasets.click();
+  await expect(page).toHaveURL(/#\/datasets$/);
+  await expect(datasets).toHaveAttribute("aria-current", "page");
+  await expect(main.getByRole("heading", { name: "Datasets", exact: true })).toBeVisible();
+  await expect(main.getByText("No datasets in this domain.")).toBeVisible();
+  await expect(main.getByRole("link", { name: "Technical catalog" })).toHaveAttribute("href", "#/technical");
+  expect(sourceRequests).toEqual([]);
+
+  await page.getByRole("combobox", { name: "Domain", exact: true }).selectOption(populated);
+  await expect(page).toHaveURL(/#\/home$/);
+  await datasets.click();
+  await expect(page).toHaveURL(/#\/datasets$/);
+  await expect(main.getByText("One source license row")).toBeVisible();
+  await main.getByRole("link", { name: "License rows", exact: true }).click();
+  await expect(page).toHaveURL(/#\/datasets\/navigation_licenses$/);
+  await expect(main.getByRole("heading", { name: "License rows", exact: true })).toBeVisible();
+  expect(sourceRequests).toEqual([]);
 });
 
 test("opens mobile navigation and creates a draft with the keyboard", async ({ page }) => {
