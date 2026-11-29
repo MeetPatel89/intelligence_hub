@@ -31,6 +31,23 @@ def propose(session_id, cs, kind, eid, actor, **changes):
             c.execute("INSERT INTO studio_selected_proposals VALUES(?,?)", (proposal["id"], session_id))
 
 
+def draft_dependencies(kind, doc):
+    if domain := doc.get("domain"):
+        yield "domain:" + domain
+    yield from dependencies(kind, doc)
+    if kind == "dataset":
+        yield from ("vocabulary:" + field["values"] for field in doc["fields"] if field.get("values"))
+        yield from ("dataset:" + rel["to"] for rel in doc["relationships"])
+    if kind == "reference_query":
+        if doc.get("implements"):
+            yield doc["implements"]
+        yield from ("dataset:" + p["field"].split(".")[0] for p in doc.get("parameters", []))
+    if kind == "verified_example":
+        yield "dataset:" + doc["expects"]["dataset"]
+    if kind == "domain" and (identifier := doc.get("identifier_default")):
+        yield "dataset:" + identifier["field"].split(".")[0]
+
+
 @dataclass
 class Selection:
     revision: str
@@ -70,13 +87,14 @@ class Selection:
 
     def preview(self, current):
         model = current.copy()
+        fresh = self.revision == refs.digest(current.elements)
         for ref, body in self.candidates.items():
             kind, eid, _, _ = refs.parse(ref)
-            if ref not in self.staged and not current.get(kind, eid):
+            if ref not in self.staged and (fresh or not current.get(kind, eid)):
                 model.put(kind, eid, body)
         return model
 
-    def sync(self, session, generated, baseline, findings, actor, *, roots=None):
+    def sync(self, session, generated, baseline, findings, actor, *, roots=None, edited=None):
         """Update only selected objects and their required dependencies, atomically with the session."""
         cs = session["cs_id"]
         available = {f["ref"] for f in findings if f["type"] != "table" and not f["ref"].startswith("technical:")}
@@ -87,6 +105,7 @@ class Selection:
             self.candidates[refs.make(kind, eid)] = generated.get(kind, eid)
         if self.roots and not cs:
             cs = store.create_change_set(session["title"], actor)["id"]
+        current = store.get_model(cs)
         needed = set()
 
         def include(ref):
@@ -96,16 +115,15 @@ class Selection:
                 return
             needed.add(parent)
             doc = self.candidates[parent]
-            if doc.get("domain"):
-                include("domain:" + doc["domain"])
-            for dep in dependencies(kind, doc):
+            if edited and parent in edited:
+                doc = edited[parent]
+            elif previous := self.staged.get(parent):
+                # Follow the dependencies the writer will actually see after merging.
+                doc, conflicts = apply(current.get(kind, eid), diff(previous["generated"], doc))
+                if conflicts:
+                    raise Stale("A hand edit overlaps the proposed changes. Review the object in the draft.")
+            for dep in draft_dependencies(kind, doc):
                 include(dep)
-            if kind == "dataset":
-                for field in doc["fields"]:
-                    if field.get("values"):
-                        include("vocabulary:" + field["values"])
-                for rel in doc["relationships"]:
-                    include("dataset:" + rel["to"])
 
         for ref in self.roots:
             include(ref)
@@ -124,6 +142,41 @@ class Selection:
         self.revision = refs.digest(store.get_model(cs).elements)
         self.save(session["id"])
         return cs
+
+    def withdraw(self, session, actor):
+        """Reverse our generated changes while retaining edits and objects used by other authors."""
+        from .persistence import shared_sessions
+        cs = session["cs_id"]
+        current = target(cs)
+        remaining = current.copy()
+        for ref, entry in self.staged.items():
+            kind, eid, _, _ = refs.parse(ref)
+            body, _ = apply(current.get(kind, eid), diff(entry["generated"], entry["base"]))
+            remaining.put(kind, eid, body)
+        queue = [refs.make(k, eid) for k, items in remaining.elements.items() for eid in items]
+        for sid in shared_sessions(cs):
+            if sid != session["id"]:
+                queue.extend(Selection.load(sid).staged)
+        seen = set()
+        while queue:
+            ref = queue.pop().split("/")[0]
+            if ref in seen:
+                continue
+            seen.add(ref)
+            kind, eid, _, _ = refs.parse(ref)
+            doc = remaining.get(kind, eid)
+            if doc is None and ref in self.staged:
+                doc = current.get(kind, eid)
+                remaining.put(kind, eid, doc)
+            if doc:
+                queue.extend(draft_dependencies(kind, doc))
+        for ref in self.staged:
+            kind, eid, _, _ = refs.parse(ref)
+            if (after := remaining.get(kind, eid)) != current.get(kind, eid):
+                propose(session["id"], cs, kind, eid, actor, after=after)
+        self.roots, self.staged, self.candidates = [], {}, {}
+        self.revision = refs.digest(remaining.elements)
+        self.save(session["id"])
 
 
 def authoring_base(session):

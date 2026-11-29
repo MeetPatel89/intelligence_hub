@@ -12,6 +12,7 @@ from sqlglot.errors import SqlglotError
 from .. import accounting, ai, config, refs, store
 from ..budgets import BudgetStop
 from ..db import catalog_conn, catalog_transaction
+from ..models import normalize
 from ..retrieval import documents, search
 from ..runtime import impact
 from ..sources import active_source
@@ -169,6 +170,9 @@ def details(sid):
     if drafts.selective(s):
         selection = drafts.Selection.load(sid)
         current = store.get_model(s["cs_id"])
+        for finding in s["findings"]:
+            if finding["ref"].split("/")[0] in selection.staged and (doc := refs.body_of(current, finding["ref"])):
+                finding["label"] = doc.get("label") or doc.get("question") or finding["label"]
         shared = {"staged": list(selection.staged), "selected": selection.roots, "draft_revision": selection.revision,
                   "draft_changed": bool(selection.revision and selection.revision != refs.digest(current.elements))}
     return {**summary(s), **shared, "context": s["context"], "findings": s["findings"], "decisions": required_decisions(s),
@@ -386,19 +390,31 @@ def stage_findings(sid, body: db.StageInput, actor):
         current = drafts.target(s["cs_id"])
         selection.check(current, body.draft_revision)
         base = selection.baseline(current)
+        edited = {}
+        if body.after is not None:
+            ref = body.refs[0]
+            kind, eid, section, _ = refs.parse(ref)
+            if len(body.refs) != 1 or section or ref not in selection.candidates or body.after.get("id") != eid:
+                raise ValueError("Edit one finding at a time, retaining its identifier.")
+            prior = selection.preview(current).get(kind, eid)
+            after = normalize(kind, body.after)
+            if kind == "reference_query":
+                immutable = ("sql", "dialect", "domain")
+                source = ("connection", "artifact")
+                if (any(after.get(k) != prior.get(k) for k in immutable) or
+                        any(after.get("definition", {}).get(k) != prior.get("definition", {}).get(k) for k in source)):
+                    raise ValueError("Reanalyze edited SQL or source bindings as a new input artifact.")
+            if after != prior:
+                edited[ref] = after
+                qids = {q for f in s["findings"] if f["ref"] == ref for q in f["queries"]}
+                s["decisions"] = [d for d in s["decisions"] if ref not in d["affected"] and not qids.intersection(d["queries"])]
         model, findings, decisions = reconcile(s, db.items(sid), base)
         available = {f["ref"] for f in findings if not f["ref"].startswith("technical:")}
         if not set(body.refs) <= available:
             raise Stale("A selected finding has changed. Refresh findings before staging.")
-        cs = selection.sync(s, model, base, findings, actor["name"], roots=[*selection.roots, *body.refs])
-        if body.after is not None:
-            kind, eid, section, _ = refs.parse(body.refs[0])
-            if len(body.refs) != 1 or section or body.after.get("id") != eid:
-                raise ValueError("Edit one finding at a time, retaining its identifier.")
-            prior = store.get_model(cs).get(kind, eid)
-            if kind == "reference_query" and (body.after.get("sql"), body.after.get("dialect")) != (prior["sql"], prior["dialect"]):
-                raise ValueError("Reanalyze edited SQL as a new input artifact.")
-            drafts.propose(sid, cs, kind, eid, actor["name"], after=body.after)
+        cs = selection.sync(s, model, base, findings, actor["name"], roots=[*selection.roots, *body.refs], edited=edited)
+        if edited:
+            drafts.propose(sid, cs, kind, eid, actor["name"], after=after)
             selection.revision = refs.digest(store.get_model(cs).elements)
             selection.save(sid)
         db.update(sid, "staged", actor["name"], {"refs": body.refs}, cs_id=cs, state="awaiting_review",
@@ -539,8 +555,7 @@ def control(sid, action, revision, actor):
                   approval=None, report=None, run_token=None)
         if action == "cancel" and s["cs_id"] and drafts.selective(s):
             selection = drafts.Selection.load(sid)
-            base = drafts.authoring_base(s)
-            selection.sync(s, base, base, [], actor["name"], roots=[])
+            selection.withdraw(s, actor["name"])
         elif action == "cancel" and s["cs_id"]:
             with db.managed(s["cs_id"]):
                 store.update_change_set(s["cs_id"], status="cancelled")
@@ -565,7 +580,8 @@ def approve(sid, revision, actor):
                 if shared and (p["status"] != "pending" or p["id"] not in owned):
                     continue
                 store.decide_proposal(p["id"], "accept", actor["name"], "reviewer")
-            store.review_change_set(s["cs_id"], actor["name"], "reviewer", "approve")
+            if not shared:
+                store.review_change_set(s["cs_id"], actor["name"], "reviewer", "approve")
         approval = {"by": actor["name"], "at": store.now(), "revision": revision,
                     "digest": approval_digest(s)}
         db.update(sid, "approved", actor["name"], approval=approval, state="approved")

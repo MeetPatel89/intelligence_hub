@@ -340,3 +340,50 @@ def test_selective_stage_detects_draft_changes_and_creates_one_change_set_on_fir
     post("/api/edit", {"kind": "dataset", "element_id": "licenses", "cs_id": s["cs_id"],
                        "after": {**before, "label": "Old tab"}, "base": before}, status=409)
     assert analyze(s)["cs_id"] == s["cs_id"]
+
+
+def test_metric_editor_stages_its_actual_dependencies_and_rejects_overwritten_artifacts():
+    queries = [dict(Q, question=f"Count license IDs for {state}",
+                    sql=f"SELECT COUNT(AGENT_AGENCY_LIC_ID_C) FROM dbo.PRODUCER_LICENSES WHERE LIC_JURIS_ID_C IN ('{state}')")
+               for state in ("GA", "OH")]
+    s = analyze(create(queries, staging="selective"))
+    model = http.get(f"/api/studio/sessions/{s['id']}/model").json()["elements"]
+    rules = {ref: model["rule"][ref[5:]] for f in s["findings"] if (ref := f["ref"]).startswith("rule:")}
+    filters = {r["contract"]["members"][0]["text"]: ref for ref, r in rules.items() if r["contract"]["kind"] == "value_set"}
+    ref, metric = next((ref, r) for ref, r in rules.items() if r["contract"].get("population") == [filters["GA"]])
+    after = {**metric, "label": "Ohio license count", "contract": {**metric["contract"], "population": [filters["OH"]]}}
+    url = f"/api/studio/sessions/{s['id']}/stage"
+    s = post(url, {"revision": s["revision"], "draft_revision": s["draft_revision"], "refs": [ref], "after": after})
+    assert filters["OH"] in s["staged"] and filters["GA"] not in s["staged"]
+    assert next(f["label"] for f in s["findings"] if f["ref"] == ref) == after["label"]
+    s = analyze(s)
+    assert filters["OH"] in s["staged"] and store.get_model(s["cs_id"]).get("rule", metric["id"]) == after
+    query_ref = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+    query = model["reference_query"][query_ref.split(":")[1]]
+    before = store.list_proposals(s["cs_id"])
+    post(url, {"revision": s["revision"], "draft_revision": s["draft_revision"], "refs": ["reference_query:" + query["id"]],
+               "after": {**query, "definition": {**query["definition"], "artifact": "other-artifact"}}}, status=400)
+    assert store.list_proposals(s["cs_id"]) == before
+    closed = action(s, "control/cancel")
+    assert closed["state"] == "cancelled" and not closed["staged"]
+    retained = store.get_model(s["cs_id"])
+    assert retained.get("rule", after["id"]) == after
+    assert retained.get("rule", filters["OH"].split(":")[1])
+    assert store.get_change_set(s["cs_id"])["status"] == "open"
+
+
+def test_two_studio_sessions_sharing_a_change_set_approve_the_same_snapshot():
+    cs = store.create_change_set("Shared authoring", "editor")["id"]
+    def contribute(q, key):
+        s = analyze(create([q], key=key, cs_id=cs))
+        ref = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+        return post(f"/api/studio/sessions/{s['id']}/stage", {
+            "refs": [ref], "revision": s["revision"], "draft_revision": s["draft_revision"]})
+    a = contribute(Q, "first-session")
+    other = dict(Q, question="Count license IDs", sql="SELECT COUNT(AGENT_AGENCY_LIC_ID_C) FROM dbo.PRODUCER_LICENSES")
+    b = action(ready(resolve(contribute(other, "second-session"))), "approve", REVIEWER)
+    action(b, "publish", REVIEWER, 409)
+    a = action(ready(resolve(analyze(detail(a)))), "approve", REVIEWER)
+    b = action(ready(resolve(analyze(detail(b)))), "approve", REVIEWER)
+    assert action(a, "publish", REVIEWER)["state"] == "published"
+    assert detail(b)["state"] == "published"
