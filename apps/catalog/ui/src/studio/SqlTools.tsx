@@ -75,11 +75,13 @@ function Evidence() {
 
   const findings = (result?.findings || []).slice().sort((a: any, b: any) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   const focus = route.query.get("focus");
+  const focusRef = route.query.get("object");
   useEffect(() => {
-    const finding = result?.findings.find(f => findingKey(f) === focus);
-    if (finding) {setPinned(focus); document.getElementById("finding-"+finding.id)?.focus();}
-  }, [result, focus]);
-  const origin = f => "studio/evidence"+qs({focus:findingKey(f), from:route.query.get("from")});
+    const finding = result?.findings.find(f => findingKey(f) === focus) ||
+      result?.findings.find(f=>focusRef && f.targets.some(t=>t.ref===focusRef));
+    if (finding) {setPinned(findingKey(finding)); document.getElementById("finding-"+finding.id)?.focus();}
+  }, [result, focus, focusRef]);
+  const origin = (f, ref) => "studio/evidence"+qs({focus:findingKey(f),object:ref,from:route.query.get("from")});
   const allSpans = findings.flatMap((f: any) => f.spans);
   const decisions = findings.filter((f: any) => f.options.length > 0);
   const open = decisions.filter((f: any) => applied[findingKey(f)] === undefined);
@@ -165,7 +167,7 @@ function Evidence() {
                 ) : null,
               )}
               <div className="row gap wrap">
-                {f.targets.map(t => <Link key={t.ref} origin={origin(f)} path={objectPath(t.ref,origin(f),csId)}>Open {t.label}</Link>)}
+                {f.targets.map(t => <Link key={t.ref} origin={origin(f,t.ref)} path={objectPath(t.ref,origin(f,t.ref),csId)}>Open {t.label}</Link>)}
                 {!readOnly && <button className="link small" onClick={() => {
                   setRightTab("assistant");
                   setAssistantSeed(`Explain the finding “${f.title}” in my query. ${f.detail}`.trim());
@@ -181,8 +183,8 @@ function Evidence() {
                       <div className="studio-evidence-option" key={o.label}><button className="btn small" disabled={busy} onClick={() => apply([{ finding: f, option: o }])}>
                         {o.label}
                         {o.needs_confirmation_by && <span className="muted tiny"> · needs {o.needs_confirmation_by.replace("_", " ")}</span>}
-                      </button>{o.targets.map(t=><Link key={t.ref} origin={origin(f)}
-                        path={objectPath(t.ref,origin(f),csId)+"&evidence="+encodeURIComponent(f.id)+"&option="+index+"&revision="+revision}>
+                      </button>{o.targets.map(t=><Link key={t.ref} origin={origin(f,t.ref)}
+                        path={objectPath(t.ref,origin(f,t.ref),csId)+"&evidence="+encodeURIComponent(f.id)+"&option="+index+"&revision="+revision}>
                         Review proposed {t.label}</Link>)}</div>
                     ))}
                     {f.options.length > 0 && <button className="link tiny" disabled={busy} onClick={() => setWorkbench(w => ({ ...w, decisions: { ...applied, [findingKey(f)]: "" } }))}>Not needed</button>}

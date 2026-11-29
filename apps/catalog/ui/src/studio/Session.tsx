@@ -102,7 +102,7 @@ function Findings({ s, selected, act, busy }: StageProps) {
         onChange={e => setPicked(e.target.checked ? [...pending,f.ref] : pending.filter(ref=>ref!==f.ref))}/>}{" "}
         <a id={"studio-finding-"+f.ref} href={href(route(f.ref))}>{f.label}</a><small>{pretty(f.type)}</small></td>
       <td>{pretty(f.action)}</td><td>{f.queries.length} {f.queries.length === 1 ? "query" : "queries"}{f.evidence.conflicting_evidence && " · Conflict"}</td><td>
-        <Link origin={route(f.ref)} path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}>{f.action === "create" && s.staged && !s.staged.includes(f.ref) ? "Review proposed " : "Open "}{f.label}</Link>
+        <Link origin={route(f.ref)} path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}>{f.action === "create" && s.staged && !s.staged.includes(f.ref.split("/")[0]) ? "Review proposed " : "Open "}{f.label}</Link>
         {csId === s.cs_id && f.queries.length > 0 && (f.queries.length === 1
           ? <button className="link small" onClick={()=>ask(f,f.queries[0])}>Ask assistant</button>
           : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(f,e.target.value)}><option value="">Ask assistant…</option>

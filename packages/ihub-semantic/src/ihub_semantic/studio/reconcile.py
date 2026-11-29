@@ -35,7 +35,7 @@ def reconcile(session, items, published: Model):
         kind, _, section, _ = refs.parse(ref)
         f = findings.setdefault(ref, {
             "ref": ref, "label": doc.get("label") or doc.get("question") or doc["id"],
-            "type": doc.get("contract", {}).get("kind") or ("relationship" if section else kind),
+            "type": doc.get("contract", {}).get("kind") or refs.SUB_KINDS.get(section, kind),
             "layer": "business" if kind in ("concept", "domain") else "logical", "queries": [],
             "evidence": {"directly_observed": not inferred, "schema_verified": kind != "concept",
                          "data_profiled": False, "semantically_inferred": inferred, "human_approved": False,
@@ -269,6 +269,10 @@ def reconcile(session, items, published: Model):
     for qid, obs in inferred:
         bindings = sorted(ref for ref in query_refs[qid] if ref.startswith("dataset:") and "/" not in ref and
                           c.model.dataset(ref[8:])["source"]["table"].casefold() in {a.casefold() for a in obs["assets"]})
+        target = obs.get("target") or ""
+        if (obs["candidate"] in ("concept", "property") and "/fields/" in target and target in query_refs[qid]
+                and target.split("/")[0] in bindings):
+            bindings = [target]
         if bindings:
             grouped[fingerprint([obs["candidate"], obs.get("target"), obs["label"].casefold(), obs["meaning"], bindings])].append((qid, obs, bindings))
     # Equivalent source bindings do not prove that two descriptions mean the same

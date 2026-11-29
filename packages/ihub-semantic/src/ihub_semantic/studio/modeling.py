@@ -10,7 +10,7 @@ from ..models import normalize
 from .analysis import Analysis, fingerprint, parsed
 from .contracts import (
     Column, ColumnCount, CountMetric, Detail, Equality, Join, MappedColumn, MatchingRule, MatchUse,
-    Membership, Projection, SqlValue, TupleMetric, ValueFilter,
+    Membership, Projection, SqlValue, TupleMetric, ValueFilter, field_ref,
 )
 
 
@@ -108,6 +108,7 @@ class Lowering:
                    if (f.get("source") or "").casefold() == name and not f.get("calculated")]
         if len(choices) != 1:
             raise Unsupported(f"Column {node.name} needs an unambiguous raw field binding")
+        self.c.use(field_ref(choices[0]))
         return choices[0]
 
     def operand(self, node) -> MappedColumn:

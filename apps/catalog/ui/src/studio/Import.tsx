@@ -6,8 +6,11 @@ import { useApp, useLoad } from "../state";
 import { Advanced, Link, Load, type Overview, type Workspace } from "./shared";
 
 type Pair = { question: string; sql: string; dialect: string; connection: string };
+const commentQuestion = (sql: string) => (sql.match(/^\s*--[ \t]*([^\r\n]+)/)?.[1].trim() || "").slice(0,2000);
 export function Import({ session, onSaved }: { session?: Workspace; onSaved?: () => void }) {
-  const { status, model, domain, user, go, toast, csId, workbench, setWorkbench, route } = useApp();
+  const { status, model, domain, setDomain, user, go, toast, csId, setCsId, workbench, setWorkbench, setRightTab, route } = useApp();
+  const targetCs=session ? session.cs_id : csId;
+  const wrongDraft=csId!==targetCs;
   const key = [status.profile, "studio.import", session?.id || "new"].join(".");
   const [previous] = useState(() => {
     try { return JSON.parse(sessionStorage.getItem(key) || "null"); } catch { return null; }
@@ -23,7 +26,8 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
   const blank = (): Pair => ({ question: "", sql: "", dialect: status.dialect, connection: overview?.connection || "" });
   const [rows, setRows] = useState<Pair[]>(() => {
     if (!resume && previous?.rows?.length) return previous.rows;
-    if (!session && !copy && workbench.query.sql) return [{...blank(), ...workbench.query}];
+    if (!session && !copy && workbench.query.sql) return [{...blank(), ...workbench.query,
+      question:workbench.query.question || commentQuestion(workbench.query.sql)}];
     return [blank()];
   });
   const [preview, setPreview] = useState<{row: Pair; result: any} | null>(null);
@@ -53,17 +57,26 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
   const saved = Object.values<any>(model.elements.reference_query).filter(q => q.domain === (session?.domain || dom));
   if (error || !overview) return <Load error={error} retry={reload}/>;
   const add = (incoming: Pair[]) => {
-    setRows(old => [...old.filter(r => r.question || r.sql), ...incoming]);
+    setRows(old => [...old.filter(r => r.question || r.sql), ...incoming.map(r=>({...r,question:r.question || commentQuestion(r.sql)}))]);
   };
   const set = (i: number, change: Partial<Pair>) => {
     const old = rows[i];
-    const comment = (sql: string) => sql.match(/^\s*--[ \t]*([^\r\n]+)/)?.[1].trim() || "";
-    if (change.sql !== undefined && (!old.question || old.question === comment(old.sql))) {
-      change.question = comment(change.sql).slice(0, 2000);
+    if (change.sql !== undefined && (!old.question || old.question === commentQuestion(old.sql))) {
+      change.question = commentQuestion(change.sql);
     }
     const next = {...old, ...change};
     setRows(rows.map((r, n) => n === i ? next : r));
     setWorkbench(newWorkbench(next));
+  };
+  const openQueryTool=(row:Pair, assistant:boolean)=>{
+    const queryDomain=session?.domain || dom;
+    if(queryDomain && model.elements.domain[queryDomain]) setDomain(queryDomain);
+    setWorkbench({...newWorkbench(row),inspecting:!assistant});
+    if(assistant) {
+      const params=new URLSearchParams(route.query);
+      params.set("assistant","1");
+      setRightTab("assistant"); go(route.parts.join("/")+"?"+params.toString());
+    } else go("studio/evidence"+qs({from:session ? "studio/"+session.id+"/import" : undefined}));
   };
   const upload = async (files: FileList | null) => {
     if (!files) return;
@@ -105,8 +118,10 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
     finally { setBusy(false); }
   };
   return <div className="studio"><Link path="studio">Knowledge Studio</Link><header><h1>Add queries</h1>
-    <p>{csId ? `Findings will use draft ${csId}.` : "A change set will be created when you first stage a finding."} <Link path="studio/compare">Compare variants</Link></p></header>
-    <form onSubmit={submit} className="studio-form"><fieldset disabled={busy || !["developer", "reviewer"].includes(user.role)}>
+    <p>{targetCs ? `Findings will use draft ${targetCs}.` : "A change set will be created when you first stage a finding."} <Link path="studio/compare">Compare variants</Link></p></header>
+    {wrongDraft && <p className="studio-alert">This session uses a different draft. <button className="link" onClick={()=>setCsId(targetCs)}>
+      Use {targetCs || "published catalog"}</button></p>}
+    <form onSubmit={submit} className="studio-form"><fieldset disabled={busy || wrongDraft || !["developer", "reviewer"].includes(user.role)}>
       {!session && <div className="studio-toolbar"><label>Session name<input maxLength={180} value={title} onChange={e => setTitle(e.target.value)} placeholder={rows[0]?.question || "Defaults to the first business question"}/></label>
         <label>Domain{Object.keys(model.elements.domain).length ? <select value={dom} onChange={e => setDom(e.target.value)}>
           {Object.values<any>(model.elements.domain).map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select> :
@@ -133,9 +148,8 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
             try { setPreview({row:r, result:await api.post("/api/extract/run",{sql:r.sql,dialect:r.dialect})}); }
             catch(e:any) {setIssue(e.message);} finally {setBusy(false);}
           }}>Preview rows</button>
-          <button type="button" className="link" disabled={!r.sql.trim() || !domain} onClick={() => {
-            setWorkbench({...newWorkbench(r), inspecting:true}); go("studio/evidence"+qs({from:session ? "studio/"+session.id+"/import" : undefined}));
-          }}>Inspect SQL evidence</button>
+          <button type="button" className="link" disabled={!r.sql.trim() || !domain} onClick={()=>openQueryTool(r,false)}>Inspect SQL evidence</button>
+          <button type="button" className="link" disabled={!r.sql.trim()} onClick={()=>openQueryTool(r,true)}>Ask assistant</button>
           {rows.length > 1 && <button type="button" className="link" onClick={() => setRows(rows.filter((_, n) => n !== i))}>Remove</button>}</div>
         {preview?.row === r && <section aria-label="Query preview"><h3>Result preview</h3>
           <Grid columns={preview.result.columns} rows={preview.result.rows} max={50}/></section>}

@@ -7,7 +7,7 @@ import { VocabEditor } from "../VocabEditor";
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
-export function DatasetEditor({ id, tab, focus }: { id: string; tab: string; focus?: string }) {
+export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: string; focus?: string; scoped?: boolean }) {
   const { model, selection, setSelection, go, domain: currentDomain, setDomain } = useApp();
   const ds = model.elements.dataset[id];
   useEffect(() => {
@@ -43,7 +43,7 @@ export function DatasetEditor({ id, tab, focus }: { id: string; tab: string; foc
       {tab === "Relationships" && <Relationships ds={ds} />}
       {tab === "Values" && <Values ds={ds} />}
       {tab === "Checks" && <Checks ds={ds} />}
-      {tab === "Code" && <Code ds={ds} />}
+      {tab === "Code" && (scoped ? <DraftCode key={JSON.stringify(ds)} ds={ds}/> : <Code ds={ds}/>)}
     </div>
   );
 }
@@ -120,7 +120,7 @@ function Overview({ ds }: { ds: any }) {
 }
 
 function Fields({ ds }: { ds: any }) {
-  const { edit, model, csId, setCsId, go, toast, refreshAll, setSelection, setRightTab } = useApp();
+  const { edit, model, csId, setCsId, go, toast, refreshAll, setSelection, setRightTab, proposed } = useApp();
   const [d, setD, dirty] = useDraft(ds);
   const [tech, setTech] = useState(false);
   // IDs are stable: changing one is an explicit rename that updates every reference in the same change set.
@@ -224,7 +224,7 @@ function Fields({ ds }: { ds: any }) {
               {tech && (
                 <td className="mono small nowrap">
                   {f.id}
-                  {!dirty && <button className="link tiny" title="Rename the id and update every reference" onClick={() => rename(f)}>rename</button>}
+                  {!dirty && !proposed && <button className="link tiny" title="Rename the id and update every reference" onClick={() => rename(f)}>rename</button>}
                 </td>
               )}
               <td><button className="link" title="Remove field" onClick={() => setD({ ...d, fields: d.fields.filter((_: any, j: number) => j !== i) })}>✕</button></td>
@@ -341,6 +341,23 @@ function Checks({ ds }: { ds: any }) {
       ))}
     </div>
   );
+}
+
+function DraftCode({ ds }: { ds: any }) {
+  const {edit,proposed} = useApp();
+  const initial=JSON.stringify(ds,null,2);
+  const [text,setText]=useState(initial), [error,setError]=useState("");
+  return <form className="studio-form" onSubmit={async event=>{
+    event.preventDefault(); setError("");
+    try {
+      const body=JSON.parse(text);
+      if(body.id!==ds.id) throw Error("Keep the dataset identifier when editing this definition.");
+      await edit("dataset",ds.id,body);
+    } catch(e:any){setError(e.message);}
+  }}><label>Dataset definition (JSON)<textarea className="code" rows={16} value={text} onChange={e=>setText(e.target.value)}/></label>
+    {error && <p role="alert">{error}</p>}
+    <button className="btn primary" disabled={!proposed && text===initial}>{proposed || "Save to change set"}</button>
+  </form>;
 }
 
 function Code({ ds }: { ds: any }) {

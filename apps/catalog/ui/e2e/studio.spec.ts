@@ -142,6 +142,14 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await expect(page.getByLabel("Name",{exact:true})).toBeVisible();
   await page.getByRole("link",{name:"Return to SQL evidence"}).click();
   expect(Object.keys((await draft()).vocabulary)).not.toContain(dataset+"_status");
+  await page.getByRole("link",{name:/Review proposed License rows licen.*status/i}).first().click();
+  await page.getByLabel("Name",{exact:true}).fill("License status codes");
+  await page.getByRole("button",{name:"Create in change set"}).click();
+  await expect(page.getByRole("heading",{name:"License status codes",exact:true}).first()).toBeVisible();
+  await page.getByRole("link",{name:"Return to SQL evidence"}).click();
+  await expect(page.locator(".finding:focus")).toContainText("License status codes");
+  expect((await draft()).dataset[dataset].fields.find(f=>f.id==="status").values).toBe(dataset+"_status");
+
   await page.getByRole("link",{name:"Return to query editor"}).click();
   await expect(page.getByLabel("SQL 1")).toHaveValue(sql);
   await page.getByRole("button",{name:"Analyze queries"}).click();
@@ -149,6 +157,8 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
   await page.getByRole("link",{name:"Findings",exact:true}).click();
   await expect(page.getByRole("row").filter({hasText:"Terminated status"})).toContainText("Reuse");
+  await page.getByLabel("Knowledge type").selectOption("field");
+  await expect(page.getByRole("link",{name:"Open License identifier",exact:true})).toBeVisible();
   await page.getByLabel("Knowledge type").selectOption("count_non_null");
   const row=page.getByRole("row").filter({hasText:"Count non null"});
   await row.getByRole("checkbox").check();
@@ -197,7 +207,7 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await expect(page.getByRole("button",{name:"Publish model"})).toBeEnabled();
   const proposals=(await (await request.get("/api/changesets/"+cs.id+"?full=false")).json()).proposals;
   const manual=proposals.filter(p=>p.status==="pending");
-  expect(manual.map(p=>p.element_id).sort()).toEqual([domain,dataset,"terminated_status"].sort());
+  expect(manual.map(p=>p.element_id).sort()).toEqual([domain,dataset,dataset,dataset+"_status","terminated_status"].sort());
   for(const proposal of manual) {
     const reviewed=await request.post("/api/proposals/"+proposal.id+"/decide",{data:{decision:"accept"},
       headers:{"X-User":"r.kim","X-Role":"reviewer"}});

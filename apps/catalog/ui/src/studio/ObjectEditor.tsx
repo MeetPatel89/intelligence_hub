@@ -4,6 +4,7 @@ import { EditorScope, useApp, useLoad } from "../state";
 import { DatasetEditor } from "../pages/DatasetEditor";
 import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
+import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
 import { Advanced, Link, Load, ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
 
@@ -102,9 +103,9 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const {session:s,snapshot,detail,targetCs,option,finding}=data;
   const doc=createType?initialObject(createType,name,domain,status.dialect):snapshot.elements[kind]?.[id];
   const stageLabel = createType || detail?.in_draft===false ? "Create in change set" :
-    option || s?.findings.some(f=>f.ref===targetRef && f.action==="update" && !s.staged?.includes(f.ref)) ? "Stage proposed changes" : undefined;
+    option || s?.findings.some(f=>f.ref===targetRef && f.action==="update" && !s.staged?.includes(parent)) ? "Stage proposed changes" : undefined;
   const mismatch=csId!==targetCs;
-  const closed=s && (!s.staged || ["published","cancelled","analyzing","validating"].includes(s.state));
+  const closed=s && (!s.staged || !["awaiting_review","ready","approved","repair_required"].includes(s.state));
   const editable=!mismatch && !closed && ["developer","reviewer"].includes(user.role);
   const destination=(ref:string,cs=targetCs,proposed=true)=>{
     const path=objectPath(ref,origin,cs,sid);
@@ -114,20 +115,22 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const reopen="studio/import?copy="+sid;
   const scopeModel={...model,...snapshot,elements:{...snapshot.elements,
     ...(createType && {[kind]:{...snapshot.elements[kind],[id]:doc}})}};
-  const stageRef=s?.findings.find(f=>f.ref===parent)?.ref || s?.findings.find(f=>f.ref===targetRef)?.ref;
   const save=async(k:string,eid:string,after:any,_summary?:string,extra?:object) => {
     if (!editable || busy) return;
     setIssue(""); setBusy(true);
     try {
       let cs=targetCs;
-      if(option) {
+      const editedRef=k+":"+eid;
+      if(option?.proposals.some(p=>p.kind===k && p.element_id===eid)) {
         const proposals=option.proposals.map(p=>p.kind===k && p.element_id===eid ? {...p,after} : p);
         const res=await api.post("/api/extract/apply",{cs_id:cs,option:{...option,proposals},draft_revision:expectedRevision,
           evidence:[app.workbench.query.question,...finding.evidence.filter(e=>typeof e==="string")]});
         cs=res.change_set_id;
-      } else if(s && stageRef && eid===id && k===kind) {
+        app.setWorkbench(w=>w.query!==app.workbench.query ? w : {...w,scope:JSON.stringify([cs,domain]),revision:null,
+          decisions:{...w.decisions,[findingKey(finding)]:option.label}});
+      } else if(s?.findings.some(f=>f.ref===editedRef)) {
         const res=await api.post(`/api/studio/sessions/${sid}/stage`,{revision:s.revision,draft_revision:s.draft_revision,
-          refs:[stageRef],after});
+          refs:[editedRef],after});
         cs=res.cs_id;
       } else {
         const existing=createType ? null : snapshot.elements[k]?.[eid] ?? null;
@@ -172,7 +175,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     {option && <p>Saving applies “{option.label}” to this draft.</p>}
     {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:navigate,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
-        {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")}/> :
+        {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
          kind==="vocabulary" ? <VocabEditor vocabId={id} standalone/> :
          <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}
            save={body=>save(kind,id,body)} analyze={analyze}/>}

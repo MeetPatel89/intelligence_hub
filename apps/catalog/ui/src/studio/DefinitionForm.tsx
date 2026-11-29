@@ -61,7 +61,8 @@ export function DefinitionForm({kind, initial, create, stageLabel, save, analyze
   const [d,set] = useState(initial), [error,setError] = useState(""), [busy,setBusy] = useState(false);
   const patch = (v:any) => set({...d,...v});
   const query = kind==="reference_query";
-  const changedInput = query && ((create && !initial.definition?.artifact) || d.sql!==initial.sql || d.dialect!==initial.dialect || d.question!==initial.question);
+  const changedInput = query && (create || d.sql!==initial.sql || d.dialect!==initial.dialect || d.question!==initial.question ||
+    (!initial.definition && !!d.definition?.scope));
   const submit = async(e:FormEvent) => {
     e.preventDefault(); setError(""); setBusy(true);
     try { if(changedInput) await analyze(d); else await save(d); }
