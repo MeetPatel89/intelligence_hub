@@ -7,7 +7,7 @@ import { DomainNotice, ResultTable } from "../components";
 
 export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => void} = {}) {
   const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
-  const [tables, reloadTables, loading, error] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId })}`), [csId]);
+  const [tables, reloadTables, loading, error] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId, domain })}`), [csId, domain]);
   const [sel, setSel] = useState<string | null>(null);
   const [sample, setSample] = useState<any>(null);
   const [profile, setProfile] = useState<any>(null);

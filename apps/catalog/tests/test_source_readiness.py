@@ -69,7 +69,7 @@ with TestClient(app) as client:
 
 
 def test_source_discovery_failure_returns_recovery_steps_and_can_retry(monkeypatch):
-    def unavailable(_):
+    def unavailable(*_):
         raise OperationalError("private-query", {"password": "private-password"},
                                RuntimeError("private-driver-detail"))
 
@@ -80,5 +80,5 @@ def test_source_discovery_failure_returns_recovery_steps_and_can_retry(monkeypat
         assert "catalog login" in response.json()["detail"]
         assert "private-" not in response.text
         assert client.get("/api/model").status_code == 200
-        monkeypatch.setattr(technical, "tables", lambda _: [])
+        monkeypatch.setattr(technical, "tables", lambda *_: [])
         assert client.get("/api/technical/tables").json() == []

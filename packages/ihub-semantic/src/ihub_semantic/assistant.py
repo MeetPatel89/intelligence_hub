@@ -272,13 +272,13 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
         if name == "check_cardinality":
             return technical.dataset_match_stats(m, args["dataset"], args["target"], [tuple(p) for p in args["match"]])
         if name == "list_source_tables":
-            return _page("tables", [{k: t[k] for k in ("name", "row_count", "dataset")} for t in technical.tables(m)],
+            return _page("tables", [{k: t[k] for k in ("name", "row_count", "dataset")} for t in technical.tables(m, ctx.domain)],
                          args.get("offset", 0), ctx.limits.tool_result_bytes)
         if name == "describe_table":
             name_requested = args["table"]
             if not isinstance(name_requested, str):
                 raise ValueError("Supply a source table name.")
-            table = next((t for t in technical.tables(m) if t["name"].casefold() == name_requested.casefold()), None)
+            table = next((t for t in technical.tables(m, ctx.domain) if t["name"].casefold() == name_requested.casefold()), None)
             if not table:
                 raise ValueError("Unknown source table. Use list_source_tables to find its name.")
             return _page("columns", table["columns"], args.get("offset", 0), ctx.limits.tool_result_bytes,

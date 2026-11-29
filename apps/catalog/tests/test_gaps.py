@@ -353,6 +353,22 @@ def test_second_domain_has_its_own_datasets_defaults_and_examples():
     assert res["findings"][0]["options"][0]["proposals"][0]["after"]["domain"] == "contracting"
 
 
+def test_technical_catalog_reports_publication_per_domain():
+    home = store.published_model().dataset("licenses")["domain"]
+    with TestClient(app) as client:
+        def published(domain, cs=None):
+            rows = client.get("/api/technical/tables", params={"cs": cs, "domain": domain}, headers=DEV).json()
+            return next(t["dataset"] for t in rows if t["name"] == "PRODUCER_LICENSES")
+
+        assert published(home) == "licenses"
+        assert published("contracting") is None  # another domain's binding does not leak in
+        r = client.post("/api/technical/publish", headers=DEV,
+                        json={"table": "PRODUCER_LICENSES", "domain": "contracting"}).json()
+        cs_id, ds_id = r["change_set_id"], r["dataset_id"]
+        assert ds_id != "licenses" and ds_id.startswith("producer_licenses")
+        assert (published(home, cs_id), published("contracting", cs_id)) == ("licenses", ds_id)
+
+
 # ---------------------------------------------------------------- memory and review
 
 def test_session_override_changes_one_answer_and_is_not_saved():

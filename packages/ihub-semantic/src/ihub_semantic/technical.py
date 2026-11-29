@@ -7,11 +7,12 @@ from .db import run_source_query, source_schema
 from .model import Model
 
 
-def tables(model: Model | None = None) -> list[dict]:
+def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
+    """Source tables, each with the dataset that publishes it in `domain` (any domain when omitted)."""
     out = source_schema()
     if model:
         for t in out:
-            ds = model.dataset_for_table(t["name"])
+            ds = model.dataset_for_table(t["name"], domain)
             t["dataset"] = ds["id"] if ds else None
     return out
 

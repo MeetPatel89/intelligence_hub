@@ -74,10 +74,12 @@ class Model:
                     out.append((owner, r, rev))
         return out
 
-    def dataset_for_table(self, table: str) -> dict | None:
+    def dataset_for_table(self, table: str, domain: str | None = None) -> dict | None:
+        """The dataset bound to a source table. Bindings are domain-scoped, so pass the domain
+        to ignore datasets that other domains publish over the same table."""
         t = table.lower()
         return next(
-            (d for d in self.all("dataset") if (d["source"].get("table") or "").lower() == t), None
+            (d for d in self.datasets(domain) if (d["source"].get("table") or "").lower() == t), None
         )
 
     def default_domain(self) -> str | None:

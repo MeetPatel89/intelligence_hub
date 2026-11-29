@@ -35,6 +35,9 @@ field hints as descriptions with `aria-describedby`.
 
 **Datasets** lists the semantic datasets for the selected domain and change set.
 Use **Technical catalog** to discover source tables and add them to a draft.
+Its *Published as* column and publish action are scoped to the selected domain:
+a table that another domain publishes shows as not published here and can be
+published again as this domain's own dataset (`GET /api/technical/tables?domain=`).
 
 Use the semantic tokens in `ui/src/styles/tokens.css` for colors, font sizes,
 font weights, spacing and radii. Put common component styles in `components.css`, workspace

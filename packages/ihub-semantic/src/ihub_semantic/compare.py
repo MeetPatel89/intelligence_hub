@@ -67,7 +67,7 @@ def _structure(ex: Extractor) -> dict[str, str]:
 def _published_cell(element: str, model: Model, base_ds: dict | None, ex: Extractor) -> str:
     kind, _, table = element.partition(" · ")
     if kind in ("Join type", "Match"):
-        ds = model.dataset_for_table(table)
+        ds = model.dataset_for_table(table, ex.domain)
         if ds and base_ds:
             for owner, rel, reversed_ in model.relationships_between(base_ds["id"], ds["id"]):
                 if reversed_:

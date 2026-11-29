@@ -598,8 +598,8 @@ async def import_files(file: UploadFile = File(...), base_version: int | None = 
 # ---------------------------------------------------------------- technical catalog
 
 @app.get("/api/technical/tables")
-def tables(cs: str | None = None):
-    return technical.tables(store.get_model(cs))
+def tables(cs: str | None = None, domain: str | None = None):
+    return technical.tables(store.get_model(cs), domain)
 
 
 @app.get("/api/technical/tables/{name}/sample")
