@@ -101,17 +101,23 @@ function Findings({ s, selected, act, busy }: StageProps) {
     {s.staged.length > 0 && <small>{s.staged.length} objects in draft</small>}
   </Toolbar>}
   {rows.length ? <DataTable><thead><tr><th>Definition</th><th>Proposed action</th><th>Evidence</th><th>Actions</th></tr></thead>
-    <tbody>{rows.slice(offset,offset+30).map(f => <tr key={f.ref}><td>{s.staged && !f.ref.startsWith("technical:") && <input aria-label={"Select "+f.label} type="checkbox"
+    <tbody>{rows.slice(offset,offset+30).map(f => <tr key={f.ref}><td>{s.staged && (f.ref.startsWith("technical:")
+        // Source tables are not staged; an invisible box keeps their names aligned with the rows above and below.
+        ? <input type="checkbox" className="row-select-placeholder" aria-hidden="true" tabIndex={-1} disabled/>
+        : <input aria-label={"Select "+f.label} type="checkbox"
         checked={!!s.selected?.includes(f.ref) || pending.includes(f.ref)} disabled={!writable || !!s.selected?.includes(f.ref)}
-        onChange={e => setPicked(e.target.checked ? [...pending,f.ref] : pending.filter(ref=>ref!==f.ref))}/>}{" "}
+        onChange={e => setPicked(e.target.checked ? [...pending,f.ref] : pending.filter(ref=>ref!==f.ref))}/>)}{" "}
         <Link id={"studio-finding-"+f.ref} path={route(f.ref)}>{f.label}</Link><small>{pretty(f.type)}</small></td>
-      <td>{pretty(f.action)}</td><td>{f.queries.length} {f.queries.length === 1 ? "query" : "queries"}{f.evidence.conflicting_evidence && " · Conflict"}</td><td>
-        <Link origin={route(f.ref)} path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}>{f.action === "create" && s.staged && !s.staged.includes(f.ref.split("/")[0]) ? "Review proposed " : "Open "}{f.label}</Link>
+      <td>{pretty(f.action)}</td><td>{f.queries.length} {f.queries.length === 1 ? "query" : "queries"}{f.evidence.conflicting_evidence && " · Conflict"}</td><td><div className="row-actions">
+        {(() => { const verb = f.action === "create" && s.staged && !s.staged.includes(f.ref.split("/")[0]) ? "Review" : "Open";
+          // The definition column already names the object; keep the full name for assistive tech only.
+          return <Link origin={route(f.ref)} path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}
+            aria-label={(verb === "Review" ? "Review proposed " : "Open ")+f.label}>{verb}</Link>; })()}
         {csId === s.cs_id && f.queries.length > 0 && (f.queries.length === 1
           ? <Button variant="text" size="small" onClick={()=>ask(f,f.queries[0])}>Ask assistant</Button>
           : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(f,e.target.value)}><option value="">Ask assistant…</option>
             {f.queries.map(q=><option key={q} value={q}>{s.findings.find(v=>v.ref==="reference_query:"+q)?.label || q}</option>)}</select>)}
-        </td></tr>)}</tbody></DataTable> :
+        </div></td></tr>)}</tbody></DataTable> :
     <EmptyState>{s.findings.length ? "No findings match these filters." : "Findings appear when analysis finishes."}</EmptyState>}
   <Pager offset={offset} total={rows.length} set={setOffset}/>
   {selected && <><Link path={objectPath(selected,route(selected),s.cs_id,s.id)}>Open object editor</Link><ObjectDetail key={selected} objectRef={selected} sid={s.id} path={route}/>
