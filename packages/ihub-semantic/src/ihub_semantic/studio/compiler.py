@@ -7,7 +7,7 @@ from sqlglot import exp
 from .. import config, refs
 from ..model import Model
 from .contracts import (
-    Column, CountMetric, Detail, Equality, MappedColumn, MatchingRule, MatchUse, Membership,
+    Column, ColumnCount, CountMetric, Detail, Equality, MappedColumn, MatchingRule, MatchUse, Membership,
     QueryDefinition, Rule, SqlValue, TupleMetric, ValueFilter,
 )
 
@@ -63,7 +63,7 @@ class Compiler:
         doc = refs.body_of(self.model, ref)
         spec = Rule.model_validate(doc).contract if doc and ref.startswith("rule:") else None
         if not isinstance(spec, cls):
-            raise ValueError(f"Expected {cls.__name__} at {ref}")
+            raise ValueError(f"Invalid rule contract at {ref}")
         return spec
 
     def filter(self, ref):
@@ -104,7 +104,14 @@ class Compiler:
         return out
 
     def count(self, plan: CountMetric, dimension: str | None = None):
-        spec = self.rule(plan.metric, TupleMetric)
+        spec = self.rule(plan.metric, (ColumnCount, TupleMetric))
+        alias = " AS " + self.ident(plan.alias) if plan.alias else ""
+        if isinstance(spec, ColumnCount):
+            if dimension:
+                raise ValueError("This metric has no approved grouping")
+            source = self.table(spec.field.dataset)
+            where = " AND ".join(self.filter(ref) for ref in spec.population)
+            return f"SELECT COUNT({self.column(spec.field)}){alias} FROM {source}" + (" WHERE " + where if where else "")
         base = self.table(spec.dataset)
         expressions = []
         for i, col in enumerate(spec.fields):
@@ -121,7 +128,6 @@ class Compiler:
             raise ValueError("Metric eligibility requires an independent related-record match")
         target = self.table(match.target)
         terms = self.conditions(exists.match, match) + [self.filter(f) for f in exists.target_filters]
-        alias = " AS " + self.ident(plan.alias) if plan.alias else ""
         from_units = f"FROM ({inner}) AS units WHERE EXISTS (SELECT 1 FROM {target} WHERE {' AND '.join(terms)})"
         if dimension:
             key = (spec.dataset, dimension)

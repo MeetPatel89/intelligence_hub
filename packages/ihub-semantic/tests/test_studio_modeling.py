@@ -82,6 +82,28 @@ def test_count(source, change, roles, expected):
     assert candidates.model.dataset("producer_licenses")["identity"] == []
 
 
+@pytest.mark.parametrize("alias", ["", " AS terminated"])
+def test_terminated_license_count(source, alias):
+    sql = ("-- Fetch terminated license counts\n"
+           f"select count(AGENT_AGENCY_LIC_ID_C){alias} from dbo.PRODUCER_LICENSES\n"
+           "where LIC_STATUS_C in ('7011')")
+    candidates, query = model_query(source, sql)
+    model = candidates.model
+    report = verify(query, model, source)
+    assert report["equivalence"] == "passed" and report["reference_count"] == report["compiled_count"] == 0
+    with sqlite3.connect(source.path) as db:
+        db.executemany("INSERT INTO PRODUCER_LICENSES (AGENT_AGENCY_LIC_ID_C, LIC_STATUS_C) VALUES (?,?)",
+                       [("same", "7011"), ("same", "7011"), (None, "7011"), ("other", "7010")])
+    report = verify(query, model, source)
+    assert report["equivalence"] == "passed" and report["reference_count"] == report["compiled_count"] == 2
+    if alias:
+        assert report["columns"] == ["terminated"]
+    spec = model.get("rule", query["definition"]["implementation"]["metric"][5:])["contract"]
+    assert spec["kind"] == "count_non_null"
+    assert model.get("rule", spec["population"][0][5:])["contract"]["members"] == [{"text": "7011", "string": True}]
+    assert not model.dataset("producer_licenses")["population"]
+
+
 def test_contextual_lookup_and_shared_relationship(source):
     candidates, _ = model_query(source, COUNT)
     candidates, query = model_query(source, DETAIL, candidates)

@@ -142,7 +142,7 @@ def overview(domain=None):
     model = store.published_model()
     return {"sessions": [summary(db.record(r)) for r in rows], "connection": config.CONNECTION,
             "version": model.version, "counts": {k: sum((not domain or d.get("domain") == domain) and
-            (k != "metric" or d["contract"]["kind"] == "count_distinct_tuples") for d in model.all(kind))
+            (k != "metric" or d["contract"]["kind"] in ("count_non_null", "count_distinct_tuples")) for d in model.all(kind))
             for k, kind in [("dataset", "dataset"), ("concept", "concept"), ("metric", "rule"), ("query", "reference_query")]}}
 
 

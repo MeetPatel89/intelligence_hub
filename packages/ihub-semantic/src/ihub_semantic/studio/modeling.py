@@ -9,7 +9,7 @@ from ..model import Model
 from ..models import normalize
 from .analysis import Analysis, fingerprint, parsed
 from .contracts import (
-    Column, CountMetric, Detail, Equality, Join, MappedColumn, MatchingRule, MatchUse,
+    Column, ColumnCount, CountMetric, Detail, Equality, Join, MappedColumn, MatchingRule, MatchUse,
     Membership, Projection, SqlValue, TupleMetric, ValueFilter,
 )
 
@@ -199,6 +199,13 @@ class Lowering:
             raise Unsupported("The outer projection requires a SQL-backed recipe")
         count = tree.expressions[0].unalias()
         only(count, "this", "big_int")
+        if isinstance(tree.args["from_"].this, exp.Table) and isinstance(count.this, exp.Column) and not count.args.get("big_int"):
+            self.source(tree.args["from_"].this)
+            field = self.column(count.this)
+            population = [self.population(term) for term in parts(tree.args.get("where"))]
+            metric = self.c.rule(ColumnCount(field=Column(dataset=field.dataset, field=field.field),
+                                             population=population), question)
+            return CountMetric(metric=metric, alias=tree.expressions[0].alias or None)
         if not isinstance(count.this, exp.Star) or count.args.get("big_int"):
             raise Unsupported("Only COUNT(*) over a distinct projection is modeled")
         sub = tree.args["from_"].this
@@ -294,7 +301,8 @@ def lower(candidates: Candidates, analysis: Analysis, sql: str, question: str, m
     try:
         if not isinstance(tree, exp.Select) or not tree.args.get("from_"):
             raise Unsupported("This query needs an exact SQL implementation")
-        if isinstance(tree.args["from_"].this, exp.Subquery):
+        if isinstance(tree.args["from_"].this, exp.Subquery) or (
+                len(tree.expressions) == 1 and isinstance(tree.expressions[0].unalias(), exp.Count)):
             plan = lowering.metric(tree, question)
         else:
             plan = lowering.detail(tree)

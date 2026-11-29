@@ -99,9 +99,13 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
         return blocked("Source authorization or query coverage changed. Revalidate this recipe.")
     sql, args = compile_query(model, q, parameters, dimension=dimension)
     result = source.query(sql, args, dialect=q["dialect"], trace=True, preserve_native=True)
+    impl = definition["implementation"] or {}
+    grain = "Rows of the approved query"
+    if impl.get("kind") == "metric":
+        metric = refs.body_of(model, impl["metric"])["contract"]
+        grain = "Rows with a non-null counted field" if metric["kind"] == "count_non_null" else "Metric-specific reporting tuple"
     return {**result, "question": question, "plan": {"query": q["id"]}, "planner": "published_recipe",
-            "grain": "Metric-specific reporting tuple" if (definition["implementation"] or {}).get("kind") == "metric"
-            else "Rows of the approved query", "row_count": len(result["rows"]), "overrides": [],
+            "grain": grain, "row_count": len(result["rows"]), "overrides": [],
             "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version, "notes": [definition["scope"]],
             "columns": [{"key": col, "label": col} for col in result["columns"]],
             "steps": [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"}]}

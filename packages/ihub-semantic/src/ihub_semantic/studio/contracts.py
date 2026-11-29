@@ -57,6 +57,12 @@ class Membership(Contract):
     source_row_multiplicity: Literal["unchanged"] = "unchanged"
 
 
+class ColumnCount(Contract):
+    kind: Literal["count_non_null"] = "count_non_null"
+    field: Column
+    population: list[str] = Field(default_factory=list)
+
+
 class TupleMetric(Contract):
     kind: Literal["count_distinct_tuples"] = "count_distinct_tuples"
     dataset: str
@@ -76,7 +82,7 @@ class Rule(Contract):
     domain: str
     description: str = ""
     reporting_scope: str = "Observed reporting queries"
-    contract: Annotated[ValueFilter | MatchingRule | Membership | TupleMetric, Field(discriminator="kind")]
+    contract: Annotated[ValueFilter | MatchingRule | Membership | TupleMetric | ColumnCount, Field(discriminator="kind")]
 
 
 class Concept(Contract):
@@ -163,4 +169,6 @@ def dependencies(kind: str, body: dict) -> list[str]:
                                    *(f"vocabulary:{c.vocabulary}" for c in columns if c.vocabulary)]))
     if isinstance(spec, Membership):
         return [spec.match.relationship, *spec.target_filters]
+    if isinstance(spec, ColumnCount):
+        return [field_ref(spec.field), *spec.population]
     return [f"dataset:{spec.dataset}", *(field_ref(c) for c in spec.fields), *spec.population, spec.eligibility]

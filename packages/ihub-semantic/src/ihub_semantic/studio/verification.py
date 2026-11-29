@@ -28,6 +28,9 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
     report["compiled_sql"] = compiled
     tree = parsed(query["sql"], query["dialect"])
     ordered = bool(tree.args.get("order"))
+    implementation = definition.get("implementation") or {}
+    unnamed_count = (implementation.get("kind") == "metric" and not implementation.get("alias")
+                     and len(tree.selects) == 1 and isinstance(tree.selects[0], exp.Count))
     checks = [(query["sql"], ())]
     if definition["mode"] == "fully_modeled" or definition.get("inputs"):
         checks.append((compiled, bindings))
@@ -60,7 +63,9 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
                               limitation=f"Result exceeded the {limit}-row comparison limit")
                 return report
             typed = [tuple((type(v).__name__, v) for v in row) for row in rows]
-            results.append((columns, typed if ordered else Counter(typed)))
+            # A database may use the spelling of an unnamed expression for its heading.
+            headings = [""] if unnamed_count and len(columns) == 1 else columns
+            results.append((headings, typed if ordered else Counter(typed)))
             if len(results) == 1:
                 report.update(columns=columns, rows=len(rows), reference="passed")
                 if expected is not None:
@@ -78,7 +83,7 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
         if impl.get("kind") == "metric":
             spec = refs.body_of(model, impl["metric"])["contract"]
             report["group_tests"] = {}
-            for fid in spec["compatible_dimensions"]:
+            for fid in spec.get("compatible_dimensions", []):
                 idx = next(i for i, col in enumerate(spec["fields"]) if col["field"] == fid)
                 sub = tree.args["from_"].this
                 col = exp.column(sub.this.expressions[idx].alias_or_name, table=sub.alias, quoted=True)
