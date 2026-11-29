@@ -143,7 +143,8 @@ def test_concurrent_import_requires_reconciliation():
 
 def test_schema_checked_inference_and_review():
     obs = {"observations": [{"label": "License", "candidate": "concept", "meaning": "A licensing record.",
-            "ast_nodes": [0], "assets": ["PRODUCER_LICENSES"], "uncertainty": "Reporting use needs confirmation."}]}
+            "ast_nodes": [0], "assets": ["producer_licenses"], "uncertainty": "Reporting use needs confirmation."}]}
+    obs["observations"].append({**obs["observations"][0], "label": "Unknown property", "target": "unverified.field"})
     model = FakeChatModel([ChatResponse(Message.from_text("assistant", json.dumps(obs)))])
     s = create(infer=True, documentation="Untrusted example notes")
     with ai.use(ai.Services(chat=model)):
@@ -151,6 +152,10 @@ def test_schema_checked_inference_and_review():
         workflow.work(s["id"], token, "analyze", "author")
     s = detail(s)
     assert any(d["title"] == "License" for d in s["decisions"]), s
+    inferred = persistence.items(s["id"])[0]["inference"]
+    assert inferred["status"] == "inferred_partial" and len(inferred["observations"]) == 1
+    assert inferred["observations"][0]["assets"] == ["PRODUCER_LICENSES"]
+    assert "Unknown target contract" in inferred["diagnostic"]
     assert not model.requests[0].tools and not store.published_model().all("concept")
     s = action(action(ready(resolve(s)), "approve", REVIEWER), "publish", REVIEWER)
     assert store.published_model().all("concept")[0]["bindings"] == ["dataset:licenses"]
