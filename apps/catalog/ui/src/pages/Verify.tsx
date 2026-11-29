@@ -1,8 +1,10 @@
+import { Info, X } from "../ui/icons";
+import { Alert, Badge, Button, Card, Disclosure, Field, IconButton, Page, PageHeader } from "../ui";
 import { Dialog } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
-import { Badge, Collapsible, Grid, USE_LABEL, USE_TECH, refLabel } from "../components";
+import { Grid, USE_LABEL, USE_TECH, refLabel } from "../components";
 
 const CATEGORIES = [
   ["wrong_rows_included", "Wrong rows included"],
@@ -101,41 +103,41 @@ export function Verify() {
   };
 
   return (
-    <div className="page">
-      <h2>Verify / ask</h2>
+    <Page>
+      <PageHeader title="Verify / ask" />
       <div className="muted small">
         Ask business questions against the published model or the draft change set. Every step of the interpretation links to the element that produced it;
         report a problem on the step that is wrong.
       </div>
-      <form className="row gap" onSubmit={(e) => { e.preventDefault(); run(); }}>
-        <input className="grow" value={question} onChange={(e) => {setQuestion(e.target.value); setParameters({});}} />
-        <select value={target} onChange={(e) => { setTarget(e.target.value as any); setRes(null); }} title="Which model answers the question">
+      <form className="card question-bar" onSubmit={(e) => { e.preventDefault(); run(); }}>
+        <input className="grow" aria-label="Business question" value={question} onChange={(e) => {setQuestion(e.target.value); setParameters({});}} />
+        <select aria-label="Model to verify" value={target} onChange={(e) => { setTarget(e.target.value as any); setRes(null); }} title="Which model answers the question">
           <option value="published">Published v{model.published_version}</option>
           <option value="draft" disabled={!csId}>Draft {csId || "(no change set)"}</option>
         </select>
         {status?.llm?.json_output && (
           <label className="check"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> LLM planner</label>
         )}
-        <button className="btn primary" disabled={busy}>{busy ? "…" : "Ask"}</button>
+        <Button type="submit" variant="primary" disabled={busy}>{busy ? "…" : "Ask"}</Button>
       </form>
       <div className="chips">
         {(domain?.example_questions || []).map((q: string) => (
-          <button key={q} className="chip" onClick={() => { setQuestion(q); setOverrides({}); run(q, {}); }}>{q}</button>
+          <Button key={q} className="chip" onClick={() => { setQuestion(q); setOverrides({}); run(q, {}); }}>{q}</Button>
         ))}
       </div>
-      {res?.error && <div className="card err-text">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</div>}
+      {res?.error && <Alert tone="danger">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</Alert>}
       {!!res?.inputs?.length && <form className="card row gap wrap" onSubmit={e => {e.preventDefault();run();}}>
-        {res.inputs.map(p => <label key={p.name}>{p.label} <input required type={p.type === "integer" ? "number" : "text"}
-          value={parameters[p.name] ?? ""} onChange={e => setParameters({...parameters,[p.name]:p.type === "integer" ? Number(e.target.value) : e.target.value})}/></label>)}
-        <button className="btn primary" disabled={busy}>Run approved query</button></form>}
+        {res.inputs.map(p => <Field key={p.name}>{p.label} <input required type={p.type === "integer" ? "number" : "text"}
+          value={parameters[p.name] ?? ""} onChange={e => setParameters({...parameters,[p.name]:p.type === "integer" ? Number(e.target.value) : e.target.value})}/></Field>)}
+        <Button type="submit" variant="primary" disabled={busy}>Run approved query</Button></form>}
       {res && !res.error && (
         <>
-          <section className="card">
+          <Card>
             <h3>Interpretation <span className="muted small">({res.planner} planner, {target === "draft" ? `draft ${csId}` : `v${res.model_version}`})</span></h3>
             <ol className="steps">
               {res.steps.map((s: any, i: number) => (
                 <li key={i}>
-                  <a onClick={() => selectStep(s)} title="Show the definition this step used in the Inspector">{s.text}</a>
+                  {s.element ? <Button variant="text" onClick={() => selectStep(s)} title="Show the definition this step used in the Inspector">{s.text}</Button> : s.text}
                   {s.use && <Badge kind={s.use === "qualify" || s.use === "exclude" ? "ok" : ""} title={USE_TECH[s.use]}>{USE_LABEL[s.use]}</Badge>}
                   {(() => {
                     const rel = relOf(s);
@@ -157,18 +159,18 @@ export function Verify() {
                       </select>
                     );
                   })()}
-                  <button className="link small" onClick={() => setReport({ step: i })}>Report…</button>
+                  <Button variant="text" size="small" onClick={() => setReport({ step: i })}>Report…</Button>
                 </li>
               ))}
             </ol>
-            {res.notes.map((n: string, i: number) => <div key={i} className="muted small">ℹ {n}</div>)}
+            {res.notes.map((n: string, i: number) => <div key={i} className="muted small"><Info className="inline-icon" aria-hidden="true" /> {n}</div>)}
             {Object.keys(overrides).length > 0 && (
               <div className="override-bar small">
                 <b>Session overrides</b> (this conversation only, not saved):
                 {Object.entries(overrides).map(([el, o]) => (
                   <span key={el} className="chip static">
                     {refLabel(model, el)}: {[o.use && `as ${USE_LABEL[o.use]}`, o.keep_unmatched !== undefined && (o.keep_unmatched ? "keep unmatched" : "drop unmatched")].filter(Boolean).join(", ")}
-                    <button className="link" onClick={() => override(el, null)}>✕</button>
+                    <IconButton label="Remove override" variant="text" size="small" onClick={() => override(el, null)}><X aria-hidden="true" /></IconButton>
                   </span>
                 ))}
                 <span className="muted">If the model itself should behave this way, use Report on the step so it gets fixed for everyone.</span>
@@ -180,41 +182,41 @@ export function Verify() {
                 {caveats.map((c, i) => <span key={i} className={c.kind === "err" ? "err-text" : ""}>{i > 0 && "; "}{refLabel(model, c.ref)} ({c.text})</span>)}
               </div>
             )}
-            {Object.keys(res.compatible_dimensions || {}).length > 0 && <label>Group by <select aria-label="Approved grouping"
+            {Object.keys(res.compatible_dimensions || {}).length > 0 && <Field>Group by <select aria-label="Approved grouping"
               value={res.dimension || ""} onChange={e => run(question,overrides,e.target.value || undefined)}>
-              <option value="">All counted records</option>{Object.entries<string>(res.compatible_dimensions).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></label>}
+              <option value="">All counted records</option>{Object.entries<string>(res.compatible_dimensions).map(([id,label]) => <option key={id} value={id}>{label}</option>)}</select></Field>}
             <div className="small">Result grain: <b>{res.grain}</b></div>
-            <Collapsible title="SQL (generated from the model)">
+            <Disclosure title="SQL (generated from the model)">
               <pre className="sql">{res.sql}</pre>
               <div className="mono tiny">params: {JSON.stringify(res.params)}</div>
-            </Collapsible>
-          </section>
-          <section className="card">
+            </Disclosure>
+          </Card>
+          <Card>
             <div className="row between">
               <h3>Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h3>
               <span className="row gap">
-                {user.role !== "viewer" && res.planner !== "published_recipe" && <button className="btn small primary" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as verified example</button>}
-                <button className="btn small" onClick={() => setReport({ step: null })}>Something is wrong — report</button>
+                {user.role !== "viewer" && res.planner !== "published_recipe" && <Button variant="primary" size="small" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as verified example</Button>}
+                <Button size="small" onClick={() => setReport({ step: null })}>Something is wrong — report</Button>
               </span>
             </div>
             <Grid columns={res.columns} rows={res.rows} />
-          </section>
+          </Card>
         </>
       )}
       {report && (
         <Dialog title={report.step === null ? "Report a problem with this answer" : `Report a problem with step ${report.step + 1}`} onClose={() => setReport(null)}>
-          <form className="form" onSubmit={submitReport}>
-            {report.step !== null && <div className="card small">{res.steps[report.step].text}</div>}
-            <label>What is wrong?
+          <form className="stack" onSubmit={submitReport}>
+            {report.step !== null && <Card as="div" className="small">{res.steps[report.step].text}</Card>}
+            <Field>What is wrong?
               <select name="category">{CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-            </label>
-            <label>What did you see?<textarea name="observed" rows={2} required placeholder={status.profile === "clinvar" ? "e.g. The same Variation ID appears several times." : "e.g. Licenses without accident and health coverage appear, with an empty product line."} /></label>
-            <label>What did you expect?<textarea name="expected" rows={2} required placeholder={status.profile === "clinvar" ? "e.g. One row for each matching variant." : "e.g. Only licenses that actually cover accident and health."} /></label>
+            </Field>
+            <Field>What did you see?<textarea name="observed" rows={2} required placeholder={status.profile === "clinvar" ? "e.g. The same Variation ID appears several times." : "e.g. Licenses without accident and health coverage appear, with an empty product line."} /></Field>
+            <Field>What did you expect?<textarea name="expected" rows={2} required placeholder={status.profile === "clinvar" ? "e.g. One row for each matching variant." : "e.g. Only licenses that actually cover accident and health."} /></Field>
             <div className="muted small">The full trace (plan, SQL, model version, result) is attached automatically.</div>
-            <button className="btn primary">Submit report</button>
+            <Button type="submit" variant="primary">Submit report</Button>
           </form>
         </Dialog>
       )}
-    </div>
+    </Page>
   );
 }

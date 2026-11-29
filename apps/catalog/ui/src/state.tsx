@@ -1,3 +1,4 @@
+import { LoadState, Page } from "./ui";
 import { useDialogs } from "./ui/Dialog";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
@@ -23,6 +24,7 @@ type Ctx = {
   setSelection: (s: Selection) => void;
   route: Route;
   go: (hash: string) => void;
+  routePath: (path: string) => string;
   /** Navigate to the exact place an element reference (e.g. dataset:licenses/fields/status) is edited. */
   refPath: (ref: string, tab?: string) => string;
   openRef: (ref: string, tab?: string) => void;
@@ -100,7 +102,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     api.get("/api/status").then(s => active && setStatus(s), e => active && setError(e.message));
     return () => { active = false; };
   }, []);
-  if (!status) return <div className="page">{error || "Loading catalog…"}</div>;
+  if (!status) return <Page><LoadState error={error} label="Loading catalog…" /></Page>;
   return <CatalogProvider key={status.profile} status={status} setStatus={setStatus}>{children}</CatalogProvider>;
 }
 
@@ -265,7 +267,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     <AppContext.Provider
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
-        route, go, refPath, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
+        route, go, routePath: path => path, refPath, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
         assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing, workbench, setWorkbench,
         studioFocus, setStudioFocus, studioSource, setStudioSource,
       }}

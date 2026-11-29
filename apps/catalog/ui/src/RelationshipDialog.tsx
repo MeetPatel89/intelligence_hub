@@ -1,3 +1,5 @@
+import { Button, Field, IconButton, Link, Toolbar } from "./ui";
+import { X } from "./ui/icons";
 import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
@@ -50,8 +52,8 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
 
   return (
     <Dialog title={existing ? `Relationship: ${existing.label}` : `New relationship from ${ds.label}`} onClose={onClose} wide>
-      <div className="form">
-        <label>
+      <div className="stack">
+        <Field>
           Related dataset
           <select value={rel.to} onChange={(e) => set({ to: e.target.value })} disabled={!!existing}>
             <option value="">choose…</option>
@@ -59,11 +61,11 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
               <option key={d.id} value={d.id}>{d.label}</option>
             ))}
           </select>
-        </label>
+        </Field>
         <div>
           <b>Rows match when (all must hold)</b>
           {rel.match.map((pair: string[], i: number) => (
-            <div key={i} className="row gap">
+            <Toolbar key={i}>
               <select value={pair[0]} onChange={(e) => set({ match: rel.match.map((p: any, j: number) => (j === i ? [e.target.value, p[1]] : p)) })}>
                 <option value="">{ds.label} field…</option>
                 {ds.fields.map((f: any) => <option key={f.id} value={f.id}>{f.label}</option>)}
@@ -73,10 +75,10 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
                 <option value="">{target?.label || "target"} field…</option>
                 {(target?.fields || []).map((f: any) => <option key={f.id} value={f.id}>{f.label}</option>)}
               </select>
-              <button className="link" onClick={() => set({ match: rel.match.filter((_: any, j: number) => j !== i) })}>✕</button>
-            </div>
+              <IconButton label="Remove condition" variant="text" onClick={() => set({ match: rel.match.filter((_: any, j: number) => j !== i) })}><X aria-hidden="true" /></IconButton>
+            </Toolbar>
           ))}
-          <button className="link" onClick={() => set({ match: [...rel.match, ["", ""]] })}>+ Add condition</button>
+          <Button variant="text" onClick={() => set({ match: [...rel.match, ["", ""]] })}>+ Add condition</Button>
           <div className="muted small">
             Technical conditions (SQL, use <span className="mono">b.</span> for {ds.label} and <span className="mono">r.</span> for {target?.label || "target"}):
           </div>
@@ -84,7 +86,7 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
             onChange={(e) => set({ conditions: e.target.value ? e.target.value.split(/\s+AND\s+/i) : [] })} />
           <div className="muted small">
             Logic involving a third dataset or non-equality rules?{" "}
-            <a onClick={() => { onClose(); go("studio/import"); }}>Implement it as reviewed SQL in the Knowledge Studio</a> instead of stretching this form.
+            <Link path="studio/import" onClick={onClose}>Implement it as reviewed SQL in the Knowledge Studio</Link> instead of stretching this form.
           </div>
         </div>
         <div>
@@ -118,9 +120,9 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
             <label className="check"><input type="radio" name="shared" checked={shared} onChange={() => setCard(anyNumber, true)} /> yes</label>
             <label className="check"><input type="radio" name="shared" checked={!shared} onChange={() => setCard(anyNumber, false)} /> no, each is matched by one only</label>
             <span className="muted small">→ {rel.cardinality.replaceAll("_", " ")}</span>
-            <button className="btn small" onClick={check} disabled={!rel.to || rel.match.some((p: string[]) => !p[0] || !p[1])}>
+            <Button size="small" onClick={check} disabled={!rel.to || rel.match.some((p: string[]) => !p[0] || !p[1])}>
               Check with data
-            </button>
+            </Button>
           </div>
           {rel.uses.includes("enrich") && anyNumber && (
             <div className="conflict">
@@ -133,27 +135,27 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
               {(stats.unmatched_share * 100).toFixed(0)}%) · matches per row min {stats.matches_per_left.min}, avg {stats.matches_per_left.avg}, max{" "}
               {stats.matches_per_left.max}.{" "}
               {stats.observed_cardinality !== rel.cardinality && (
-                <button className="link" onClick={() => set({ cardinality: stats.observed_cardinality })}>Use observed</button>
+                <Button variant="text" onClick={() => set({ cardinality: stats.observed_cardinality })}>Use observed</Button>
               )}
               <div className="muted small">Observed data is evidence; the expected cardinality you choose is your assertion and becomes a check.</div>
             </div>
           )}
         </div>
-        <label>
+        <Field>
           Name
           <input value={rel.label} onChange={(e) => set({ label: e.target.value })} placeholder={`${ds.label} to ${target?.label || "…"}`} />
-        </label>
-        <label>
+        </Field>
+        <Field>
           Business description
           <textarea value={rel.description} onChange={(e) => set({ description: e.target.value })} rows={2} />
-        </label>
-        <div className="row gap">
-          <button className="btn primary" onClick={save} disabled={!rel.to || !rel.uses.length}>
+        </Field>
+        <Toolbar>
+          <Button variant="primary" onClick={save} disabled={!rel.to || !rel.uses.length}>
             Add to change set
-          </button>
-          {existing && <button className="btn" onClick={remove}>Remove relationship</button>}
-          <button className="btn" onClick={onClose}>Cancel</button>
-        </div>
+          </Button>
+          {existing && <Button onClick={remove}>Remove relationship</Button>}
+          <Button onClick={onClose}>Cancel</Button>
+        </Toolbar>
       </div>
     </Dialog>
   );

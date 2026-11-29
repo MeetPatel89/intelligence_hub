@@ -1,7 +1,9 @@
+import { Check } from "../ui/icons";
+import { Alert, Badge, Button, Card, DataTable, EmptyState, Link, LoadState, Page, PageHeader } from "../ui";
 import { useState } from "react";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { Badge, DomainNotice, Grid } from "../components";
+import { DomainNotice, Grid } from "../components";
 
 export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => void} = {}) {
   const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
@@ -33,61 +35,61 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
   };
 
   return (
-    <div className="page">
-      <h2>Technical catalog</h2>
+    <Page>
+      <PageHeader title="Technical catalog" />
       <DomainNotice action="publish a source table as a draft dataset" />
       <div className="muted small">{status.profile === "blank" ? "Configured source" : status.profile === "clinvar" ? "ClinVar · October 2026" : "Producer licensing demo"} · {status.source === "azure-sql" ? "Azure SQL" : "SQLite"}{status.schema && ` · ${status.schema}`}</div>
       {error && (
-        <div className="card" role="alert">
+        <Alert tone="danger">
           <h3>Could not load source tables</h3>
           <p className="err-text">{error}</p>
-          <button className="btn" onClick={reloadTables}>Retry connection</button>
-        </div>
+          <Button onClick={reloadTables}>Retry connection</Button>
+        </Alert>
       )}
-      {loading && <div className="muted pad" role="status">Loading source tables…</div>}
-      {!error && !loading && tables?.length === 0 && <div className="card">No tables found in the configured schema.</div>}
+      {loading && <LoadState label="Loading source tables…" />}
+      {!error && !loading && tables?.length === 0 && <EmptyState>No tables found in the configured schema.</EmptyState>}
       {!error && <div className="split">
-        <div className="grid-wrap tall"><table className="grid">
+        <DataTable dense tall>
           <thead><tr><th>Table</th><th>Rows</th><th>Published as</th></tr></thead>
           <tbody>
             {(tables || []).map((x: any) => (
               <tr key={x.name} className={x.name === sel ? "selected" : ""} onClick={() => open(x.name)}>
-                <td className="mono">{x.name}</td>
+                <td className="mono"><Button variant="text" onClick={event => { event.stopPropagation(); open(x.name); }}>{x.name}</Button></td>
                 <td>{x.row_count}</td>
-                <td>{x.dataset ? <a onClick={(e) => { e.stopPropagation(); go(`datasets/${x.dataset}`); }}>{x.dataset}</a> : <Badge kind="warn">not published</Badge>}</td>
+                <td>{x.dataset ? <Link path={`datasets/${x.dataset}`} onClick={e => e.stopPropagation()}>{x.dataset}</Link> : <Badge kind="warn">not published</Badge>}</td>
               </tr>
             ))}
           </tbody>
-        </table></div>
+        </DataTable>
         {t && (
           <div>
             <div className="row between">
               <h3 className="mono">{t.name}</h3>
-              {!t.dataset && <button className="btn primary" disabled={!domain} onClick={publish}>Publish as dataset</button>}
+              {!t.dataset && <Button variant="primary" disabled={!domain} onClick={publish}>Publish as dataset</Button>}
             </div>
-            <div className="grid-wrap tall"><table className="grid">
+            <DataTable dense tall>
               <thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>PK</th>{t.foreign_keys.length > 0 && <th>References</th>}<th /></tr></thead>
               <tbody>
                 {t.columns.map((c: any) => (
                   <tr key={c.name}>
-                    <td className="mono">{c.name}</td><td>{c.type}</td><td>{c.nullable ? "yes" : "no"}</td><td>{c.pk ? "✓" : ""}</td>
+                    <td className="mono">{c.name}</td><td>{c.type}</td><td>{c.nullable ? "yes" : "no"}</td><td>{c.pk && <Check className="inline-icon" role="img" aria-label="Primary key" />}</td>
                     {t.foreign_keys.length > 0 && <td className="mono">{t.foreign_keys.filter((fk: any) => fk.column === c.name)
                       .map((fk: any) => `${fk.ref_table}.${fk.ref_column}`).join(", ")}</td>}
-                    <td><button className="link small" onClick={() => prof(c.name)}>profile</button></td>
+                    <td><Button variant="text" size="small" onClick={() => prof(c.name)}>profile</Button></td>
                   </tr>
                 ))}
               </tbody>
-            </table></div>
+            </DataTable>
             {profile && (
-              <div className="card small">
+              <Card as="div" className="small">
                 <b className="mono">{profile.column}</b>: {profile.rows} rows, {profile.nulls} empty, {profile.distinct} distinct. Top:{" "}
                 {profile.top_values.map((v: any) => `${v.value} (${v.count})`).join(", ")}
-              </div>
+              </Card>
             )}
             {sample && <><h4>Sample</h4><Grid columns={sample.columns} rows={sample.rows} /></>}
           </div>
         )}
       </div>}
-    </div>
+    </Page>
   );
 }

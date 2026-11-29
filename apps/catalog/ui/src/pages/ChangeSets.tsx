@@ -1,8 +1,11 @@
+import { Check, X } from "../ui/icons";
+import { Alert, Badge, Button, Card, DataTable, EmptyState, Link, LoadState, Page, PageHeader, Tabs, Toolbar } from "../ui";
+import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useApp, useLoad } from "../state";
-import { Badge, ConflictView, Issues, ProposalCard, ROLE_LABEL, Tabs, refLabel } from "../components";
+import { ConflictView, Issues, ProposalCard, ROLE_LABEL, refLabel } from "../components";
 
 export function ChangeSets() {
   const { go, setCsId, toast } = useApp();
@@ -15,15 +18,15 @@ export function ChangeSets() {
     go(`changesets/${cs.id}`);
   };
   return (
-    <div className="page">
-      <h2>Change sets</h2>
+    <Page>
+      <PageHeader title="Change sets" />
       <div className="muted small">Every edit — UI, YAML, extracted SQL, assistant — lands in a change set as proposals. Only reviewed change sets are published.</div>
-      <div className="grid-wrap tall"><table className="grid">
+      <DataTable dense tall>
         <thead><tr><th>Id</th><th>Title</th><th>Status</th><th>Proposals</th><th>By</th><th>Created</th></tr></thead>
         <tbody>
           {(list || []).map((c: any) => (
             <tr key={c.id}>
-              <td><a onClick={() => go(`changesets/${c.id}`)}>{c.id}</a></td>
+              <td><Link path={`changesets/${c.id}`}>{c.id}</Link></td>
               <td>{c.title}</td>
               <td><Badge kind={c.status === "published" ? "ok" : c.status === "open" ? "pending" : ""}>{c.status === "published" ? `published v${c.published_version}` : c.status}</Badge></td>
               <td className="small">{Object.entries(c.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")}</td>
@@ -32,24 +35,24 @@ export function ChangeSets() {
             </tr>
           ))}
         </tbody>
-      </table></div>
+      </DataTable>
       <h3>Published versions</h3>
-      <div className="grid-wrap tall"><table className="grid">
+      <DataTable dense tall>
         <thead><tr><th>Version</th><th>Title</th><th>Change set</th><th>By</th><th>At</th><th /></tr></thead>
         <tbody>
           {(versions || []).map((v: any, i: number) => (
             <tr key={v.version}>
               <td>v{v.version}</td>
               <td>{v.title}</td>
-              <td><a onClick={() => go(`changesets/${v.change_set_id}`)}>{v.change_set_id}</a></td>
+              <td><Link path={`changesets/${v.change_set_id}`}>{v.change_set_id}</Link></td>
               <td>{v.published_by}</td>
               <td className="small">{v.published_at.slice(0, 16)}</td>
-              <td>{i > 0 && <button className="btn small" onClick={() => revert(v.version)}>Revert to this</button>}</td>
+              <td>{i > 0 && <Button size="small" onClick={() => revert(v.version)}>Revert to this</Button>}</td>
             </tr>
           ))}
         </tbody>
-      </table></div>
-    </div>
+      </DataTable>
+    </Page>
   );
 }
 
@@ -59,7 +62,7 @@ export function ChangeSetReview({ id }: { id: string }) {
   const [data, reload, loading] = useLoad(() => api.get(`/api/changesets/${id}`), [id]);
   const [tab, setTab] = useState("Business view");
   const [publishErr, setPublishErr] = useState<any>(null);
-  if (!data) return <div className="page muted">Loading…</div>;
+  if (!data) return <Page><LoadState /></Page>;
   const cs = data.change_set;
   const pending = data.proposals.filter((p: any) => p.status === "pending").length;
   const unresolved = data.proposals.filter((p: any) => p.status === "conflict").length + (data.conflicts || []).length;
@@ -116,98 +119,92 @@ export function ChangeSetReview({ id }: { id: string }) {
   };
 
   return (
-    <div className="page">
-      <div className="row between">
-        <h2>
-          {cs.id}{" "}
-          {cs.status === "open" ? (
-            <input className="title-input" defaultValue={cs.title} onBlur={(e) => e.target.value !== cs.title && updateMeta({ title: e.target.value })} />
-          ) : (
-            cs.title
-          )}
-        </h2>
-        <span className="nowrap">
-          <span className="muted small">by {cs.created_by} · based on v{cs.base_version}</span>
-          <Badge kind={cs.status === "published" ? "ok" : "pending"}>{cs.status === "published" ? `published v${cs.published_version}` : cs.status}</Badge>
-        </span>
-      </div>
+    <Page>
+      <PageHeader back={<Link path="changesets">Change sets</Link>}
+        title={<>{cs.id} {cs.status !== "open" && cs.title}</>}
+        meta={<span className="cluster">by {cs.created_by} · based on v{cs.base_version}
+          <Badge kind={cs.status}>{cs.status === "published" ? `published v${cs.published_version}` : cs.status}</Badge>
+        </span>} />
+      {cs.status === "open" && <input aria-label="Change set title" className="title-input" defaultValue={cs.title}
+        onBlur={e => e.target.value !== cs.title && updateMeta({ title: e.target.value })} />}
       {cs.status === "open" ? (
         <textarea className="grow" rows={2} placeholder="Why is this change needed? (becomes part of every touched element's decision log)" defaultValue={cs.description}
           onBlur={(e) => e.target.value !== cs.description && updateMeta({ description: e.target.value })} />
       ) : (
         cs.description && <div className="muted">{cs.description}</div>
       )}
-      {cs.status === "open" && (
-        <div className="checks-bar">
-          {loading ? <span className="muted">Validating…</span> : (
+      {cs.status === "open" && <Card as="div" className="stack">
+        <div className="cluster" aria-label="Change set checks">
+          {loading ? <LoadState label="Validating…" /> : (
             <>
-              <Badge kind={errors.length ? "err" : "ok"}>{errors.length ? `${errors.length} validation error(s)` : "✓ validation"}</Badge>
-              <Badge kind={failing.length ? "err" : "ok"}>{failing.length ? `${failing.length} failing example(s)` : "✓ verified examples"}</Badge>
+              <Badge kind={errors.length ? "err" : "ok"}>{errors.length ? `${errors.length} validation error(s)` : <><Check aria-hidden="true" />validation</>}</Badge>
+              <Badge kind={failing.length ? "err" : "ok"}>{failing.length ? `${failing.length} failing example(s)` : <><Check aria-hidden="true" />verified examples</>}</Badge>
               <Badge kind={changed.length ? "warn" : "ok"}>{changed.length} example result(s) change</Badge>
               <Badge kind={pending ? "pending" : "ok"}>{pending} pending proposal(s)</Badge>
               {unresolved > 0 && <Badge kind="err">{unresolved} conflict(s) to resolve</Badge>}
               {renames.length > 0 && <Badge kind="warn">{renames.length} probable rename(s)</Badge>}
               {reviews.map((r) => (
                 <Badge key={r.by} kind={r.decision === "approve" ? "ok" : "err"} title={r.note || ""}>
-                  {r.decision === "approve" ? "✓ approved" : "✗ changes requested"} by {r.by} ({ROLE_LABEL[r.role]})
+                  {r.decision === "approve" ? <><Check aria-hidden="true" />approved</> : <><X aria-hidden="true" />changes requested</>} by {r.by} ({ROLE_LABEL[r.role]})
                 </Badge>
               ))}
             </>
           )}
-          <div className="spacer" />
+        </div>
+        <Toolbar className="review-actions">
           {user.role !== "viewer" && (
             <>
-              <button className="btn small" onClick={() => review("request_changes")}>Request changes</button>
-              <button className="btn small" onClick={() => review("approve")}>Approve</button>
+              <Button size="small" onClick={() => review("request_changes")}>Request changes</Button>
+              <Button size="small" onClick={() => review("approve")}>Approve</Button>
             </>
           )}
-          {cs.status === "open" && csId !== id && <button className="btn small" onClick={() => setCsId(id)}>Make active</button>}
-          <button className="btn primary" disabled={pending + unresolved > 0 || user.role !== "reviewer"}
+          {cs.status === "open" && csId !== id && <Button size="small" onClick={() => setCsId(id)}>Make active</Button>}
+          <Button variant="primary" disabled={pending + unresolved> 0 || user.role !== "reviewer"}
             title={user.role !== "reviewer" ? "Switch to r.kim (reviewer) to publish" : unresolved ? "Resolve the conflicts first" : pending ? "Decide all proposals first" : ""}
             onClick={() => publish()}>
             Publish
-          </button>
-          <button className="btn small" onClick={() => updateMeta({ status: "abandoned" }).then(() => setCsId(null))}>Abandon</button>
-        </div>
-      )}
+          </Button>
+          <Button size="small" onClick={() => updateMeta({ status: "abandoned" }).then(() => setCsId(null))}>Abandon</Button>
+        </Toolbar>
+      </Card>}
       {publishErr && (
-        <div className="card err-box">
+        <Alert tone="danger">
           <b>{publishErr.detail}</b>
           {publishErr.errors.length > 0 && <Issues issues={publishErr.errors} />}
-          {(publishErr.changes_requested || []).map((r: any) => <div key={r.by}>✗ {r.by} requested changes: {r.note || "(no note)"}</div>)}
-          {publishErr.failing_examples.map((f: any) => <div key={f.id}>✗ {f.question}: {f.after.failures.join("; ")}</div>)}
-          <button className="btn small" onClick={async () => {
+          {(publishErr.changes_requested || []).map((r: any) => <div key={r.by}><X className="inline-icon" aria-hidden="true" /> {r.by} requested changes: {r.note || "(no note)"}</div>)}
+          {publishErr.failing_examples.map((f: any) => <div key={f.id}><X className="inline-icon" aria-hidden="true" /> {f.question}: {f.after.failures.join("; ")}</div>)}
+          <Button size="small" onClick={async () => {
             const waiver = await prompt({ title: "Publish with waiver", label: "Waiver reason (recorded)", multiline: true, action: "Publish" });
             if (waiver) publish(waiver);
-          }}>Publish with waiver…</button>
-        </div>
+          }}>Publish with waiver…</Button>
+        </Alert>
       )}
       <Tabs tabs={["Business view", "YAML diff", "Impact", "Validation"]} active={tab} onChange={setTab} />
       {tab === "Business view" && (
         <div>
-          {data.proposals.length === 0 && <div className="muted">No proposals yet.</div>}
+          {data.proposals.length === 0 && <EmptyState>No proposals yet.</EmptyState>}
           {renames.map((r: any) => (
-            <div key={r.ref} className="card warn-box">
+            <Alert key={r.ref}>
               <b>Probable rename:</b> {r.kind} “{r.label}”{r.container ? ` of ${r.container}` : ""} was removed and an identical one added with id{" "}
               <span className="mono">{r.to}</span> (was <span className="mono">{r.from}</span>). IDs are stable, so in a file a changed id looks like delete + add.
               {r.dangling.length > 0 && <div className="small">Still pointing at <span className="mono">{r.from}</span>: {r.dangling.join("; ")}.</div>}
               <div className="row gap">
-                <button className="btn small primary" onClick={() => rename(r, true)}>Treat as rename (update references)</button>
-                <button className="btn small" onClick={() => rename(r, false)}>Keep as delete + add</button>
+                <Button variant="primary" size="small" onClick={() => rename(r, true)}>Treat as rename (update references)</Button>
+                <Button size="small" onClick={() => rename(r, false)}>Keep as delete + add</Button>
               </div>
-            </div>
+            </Alert>
           ))}
           {(data.conflicts || []).map((c: any) => (
-            <div key={c.proposal} className="card err-box">
+            <Alert tone="danger" key={c.proposal}>
               <b>Conflict with what is published now.</b>
               <ConflictView pid={c.proposal} onChange={reload}
                 items={c.conflicts.map((x: any) => ({ path: x.path, base: x.before, theirs: x.after, current: x.current, base_version: cs.base_version }))} />
-            </div>
+            </Alert>
           ))}
           {groups.map(([key, items]) => (
-            <section key={key} className="card">
+            <Card key={key}>
               <div className="row between">
-                <h3><a onClick={() => openRef(key)} title={key}>{refLabel(draftModel, key)}</a></h3>
+                <h3><RefLink targetRef={key}  title={key}>{refLabel(draftModel, key)}</RefLink></h3>
                 <span className="muted small">{items[0].kind.replaceAll("_", " ")}</span>
               </div>
               {items.map((p: any) =>
@@ -217,7 +214,7 @@ export function ChangeSetReview({ id }: { id: string }) {
                   </ul>
                 ),
               )}
-            </section>
+            </Card>
           ))}
         </div>
       )}
@@ -233,7 +230,7 @@ export function ChangeSetReview({ id }: { id: string }) {
         </div>
       )}
       {tab === "Impact" && (
-        <div className="grid-wrap tall"><table className="grid">
+        <DataTable dense tall>
           <thead><tr><th>Verified example</th><th>Published</th><th>With this change</th><th /></tr></thead>
           <tbody>
             {(data.impact || []).map((r: any) => (
@@ -245,10 +242,10 @@ export function ChangeSetReview({ id }: { id: string }) {
               </tr>
             ))}
           </tbody>
-        </table></div>
+        </DataTable>
       )}
       {tab === "Validation" && <Issues issues={data.validation || []} />}
-    </div>
+    </Page>
   );
 }
 

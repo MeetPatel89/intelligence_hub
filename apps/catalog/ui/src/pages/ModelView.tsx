@@ -1,3 +1,5 @@
+import { Check, CircleAlert, RefreshCw, X } from "../ui/icons";
+import { Badge, Button, Link, Page, PageHeader } from "../ui";
 import { useMemo, useState } from "react";
 import { Background, Controls, Handle, Position, ReactFlow, type Connection, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import { useApp } from "../state";
@@ -12,8 +14,9 @@ function DatasetNode({ data }: NodeProps) {
   return (
     <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${state}`}>
       <div className="ds-node-head" title={`${state}${parts ? ` · ${parts.certified}/${parts.total} fields and relationships certified` : ""}${foreign ? ` · belongs to domain ${foreign}` : ""}`}>
-        {d.label} {state === "certified" ? "✓" : state === "failing" ? "✗" : state === "stale" ? "⟳" : "!"}
-        {foreign && <span className="tag">{foreign}</span>}
+        <span>{d.label}</span>
+        <NodeStatus state={state} />
+        {foreign && <Badge>{foreign}</Badge>}
       </div>
       <div className="ds-node-meaning">{d.row_meaning || "row meaning not set"}</div>
       {d.fields.map((f: any) => (
@@ -21,15 +24,21 @@ function DatasetNode({ data }: NodeProps) {
           <Handle type="target" position={Position.Left} id={f.id} />
           <span>
             {f.label}
-            {d.identity.includes(f.id) && <span className="tag">ID</span>}
-            {f.values && <span className="tag">values</span>}
-            {f.calculated && <span className="tag">ƒ</span>}
+            {d.identity.includes(f.id) && <Badge>ID</Badge>}
+            {f.values && <Badge>values</Badge>}
+            {f.calculated && <Badge>ƒ</Badge>}
           </span>
           <Handle type="source" position={Position.Right} id={f.id} />
         </div>
       ))}
     </div>
   );
+}
+
+const statusIcons = { certified: Check, uncertified: CircleAlert, stale: RefreshCw, failing: X };
+function NodeStatus({ state }: { state: keyof typeof statusIcons }) {
+  const Icon = statusIcons[state];
+  return <Badge kind={state}><Icon aria-hidden="true" />{state}</Badge>;
 }
 
 const nodeTypes = { dataset: DatasetNode };
@@ -100,17 +109,20 @@ export function ModelView() {
   };
 
   return (
-    <div className="page full">
-      <div className="row between toolbar">
-        <h2>Model view</h2>
-        <span className="muted small grow">
-          Drag from a field onto another dataset's field to relate them. Click an edge to edit; double-click a dataset to open.
-          <span title="✓ every part certified · ! something uncertified · ⟳ a dependency changed since certification · ✗ a check or verified example fails · dashed purple = changed in the active change set · dimmed = shared from another domain · animated edge = Expand only"> ✓ certified · ! uncertified · ⟳ stale · ✗ failing (hover for the full legend)</span>
-        </span>
-        <button className="btn small" onClick={() => go("technical")} title="Publish a discovered table as a dataset">+ Dataset</button>
-        <button className="btn small" onClick={() => { setPositions({}); localStorage.removeItem("positions"); setLayoutKey((k) => k + 1); }}>Auto-layout</button>
+    <Page width="full">
+      <div className="model-header stack">
+        <PageHeader title="Model view" actions={<>
+          <Link variant="default" size="small" path="technical" title="Publish a discovered table as a dataset">+ Dataset</Link>
+          <Button size="small" onClick={() => { setPositions({}); localStorage.removeItem("positions"); setLayoutKey(k => k + 1); }}>Auto-layout</Button>
+        </>} meta="Drag from a field to another dataset’s field to relate them. Click an edge to edit, or double-click a dataset to open." />
+        <div className="cluster model-legend" aria-label="Model legend">
+          <NodeStatus state="certified" /><NodeStatus state="uncertified" /><NodeStatus state="stale" /><NodeStatus state="failing" />
+          <Badge tone="draft" className="legend-draft">Changed in change set</Badge>
+          <Badge className="legend-shared">Shared from another domain</Badge>
+          <span>Animated edge · Expand only</span>
+        </div>
       </div>
-      <div className="flow">
+      <div className="flow" aria-label="Dataset relationships diagram" role="region">
         <ReactFlow
           key={`${layoutKey}-${domain}`}
           nodes={nodes}
@@ -135,6 +147,6 @@ export function ModelView() {
         </ReactFlow>
       </div>
       {dialog && <RelationshipDialog {...dialog} onClose={() => setDialog(null)} />}
-    </div>
+    </Page>
   );
 }

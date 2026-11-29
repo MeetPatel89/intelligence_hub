@@ -1,3 +1,5 @@
+import { Alert, Button, Card, DataTable, EmptyState, Link, ListRow, Page, PageHeader } from "../ui";
+import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
@@ -27,7 +29,7 @@ const CLINVAR_WALKTHROUGH = [
 
 export function Home() {
   const { confirm } = useDialogs();
-  const { user, go, setCsId, toast, refreshAll, openRef, model, domain, status } = useApp();
+  const { user, setCsId, toast, refreshAll, model, domain, status } = useApp();
   const clinvar = status.profile === "clinvar";
   const blank = status.profile === "blank";
   const [questions, reloadQ] = useLoad(() => api.get(`/api/questions${qs({ status: "open" })}`), []);
@@ -56,100 +58,102 @@ export function Home() {
   };
 
   return (
-    <div className="page">
-      <div className="row between">
-        <h2>My work — {user.name} ({ROLE_LABEL[user.role]})</h2>
-        <button className="btn small" onClick={reset}>{blank || clinvar ? "Reset local catalog" : "Reset demo"}</button>
-      </div>
+    <Page>
+      <PageHeader title={`My work — ${user.name} (${ROLE_LABEL[user.role]})`}
+        actions={<Button size="small" onClick={reset}>{blank || clinvar ? "Reset local catalog" : "Reset demo"}</Button>} />
       {blank && !Object.keys(model.elements.domain).length && (
-        <div className="card">
-          Create a domain using <b>Domain → + New domain…</b> in the header, then open <a onClick={() => go("studio/import")}>Knowledge Studio</a> to run your SQL and extract proposals.
-          You can inspect tables in the <a onClick={() => go("technical")}>Technical catalog</a>.
-        </div>
+        <Card as="div">
+          Create a domain using <b>Domain → + New domain…</b> in the header, then open <Link path="studio/import">Knowledge Studio</Link> to run your SQL and extract proposals.
+          You can inspect tables in the <Link path="technical">Technical catalog</Link>.
+        </Card>
       )}
       {fixed.map((c: any) => (
-        <div key={c.id} className="card ok-box row between">
+        <Alert tone="success" key={c.id} className="cluster between">
           <span>
             <b>Your report {c.id} was fixed</b>{c.resolved_version ? ` in v${c.resolved_version}` : ""}: “{c.question}”.{" "}
-            {c.change_set_id && <a onClick={() => go(`changesets/${c.change_set_id}`)}>See what changed ({c.change_set_id})</a>}
+            {c.change_set_id && <Link path={`changesets/${c.change_set_id}`}>See what changed ({c.change_set_id})</Link>}
             {c.tests_added?.length > 0 && <span className="muted small"> · {c.tests_added.length} regression example(s) now guard it</span>}
           </span>
           <span className="row gap">
-            <button className="btn small" onClick={() => go("verify")}>Ask again</button>
-            <button className="btn small" onClick={() => ack(c.id)}>Dismiss</button>
+            <Link variant="default" size="small" path="verify">Ask again</Link>
+            <Button size="small" onClick={() => ack(c.id)}>Dismiss</Button>
           </span>
-        </div>
+        </Alert>
       ))}
-      <div className="cards">
-        <section className="card">
-          <h3>Questions for me ({mine.length})</h3>
-          {mine.length === 0 && <div className="muted">Nothing waiting for your input.</div>}
+      <div className="home-columns">
+        <Card>
+          <h2>Questions for me ({mine.length})</h2>
+          {mine.length === 0 && <EmptyState>Nothing waiting for your input.</EmptyState>}
           {mine.map((q: any) => (
             <div key={q.id} className="question">
               <div className="small muted">
                 {q.asked_by} → {ROLE_LABEL[q.ask_role]} · about{" "}
-                <a title={q.about} onClick={() => openRef(q.about)}>{refLabel(model, q.about)}</a> {q.blocking && <Badge kind="err">blocking</Badge>}
+                <RefLink targetRef={q.about} title={q.about}>{refLabel(model, q.about)}</RefLink> {q.blocking && <Badge kind="err">blocking</Badge>}
               </div>
               <div>{q.text}</div>
               <AnswerForm q={q} onDone={reloadQ} />
             </div>
           ))}
-        </section>
-        <section className="card">
+        </Card>
+        <div className="stack">
+        <Card>
           <h3>Change sets</h3>
           {(changeSets || []).slice(0, 8).map((c: any) => (
-            <div key={c.id} className="row between list-row">
-              <a onClick={() => go(`changesets/${c.id}`)}>
+            <ListRow key={c.id}>
+              <Link path={`changesets/${c.id}`}>
                 {c.id}: {c.title}
-              </a>
+              </Link>
               <span>
                 <Badge kind={c.status === "published" ? "ok" : "pending"}>{c.status === "published" ? `v${c.published_version}` : c.status}</Badge>{" "}
                 <span className="muted small">{c.counts?.pending || 0} pending{c.counts?.conflict ? `, ${c.counts.conflict} conflict(s)` : ""}</span>
               </span>
-            </div>
+            </ListRow>
           ))}
-        </section>
-        <section className="card">
+        </Card>
+        <Card>
           <h3>Reported issues</h3>
           {(corrections || []).length === 0 && <div className="muted">No issues reported.</div>}
           {(corrections || []).map((c: any) => (
-            <div key={c.id} className="list-row">
-              <a onClick={() => go("issues")}>{c.id}</a> {c.question} <Badge kind={c.status === "resolved" ? "ok" : "warn"}>{c.status}</Badge>
-            </div>
+            <ListRow key={c.id}>
+              <Link path="issues">{c.id}</Link> {c.question} <Badge kind={c.status === "resolved" ? "ok" : "warn"}>{c.status}</Badge>
+            </ListRow>
           ))}
-        </section>
-        <section className="card">
+        </Card>
+        <Card>
           <h3>Verified examples (published, {model.elements.domain[domain]?.label})</h3>
           {examples?.length === 0 && <div className="muted">No verified examples in this domain yet. Save one from Verify.</div>}
           {(examples || []).map((e: any) => (
-            <div key={e.id} className="list-row">
+            <ListRow key={e.id}>
               <Badge kind={e.passed ? "ok" : "err"}>{e.passed ? "pass" : "fail"}</Badge> {e.question} <span className="muted small">{e.row_count} rows</span>
-            </div>
+            </ListRow>
           ))}
-        </section>
-        <section className="card wide">
+        </Card>
+        </div>
+      </div>
+      <div className="stack">
+        <Card>
           <h3>Published model checks</h3>
           <Issues issues={validation || []} />
-        </section>
+        </Card>
         {user.role !== "viewer" && <DomainUsage domain={domain} />}
-        {user.role !== "viewer" && assistantMetrics && <section className="card wide">
+        {user.role !== "viewer" && assistantMetrics && <Card>
           <Collapsible title="Assistant review outcomes">
             <p className="small muted">{assistantMetrics.runs} assistant turns in this domain. Acceptance uses reviewed proposals only; pending proposals are counted separately.</p>
-            {assistantMetrics.proposals.length > 0 ? <div className="grid-wrap tall"><table className="grid">
+            {assistantMetrics.proposals.length > 0 ? <DataTable dense tall>
               <thead><tr><th>Mode / kind</th><th>Accepted</th><th>Rejected</th><th>Pending</th><th>Accepted with edits</th><th>Acceptance</th></tr></thead>
               <tbody>{assistantMetrics.proposals.map((group: any) => <tr key={`${group.mode}/${group.kind}`}>
                 <td>{group.mode} / {group.kind.replaceAll("_", " ")}</td><td>{group.accepted}</td><td>{group.rejected}</td>
                 <td>{group.pending + group.conflict}</td><td>{group.edited_before_accept}</td>
                 <td>{group.acceptance_rate === null ? "—" : `${Math.round(group.acceptance_rate * 100)}%`}</td>
               </tr>)}</tbody>
-            </table></div> : <div className="muted small">No assistant proposals yet.</div>}
+            </DataTable> : <div className="muted small">No assistant proposals yet.</div>}
             <p className="small">Questions: {assistantMetrics.questions.answered} answered · {assistantMetrics.questions.open} open · {assistantMetrics.questions.abandoned} closed without an answer.</p>
             {assistantMetrics.proposals.flatMap((group: any) => group.rejection_reasons).map((reason: string, i: number) =>
               <div key={i} className="small muted">Rejection: {reason}</div>)}
           </Collapsible>
-        </section>}
-        {!blank && <section className="card wide">
-          <h3>Demo walkthrough</h3>
+        </Card>}
+        {!blank && <Card>
+          <Collapsible title="Demo walkthrough">
           <ol className="demo">
             {(clinvar ? CLINVAR_WALKTHROUGH : DEMO).map(([t, d]) => (
               <li key={t}>
@@ -157,8 +161,9 @@ export function Home() {
               </li>
             ))}
           </ol>
-        </section>}
+          </Collapsible>
+        </Card>}
       </div>
-    </div>
+    </Page>
   );
 }

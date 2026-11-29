@@ -1,3 +1,4 @@
+import { Check, CircleAlert, RefreshCw, X } from "./ui/icons";
 import { useDialogs } from "./ui/Dialog";
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Badge, Button, Card, DataTable, Link, isPlainClick } from "./ui";
@@ -91,7 +92,7 @@ export function CertBadges({ refKey, allowCertify = true, compact = false }: { r
   // A dataset is failing when it or any of its fields/relationships is.
   const failures = [...new Set(Object.entries(failing).filter(([k]) => k === refKey || (!refKey.includes("/") && k.startsWith(refKey + "/"))).flatMap(([, v]) => v))];
   const failBadge = failures.length > 0 && (
-    <Badge kind="err" title={failures.join("\n")}>✗ failing{failures.length > 1 ? ` (${failures.length})` : ""}</Badge>
+    <Badge kind="err" title={failures.join("\n")}><X aria-hidden="true" />failing{failures.length > 1 ? ` (${failures.length})` : ""}</Badge>
   );
   if (!cert) return drafted || failBadge ? <span className="cert-badges">{drafted && <Badge kind="draft">Draft</Badge>}{failBadge}</span> : null;
   const certify = async (aspect: string) => {
@@ -114,13 +115,13 @@ export function CertBadges({ refKey, allowCertify = true, compact = false }: { r
         {drafted && <Badge kind="draft" title="Changed in the active change set">Draft</Badge>}
         {failBadge}
         {stale.length > 0 ? (
-          <Badge kind="warn" title={stale.map(([a, v]) => `${a}: changed since certification — ${v.stale.join(", ")}`).join("\n")}>⟳ stale</Badge>
+          <Badge kind="warn" title={stale.map(([a, v]) => `${a}: changed since certification — ${v.stale.join(", ")}`).join("\n")}><RefreshCw aria-hidden="true" />stale</Badge>
         ) : missing.length === 0 ? (
-          <Badge kind="ok" title={entries.map(([a, v]) => `${a}: ${v.by}`).join("\n")}>✓ certified</Badge>
+          <Badge kind="ok" title={entries.map(([a, v]) => `${a}: ${v.by}`).join("\n")}><Check aria-hidden="true" />certified</Badge>
         ) : (
           <Badge kind="warn" title={`Not certified: ${missing.join(", ")}`}>! {missing.length === entries.length ? "uncertified" : `${entries.length - missing.length}/${entries.length}`}</Badge>
         )}
-        {mine && <button className="link tiny" title={`Certify ${mine[0]} as ${ROLE_LABEL[user.role]}`} onClick={() => certify(mine[0])}>{mine[1] ? "re-certify" : "certify"} {mine[0]}</button>}
+        {mine && <Button variant="text" size="small" title={`Certify ${mine[0]} as ${ROLE_LABEL[user.role]}`} onClick={() => certify(mine[0])}>{mine[1] ? "re-certify" : "certify"} {mine[0]}</Button>}
       </span>
     );
   }
@@ -135,11 +136,11 @@ export function CertBadges({ refKey, allowCertify = true, compact = false }: { r
           : `Certified by ${v.by} at ${v.at}`;
         return (
           <Badge key={aspect} kind={v && !stale.length ? "ok" : "warn"} title={title}>
-            {!v ? "!" : stale.length ? "⟳" : "✓"} {aspect}{stale.length > 0 && " stale"}
+            {!v ? <CircleAlert aria-hidden="true" /> : stale.length ? <RefreshCw aria-hidden="true" /> : <Check aria-hidden="true" />}{aspect}{stale.length > 0 && " stale"}
             {(!v || stale.length > 0) && can(aspect) && (
-              <button className="link tiny" onClick={() => certify(aspect)}>
+              <Button variant="text" size="small" onClick={() => certify(aspect)}>
                 {v ? "re-certify" : "certify"}
-              </button>
+              </Button>
             )}
           </Badge>
         );
@@ -182,8 +183,8 @@ export function ConflictView({ pid, items, onChange, resolvable = true }: { pid:
         </div>
       ))}
       <div className="row gap">
-        <button className="btn small primary" disabled={!resolvable} title={resolvable ? "" : "The element this applies to no longer exists"} onClick={() => resolve("theirs")}>Use proposed</button>
-        <button className="btn small" onClick={() => resolve("current")}>Keep current</button>
+        <Button variant="primary" size="small" disabled={!resolvable} title={resolvable ? "" : "The element this applies to no longer exists"} onClick={() => resolve("theirs")}>Use proposed</Button>
+        <Button size="small" onClick={() => resolve("current")}>Keep current</Button>
       </div>
     </div>
   );
@@ -232,8 +233,8 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
         <datalist id={`o-${q.id}`}>
           {q.options.map((o: string) => <option key={o} value={o} />)}
         </datalist>
-        <button className="btn small">Answer</button>
-        {!q.blocking && user.role !== "viewer" && <button type="button" className="btn small" onClick={close}>Close without answer…</button>}
+        <Button type="submit" size="small">Answer</Button>
+        {!q.blocking && user.role !== "viewer" && <Button size="small" type="button" onClick={close}>Close without answer…</Button>}
       </div>
       {becomes ? (
         <span className="muted tiny">Your answer is proposed as {becomes} in the change set, for review.</span>
@@ -330,7 +331,7 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
       toast(e.message, "err");
     }
   };
-  const kind = p.status === "accepted" ? "ok" : p.status === "rejected" || p.status === "conflict" ? "err" : "pending";
+  const kind = p.status;
   return (
     <div className={`proposal ${p.status}`}>
       <div className="proposal-head">
@@ -361,23 +362,23 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
         <div className="row gap">
           {p.status === "pending" ? (
             <>
-              <button className="btn small primary" disabled={busy || !canAccept}
+              <Button variant="primary" size="small" disabled={busy || !canAccept}
                 title={!canAccept ? `Needs confirmation by a ${ROLE_LABEL[p.needs_confirmation_by]} or reviewer` : ""} onClick={() => decide("accept")}>
                 Accept
-              </button>
-              <button className="btn small" disabled={busy} onClick={() => decide("reject")}>
+              </Button>
+              <Button size="small" disabled={busy} onClick={() => decide("reject")}>
                 Reject…
-              </button>
+              </Button>
             </>
           ) : (
-            <button className="btn small" disabled={busy} onClick={() => decide("reopen")}>
+            <Button size="small" disabled={busy} onClick={() => decide("reopen")}>
               Reopen
-            </button>
+            </Button>
           )}
           {p.status === "rejected" && p.kind !== "verified_example" && (
-            <button className="btn small" onClick={guard} title="Add a verified example that would fail if this rejected change were made later">
+            <Button size="small" onClick={guard} title="Add a verified example that would fail if this rejected change were made later">
               Add a test that guards this
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -386,16 +387,16 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
 }
 
 export function Issues({ issues }: { issues: any[] }) {
-  const { model, openRef } = useApp();
+  const { model } = useApp();
   if (!issues?.length) return <div className="muted">No issues.</div>;
   return (
     <ul className="issues">
       {issues.map((i, n) => (
         <li key={n} className={i.level}>
           <Badge kind={i.level === "error" ? "err" : "warn"}>{i.level}</Badge>{" "}
-          <a title={`${i.element} — open where this is fixed`} onClick={() => openRef(i.element, i.check === "values" ? "Values" : undefined)}>
+          <RefLink targetRef={i.element} tab={i.check === "values" ? "Values" : undefined} title={`${i.element} — open where this is fixed`}>
             {refLabel(model, i.element)}
-          </a>{" "}
+          </RefLink>{" "}
           — {i.message}
         </li>
       ))}

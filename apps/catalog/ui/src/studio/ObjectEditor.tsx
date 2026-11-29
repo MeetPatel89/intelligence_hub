@@ -167,11 +167,12 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     }
   };
   const tab=route.query.get("tab") || (parts[0]==="fields"?"Fields":parts[0]==="relationships"?"Relationships":"Overview");
-  const navigate=(path:string)=>{
+  const routePath=(path:string)=>{
     if(path.startsWith("datasets/")) {
       const [ds,params]=path.slice(9).split("?");
-      go(destination("dataset:"+ds)+"&tab="+encodeURIComponent(new URLSearchParams(params).get("tab") || "Overview"));
-    } else go(path);
+      return destination("dataset:"+ds)+"&tab="+encodeURIComponent(new URLSearchParams(params).get("tab") || "Overview");
+    }
+    return path;
   };
   const title=detail?.body?.label || doc?.label || doc?.question || id;
   return <div className="studio">
@@ -183,7 +184,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     {issue && <p role="alert" className="studio-alert">{issue}</p>}
     {s?.draft_changed && editable && <p className="studio-alert">The draft has changed. <Link path={origin}>Return to refresh findings</Link>.</p>}
     {option && <p>Saving applies “{option.label}” to this draft.</p>}
-    {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:navigate,proposed:stageLabel,domain:doc.domain || domain}}>
+    {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
         {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
          kind==="vocabulary" ? <VocabEditor vocabId={id} standalone/> :

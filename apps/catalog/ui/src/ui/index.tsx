@@ -70,13 +70,13 @@ export function Page({ width, className, ...props }: DivProps & { width?: "wide"
   return <div {...props} className={classes("page", width, className)} />;
 }
 
-export function PageHeader({ title, meta, actions, back, className }: {
-  title: ReactNode; meta?: ReactNode; actions?: ReactNode; back?: ReactNode; className?: string;
+export function PageHeader({ title, meta, actions, back, heading: Heading = "h1", className }: {
+  title: ReactNode; meta?: ReactNode; actions?: ReactNode; back?: ReactNode; heading?: "h1" | "h2"; className?: string;
 }) {
   return <header className={classes("page-header", className)}>
     {back && <div className="page-back"><ArrowLeft aria-hidden="true" />{back}</div>}
     <div className="page-heading">
-      <div className="page-title"><h1>{title}</h1>{meta && <div className="page-meta">{meta}</div>}</div>
+      <div className="page-title"><Heading>{title}</Heading>{meta && <div className="page-meta">{meta}</div>}</div>
       {actions && <div className="cluster page-actions">{actions}</div>}
     </div>
   </header>;

@@ -1,15 +1,17 @@
+import { ArrowDown, ArrowUp, Check, X } from "../ui/icons";
+import { Badge, Button, Card, DataTable, Disclosure, EmptyState, Field, IconButton, Link, ListRow, LoadState, Page, PageHeader, SaveBar, TabNav } from "../ui";
 import { useDialogs } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { Badge, CertBadges, Collapsible, Issues, Tabs, USE_LABEL, USE_PLAIN, USE_TECH } from "../components";
+import { CertBadges, Issues, USE_LABEL, USE_PLAIN, USE_TECH } from "../components";
 import { RelationshipDialog } from "../RelationshipDialog";
 import { VocabEditor } from "../VocabEditor";
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
 export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: string; focus?: string; scoped?: boolean }) {
-  const { model, selection, setSelection, go, domain: currentDomain, setDomain } = useApp();
+  const { model, selection, setSelection, routePath, domain: currentDomain, setDomain } = useApp();
   const ds = model.elements.dataset[id];
   useEffect(() => {
     if (focus && ds) document.getElementById("catalog-" + focus)?.focus();
@@ -22,30 +24,29 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
     // Keep a more specific selection (a field or relationship of this dataset) when arriving via a link.
     if (ds && !(selection?.kind === "dataset" && selection.id === id)) setSelection({ kind: "dataset", id });
   }, [id, !!ds]);
-  if (!ds) return <div className="page muted">Dataset {id} not found in this change set.</div>;
+  if (!ds) return <Page><EmptyState>Dataset {id} not found in this change set.</EmptyState></Page>;
   const src = ds.source.table ? ds.source.table : "reviewed SQL query";
   const domain = model.elements.domain[ds.domain];
   const fieldLabel = (fid: string) => ds.fields.find((f: any) => f.id === fid)?.label || fid;
   return (
-    <div className="page">
-      <div className="ds-header">
-        <div className="row gap">
-          <h2>{ds.label}</h2>
-          <CertBadges refKey={`dataset:${id}`} />
-        </div>
-        <div className="muted">
-          One row = <b>{ds.row_meaning || "(not defined)"}</b> · Identified by: {ds.identity.map(fieldLabel).join(", ") || "(not defined)"} · Source: {src}
-          {domain && <> · Domain: {domain.label} · Owner: {domain.owners.business.join(", ")}</>}
-        </div>
-      </div>
-      <Tabs tabs={TABS} active={tab} onChange={(t) => go(`datasets/${id}?tab=${t}`)} />
+    <Page width={tab === "Fields" ? "wide" : undefined}>
+      <PageHeader title={ds.label} heading={scoped ? "h2" : "h1"} actions={<CertBadges refKey={`dataset:${id}`} />} />
+      <dl className="dataset-meta">
+        <div><dt>Row meaning</dt><dd>{ds.row_meaning || "(not defined)"}</dd></div>
+        <div><dt>Identity</dt><dd>{ds.identity.map(fieldLabel).join(", ") || "(not defined)"}</dd></div>
+        <div><dt>Source</dt><dd>{src}</dd></div>
+        {domain && <><div><dt>Domain</dt><dd>{domain.label}</dd></div>
+          <div><dt>Owner</dt><dd>{domain.owners.business.join(", ") || "—"}</dd></div></>}
+      </dl>
+      <TabNav aria-label="Dataset tabs">{TABS.map(name => <Link key={name} className="tab"
+        path={routePath(`datasets/${id}?tab=${name}`)} aria-current={tab === name ? "page" : undefined}>{name}</Link>)}</TabNav>
       {tab === "Overview" && <Overview ds={ds} />}
       {tab === "Fields" && <Fields ds={ds} />}
       {tab === "Relationships" && <Relationships ds={ds} />}
       {tab === "Values" && <Values ds={ds} />}
       {tab === "Checks" && <Checks ds={ds} />}
       {tab === "Code" && (scoped ? <DraftCode key={JSON.stringify(ds)} ds={ds}/> : <Code ds={ds}/>)}
-    </div>
+    </Page>
   );
 }
 
@@ -55,15 +56,14 @@ function useDraft(ds: any) {
   return [draft, setDraft, JSON.stringify(draft) !== JSON.stringify(ds)] as const;
 }
 
-function SaveBar({ dirty, onSave, onDiscard }: { dirty: boolean; onSave: () => void; onDiscard: () => void }) {
+function DatasetSaveBar({ dirty, onSave, onDiscard }: { dirty: boolean; onSave: () => void; onDiscard: () => void }) {
   const {proposed} = useApp();
   if (!dirty && !proposed) return null;
   return (
-    <div className="savebar">
-      {dirty ? "Unsaved edits" : "Proposed dataset"}
-      <button className="btn small" onClick={onDiscard}>Discard</button>
-      <button className="btn small primary" onClick={onSave}>{proposed || "Save to change set"}</button>
-    </div>
+    <SaveBar message={dirty ? "Unsaved edits" : "Proposed dataset"}>
+      <Button size="small" onClick={onDiscard}>Discard</Button>
+      <Button variant="primary" size="small" onClick={onSave}>{proposed || "Save to change set"}</Button>
+    </SaveBar>
   );
 }
 
@@ -74,15 +74,14 @@ function Overview({ ds }: { ds: any }) {
   const [issues, , checking] = useLoad(() => api.get(`/api/validate${qs({ cs: csId })}`), [csId, ds.id]);
   const identityIssue = (issues || []).find((i: any) => i.element === `dataset:${ds.id}` && i.check === "identity");
   return (
-    <div className="form narrow">
-      <label>Name<input value={d.label} onChange={(e) => set({ label: e.target.value })} /></label>
-      <label>Business description<textarea rows={2} value={d.description} onChange={(e) => set({ description: e.target.value })} /></label>
-      <label>
-        What does one row represent? <span className="muted small">(grain — the most important correctness fact)</span>
-        <input value={d.row_meaning} onChange={(e) => set({ row_meaning: e.target.value })} />
-      </label>
-      <label>
-        What identifies a row?
+    <div className="stack narrow">
+      <Field>Name<input value={d.label} onChange={(e) => set({ label: e.target.value })} /></Field>
+      <Field>Business description<textarea rows={2} value={d.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+      <Field label="What does one row represent?" hint="Grain — the most important correctness fact.">
+        {hintId => <input aria-describedby={hintId} value={d.row_meaning} onChange={e => set({ row_meaning: e.target.value })} />}
+      </Field>
+      <fieldset className="stack">
+        <legend>What identifies a row?</legend>
         <div className="row gap wrap">
           {d.fields.map((f: any) => (
             <label key={f.id} className="check">
@@ -94,35 +93,31 @@ function Overview({ ds }: { ds: any }) {
         </div>
         <span className="small">
           {!ds.identity.length ? <Badge kind="warn">not defined — answers cannot guarantee one row per record</Badge>
-            : checking ? <span className="muted">Checking uniqueness…</span>
-            : identityIssue ? <Badge kind="err">✗ {identityIssue.message}</Badge>
-            : <Badge kind="ok">✓ unique in the current data</Badge>}
+            : checking ? <LoadState label="Checking uniqueness…" />
+            : identityIssue ? <Badge kind="err"><X aria-hidden="true" />{identityIssue.message}</Badge>
+            : <Badge kind="ok"><Check aria-hidden="true" />unique in the current data</Badge>}
           <span className="muted"> Re-checked on every validation and publish.</span>
         </span>
-      </label>
-      <label>
-        Which rows belong in this dataset?
-        <span className="muted small">
-          {d.population ? "Only rows passing the filter below are ever used." : "Every source row belongs."} Developers: SQL over the source, alias t.
-        </span>
-        <input className="mono" value={d.population || ""} onChange={(e) => set({ population: e.target.value || null })} placeholder={`leave empty for all rows, e.g. t."STATUS" <> 'X'`} />
-      </label>
-      <Collapsible title="Source (developer)">
+      </fieldset>
+      <Field label="Which rows belong in this dataset?" hint={`${d.population ? "Only rows passing the filter below are ever used." : "Every source row belongs."} Developers: SQL over the source, alias t.`}>
+        {hintId => <input aria-describedby={hintId} className="mono" value={d.population || ""} onChange={e => set({ population: e.target.value || null })} placeholder={`leave empty for all rows, e.g. t."STATUS" <> 'X'`} />}
+      </Field>
+      <Disclosure title="Source (developer)">
         {d.source.table ? (
           <div>Table <span className="mono">{d.source.table}</span></div>
         ) : (
           <textarea className="mono" rows={10} value={d.source.sql} onChange={(e) => set({ source: { ...d.source, sql: e.target.value } })} />
         )}
-      </Collapsible>
+      </Disclosure>
       <div className="muted small">Domain: {model.elements.domain[d.domain]?.label}</div>
-      <SaveBar dirty={dirty} onDiscard={() => setD(ds)} onSave={() => edit("dataset", ds.id, d)} />
+      <DatasetSaveBar dirty={dirty} onDiscard={() => setD(ds)} onSave={() => edit("dataset", ds.id, d)} />
     </div>
   );
 }
 
 function Fields({ ds }: { ds: any }) {
   const { prompt } = useDialogs();
-  const { edit, model, csId, setCsId, go, toast, refreshAll, setSelection, setRightTab, proposed } = useApp();
+  const { edit, model, csId, setCsId, routePath, toast, refreshAll, setSelection, setRightTab, proposed } = useApp();
   const [d, setD, dirty] = useDraft(ds);
   const [tech, setTech] = useState(false);
   // IDs are stable: changing one is an explicit rename that updates every reference in the same change set.
@@ -169,7 +164,7 @@ function Fields({ ds }: { ds: any }) {
         <span className="muted small">Edit like a spreadsheet. Default columns are what a normal answer shows, in order.</span>
         <label className="check"><input type="checkbox" checked={tech} onChange={(e) => setTech(e.target.checked)} /> Show technical</label>
       </div>
-      <div className="grid-wrap tall"><table className="grid edit">
+      <DataTable editable dense tall>
         <thead>
           <tr>
             <th>Default</th>
@@ -191,8 +186,8 @@ function Fields({ ds }: { ds: any }) {
                 {defaults.includes(f.id) && (
                   <span className="small">
                     {defaults.indexOf(f.id) + 1}
-                    <button className="link tiny" onClick={() => move(f.id, -1)}>▲</button>
-                    <button className="link tiny" onClick={() => move(f.id, 1)}>▼</button>
+                    <IconButton label="Move column up" variant="text" size="small" onClick={() => move(f.id, -1)}><ArrowUp aria-hidden="true" /></IconButton>
+                    <IconButton label="Move column down" variant="text" size="small" onClick={() => move(f.id, 1)}><ArrowDown aria-hidden="true" /></IconButton>
                   </span>
                 )}
               </td>
@@ -207,7 +202,7 @@ function Fields({ ds }: { ds: any }) {
                   <option value="">—</option>
                   {vocabs.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
                 </select>
-                {f.values && <button className="link tiny" title="Edit the business values and their source codes" onClick={() => go(`datasets/${ds.id}?tab=Values`)}>edit</button>}
+                {f.values && <Link className="small" title="Edit the business values and their source codes" path={routePath(`datasets/${ds.id}?tab=Values`)}>edit</Link>}
               </td>
               <td><input value={(f.aliases || []).join(", ")} onChange={(e) => setField(i, { aliases: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} /></td>
               <td className="nowrap" onClick={() => { setSelection({ kind: "dataset", id: ds.id, sub: `fields/${f.id}` }); setRightTab("inspector"); }} title="Open in the Inspector">
@@ -216,9 +211,9 @@ function Fields({ ds }: { ds: any }) {
               {tech && (
                 <td>
                   {f.calculated ? (
-                    <Collapsible title={<span className="small">ƒ calculated (reviewed SQL)</span>}>
+                    <Disclosure title={<span className="small">ƒ calculated (reviewed SQL)</span>}>
                       <textarea className="mono" rows={8} value={f.calculated.sql} onChange={(e) => setField(i, { calculated: { ...f.calculated, sql: e.target.value } })} />
-                    </Collapsible>
+                    </Disclosure>
                   ) : (
                     <span className="mono small">{f.source}</span>
                   )}
@@ -227,14 +222,14 @@ function Fields({ ds }: { ds: any }) {
               {tech && (
                 <td className="mono small nowrap">
                   {f.id}
-                  {!dirty && !proposed && <button className="link tiny" title="Rename the id and update every reference" onClick={() => rename(f)}>rename</button>}
+                  {!dirty && !proposed && <Button variant="text" size="small" title="Rename the id and update every reference" onClick={() => rename(f)}>rename</Button>}
                 </td>
               )}
-              <td><button className="link" title="Remove field" onClick={() => setD({ ...d, fields: d.fields.filter((_: any, j: number) => j !== i) })}>✕</button></td>
+              <td><IconButton variant="text" size="small" label="Remove field" onClick={() => setD({ ...d, fields: d.fields.filter((_: any, j: number) => j !== i) })}><X aria-hidden="true" /></IconButton></td>
             </tr>
           ))}
         </tbody>
-      </table></div>
+      </DataTable>
       {ds.source.table && (
         <div className="row gap">
           <span className="small">Add a field from {ds.source.table}:</span>
@@ -242,12 +237,12 @@ function Fields({ ds }: { ds: any }) {
             <option value="">choose column…</option>
             {unused.map((c: any) => <option key={c.name} value={c.name}>{c.name} ({c.type})</option>)}
           </select>
-          <button className="link" onClick={() => setD({ ...d, fields: [...d.fields, { id: `calc_${d.fields.length}`, label: "New calculated field", description: "", source: null, calculated: { sql: "CASE WHEN t.\"COL\" = 'x' THEN 'X' END", output: [] }, values: null, aliases: [] }] })}>
+          <Button variant="text" onClick={() => setD({ ...d, fields: [...d.fields, { id: `calc_${d.fields.length}`, label: "New calculated field", description: "", source: null, calculated: { sql: "CASE WHEN t.\"COL\" = 'x' THEN 'X' END", output: [] }, values: null, aliases: [] }] })}>
             + calculated field (SQL)
-          </button>
+          </Button>
         </div>
       )}
-      <SaveBar dirty={dirty} onDiscard={() => setD(ds)} onSave={() => edit("dataset", ds.id, d)} />
+      <DatasetSaveBar dirty={dirty} onDiscard={() => setD(ds)} onSave={() => edit("dataset", ds.id, d)} />
     </div>
   );
 }
@@ -258,18 +253,18 @@ function Relationships({ ds }: { ds: any }) {
   const incoming = Object.values(model.elements.dataset).flatMap((o: any) => o.relationships.filter((r: any) => r.to === ds.id).map((r: any) => ({ owner: o, r })));
   return (
     <div>
-      <button className="btn small" onClick={() => setDialog({ dsId: ds.id })}>+ Relationship</button>
-      {ds.relationships.length === 0 && <div className="muted pad">No relationships yet. Use the Model view or the assistant's “suggest relationships”.</div>}
+      <Button size="small" onClick={() => setDialog({ dsId: ds.id })}>+ Relationship</Button>
+      {ds.relationships.length === 0 && <EmptyState>No relationships yet. Use the Model view or the assistant's “suggest relationships”.</EmptyState>}
       {ds.relationships.map((r: any) => {
         const t = model.elements.dataset[r.to];
         const lbl = (d: any, fid: string) => d?.fields.find((f: any) => f.id === fid)?.label || fid;
         const plain = (s: string) => s.replaceAll("{base}", ds.label.toLowerCase()).replaceAll("{target}", (t?.label || r.to).toLowerCase());
         const perRow = r.cardinality === "one_to_many" || r.cardinality === "many_to_many" ? "any number of" : "at most one of the";
         return (
-          <div key={r.id} id={"catalog-relationships/"+r.id} tabIndex={-1} className="card rel" onClick={() => setSelection({ kind: "dataset", id: ds.id, sub: `relationships/${r.id}` })}>
+          <Card as="div" key={r.id} id={"catalog-relationships/"+r.id} tabIndex={-1} className="rel" onClick={() => setSelection({ kind: "dataset", id: ds.id, sub: `relationships/${r.id}` })}>
             <div className="row between">
               <span><b>{r.label}</b> <CertBadges refKey={`dataset:${ds.id}/relationships/${r.id}`} /></span>
-              <button className="btn small" onClick={() => setDialog({ dsId: ds.id, relId: r.id })}>Edit</button>
+              <Button size="small" onClick={() => setDialog({ dsId: ds.id, relId: r.id })}>Edit</Button>
             </div>
             {r.description && <div>{r.description}</div>}
             <div className="small">
@@ -284,7 +279,7 @@ function Relationships({ ds }: { ds: any }) {
                 </li>
               ))}
             </ul>
-          </div>
+          </Card>
         );
       })}
       {incoming.length > 0 && (
@@ -311,15 +306,15 @@ function Values({ ds }: { ds: any }) {
     if (!i) return [];
     return [...i.message.matchAll(/(\S+) \(\d+ rows\)/g)].map((m) => m[1]);
   };
-  if (!withValues.length) return <div className="muted pad">No fields use a value set. Pick one in the Fields grid, or paste SQL with CASE/IN to extract one.</div>;
+  if (!withValues.length) return <EmptyState>No fields use a value set. Pick one in the Fields grid, or paste SQL with CASE/IN to extract one.</EmptyState>;
   return (
     <div>
       <div className="muted small">Business values mapped to the literal codes stored in the source. Questions use the business names and aliases; queries use the literals.</div>
       {withValues.map((f: any) => (
-        <div key={f.id} className="card">
+        <Card as="div" key={f.id}>
           <div className="small muted">Field: {f.label}</div>
           <VocabEditor vocabId={f.values} unmapped={unmappedFor(f.id)} />
-        </div>
+        </Card>
       ))}
     </div>
   );
@@ -333,14 +328,14 @@ function Checks({ ds }: { ds: any }) {
   return (
     <div>
       <h4>Validation {csId ? `(draft ${csId})` : "(published)"}</h4>
-      {l1 ? <div className="muted">Running checks…</div> : <Issues issues={mine} />}
+      {l1 ? <LoadState label="Running checks…" /> : <Issues issues={mine} />}
       <h4>Verified examples</h4>
-      {l2 && <div className="muted">Running…</div>}
+      {l2 && <LoadState label="Running…" />}
       {(examples || []).filter((e: any) => !e.plan || e.plan.dataset === ds.id).map((e: any) => (
-        <div key={e.id} className="list-row">
+        <ListRow key={e.id}>
           <Badge kind={e.passed ? "ok" : "err"}>{e.passed ? "pass" : "fail"}</Badge> {e.question} <span className="muted small">{e.row_count} rows</span>
           {e.failures.map((f: string, i: number) => <div key={i} className="small err-text">{f}</div>)}
-        </div>
+        </ListRow>
       ))}
     </div>
   );
@@ -350,16 +345,16 @@ function DraftCode({ ds }: { ds: any }) {
   const {edit,proposed} = useApp();
   const initial=JSON.stringify(ds,null,2);
   const [text,setText]=useState(initial), [error,setError]=useState("");
-  return <form className="studio-form" onSubmit={async event=>{
+  return <form className="stack" onSubmit={async event=>{
     event.preventDefault(); setError("");
     try {
       const body=JSON.parse(text);
       if(body.id!==ds.id) throw Error("Keep the dataset identifier when editing this definition.");
       await edit("dataset",ds.id,body);
     } catch(e:any){setError(e.message);}
-  }}><label>Dataset definition (JSON)<textarea className="code" rows={16} value={text} onChange={e=>setText(e.target.value)}/></label>
+  }}><Field>Dataset definition (JSON)<textarea className="code" rows={16} value={text} onChange={e=>setText(e.target.value)}/></Field>
     {error && <p role="alert">{error}</p>}
-    <button className="btn primary" disabled={!proposed && text===initial}>{proposed || "Save to change set"}</button>
+    <Button type="submit" variant="primary" disabled={!proposed && text===initial}>{proposed || "Save to change set"}</Button>
   </form>;
 }
 
@@ -400,14 +395,14 @@ function Code({ ds }: { ds: any }) {
       <div className="row between">
         <span className="muted small">
           The same definition as the tabs above. Saving turns your edit into atomic proposals, reviewed in business language. Schema:{" "}
-          <a href="/api/schema" target="_blank">/api/schema</a> (use with the YAML language server for autocomplete).
+          <Link href="/api/schema" target="_blank">/api/schema</Link> (use with the YAML language server for autocomplete).
         </span>
         <span>
           <select value={format} onChange={(e) => setFormat(e.target.value)}>
             <option value="yaml">YAML</option>
             <option value="json">JSON</option>
           </select>{" "}
-          <a className="btn small" href={`/api/export.zip${qs({ cs: csId })}`}>Download all</a>
+          <Link variant="default" size="small" href={`/api/export.zip${qs({ cs: csId })}`}>Download all</Link>
         </span>
       </div>
       <textarea className="code" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
@@ -416,23 +411,23 @@ function Code({ ds }: { ds: any }) {
           {errors.map((e, i) => (
             <li key={i} className="error">
               {e.line ? `line ${e.line}: ` : ""}{e.message}
-              {fixTab(e.path) && <> — <a onClick={() => go(`datasets/${ds.id}?tab=${fixTab(e.path)}`)}>fix in the {fixTab(e.path)} tab</a></>}
+              {fixTab(e.path) && <> — <Link path={`datasets/${ds.id}?tab=${fixTab(e.path)}`}>fix in the {fixTab(e.path)} tab</Link></>}
             </li>
           ))}
         </ul>
       )}
       {notice && (
-        <div className="card small">
+        <Card as="div" className="small">
           {notice.conflicts.length > 0 && <div><Badge kind="err">{notice.conflicts.length} conflict(s)</Badge> Someone changed the same attribute since this text was loaded. Choose between the two versions in the review.</div>}
           {notice.renames.map((r: any) => (
             <div key={r.ref}><Badge kind="warn">probable rename</Badge> {r.kind} id <span className="mono">{r.from}</span> → <span className="mono">{r.to}</span>: in a file this is a delete plus an add. Confirm the rename in the review to update {r.dangling.length} reference(s).</div>
           ))}
-          <a onClick={() => go(`changesets/${notice.change_set_id}`)}>Open review of {notice.change_set_id}</a>
-        </div>
+          <Link path={`changesets/${notice.change_set_id}`}>Open review of {notice.change_set_id}</Link>
+        </Card>
       )}
       <div className="row gap">
-        <button className="btn primary" disabled={text === orig} onClick={save}>Save as proposals</button>
-        <button className="btn" disabled={text === orig} onClick={() => setText(orig)}>Revert</button>
+        <Button variant="primary" disabled={text === orig} onClick={save}>Save as proposals</Button>
+        <Button disabled={text === orig} onClick={() => setText(orig)}>Revert</Button>
       </div>
     </div>
   );

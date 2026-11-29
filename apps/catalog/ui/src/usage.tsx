@@ -1,5 +1,5 @@
+import { Card, DataTable, Disclosure, EmptyState, LoadState } from "./ui";
 import { api, qs } from "./api";
-import { Collapsible } from "./components";
 import { useLoad } from "./state";
 
 const number = (value: number | null | undefined) => value == null ? "—" : value.toLocaleString();
@@ -36,8 +36,7 @@ export function RunUsage({ budget }: { budget: Budget }) {
         {" · "}{money(b.cost_micro_usd)}{b.calls?.some(c => c.cost_estimated) && b.cost_micro_usd != null && " (estimated)"}</div>
       <div>{number(b.model_calls)} model calls · {number(b.tool_calls)} tool calls · {b.stop_reason?.replaceAll("_", " ")}</div>
       <div>Sent {number(b.request_bytes)} bytes · Received {number(b.response_bytes)} bytes</div>
-      {b.calls?.map((c, index) => <details key={c.id}>
-        <summary>{c.operation === "chat" ? "Model" : "Embedding"} call {index + 1} · {number(c.execution_tokens)} tokens</summary>
+      {b.calls?.map((c, index) => <Disclosure key={c.id} title={`${c.operation === "chat" ? "Model" : "Embedding"} call ${index + 1} · ${number(c.execution_tokens)} tokens`}>
         <div>{c.model} · {c.method} · correction factor {c.factor.toFixed(2)}</div>
         <div>Estimated input {number(c.estimated_input)} · Reported input {number(c.usage_source === "reported" ? c.input_tokens : null)}
           {" · "}Estimate error {signed(c.input_error)}</div>
@@ -48,11 +47,11 @@ export function RunUsage({ budget }: { budget: Budget }) {
           : c.usage_source === "estimated" ? "Provider usage unavailable. Execution usage estimated." : "Request rejected."}</div>}
         <div>{number(c.attempts)} transport attempts · {money(c.cost_micro_usd)}{c.cost_estimated ? " (estimated)" : ""}</div>
         {c.error && <div>{c.error}</div>}
-      </details>)}
-      {!!b.compactions?.length && <Collapsible title={`Context reductions (${b.compactions.length})`}>
+      </Disclosure>)}
+      {!!b.compactions?.length && <Disclosure title={`Context reductions (${b.compactions.length})`}>
         {b.compactions.map((event, i) => <div key={i}>{event.tier.replaceAll("_", " ")} · {event.reason.replaceAll("_", " ")}
           {" · "}{number(event.before)} → {number(event.after)} estimated tokens</div>)}
-      </Collapsible>}
+      </Disclosure>}
     </> : <>
       <div>Legacy byte estimate {number(b.used)} / {number(b.limit)}</div>
       {b.model_calls != null && <div>{number(b.model_calls)} model requests · Peak {number(b.peak)} · {number(b.continuation_restarts)} refreshes</div>}
@@ -60,7 +59,7 @@ export function RunUsage({ budget }: { budget: Budget }) {
       {b.provider_usage && <div>Reported across requests · {number(b.provider_usage.input_tokens)} input · {number(b.provider_usage.output_tokens)} output</div>}
     </>}
     {b.history_summarized && <div>Older conversation shown as excerpts.</div>}
-    {!!b.omitted?.length && <Collapsible title="Omitted context">{b.omitted.join(" · ")}</Collapsible>}
+    {!!b.omitted?.length && <Disclosure title="Omitted context">{b.omitted.join(" · ")}</Disclosure>}
   </div>;
 }
 
@@ -70,12 +69,11 @@ type Totals = { groups: Group[] };
 
 export function DomainUsage({ domain }: { domain: string }) {
   const [data, retry, loading, error] = useLoad<Totals>(() => api.get(`/api/usage${qs({ domain, group_by: "feature" })}`), [domain]);
-  return <section className="card wide">
+  return <Card>
     <h3>Model usage</h3>
-    {error ? <div role="alert">{error} <button className="btn small" onClick={retry}>Retry</button></div>
-      : loading || !data ? <div role="status">Loading usage…</div>
-      : data.groups.length === 0 ? <p className="muted small">No model calls recorded in this domain.</p>
-      : <div className="grid-wrap"><table className="grid">
+    {error || loading || !data ? <LoadState label="Loading usage…" error={error} retry={retry} />
+      : data.groups.length === 0 ? <EmptyState>No model calls recorded in this domain.</EmptyState>
+      : <DataTable dense>
         <thead><tr><th>Feature</th><th>Calls</th><th>Execution tokens</th><th>Cost</th></tr></thead>
         <tbody>{data.groups.map(group => <tr key={group.name}>
           <td>{group.name}</td><td>{number(group.calls)}</td>
@@ -83,6 +81,6 @@ export function DomainUsage({ domain }: { domain: string }) {
           <td>{money(group.priced_micro_usd)}{group.estimated_cost_calls > 0 && " (includes estimates)"}
             {group.unpriced_calls > 0 && group.priced_micro_usd != null && ` + ${group.unpriced_calls} unpriced calls`}</td>
         </tr>)}</tbody>
-      </table></div>}
-  </section>;
+      </DataTable>}
+  </Card>;
 }

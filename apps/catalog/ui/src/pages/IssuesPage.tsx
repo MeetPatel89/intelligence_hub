@@ -1,3 +1,5 @@
+import { Button, Card, EmptyState, Link, Page, PageHeader } from "../ui";
+import { RefLink } from "../components";
 import { useState } from "react";
 import { api } from "../api";
 import { useApp, useLoad } from "../state";
@@ -31,14 +33,14 @@ export function IssuesPage() {
   };
 
   return (
-    <div className="page">
-      <h2>Issues and corrections</h2>
+    <Page>
+      <PageHeader title="Issues and corrections" />
       <div className="muted small">
         Reported wrong answers. The fix goes into the model through a change set, and every fix adds a verified example so the mistake cannot come back.
       </div>
-      {(list || []).length === 0 && <div className="muted pad">No issues yet. Report one from a step on the Verify page.</div>}
+      {(list || []).length === 0 && <EmptyState>No issues yet. Report one from a step on the Verify page.</EmptyState>}
       {(list || []).map((c: any) => (
-        <section key={c.id} className="card">
+        <Card key={c.id}>
           <div className="row between">
             <h3>{c.id}: {c.question}</h3>
             <span>
@@ -47,7 +49,7 @@ export function IssuesPage() {
           </div>
           <div className="small muted">
             Reported by {c.reported_by} · {c.category.replaceAll("_", " ")} · on{" "}
-            {c.element ? <a title={c.element} onClick={() => openRef(c.element)}>{refLabel(model, c.element)}</a> : "the whole answer"}
+            {c.element ? <RefLink targetRef={c.element} title={c.element}>{refLabel(model, c.element)}</RefLink> : "the whole answer"}
           </div>
           <div><b>Saw:</b> {c.observed}</div>
           <div><b>Expected:</b> {c.expected}</div>
@@ -61,18 +63,18 @@ export function IssuesPage() {
           </Collapsible>
           {c.status !== "resolved" && (
             <div className="row gap">
-              <button className="btn primary small" disabled={busy === c.id || user.role === "viewer"} onClick={() => draftFix(c.id)}>
+              <Button variant="primary" size="small" disabled={busy === c.id || user.role === "viewer"} onClick={() => draftFix(c.id)}>
                 {busy === c.id ? "Triaging…" : "Draft fix with assistant"}
-              </button>
+              </Button>
               <select disabled={user.role === "viewer"} value={c.triage || ""} onChange={(e) => triage(c.id, e.target.value)}>
                 <option value="">manual triage…</option>
                 {TRIAGE.map((t) => <option key={t} value={t}>{t.replaceAll("_", " ")}</option>)}
               </select>
-              {c.change_set_id && <button className="btn small" onClick={() => go(`changesets/${c.change_set_id}`)}>Open {c.change_set_id}</button>}
+              {c.change_set_id && <Link size="small" variant="default" path={`changesets/${c.change_set_id}`}>Open {c.change_set_id}</Link>}
             </div>
           )}
           {c.status === "resolved" && c.change_set_id && (
-            <div className="small">Fixed via <a onClick={() => go(`changesets/${c.change_set_id}`)}>{c.change_set_id}</a>; regression tests: {c.tests_added.join(", ")}</div>
+            <div className="small">Fixed via <Link path={`changesets/${c.change_set_id}`}>{c.change_set_id}</Link>; regression tests: {c.tests_added.join(", ")}</div>
           )}
           {fix[c.id] && (
             <div className="assistant-reply">
@@ -80,8 +82,8 @@ export function IssuesPage() {
               <ProposalCards proposals={fix[c.id].proposals} />
             </div>
           )}
-        </section>
+        </Card>
       ))}
-    </div>
+    </Page>
   );
 }

@@ -1,3 +1,5 @@
+import { Button, DataTable, Field, IconButton, SaveBar } from "./ui";
+import { X } from "./ui/icons";
 import { useEffect, useState } from "react";
 import { useApp } from "./state";
 import { CertBadges } from "./components";
@@ -17,15 +19,15 @@ export function VocabEditor({ vocabId, unmapped = [], standalone = false }: { vo
 
   return (
     <div className="vocab">
-      {standalone && <div className="form narrow"><label>Name<input value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
-        <label>Description<textarea value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></label></div>}
+      {standalone && <div className="stack narrow"><Field>Name<input value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></Field>
+        <Field>Description<textarea value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></Field></div>}
       <div className="row between">
         <h4>
           {vocab.label} <span className="muted small mono">{vocab.id}</span>
         </h4>
         <CertBadges refKey={`vocabulary:${vocabId}`} kind="vocabulary" id={vocabId} />
       </div>
-      <div className="grid-wrap tall"><table className="grid edit">
+      <DataTable editable dense tall>
         <thead>
           <tr>
             <th>Business value</th>
@@ -40,29 +42,28 @@ export function VocabEditor({ vocabId, unmapped = [], standalone = false }: { vo
               <td><input value={v.label} onChange={(e) => setVal(i, { label: e.target.value })} /></td>
               <td><input value={v.literals.join(", ")} onChange={(e) => setVal(i, { literals: split(e.target.value) })} className="mono" /></td>
               <td><input value={(v.aliases || []).join(", ")} onChange={(e) => setVal(i, { aliases: split(e.target.value) })} /></td>
-              <td><button className="link" onClick={() => setDraft({ ...draft, values: draft.values.filter((_: any, j: number) => j !== i) })}>✕</button></td>
+              <td><IconButton label="Remove value" variant="text" size="small" onClick={() => setDraft({ ...draft, values: draft.values.filter((_: any, j: number) => j !== i) })}><X aria-hidden="true" /></IconButton></td>
             </tr>
           ))}
         </tbody>
-      </table></div>
+      </DataTable>
       <div className="row gap wrap">
-        <button className="link" onClick={() => add()}>+ Add value</button>
+        <Button variant="text" onClick={() => add()}>+ Add value</Button>
         {unmapped.map((u) => (
-          <button key={u} className="chip warn" onClick={() => add(u)} title="Seen in data but not mapped">
+          <Button key={u} className="chip warn" onClick={() => add(u)} title="Seen in data but not mapped">
             + map “{u}”
-          </button>
+          </Button>
         ))}
-        <div className="spacer" />
-        {(dirty || proposed) && (
-          <>
-            <button className="btn small" onClick={() => setDraft(vocab)}>Discard</button>
-            <button className="btn small primary" disabled={!draft.label.trim()} onClick={() => edit("vocabulary", vocabId, draft, undefined,
+      </div>
+      {(dirty || proposed) && (
+          <SaveBar message={dirty ? "Unsaved edits" : undefined}>
+            <Button size="small" onClick={() => setDraft(vocab)}>Discard</Button>
+            <Button variant="primary" size="small" disabled={!draft.label.trim()} onClick={() => edit("vocabulary", vocabId, draft, undefined,
               { needs_confirmation_by: user.role === "business_owner" ? null : "business_owner" })}>
               {proposed || "Save to change set"}
-            </button>
-          </>
+            </Button>
+          </SaveBar>
         )}
-      </div>
     </div>
   );
 }
