@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { Badge, Button, Card, DataTable } from "./ui";
+export { Badge, Disclosure as Collapsible, Tabs } from "./ui";
 import { api } from "./api";
 import { useApp, useLoad } from "./state";
 
@@ -54,21 +56,13 @@ export function RichText({ text }: { text: string }) {
   );
 }
 
-export function Badge({ kind, children, title }: { kind?: string; children: ReactNode; title?: string }) {
-  return (
-    <span className={`badge ${kind || ""}`} title={title}>
-      {children}
-    </span>
-  );
-}
-
 export function DomainNotice({ action }: { action: string }) {
   const { model, domain, user, createDomain } = useApp();
   if (!model || domain) return null;
-  return <div className="card">
+  return <Card>
     <p>{user.role === "viewer" ? "Ask an editor to create a domain" : "Create a domain"} to {action}.</p>
-    {user.role !== "viewer" && <button className="btn" onClick={createDomain}>Create domain</button>}
-  </div>;
+    {user.role !== "viewer" && <Button onClick={createDomain}>Create domain</Button>}
+  </Card>;
 }
 
 const ASPECT_ROLE: Record<string, string> = { meaning: "business_owner", contract: "reviewer", implementation: "developer" };
@@ -263,8 +257,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
 export function Grid({ columns, rows, max = 200 }: { columns: { key: string; label: string }[] | string[]; rows: any[][]; max?: number }) {
   const cols = columns.map((c: any) => (typeof c === "string" ? { key: c, label: c } : c));
   return (
-    <div className="grid-wrap">
-      <table className="grid">
+    <DataTable dense>
         <thead>
           <tr>
             {cols.map((c) => (
@@ -283,8 +276,7 @@ export function Grid({ columns, rows, max = 200 }: { columns: { key: string; lab
             </tr>
           ))}
         </tbody>
-      </table>
-    </div>
+      </DataTable>
   );
 }
 
@@ -394,18 +386,6 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
   );
 }
 
-export function Tabs({ tabs, active, onChange }: { tabs: string[]; active: string; onChange: (t: string) => void }) {
-  return (
-    <div className="tabs">
-      {tabs.map((t) => (
-        <button key={t} className={`tab ${t === active ? "active" : ""}`} onClick={() => onChange(t)}>
-          {t}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 export function Issues({ issues }: { issues: any[] }) {
   const { model, openRef } = useApp();
   if (!issues?.length) return <div className="muted">No issues.</div>;
@@ -421,18 +401,6 @@ export function Issues({ issues }: { issues: any[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-export function Collapsible({ title, children, open = false }: { title: ReactNode; children: ReactNode; open?: boolean }) {
-  const [isOpen, setOpen] = useState(open);
-  return (
-    <div className="collapsible">
-      <button className="link" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
-        {isOpen ? "▾" : "▸"} {title}
-      </button>
-      {isOpen && <div className="collapsible-body">{children}</div>}
-    </div>
   );
 }
 
