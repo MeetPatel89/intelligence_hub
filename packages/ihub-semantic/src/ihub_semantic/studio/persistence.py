@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS studio_holdouts (
 CREATE TABLE IF NOT EXISTS studio_expectations (
  session_id TEXT NOT NULL, artifact TEXT NOT NULL, spec TEXT NOT NULL, PRIMARY KEY(session_id,artifact));
 CREATE TABLE IF NOT EXISTS studio_changesets (cs_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_selections (
+ session_id TEXT PRIMARY KEY, draft_revision TEXT NOT NULL, roots TEXT NOT NULL,
+ candidates TEXT NOT NULL, staged TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS studio_selected_proposals (proposal_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS studio_events (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, revision INTEGER NOT NULL,
  event TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL);
@@ -61,6 +65,20 @@ def guard(cs_id: str):
     if owned:
         from ..store import PermissionDenied
         raise PermissionDenied("Review and publish this managed change set in its Knowledge Studio session")
+
+
+def shared_sessions(cs_id):
+    with catalog_conn() as c:
+        return [r[0] for r in c.execute("""SELECT s.id FROM studio_sessions s JOIN studio_selections d
+                ON d.session_id=s.id WHERE s.cs_id=? AND d.roots!='[]' AND s.state NOT IN ('cancelled','published')
+                ORDER BY s.id""", (cs_id,))]
+
+
+def guard_publish(cs_id):
+    guard(cs_id)
+    if cs_id != _managed.get() and shared_sessions(cs_id):
+        from ..store import PermissionDenied
+        raise PermissionDenied("Publish from Knowledge Studio after reviewing the selected findings and change set")
 
 
 class ExpectedResult(Contract):
@@ -104,6 +122,8 @@ class ImportItem(Contract):
 
 
 class Start(Contract):
+    cs_id: str | None = None
+    staging: Literal["automatic", "selective"] = "automatic"
     request_key: str = Field(min_length=1, max_length=128)
     title: str = Field(min_length=1, max_length=180)
     domain: str = Field(min_length=1, max_length=120, pattern=r"^[\w-]+$")
@@ -127,6 +147,12 @@ class DecisionInput(Revision):
     dimensions: list[str] = Field(default_factory=list, max_length=24)
     choice: str = Field(min_length=1, max_length=200)
     note: str = Field(default="", max_length=2000)
+
+
+class StageInput(Revision):
+    draft_revision: str
+    refs: list[str] = Field(min_length=1, max_length=512)
+    after: dict | None = None
 
 
 JSON_FIELDS = {"context", "findings", "decisions", "report", "approval", "questions", "analysis", "metadata",

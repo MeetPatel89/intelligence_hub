@@ -17,6 +17,8 @@ from ..runtime import impact
 from ..sources import active_source
 from ..validation import validate_data, validate_structure
 from . import persistence as db
+from . import drafts
+from .drafts import Stale
 from .analysis import fingerprint, inspect_query, parsed, physical_tables
 from .provenance import schema_signature, signature
 from .inference import infer
@@ -24,10 +26,6 @@ from .consumption import normalized, select_recipe
 from .modeling import Candidates, lower
 from .reconcile import reconcile
 from .verification import profile_rules, verify
-
-
-class Stale(ValueError):
-    pass
 
 
 def permit(actor, *roles):
@@ -94,7 +92,11 @@ def register(sid, queries):
 
 def start(body: db.Start, actor):
     permit(actor, "developer", "reviewer")
-    sig = fingerprint(body.model_dump())
+    payload = body.model_dump()
+    if body.cs_id is None and body.staging == "automatic":
+        # Preserve import-key replay for clients and sessions predating selective staging.
+        del payload["cs_id"], payload["staging"]
+    sig = fingerprint(payload)
     with catalog_transaction(), catalog_conn() as c:
         row = c.execute("SELECT id,request_hash FROM studio_sessions WHERE owner=? AND request_key=?",
                         (actor["name"], body.request_key)).fetchone()
@@ -102,14 +104,19 @@ def start(body: db.Start, actor):
             if row["request_hash"] != sig:
                 raise Stale("This import key is already associated with different input")
             return summary(db.session(row["id"]))
-        if not store.published_model().get("domain", body.domain) and not body.domain_label.strip():
+        if body.cs_id:
+            db.guard(body.cs_id)
+        target = drafts.target(body.cs_id)
+        if not target.get("domain", body.domain) and not body.domain_label.strip():
             raise ValueError("Name the new domain or select a published domain")
         sid, stamp = "S-" + uuid.uuid4().hex, store.now()
         context = body.model_dump(include={"scope", "documentation", "tags", "infer", "domain_label"})
+        if body.cs_id or body.staging == "selective":
+            context["staging"] = "selective"
         c.execute("""INSERT INTO studio_sessions(id,domain,title,owner,request_key,request_hash,context,state,
-                     revision,base_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'draft',0,?,?,?)""",
+                     revision,base_version,created_at,updated_at,cs_id) VALUES(?,?,?,?,?,?,?,'draft',0,?,?,?,?)""",
                   (sid, body.domain, body.title, actor["name"], body.request_key, sig, json.dumps(context),
-                   store.published_version(), stamp, stamp))
+                   store.published_version(), stamp, stamp, body.cs_id))
         register(sid, body.queries)
         db.update(sid, "imported", actor["name"], {"questions": len(body.queries)})
         return summary(db.session(sid))
@@ -130,9 +137,18 @@ def append(sid, body, actor):
 def summary(s):
     with catalog_conn() as c:
         n, done = c.execute("SELECT count(*),count(analysis) FROM studio_items WHERE session_id=?", (s["id"],)).fetchone()
+    decisions = required_decisions(s)
     return {k: s[k] for k in ("id", "title", "domain", "state", "revision", "owner", "base_version", "cs_id",
                               "created_at", "updated_at", "error")} | {
-        "total": n, "analyzed": done, "open": sum(d["status"] != "resolved" for d in s["decisions"])}
+        "total": n, "analyzed": done, "open": sum(d["status"] != "resolved" for d in decisions)}
+
+
+def required_decisions(s):
+    if drafts.selective(s):
+        selection = drafts.Selection.load(s["id"])
+        if selection.roots:
+            return drafts.visible_decisions(s["decisions"], s["findings"], selection.roots)
+    return s["decisions"]
 
 
 def overview(domain=None):
@@ -149,12 +165,19 @@ def overview(domain=None):
 def details(sid):
     s = db.session(sid)
     records = db.items(sid)
-    return {**summary(s), "context": s["context"], "findings": s["findings"], "decisions": s["decisions"],
+    shared = {}
+    if drafts.selective(s):
+        selection = drafts.Selection.load(sid)
+        current = store.get_model(s["cs_id"])
+        shared = {"staged": list(selection.staged), "selected": selection.roots, "draft_revision": selection.revision,
+                  "draft_changed": bool(selection.revision and selection.revision != refs.digest(current.elements))}
+    return {**summary(s), **shared, "context": s["context"], "findings": s["findings"], "decisions": required_decisions(s),
             "report": s["report"], "approval": s["approval"], "current_version": store.published_version(),
             "queries": [{k: v for k, v in item.items() if k not in ("analysis", "metadata", "sql", "inference", "expected", "holdouts")} |
                         {"complete": item["analysis"] is not None,
                          "issues": (item["analysis"] or {}).get("errors", []),
-                         "inference_status": (item["inference"] or {}).get("status")} for item in records],
+                         "inference_status": (item["inference"] or {}).get("status"),
+                         "inference_detail": (item["inference"] or {}).get("diagnostic")} for item in records],
             "change_set": store.get_change_set(s["cs_id"]) if s["cs_id"] else None}
 
 
@@ -167,19 +190,32 @@ def reserve(sid, revision, task, actor):
             if s["attempts"] >= 3 and s["state"] == "failed":
                 raise ValueError("Analysis failed three times. Update the inputs or start a new session.")
             version = store.published_version()
+            changes = {}
+            if drafts.selective(s):
+                current_revision = refs.digest(drafts.target(s["cs_id"]).elements)
+                changes["context"] = {**s["context"], "analysis_revision": current_revision}
+                last_revision = drafts.Selection.load(sid).revision
+                if last_revision and last_revision != current_revision:
+                    changes["decisions"] = []
             with catalog_conn() as c:
                 if s["base_version"] != version or s["state"] == "repair_required":
                     c.execute("UPDATE studio_items SET analysis=NULL, inference=NULL, metadata=NULL WHERE session_id=?", (sid,))
             state = "analyzing"
         else:
+            changes = {}
             check(s, revision, {"awaiting_review", "repair_required", "ready", "approved"})
             changed_base(s)
-            if any(d["status"] != "resolved" for d in s["decisions"]):
+            if drafts.selective(s):
+                selection = drafts.Selection.load(sid)
+                if not selection.roots:
+                    raise ValueError("Stage a finding before validating the draft.")
+                selection.check(drafts.target(s["cs_id"]))
+            if any(d["status"] != "resolved" for d in required_decisions(s)):
                 raise ValueError("Resolve the open decisions before running validation")
             version, state = s["base_version"], "validating"
         token = uuid.uuid4().hex
         db.update(sid, state, actor["name"], run_token=token, state=state, base_version=version,
-                  error=None, approval=None, report=None, attempts=s["attempts"] + 1)
+                  error=None, approval=None, report=None, attempts=s["attempts"] + 1, **changes)
     return token
 
 
@@ -225,9 +261,11 @@ def analyze_item(s, item, source, metadata, model, token):
         raise
 
 
-def stage(s, model, findings, actor):
+def stage(s, model, findings, actor, baseline):
     """The shared catalog proposals are the semantic diff. Keep superseded drafts for audit."""
-    before = store.published_model()
+    if drafts.selective(s):
+        return drafts.Selection.load(s["id"]).sync(s, model, baseline, findings, actor)
+    before = baseline
     changes = [(kind, eid, doc) for kind, elements in model.elements.items() for eid, doc in elements.items()
                if before.get(kind, eid) != doc]
     old = s["cs_id"]
@@ -253,8 +291,11 @@ def consolidate(sid, token, actor):
         check_token(sid, token)
         s = db.session(sid)
         changed_base(s)
-        model, findings, decisions = reconcile(s, db.items(sid), store.published_model())
-        cs = stage(s, model, findings, actor)
+        if drafts.selective(s) and refs.digest(drafts.target(s["cs_id"]).elements) != s["context"]["analysis_revision"]:
+            raise Stale("The target draft changed during analysis. Analyze again.")
+        base = drafts.authoring_base(s)
+        model, findings, decisions = reconcile(s, db.items(sid), base)
+        cs = stage(s, model, findings, actor, base)
         db.update(sid, "consolidated", actor, {"findings": len(findings), "changeset": cs},
                   state="awaiting_review", cs_id=cs, findings=findings, decisions=decisions,
                   run_token=None, attempts=0)
@@ -272,7 +313,7 @@ def analyze(sid, token, actor):
             pass  # inspect_query retains the original input and explicit error.
     source = active_source()
     metadata = source.metadata(names)
-    model = store.published_model()
+    model = drafts.authoring_base(s)
     def analyze_artifact(item):
         # Each independent query is one reasoning task, including its retrieval calls.
         with accounting.run("studio", author=actor, domain=s["domain"]) as meter:
@@ -315,8 +356,11 @@ def decide(sid, did, body: db.DecisionInput, actor):
                                 not set(body.dimensions) <= d.get("dimension_options", {}).keys()):
             raise ValueError("Choose dimensions from the reviewed counting grain")
         d.update(status=status, choice=body.choice, note=body.note.strip(), actor=actor["name"], dimensions=body.dimensions)
-        model, findings, reviewed = reconcile(s, db.items(sid), store.published_model())
-        cs = stage(s, model, findings, actor["name"])
+        if drafts.selective(s):
+            drafts.Selection.load(sid).check(drafts.target(s["cs_id"]))
+        base = drafts.authoring_base(s)
+        model, findings, reviewed = reconcile(s, db.items(sid), base)
+        cs = stage(s, model, findings, actor["name"], base)
         db.update(sid, "decision", actor["name"], {"decision": did, "choice": body.choice, "note": body.note.strip()},
                   state="awaiting_review", decisions=reviewed, cs_id=cs, findings=findings, approval=None, report=None)
         store.add_decision(d["affected"][0] if d["affected"] else "reference_query:" + d["queries"][0],
@@ -330,22 +374,64 @@ def draft_digest(cs, decisions, report):
     return fingerprint([store.published_version(), cs, props, decisions, report])
 
 
+def stage_findings(sid, body: db.StageInput, actor):
+    permit(actor, "developer", "reviewer")
+    with catalog_transaction():
+        s = db.session(sid)
+        if not drafts.selective(s):
+            raise ValueError("Reopen the inputs in a shared draft to select individual findings.")
+        check(s, body.revision, {"awaiting_review", "ready", "approved", "repair_required"})
+        changed_base(s)
+        selection = drafts.Selection.load(sid)
+        current = drafts.target(s["cs_id"])
+        selection.check(current, body.draft_revision)
+        base = selection.baseline(current)
+        model, findings, decisions = reconcile(s, db.items(sid), base)
+        available = {f["ref"] for f in findings if not f["ref"].startswith("technical:")}
+        if not set(body.refs) <= available:
+            raise Stale("A selected finding has changed. Refresh findings before staging.")
+        cs = selection.sync(s, model, base, findings, actor["name"], roots=[*selection.roots, *body.refs])
+        if body.after is not None:
+            kind, eid, section, _ = refs.parse(body.refs[0])
+            if len(body.refs) != 1 or section or body.after.get("id") != eid:
+                raise ValueError("Edit one finding at a time, retaining its identifier.")
+            prior = store.get_model(cs).get(kind, eid)
+            if kind == "reference_query" and (body.after.get("sql"), body.after.get("dialect")) != (prior["sql"], prior["dialect"]):
+                raise ValueError("Reanalyze edited SQL as a new input artifact.")
+            drafts.propose(sid, cs, kind, eid, actor["name"], after=body.after)
+            selection.revision = refs.digest(store.get_model(cs).elements)
+            selection.save(sid)
+        db.update(sid, "staged", actor["name"], {"refs": body.refs}, cs_id=cs, state="awaiting_review",
+                  findings=findings, decisions=decisions, report=None, approval=None)
+    return details(sid)
+
+
 def validate_session(sid, token, actor):
     with catalog_transaction():
         check_token(sid, token)
         s = db.session(sid)
         changed_base(s)
         records = db.items(sid)
-        model, findings, decisions = reconcile(s, records, store.published_model())
+        shared = drafts.selective(s)
+        if shared:
+            selection = drafts.Selection.load(sid)
+            cs = s["cs_id"]
+            model = drafts.target(cs)
+            selection.check(model)
+            findings = s["findings"]
+            decisions = required_decisions(s)
+        else:
+            base = store.published_model()
+            model, findings, decisions = reconcile(s, records, base)
+            cs = stage(s, model, findings, actor, base)
         if any(d["status"] != "resolved" for d in decisions):
             raise ValueError("An affected definition needs a new review decision")
-        cs = stage(s, model, findings, actor)
-        db.update(sid, "validation_started", actor, cs_id=cs, findings=findings, decisions=decisions)
+        db.update(sid, "validation_started", actor, cs_id=cs, findings=findings)
     source = active_source()
     scoped = {f["ref"][8:] for f in findings if f["type"] == "dataset"}
     physical_names = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table")}
     structural = validate_structure(model, source.metadata(physical_names))
-    profiling = validate_data(model, scoped)
+    profiling = validate_data(model, None if shared else scoped)
     try:
         profiles = profile_rules(model, findings, source)
     except (ValueError, SQLAlchemyError):
@@ -353,10 +439,15 @@ def validate_session(sid, token, actor):
         profiling.append({"element": s["id"], "level": "error", "message": "Source profiling could not complete within the configured permissions and limits."})
     regression = [r for r in impact(store.published_model(), model) if r["after"] and not r["after"]["passed"]]
     reports = []
-    queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "reference_query"]
+    queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "reference_query"
+               and (not shared or f["ref"] in selection.staged)]
     for q in queries:
         check_token(sid, token)
-        item = next(i for i in records if i["artifact"] == q["definition"]["artifact"])
+        if not q or not q.get("definition"):
+            raise Stale("A staged query was removed. Refresh and review the selected findings.")
+        item = next((i for i in records if i["artifact"] == q["definition"]["artifact"]), None)
+        if not item or (q["sql"], q["dialect"], q["definition"]["connection"]) != (item["sql"], item["dialect"], item["connection"]):
+            raise Stale("The query input changed. Import and analyze the new SQL before validation.")
         names = set(item["analysis"]["tables"])
         meta = source.metadata(names)
         try:
@@ -402,7 +493,19 @@ def validate_session(sid, token, actor):
     with catalog_transaction():
         check_token(sid, token)
         changed_base(db.session(sid))
-        cs = stage(db.session(sid), model, findings, actor)
+        if shared:
+            current = drafts.target(cs)
+            selection.check(current)
+            for q in queries:
+                drafts.propose(sid, cs, "reference_query", q["id"], actor, after=q)
+                generated = selection.staged["reference_query:" + q["id"]]["generated"]
+                generated.update(status=q["status"], role=q["role"])
+                generated["definition"]["result_columns"] = q["definition"]["result_columns"]
+            selection.revision = refs.digest(store.get_model(cs).elements)
+            selection.save(sid)
+            results["draft_revision"] = selection.revision
+        else:
+            cs = stage(db.session(sid), model, findings, actor, base)
         db.update(sid, "validated", actor, {"passed": passed, "changeset": cs}, cs_id=cs, state="ready" if passed else "repair_required",
                   findings=findings, report=results, run_token=None)
 
@@ -434,7 +537,11 @@ def control(sid, action, revision, actor):
             raise ValueError("Unknown session action")
         db.update(sid, action, actor["name"], state="paused" if action == "pause" else "cancelled",
                   approval=None, report=None, run_token=None)
-        if action == "cancel" and s["cs_id"]:
+        if action == "cancel" and s["cs_id"] and drafts.selective(s):
+            selection = drafts.Selection.load(sid)
+            base = drafts.authoring_base(s)
+            selection.sync(s, base, base, [], actor["name"], roots=[])
+        elif action == "cancel" and s["cs_id"]:
             with db.managed(s["cs_id"]):
                 store.update_change_set(s["cs_id"], status="cancelled")
     return details(sid)
@@ -446,47 +553,78 @@ def approve(sid, revision, actor):
         s = db.session(sid)
         check(s, revision, {"ready"})
         changed_base(s)
-        if not s["report"]["passed"] or any(d["status"] != "resolved" for d in s["decisions"]):
+        shared = drafts.selective(s)
+        if shared and s["report"]["draft_revision"] != refs.digest(drafts.target(s["cs_id"]).elements):
+            raise Stale("The draft changed since validation. Refresh findings and validate again.")
+        if not s["report"]["passed"] or any(d["status"] != "resolved" for d in required_decisions(s)):
             raise ValueError("Validation and business review must be complete")
         with db.managed(s["cs_id"]):
+            with catalog_conn() as c:
+                owned = {r[0] for r in c.execute("SELECT proposal_id FROM studio_selected_proposals WHERE session_id=?", (sid,))}
             for p in store.list_proposals(s["cs_id"]):
+                if shared and (p["status"] != "pending" or p["id"] not in owned):
+                    continue
                 store.decide_proposal(p["id"], "accept", actor["name"], "reviewer")
             store.review_change_set(s["cs_id"], actor["name"], "reviewer", "approve")
         approval = {"by": actor["name"], "at": store.now(), "revision": revision,
-                    "digest": draft_digest(s["cs_id"], s["decisions"], s["report"])}
+                    "digest": approval_digest(s)}
         db.update(sid, "approved", actor["name"], approval=approval, state="approved")
     return details(sid)
 
 
+def approval_digest(s):
+    if drafts.selective(s):
+        return fingerprint([refs.digest(store.get_model(s["cs_id"]).elements), s["decisions"], s["report"]])
+    return draft_digest(s["cs_id"], s["decisions"], s["report"])
+
+
+def check_release(s, actor):
+    check(s, s["revision"], {"approved"})
+    changed_base(s)
+    if s["approval"]["digest"] != approval_digest(s):
+        raise Stale("The draft changed. Validate and approve this revision again.")
+    records = {i["artifact"]: i for i in db.items(s["id"])}
+    draft = store.get_model(s["cs_id"])
+    reports = [r for r in s["report"]["queries"] if r["mode"] != "evidence_only"]
+    tables = {r["query"]: records[draft.get("reference_query", r["query"])["definition"]["artifact"]]["analysis"]["tables"] for r in reports}
+    if not reports:
+        return
+    metadata = active_source().metadata({t for names in tables.values() for t in names})
+    for r in reports:
+        names = {t.casefold() for t in tables[r["query"]]}
+        if schema_signature([t for t in metadata if t["name"].casefold() in names]) != r["schema_hash"]:
+            with catalog_transaction():
+                check(db.session(s["id"]), s["revision"], {"approved"})
+                db.update(s["id"], "schema_changed", actor, {"query": r["query"]}, state="repair_required",
+                          approval=None, report=None, error="Source bindings changed. Analyze again before publication.")
+            raise Stale("Source bindings changed after validation. Analyze again before publication.")
+
+
 def publish(sid, revision, actor):
     permit(actor, "reviewer")
-    reviewed = db.session(sid)
-    if reviewed["state"] != "published":
-        check(reviewed, revision, {"approved"})
-        changed_base(reviewed)
-        records = {i["artifact"]: i for i in db.items(sid)}
-        draft = store.get_model(reviewed["cs_id"])
-        reports = [r for r in reviewed["report"]["queries"] if r["mode"] != "evidence_only"]
-        tables = {r["query"]: records[draft.get("reference_query", r["query"])["definition"]["artifact"]]["analysis"]["tables"] for r in reports}
-        metadata = active_source().metadata({t for names in tables.values() for t in names})
-        for r in reports:
-            names = {t.casefold() for t in tables[r["query"]]}
-            if schema_signature([t for t in metadata if t["name"].casefold() in names]) != r["schema_hash"]:
-                with catalog_transaction():
-                    check(db.session(sid), revision, {"approved"})
-                    db.update(sid, "schema_changed", actor["name"], {"query": r["query"]}, state="repair_required",
-                              approval=None, report=None, error="Source bindings changed. Analyze again before publication.")
-                raise Stale("Source bindings changed after validation. Analyze again before publication.")
+    s = db.session(sid)
+    if s["state"] == "published":
+        return details(sid)
+    check(s, revision, {"approved"})
+    cs = s["cs_id"]
+    sessions = db.shared_sessions(cs) if drafts.selective(s) else [sid]
+    checkpoints = {key: db.session(key) for key in sessions}
+    for candidate in checkpoints.values():
+        check_release(candidate, actor["name"])
     with catalog_transaction(), catalog_conn() as c:
-        s = db.session(sid)
-        if s["state"] == "published":
+        if db.session(sid)["state"] == "published":
             return details(sid)
-        check(s, revision, {"approved"})
-        changed_base(s)
-        cs = s["cs_id"]
-        if not s["approval"] or s["approval"]["digest"] != draft_digest(cs, s["decisions"], s["report"]):
-            raise Stale("This change set needs a new revision approval")
+        if drafts.selective(s) and db.shared_sessions(cs) != sessions:
+            raise Stale("The set of sessions contributing to this draft changed.")
+        for key, prior in checkpoints.items():
+            current = db.session(key)
+            check(current, prior["revision"], {"approved"})
+            changed_base(current)
+            if current["approval"]["digest"] != approval_digest(current):
+                raise Stale("This change set needs a new revision approval")
         with db.managed(cs):
+            if drafts.selective(s) and any(r["decision"] == "request_changes" for r in store.get_change_set(cs)["reviews"]):
+                raise ValueError("Resolve the change set's requested changes before publication.")
             if store.list_proposals(cs):
                 version = store.publish_change_set(cs, actor["name"])
                 store.sync_corrections_on_publish(cs)
@@ -495,11 +633,12 @@ def publish(sid, revision, actor):
                 store.update_change_set(cs, status="published", published_version=version)
         model = store.published_model()
         docs = {d["ref"] for d in documents(model, [])}
-        for r in s["report"]["queries"]:
-            q = model.get("reference_query", r["query"])
-            if "reference_query:" + q["id"] not in docs:
-                raise ValueError("Published query is missing from retrieval projection")
-            c.execute("INSERT OR REPLACE INTO studio_releases VALUES(?,?,?,?,?)",
-                      (version, q["id"], signature(model, q), r["schema_hash"], sid))
-        db.update(sid, "published", actor["name"], {"version": version, "changeset": cs}, state="published")
+        for key, reviewed in checkpoints.items():
+            for r in reviewed["report"]["queries"]:
+                q = model.get("reference_query", r["query"])
+                if "reference_query:" + q["id"] not in docs:
+                    raise ValueError("Published query is missing from retrieval projection")
+                c.execute("INSERT OR REPLACE INTO studio_releases VALUES(?,?,?,?,?)",
+                          (version, q["id"], signature(model, q), r["schema_hash"], key))
+            db.update(key, "published", actor["name"], {"version": version, "changeset": cs}, state="published")
     return details(sid)

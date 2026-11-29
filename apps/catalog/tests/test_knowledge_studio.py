@@ -282,3 +282,56 @@ def test_holdouts_exercise_runtime_routing_without_entering_inference():
     assert held_out not in model.requests[0].messages[1].text
     r = ready(resolve(detail(s)))["report"]["queries"][0]
     assert r["holdouts"] == [{"question": held_out, "expect": "clarify", "outcome": "clarify", "passed": True}]
+
+
+def test_selective_staging_preserves_manual_edits_and_reviews():
+    cs = store.create_change_set("License edits", "developer")["id"]
+    original = store.get_model(cs).dataset("licenses")
+    manual = post("/api/edit", {"cs_id": cs, "kind": "dataset", "element_id": "licenses",
+                                "after": {**original, "description": "Hand-edited description"}})["proposal"]
+    q = dict(Q, sql="-- Count Georgia licenses\nSELECT COUNT(AGENT_AGENCY_LIC_ID_C) FROM dbo.PRODUCER_LICENSES WHERE LIC_JURIS_ID_C IN ('GA')")
+    s = analyze(create([q], cs_id=cs))
+    assert s["cs_id"] == cs and not s["staged"] and len(store.list_proposals(cs)) == 1
+    metric = next(f["ref"] for f in s["findings"] if f["type"] == "count_non_null")
+    query = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+    url = f"/api/studio/sessions/{s['id']}/stage"
+    def choose(s, selected, **extra):
+        return {"refs": selected, "revision": s["revision"], "draft_revision": s["draft_revision"], **extra}
+    preview = http.get("/api/studio/object", params={"ref": metric, "session_id": s["id"]}).json()
+    assert not preview["in_draft"] and preview["body"]["contract"]["field"]["field"] == "license_id"
+    post(url, choose(s, [metric]), VIEWER, 403)
+    post(url, choose(s, [metric], draft_revision="stale"), status=409)
+    edited = {**preview["body"], "description": "Count each qualifying license row."}
+    s = post(url, choose(s, [metric], after=edited))
+    assert metric in s["staged"] and query not in s["staged"]
+    s = post(url, choose(s, [query]))
+    n = len(store.list_proposals(cs))
+    s = analyze(s)
+    assert len(store.list_proposals(cs)) == n and store.get_model(cs).get("rule", edited["id"]) == edited
+    s = ready(resolve(s))
+    assert s["report"]["queries"][0]["equivalence"] == "passed"
+    s = action(s, "approve", REVIEWER)
+    assert store.get_proposal(manual["id"])["status"] == "pending"
+    action(s, "publish", REVIEWER, 400)
+    store.decide_proposal(manual["id"], "accept", "steward", "reviewer")
+    s = action(s, "publish", REVIEWER)
+    assert s["state"] == "published" and store.published_model().get("rule", edited["id"]) == edited
+    assert store.published_model().dataset("licenses")["description"] == "Hand-edited description"
+
+
+def test_selective_stage_detects_draft_changes_and_creates_one_change_set_on_first_save():
+    s = analyze(create(staging="selective"))
+    assert s["cs_id"] is None
+    ref = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+    url = f"/api/studio/sessions/{s['id']}/stage"
+    request = {"refs": [ref], "revision": s["revision"], "draft_revision": s["draft_revision"]}
+    s = post(url, request)
+    post(url, request, status=409)
+    before = store.get_model(s["cs_id"]).dataset("licenses")
+    post("/api/edit", {"kind": "dataset", "element_id": "licenses", "cs_id": s["cs_id"],
+                       "after": {**before, "label": "Edited elsewhere"}, "base": before})
+    assert detail(s)["draft_changed"]
+    post(url, {**request, "revision": s["revision"]}, status=409)
+    post("/api/edit", {"kind": "dataset", "element_id": "licenses", "cs_id": s["cs_id"],
+                       "after": {**before, "label": "Old tab"}, "base": before}, status=409)
+    assert analyze(s)["cs_id"] == s["cs_id"]

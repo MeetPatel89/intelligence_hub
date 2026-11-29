@@ -19,7 +19,7 @@ from ihub_semantic import config
 from ihub_semantic.sources import active_source
 from ihub_semantic.compiler import q
 from ihub_semantic.compare import compare
-from ihub_semantic.db import QueryRejected, run_source_query
+from ihub_semantic.db import QueryRejected, catalog_transaction, run_source_query
 from ihub_semantic.describe import KIND_LABELS
 from ihub_semantic.diff import apply as apply_changes
 from ihub_semantic.extract import apply_option, extract, Extractor
@@ -262,6 +262,7 @@ def review_cs(cs_id: str, full: bool = True):
 
 
 class ProposalIn(BaseModel):
+    base: dict | None = None
     cs_id: str | None = None
     kind: str
     element_id: str
@@ -275,10 +276,12 @@ class ProposalIn(BaseModel):
 @app.post("/api/edit")
 def edit(body: ProposalIn, user=Depends(editor)):
     """Every UI edit becomes a proposal in the active change set (created on first edit)."""
-    cs_id = body.cs_id or store.create_change_set(f"Edit {body.element_id}", user["name"])["id"]
-    p = store.add_proposal(cs_id, body.kind, body.element_id, after=body.after, summary=body.summary,
-                           channel=body.channel, author=user["name"], evidence=body.evidence,
-                           needs_confirmation_by=body.needs_confirmation_by)
+    with catalog_transaction():
+        cs_id = body.cs_id or store.create_change_set(f"Edit {body.element_id}", user["name"])["id"]
+        p = store.add_proposal(cs_id, body.kind, body.element_id, after=body.after, summary=body.summary,
+                               base=body.base, use_base="base" in body.model_fields_set,
+                               channel=body.channel, author=user["name"], evidence=body.evidence,
+                               needs_confirmation_by=body.needs_confirmation_by)
     return {"change_set_id": cs_id, "proposal": p}
 
 

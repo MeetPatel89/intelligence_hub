@@ -502,7 +502,7 @@ def publish_change_set(cs_id: str, user: str, waiver: str | None = None) -> int:
 
 
 def _publish_change_set(cs_id: str, user: str, waiver: str | None) -> int:
-    studio_store.guard(cs_id)
+    studio_store.guard_publish(cs_id)
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")

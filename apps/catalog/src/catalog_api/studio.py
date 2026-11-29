@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from ihub_semantic import ai, config, refs, store
 from ihub_semantic.describe import describe_change
 from ihub_semantic.diff import diff
-from ihub_semantic.studio import persistence as db, workflow
+from ihub_semantic.studio import drafts, persistence as db, workflow
 from ihub_semantic.studio.contracts import dependencies
 from .auth import editor
 
@@ -57,6 +57,16 @@ def session(sid: str):
     return workflow.details(sid)
 
 
+@router.get("/sessions/{sid}/model")
+def preview_model(sid: str):
+    session = db.session(sid)
+    cs = store.get_change_set(session["cs_id"]) if session["cs_id"] else None
+    if cs and cs["status"] == "published":
+        return store.model_at_version(cs["published_version"]).to_json()
+    current = store.get_model(session["cs_id"])
+    return drafts.Selection.load(sid).preview(current).to_json()
+
+
 @router.post("/sessions/{sid}/queries")
 def append(sid: str, body: db.Append, actor=Depends(editor)):
     return workflow.append(sid, body, actor)
@@ -79,6 +89,11 @@ def events(sid: str, after: int = Query(0, ge=0)):
 @router.post("/sessions/{sid}/decisions/{did}")
 def decide(sid: str, did: str, body: db.DecisionInput, actor=Depends(editor)):
     return workflow.decide(sid, did, body, actor)
+
+
+@router.post("/sessions/{sid}/stage")
+def stage(sid: str, body: db.StageInput, actor=Depends(editor)):
+    return workflow.stage_findings(sid, body, actor)
 
 
 def launch(sid, revision, task, actor, tasks):
@@ -131,12 +146,16 @@ def neighborhood(model, ref):
 
 
 @router.get("/object")
-def object_detail(ref: str, session_id: str | None = None):
+def object_detail(ref: str, session_id: str | None = None, cs_id: str | None = None):
     published = store.published_model()
-    cs = db.session(session_id)["cs_id"] if session_id else None
+    session = db.session(session_id) if session_id else None
+    cs = session["cs_id"] if session else cs_id
     change_set = store.get_change_set(cs) if cs else None
     model = (store.model_at_version(change_set["published_version"]) if change_set and change_set["status"] == "published"
              else store.get_model(cs) if cs else published)
+    current = refs.body_of(model, ref)
+    if session and drafts.selective(session) and session["state"] not in ("published", "cancelled"):
+        model = drafts.Selection.load(session_id).preview(model)
     doc = refs.body_of(model, ref)
     if ref.startswith("technical:"):
         from ihub_semantic.sources import active_source
@@ -161,7 +180,7 @@ def object_detail(ref: str, session_id: str | None = None):
             attestation = receipt(model, doc)
             verification = db.session(attestation["session_id"])["report"] if attestation else None
         validation = next((r for r in (verification or {}).get("queries", []) if r["query"] == eid), None)
-    return {"ref": ref, "body": doc, "validation": validation, "changes": changes, "before": before,
+    return {"ref": ref, "body": doc, "in_draft": current is not None, "validation": validation, "changes": changes, "before": before,
             "descriptions": [describe_change(kind, before, doc, change) for change in changes],
             "upstream": [label(r) for r in neighborhood(model, ref)],
             "downstream": [label(r) for r in refs.all_refs(model) if ref in neighborhood(model, r)],

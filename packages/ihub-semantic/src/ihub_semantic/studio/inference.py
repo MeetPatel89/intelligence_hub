@@ -2,7 +2,7 @@
 import json
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, ValidationError
 from ihub_core import ChatRequest, ContextLengthError, Message
 
 from .. import accounting, ai
@@ -22,6 +22,10 @@ class Observation(Contract):
 
 class Observations(Contract):
     observations: list[Observation] = Field(max_length=16)
+
+
+class EvidenceError(ValueError):
+    """A diagnostic safe to display without exposing provider response text."""
 
 
 def infer(item, analysis, metadata, context, approved, history, targets):
@@ -50,17 +54,21 @@ def infer(item, analysis, metadata, context, approved, history, targets):
         result = Observations.model_validate_json(response.message.text)
         for obs in result.observations:
             if not set(obs.assets) <= set(analysis.tables) or any(i < 0 or i >= len(analysis.ast) for i in obs.ast_nodes):
-                raise ValueError("Unknown evidence reference")
+                raise EvidenceError("The interpretation cited an unknown asset or SQL evidence node.")
             if obs.candidate in ("metric", "population", "relationship", "grain") and obs.target not in targets:
-                raise ValueError("A proposed logical meaning needs a verified contract target")
+                raise EvidenceError("The interpretation omitted a verified contract for a proposed meaning.")
             if obs.target is not None and obs.target not in targets:
-                raise ValueError("Unknown target binding")
+                raise EvidenceError("The interpretation cited an unknown contract.")
         return {"status": "inferred", "model": service.model_id, "usage_run_id": meter.run_id, **result.model_dump(),
                 "input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens}
     except BudgetStop as exc:
         return {"status": f"{exc.reason}_limit", "observations": []}
     except ContextLengthError:
         return {"status": "context_limit", "observations": []}
-    except Exception:
-        # Provider errors and invalid output never become semantic facts. Retain no raw model response.
-        return {"status": "inference_failed", "observations": []}
+    except EvidenceError as exc:
+        reason = str(exc)
+    except ValidationError:
+        reason = "The model response did not match the observation schema."
+    except Exception as exc:
+        reason = f"Interpretation call failed ({type(exc).__name__})."
+    return {"status": "inference_failed", "diagnostic": reason, "observations": []}
