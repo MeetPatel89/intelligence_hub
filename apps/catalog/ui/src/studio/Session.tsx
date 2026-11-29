@@ -37,11 +37,11 @@ function Queries({ s, act, busy, selected }: StageProps) {
   </div></div>
   <p role="status">{s.analyzed} of {s.total} queries analyzed{s.state === "analyzing" && s.analyzed === s.total ? " · Consolidating definitions" : ""}</p>
   <div className="studio-panel flush">{s.queries.map(q => <div className="studio-list-row" key={q.artifact}>
-    <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}{q.inference_status && ["inference_failed","context_limit"].includes(q.inference_status) && (" · " + (q.inference_detail || "Semantic inference needs attention"))}</small></div>
+    <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}{q.inference_status && ["inference_failed","inferred_partial","context_limit"].includes(q.inference_status) && (" · " + (q.inference_detail || "Semantic inference needs attention"))}</small></div>
     <Status value={q.issues.length ? "needs_attention" : q.complete ? "analyzed" : "registered"}/></div>)}</div>
   {selected && <ArtifactDetail key={selected} sid={s.id} id={selected}/>}
   {editable && open && <Advanced title="Session controls"><button className="btn" disabled={busy} onClick={() => {
-    if (window.confirm("Close this modeling session and cancel its unpublished change set?")) act("control/cancel");
+    if (window.confirm(s.staged ? "Close this session and withdraw its staged findings?" : "Close this modeling session and cancel its unpublished change set?")) act("control/cancel");
   }}>Cancel session</button></Advanced>}</>;
 }
 function useFindingState<T,>(key: string, initial: T) {
@@ -102,7 +102,7 @@ function Findings({ s, selected, act, busy }: StageProps) {
         onChange={e => setPicked(e.target.checked ? [...pending,f.ref] : pending.filter(ref=>ref!==f.ref))}/>}{" "}
         <a id={"studio-finding-"+f.ref} href={href(route(f.ref))}>{f.label}</a><small>{pretty(f.type)}</small></td>
       <td>{pretty(f.action)}</td><td>{f.queries.length} {f.queries.length === 1 ? "query" : "queries"}{f.evidence.conflicting_evidence && " · Conflict"}</td><td>
-        <Link path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}>{f.action === "create" && s.staged && !s.staged.includes(f.ref) ? "Review proposed " : "Open "}{f.label}</Link>
+        <Link origin={route(f.ref)} path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}>{f.action === "create" && s.staged && !s.staged.includes(f.ref) ? "Review proposed " : "Open "}{f.label}</Link>
         {csId === s.cs_id && f.queries.length > 0 && (f.queries.length === 1
           ? <button className="link small" onClick={()=>ask(f,f.queries[0])}>Ask assistant</button>
           : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(f,e.target.value)}><option value="">Ask assistant…</option>
@@ -110,7 +110,7 @@ function Findings({ s, selected, act, busy }: StageProps) {
         </td></tr>)}</tbody></table></div> :
     <p className="studio-empty">{s.findings.length ? "No findings match these filters." : "Findings appear when analysis finishes."}</p>}
   <Pager offset={offset} total={rows.length} set={setOffset}/>
-  {selected && <><ObjectDetail key={selected} objectRef={selected} sid={s.id} path={route}/>
+  {selected && <><Link path={objectPath(selected,route(selected),s.cs_id,s.id)}>Open object editor</Link><ObjectDetail key={selected} objectRef={selected} sid={s.id} path={route}/>
     {target && <Advanced title="Supporting evidence"><p>{Object.entries(target.evidence).filter(([,v]) => v).map(([k]) => pretty(k)).join(" · ")}</p>
       {target.queries.map(id => <p key={id}><Link path={route("reference_query:"+id)}>{s.findings.find(f => f.ref === "reference_query:"+id)?.label || id}</Link></p>)}
       {target.limitations?.map(v => <p key={v}>{v}</p>)}</Advanced>}</>}

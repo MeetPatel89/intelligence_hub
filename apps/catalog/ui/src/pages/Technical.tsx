@@ -3,7 +3,7 @@ import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { Badge, DomainNotice, Grid } from "../components";
 
-export function Technical() {
+export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => void} = {}) {
   const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
   const [tables, reloadTables, loading, error] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId })}`), [csId]);
   const [sel, setSel] = useState<string | null>(null);
@@ -23,6 +23,7 @@ export function Technical() {
       setCsId(r.change_set_id);
       toast(`Draft dataset ${r.dataset_id} added to ${r.change_set_id}`);
       refreshAll();
+      if (onCreated) { onCreated(r.dataset_id, r.change_set_id); return; }
       go(`datasets/${r.dataset_id}`);
       setRightTab("assistant");
       setTimeout(() => setAssistantSeed(status?.llm?.tools ? "Model this dataset with me" : "interview"), 400);

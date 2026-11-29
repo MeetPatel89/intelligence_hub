@@ -1,0 +1,187 @@
+import { useRef, useState, type FormEvent } from "react";
+import { api, qs } from "../api";
+import { EditorScope, useApp, useLoad } from "../state";
+import { DatasetEditor } from "../pages/DatasetEditor";
+import { Technical } from "../pages/Technical";
+import { VocabEditor } from "../VocabEditor";
+import { DefinitionForm } from "./DefinitionForm";
+import { Advanced, Link, Load, ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
+
+const labels = {metric:"Metric", filter:"Filter", concept:"Business concept", vocabulary:"Value set",
+  reference_query:"Reference query", dataset:"Dataset from a source table", field:"Dataset field",
+  relationship:"Dataset relationship", domain:"Domain"} as const;
+type ObjectType = keyof typeof labels;
+const ruleTypes = {metric:"count_non_null",filter:"value_set"};
+const slug = (label:string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"");
+const objectKind = (type:string) => type in ruleTypes ? "rule" : type;
+
+export function CreateObject() {
+  const { model, domain, csId, go, user } = useApp();
+  const [type,setType] = useState<ObjectType>("concept"), [name,setName] = useState(""), [dataset,setDataset] = useState("");
+  const [issue,setIssue] = useState("");
+  const datasets = Object.values<any>(model.elements.dataset).filter(d=>d.domain===domain);
+  const nested = type==="field" || type==="relationship";
+  const create = (event:FormEvent) => {
+    event.preventDefault(); setIssue("");
+    if (type==="dataset") return go("studio/source");
+    if (nested) return go(objectPath("dataset:"+dataset,"studio/create",csId)+"&tab="+(type==="field"?"Fields":"Relationships"));
+    const id=slug(name);
+    if (!id || model.elements[objectKind(type)]?.[id]) {setIssue("Choose a name with an unused identifier.");return;}
+    go("studio/create/"+type+qs({name,cs:csId}));
+  };
+  return <div className="studio"><Link path="studio">Knowledge Studio</Link><h1>Create object</h1>
+    <p>{domain ? model.elements.domain[domain]?.label : "Choose a domain in the header, or create one here."} · {csId || "New change set on save"}</p>
+    <form className="studio-form" onSubmit={create}><fieldset disabled={!["developer","reviewer"].includes(user.role)}>
+      <label>Object type<select value={type} onChange={e=>{setType(e.target.value as ObjectType);setIssue("");}}>
+        {Object.entries(labels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      {nested ? <label>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
+        {datasets.map(ds=><option key={ds.id} value={ds.id}>{ds.label}</option>)}</select></label> :
+        type!=="dataset" && <label>{type==="reference_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></label>}
+      {issue && <p role="alert">{issue}</p>}
+      <button className="btn primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</button>
+    </fieldset></form></div>;
+}
+
+export function SourcePicker() {
+  const {go} = useApp();
+  return <div className="studio"><Link path="studio/create">Return to Create object</Link>
+    <Technical onCreated={(id,cs)=>go(objectPath("dataset:"+id,"studio",cs))}/></div>;
+}
+
+function initialObject(type:string,name:string,domain:string,dialect:string) {
+  const id=slug(name), base={id,label:name,description:""};
+  if(type==="domain") return {...base,owners:{business:[],developer:[],reviewer:[]},identifier_default:null,example_questions:[]};
+  if(type==="vocabulary") return {...base,values:[]};
+  if(type==="reference_query") return {id,domain,question:name,sql:"",dialect};
+  if(type==="concept") return {...base,domain,category:"concept",aliases:[],bindings:[]};
+  const field={dataset:"",field:""};
+  const contract=type==="metric" ? {kind:"count_non_null",field,population:[]} :
+    {kind:"value_set",field,operator:"in",members:[{text:"",string:true}]};
+  return {...base,domain,contract,reporting_scope:"Observed reporting queries"};
+}
+
+export function ObjectEditor({objectRef,createType}: {objectRef?:string;createType?:string}) {
+  const app = useApp();
+  const {route,csId,model,go,user,status,domain} = app;
+  const sid=route.query.get("session") || undefined;
+  const origin=route.query.get("from") || (createType?"studio/create":"studio");
+  const name=route.query.get("name") || "";
+  const targetRef=objectRef || objectKind(createType!)+":"+slug(name);
+  const [parent,...parts]=targetRef.split("/");
+  const colon=parent.indexOf(":"), kind=parent.slice(0,colon), id=parent.slice(colon+1);
+  const requestedCs=route.query.get("cs");
+  const evidence=route.query.get("evidence"), optionIndex=Number(route.query.get("option"));
+  const expectedRevision=route.query.get("revision");
+  const requestKey=useRef(crypto.randomUUID());
+  const [issue,setIssue]=useState(""), [busy,setBusy]=useState(false);
+  const [data,reload,,error]=useLoad(async()=>{
+    const session: Workspace | null=sid?await api.get("/api/studio/sessions/"+sid):null;
+    const targetCs=session?.cs_id ?? requestedCs;
+    if(evidence) {
+      const snapshot=await api.get("/api/model"+qs({cs:targetCs}));
+      if(snapshot.draft_revision!==expectedRevision) throw Error("The draft changed. Return to SQL evidence to refresh this suggestion.");
+      const {workbench}=app;
+      const result=workbench.result && workbench.scope===JSON.stringify([targetCs,domain]) && workbench.revision===expectedRevision
+        ? workbench.result : await api.post("/api/extract",{...workbench.query,cs_id:targetCs,domain});
+      const finding=result.findings.find(f=>f.id===evidence), option=finding?.options[optionIndex];
+      if(!option) throw Error("The query or suggestion changed. Return to SQL evidence to choose the current object.");
+      const preview=await api.post("/api/extract/preview",{cs_id:targetCs,ref:targetRef,option,draft_revision:expectedRevision});
+      for(const entry of preview.bodies) snapshot.elements[entry.kind][entry.id]=entry.body;
+      const detail={...preview.detail,source_queries:[{id:finding.id,...workbench.query}]};
+      return {session,snapshot,detail,targetCs,option,finding};
+    }
+    const [snapshot,detail]=await Promise.all([
+      sid ? api.get(`/api/studio/sessions/${sid}/model`) : api.get("/api/model"+qs({cs:targetCs})),
+      createType ? Promise.resolve(null) : api.get("/api/studio/object"+qs({ref:targetRef,session_id:sid,cs_id:targetCs}))
+    ]);
+    return {session,snapshot,detail,targetCs,option:null,finding:null};
+  },[sid,targetRef,requestedCs,createType,evidence,optionIndex,expectedRevision]);
+  const returnLabel=origin.includes("/findings")?"Return to findings":origin==="studio/create"?"Return to Create object":
+    origin.startsWith("studio/evidence")?"Return to SQL evidence":"Return to Knowledge Studio";
+  if(error || !data) return <div className="studio"><Link path={origin}>{returnLabel}</Link><Load retry={reload} error={error}/></div>;
+  const {session:s,snapshot,detail,targetCs,option,finding}=data;
+  const doc=createType?initialObject(createType,name,domain,status.dialect):snapshot.elements[kind]?.[id];
+  const stageLabel = createType || detail?.in_draft===false ? "Create in change set" :
+    option || s?.findings.some(f=>f.ref===targetRef && f.action==="update" && !s.staged?.includes(f.ref)) ? "Stage proposed changes" : undefined;
+  const mismatch=csId!==targetCs;
+  const closed=s && (!s.staged || ["published","cancelled","analyzing","validating"].includes(s.state));
+  const editable=!mismatch && !closed && ["developer","reviewer"].includes(user.role);
+  const destination=(ref:string,cs=targetCs,proposed=true)=>{
+    const path=objectPath(ref,origin,cs,sid);
+    return proposed && option?.proposals.some(p=>p.kind+":"+p.element_id===ref.split("/")[0])
+      ? path+"&evidence="+encodeURIComponent(evidence!)+"&option="+optionIndex+"&revision="+expectedRevision : path;
+  };
+  const reopen="studio/import?copy="+sid;
+  const scopeModel={...model,...snapshot,elements:{...snapshot.elements,
+    ...(createType && {[kind]:{...snapshot.elements[kind],[id]:doc}})}};
+  const stageRef=s?.findings.find(f=>f.ref===parent)?.ref || s?.findings.find(f=>f.ref===targetRef)?.ref;
+  const save=async(k:string,eid:string,after:any,_summary?:string,extra?:object) => {
+    if (!editable || busy) return;
+    setIssue(""); setBusy(true);
+    try {
+      let cs=targetCs;
+      if(option) {
+        const proposals=option.proposals.map(p=>p.kind===k && p.element_id===eid ? {...p,after} : p);
+        const res=await api.post("/api/extract/apply",{cs_id:cs,option:{...option,proposals},draft_revision:expectedRevision,
+          evidence:[app.workbench.query.question,...finding.evidence.filter(e=>typeof e==="string")]});
+        cs=res.change_set_id;
+      } else if(s && stageRef && eid===id && k===kind) {
+        const res=await api.post(`/api/studio/sessions/${sid}/stage`,{revision:s.revision,draft_revision:s.draft_revision,
+          refs:[stageRef],after});
+        cs=res.cs_id;
+      } else {
+        const existing=createType ? null : snapshot.elements[k]?.[eid] ?? null;
+        const res=await api.post("/api/edit",{cs_id:cs,kind:k,element_id:eid,after,base:existing,...extra});
+        cs=res.change_set_id;
+      }
+      app.setCsId(cs,targetCs); await app.reloadModel(cs); app.refreshAll(); reload();
+      if(k==="domain") app.setDomain(eid);
+      app.toast("Saved to "+cs);
+      if(createType || option || requestedCs!==cs) go(destination(targetRef,cs,false));
+    } catch(e:any){setIssue(e.message);}
+    finally{setBusy(false);}
+  };
+  const analyze=async(body:any)=>{
+    const query={connection:body.definition?.connection || status.connection,
+      dialect:body.dialect,sql:body.sql,question:body.question};
+    const session=await api.post("/api/studio/sessions",{staging:"selective",cs_id:targetCs,title:body.question.slice(0,180),
+      domain:body.domain,domain_label:scopeModel.elements.domain[body.domain]?.label || body.domain,scope:body.definition?.scope || "",
+      request_key:requestKey.current,queries:[query]});
+    go("studio/"+session.id+"/queries");
+    if(session.state==="draft") {
+      try {await api.post(`/api/studio/sessions/${session.id}/analyze`,{revision:session.revision});app.refreshAll();}
+      catch(e:any){app.toast("Query saved. "+e.message,"err");}
+    }
+  };
+  const tab=route.query.get("tab") || (parts[0]==="fields"?"Fields":parts[0]==="relationships"?"Relationships":"Overview");
+  const navigate=(path:string)=>{
+    if(path.startsWith("datasets/")) {
+      const [ds,params]=path.slice(9).split("?");
+      go(destination("dataset:"+ds)+"&tab="+encodeURIComponent(new URLSearchParams(params).get("tab") || "Overview"));
+    } else go(path);
+  };
+  const title=detail?.body?.label || doc?.label || doc?.question || id;
+  return <div className="studio">
+    <Link path={origin}>{returnLabel}</Link>
+    <header><h1>{title}</h1><p>{pretty(doc?.contract?.kind || kind)} · {targetCs || "New draft on first save"}</p></header>
+    {mismatch && (!s || !["published","cancelled"].includes(s.state)) && <p className="studio-alert">The header shows a different draft.{" "}
+      <button className="btn" onClick={()=>app.setCsId(targetCs)}>Use {targetCs || "published catalog"}</button></p>}
+    {s && !s.staged && <p><Link path={reopen}>Reopen inputs in selected change set</Link> to edit these findings.</p>}
+    {issue && <p role="alert" className="studio-alert">{issue}</p>}
+    {s?.draft_changed && editable && <p className="studio-alert">The draft has changed. <Link path={origin}>Return to refresh findings</Link>.</p>}
+    {option && <p>Saving applies “{option.label}” to this draft.</p>}
+    {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:navigate,proposed:stageLabel,domain:doc.domain || domain}}>
+      <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
+        {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")}/> :
+         kind==="vocabulary" ? <VocabEditor vocabId={id} standalone/> :
+         <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}
+           save={body=>save(kind,id,body)} analyze={analyze}/>}
+      </fieldset></EditorScope>}
+    {detail && <><section className="studio-related"><h2>Related objects</h2>
+      {detail.upstream.length ? detail.upstream.map(v=><Link key={v.ref} path={destination(v.ref)}>{v.label}</Link>) : <small>No upstream definitions.</small>}
+    </section>{!!detail.source_queries?.length && <Advanced title="Source query evidence">{detail.source_queries.map(q=><section key={q.id}>
+      <h3>{q.question}</h3><SqlBlock sql={q.sql}/></section>)}</Advanced>}
+      {!editable || kind==="technical" ? <ObjectDetail objectRef={targetRef} sid={sid} cs={targetCs} path={destination} detail={detail}/> :
+        <Advanced title="Definition details and history"><ObjectDetail objectRef={targetRef} sid={sid} cs={targetCs} path={destination} detail={detail}/></Advanced>}</>}
+  </div>;
+}

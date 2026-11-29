@@ -4,8 +4,8 @@ import { CertBadges } from "./components";
 
 const split = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
-export function VocabEditor({ vocabId, unmapped = [] }: { vocabId: string; unmapped?: string[] }) {
-  const { model, edit, user } = useApp();
+export function VocabEditor({ vocabId, unmapped = [], standalone = false }: { vocabId: string; unmapped?: string[]; standalone?: boolean }) {
+  const { model, edit, user, proposed } = useApp();
   const vocab = model.elements.vocabulary[vocabId];
   const [draft, setDraft] = useState<any>(vocab);
   useEffect(() => { setDraft(vocab); }, [JSON.stringify(vocab)]);
@@ -17,6 +17,8 @@ export function VocabEditor({ vocabId, unmapped = [] }: { vocabId: string; unmap
 
   return (
     <div className="vocab">
+      {standalone && <div className="form narrow"><label>Name<input value={draft.label} onChange={e=>setDraft({...draft,label:e.target.value})}/></label>
+        <label>Description<textarea value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></label></div>}
       <div className="row between">
         <h4>
           {vocab.label} <span className="muted small mono">{vocab.id}</span>
@@ -51,12 +53,12 @@ export function VocabEditor({ vocabId, unmapped = [] }: { vocabId: string; unmap
           </button>
         ))}
         <div className="spacer" />
-        {dirty && (
+        {(dirty || proposed) && (
           <>
             <button className="btn small" onClick={() => setDraft(vocab)}>Discard</button>
-            <button className="btn small primary" onClick={() => edit("vocabulary", vocabId, draft, undefined,
+            <button className="btn small primary" disabled={!draft.label.trim()} onClick={() => edit("vocabulary", vocabId, draft, undefined,
               { needs_confirmation_by: user.role === "business_owner" ? null : "business_owner" })}>
-              Save to change set
+              {proposed || "Save to change set"}
             </button>
           </>
         )}

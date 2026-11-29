@@ -7,9 +7,12 @@ import { VocabEditor } from "../VocabEditor";
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
-export function DatasetEditor({ id, tab }: { id: string; tab: string }) {
+export function DatasetEditor({ id, tab, focus }: { id: string; tab: string; focus?: string }) {
   const { model, selection, setSelection, go, domain: currentDomain, setDomain } = useApp();
   const ds = model.elements.dataset[id];
+  useEffect(() => {
+    if (focus && ds) document.getElementById("catalog-" + focus)?.focus();
+  }, [id, tab, focus, !!ds]);
   useEffect(() => {
     // Opening a dataset (by link or URL) moves you into the domain that owns it.
     if (ds && ds.domain !== currentDomain && model.elements.domain[ds.domain]) setDomain(ds.domain);
@@ -52,12 +55,13 @@ function useDraft(ds: any) {
 }
 
 function SaveBar({ dirty, onSave, onDiscard }: { dirty: boolean; onSave: () => void; onDiscard: () => void }) {
-  if (!dirty) return null;
+  const {proposed} = useApp();
+  if (!dirty && !proposed) return null;
   return (
     <div className="savebar">
-      Unsaved edits
+      {dirty ? "Unsaved edits" : "Proposed dataset"}
       <button className="btn small" onClick={onDiscard}>Discard</button>
-      <button className="btn small primary" onClick={onSave}>Save to change set</button>
+      <button className="btn small primary" onClick={onSave}>{proposed || "Save to change set"}</button>
     </div>
   );
 }
@@ -178,7 +182,7 @@ function Fields({ ds }: { ds: any }) {
         </thead>
         <tbody>
           {d.fields.map((f: any, i: number) => (
-            <tr key={f.id}>
+            <tr key={f.id} id={"catalog-fields/"+f.id} tabIndex={-1}>
               <td className="nowrap">
                 <input type="checkbox" checked={defaults.includes(f.id)} onChange={() => toggleDefault(f.id)} />
                 {defaults.includes(f.id) && (
@@ -259,7 +263,7 @@ function Relationships({ ds }: { ds: any }) {
         const plain = (s: string) => s.replaceAll("{base}", ds.label.toLowerCase()).replaceAll("{target}", (t?.label || r.to).toLowerCase());
         const perRow = r.cardinality === "one_to_many" || r.cardinality === "many_to_many" ? "any number of" : "at most one of the";
         return (
-          <div key={r.id} className="card rel" onClick={() => setSelection({ kind: "dataset", id: ds.id, sub: `relationships/${r.id}` })}>
+          <div key={r.id} id={"catalog-relationships/"+r.id} tabIndex={-1} className="card rel" onClick={() => setSelection({ kind: "dataset", id: ds.id, sub: `relationships/${r.id}` })}>
             <div className="row between">
               <span><b>{r.label}</b> <CertBadges refKey={`dataset:${ds.id}/relationships/${r.id}`} /></span>
               <button className="btn small" onClick={() => setDialog({ dsId: ds.id, relId: r.id })}>Edit</button>

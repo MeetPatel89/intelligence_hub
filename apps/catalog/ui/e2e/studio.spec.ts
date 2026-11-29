@@ -89,3 +89,123 @@ test("review both imported queries, restore the session, publish and answer", as
   expect(await page.locator(".studio").evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy();
   expect(errors).toEqual([]);
 });
+
+test("edit a terminated-license finding, visit its field and return to the same draft", async ({ page, request }) => {
+  page.setDefaultTimeout(5000);
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const cs = await (await request.post("/api/changesets", {data:{title:"License count edits"}})).json();
+  const domain = "license_count_review", dataset = "termination_license_rows";
+  const edit = async (kind: string, after: any) => {
+    const res = await request.post("/api/edit",{data:{kind,cs_id:cs.id,element_id:after.id,after}});
+    expect(res.ok(),await res.text()).toBeTruthy();
+  };
+  await edit("domain",{id:domain,label:"License count review"});
+  await edit("dataset",{id:dataset,label:"License rows",domain,row_meaning:"One imported license observation",
+    source:{connection:"local",table:"PRODUCER_LICENSES"},fields:[
+      {id:"license_id",source:"AGENT_AGENCY_LIC_ID_C",label:"License identifier"},
+      {id:"status",source:"LIC_STATUS_C",label:"License status"}]});
+  await page.goto("/");
+  await page.evaluate(({cs,domain})=>{
+    localStorage.setItem("local.csId",cs); localStorage.setItem("local.domain",domain);
+  },{cs:cs.id,domain});
+  await page.reload();
+  await page.goto("/#/studio");
+  await page.getByRole("link",{name:"Create object"}).click();
+  await page.getByLabel("Object type").selectOption("filter");
+  await page.getByLabel("Name",{exact:true}).fill("Terminated status");
+  await page.getByRole("button",{name:"Open editor"}).click();
+  await page.getByLabel("Filtered field").selectOption("dataset:"+dataset+"/fields/status");
+  await page.getByLabel("Source value 1").fill("7011");
+  await page.getByRole("button",{name:"Create in change set"}).click();
+  await expect(page.getByRole("button",{name:"Save to change set"})).toBeDisabled();
+  const draft = async ()=>(await (await request.get("/api/model",{params:{cs:cs.id}})).json()).elements;
+  expect((await draft()).rule.terminated_status.contract.members).toEqual([{text:"7011",string:true}]);
+
+  const title="Fetch terminated license counts";
+  const sql="-- Fetch terminated license counts\nselect count(AGENT_AGENCY_LIC_ID_C) from dbo.PRODUCER_LICENSES\nwhere LIC_STATUS_C in ('7011')";
+  await page.goto("/#/query");
+  await expect(page.getByRole("heading",{name:"Add queries"})).toBeVisible();
+  await page.getByLabel("SQL 1").fill(sql);
+  await page.getByRole("combobox",{name:"Dialect",exact:true}).selectOption("tsql");
+  await expect(page.getByLabel("Business question 1")).toHaveValue(title);
+  await page.getByRole("button",{name:"Preview rows"}).click();
+  await expect(page.getByRole("region",{name:"Query preview"}).getByRole("cell")).toHaveText("2");
+  await page.getByRole("button",{name:"Inspect SQL evidence"}).click();
+  await page.getByRole("link",{name:"Open License identifier",exact:true}).first().click();
+  await expect(page.locator('[id="catalog-fields/license_id"]')).toBeFocused();
+  await page.getByRole("link",{name:"Return to SQL evidence"}).click();
+  await expect(page.locator(".finding:focus")).toContainText("COUNT");
+  await page.getByRole("link",{name:/Review proposed License rows licen.*status/i}).first().click();
+  await expect(page.getByRole("button",{name:"Create in change set"})).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Name",{exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"Return to SQL evidence"}).click();
+  expect(Object.keys((await draft()).vocabulary)).not.toContain(dataset+"_status");
+  await page.getByRole("link",{name:"Return to query editor"}).click();
+  await expect(page.getByLabel("SQL 1")).toHaveValue(sql);
+  await page.getByRole("button",{name:"Analyze queries"}).click();
+  await expect(page.getByRole("heading",{name:title,exact:true})).toBeVisible();
+  await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
+  await page.getByRole("link",{name:"Findings",exact:true}).click();
+  await expect(page.getByRole("row").filter({hasText:"Terminated status"})).toContainText("Reuse");
+  await page.getByLabel("Knowledge type").selectOption("count_non_null");
+  const row=page.getByRole("row").filter({hasText:"Count non null"});
+  await row.getByRole("checkbox").check();
+  const openMetric = row.getByRole("link",{name:/Review proposed/});
+  await openMetric.click();
+  const field=page.getByRole("link",{name:"License identifier",exact:true});
+  await field.click();
+  await expect(page.locator('[id="catalog-fields/license_id"]')).toBeFocused();
+  await page.goBack();
+  await expect(page.getByLabel("Counted field")).toHaveValue("dataset:"+dataset+"/fields/license_id");
+  await page.getByRole("link",{name:"Return to findings"}).click();
+  await expect(row.getByRole("checkbox")).toBeChecked();
+  await expect(page.getByLabel("Knowledge type")).toHaveValue("count_non_null");
+  await openMetric.click();
+  await page.reload();
+  await page.getByLabel("Business description").fill("Count each qualifying non-null license identifier.");
+  await page.getByRole("button",{name:"Create in change set"}).click();
+  await expect(page.getByRole("button",{name:"Save to change set"})).toBeDisabled();
+  await page.getByRole("link",{name:"Return to findings"}).click();
+  await expect(row.getByRole("link").first()).toBeFocused();
+  await expect(row.getByRole("link",{name:/^Open /})).toBeVisible();
+  const elements=await draft();
+  const metric:any=Object.values(elements.rule).find((r:any)=>r.contract.kind==="count_non_null" && r.domain===domain);
+  expect(metric.description).toBe("Count each qualifying non-null license identifier.");
+  expect(metric.contract.population).toEqual(["rule:terminated_status"]);
+  expect(elements.dataset[dataset].population).toBeNull();
+  expect(elements.dataset[dataset].row_meaning).toBe("One imported license observation");
+  await page.getByLabel("Knowledge type").selectOption("reference_query");
+  await page.getByRole("row").filter({hasText:title}).getByRole("checkbox").check();
+  await page.getByRole("button",{name:/Stage selected/}).click();
+  await expect(page.getByRole("row").filter({hasText:title}).getByRole("checkbox")).toBeDisabled();
+  await page.locator(".user-select").selectOption("a.patel");
+  const nav=page.getByRole("navigation",{name:"Modeling stages"});
+  await nav.getByRole("link",{name:/Review/}).click();
+  const card=page.locator(".decision-card");
+  await card.getByRole("button",{name:"Save decision"}).click();
+  await expect(page.getByRole("navigation",{name:"Decision queue"})).toContainText("Resolved");
+  await page.locator(".user-select").selectOption("r.kim");
+  await nav.getByRole("link",{name:"Validate"}).click();
+  await page.getByRole("button",{name:"Run validation"}).click();
+  await expect(page.getByRole("table")).toContainText("Fully modeled");
+  await page.getByRole("link",{name:title,exact:true}).click();
+  await expect(page.getByText(/Reference count/)).toContainText("Compiled count 2");
+  await nav.getByRole("link",{name:"Publish"}).click();
+  await page.getByRole("button",{name:"Approve this revision"}).click();
+  await expect(page.getByRole("button",{name:"Publish model"})).toBeEnabled();
+  const proposals=(await (await request.get("/api/changesets/"+cs.id+"?full=false")).json()).proposals;
+  const manual=proposals.filter(p=>p.status==="pending");
+  expect(manual.map(p=>p.element_id).sort()).toEqual([domain,dataset,"terminated_status"].sort());
+  for(const proposal of manual) {
+    const reviewed=await request.post("/api/proposals/"+proposal.id+"/decide",{data:{decision:"accept"},
+      headers:{"X-User":"r.kim","X-Role":"reviewer"}});
+    expect(reviewed.ok(),await reviewed.text()).toBeTruthy();
+  }
+  await page.getByRole("button",{name:"Publish model"}).click();
+  await expect(page.getByRole("heading",{name:/Published in catalog v/})).toBeVisible();
+  const answer=await (await request.post("/api/ask",{data:{question:title,domain}})).json();
+  expect(answer.rows).toEqual([[2]]);
+  expect(errors).toEqual([]);
+});

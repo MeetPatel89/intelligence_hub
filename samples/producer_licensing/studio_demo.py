@@ -22,6 +22,8 @@ def prepare(directory: Path) -> Path:
         db.execute("CREATE TABLE RegEd_LOA_Codes_Licenses(RegEd_LOA_Codes TEXT, State TEXT, Producer_Type TEXT, ProductLine TEXT, Classification TEXT)")
         db.executemany("INSERT INTO PRODUCER_LICENSES VALUES('A3225170','GA',?,NULL,'2024','2023',?,?)",
                        [("7010", "L1", "old"), ("7010", "L2", "new"), ("7013", "L1", "new")])
+        db.executemany("INSERT INTO PRODUCER_LICENSES VALUES('T501','FL','7011','2024',NULL,NULL,?,?)",
+                       [("T1", "first"), ("T1", "second"), (None, "missing identifier")])
         db.executemany("INSERT INTO PRODUCER_KEY VALUES('A3225170',?)", [("1001",), ("1001",), ("1002",), ("other",)])
         db.executemany("INSERT INTO PRODUCER_LOA VALUES(?, '42')", [("L1",), ("L2",)])
         db.executemany("INSERT INTO RegEd_LOA_Codes_Licenses VALUES('42',?,?, 'AH',?)",

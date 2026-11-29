@@ -4,26 +4,28 @@ import { useApp, useLoad } from "../state";
 import { Import } from "./Import";
 import { SessionPage } from "./Session";
 import { date, href, objectPath, Link, Load, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
+import { CreateObject, ObjectEditor, SourcePicker } from "./ObjectEditor";
 import { SqlTools } from "./SqlTools";
 import "./studio.css";
 
 function Library({ selected }: { selected: string }) {
-  const { domain } = useApp();
+  const { domain, csId } = useApp();
   const [q,setQ] = useState(""), [kind,setKind] = useState("reference_query");
   const [mode,setMode] = useState(""), [offset,setOffset] = useState(0);
-  const [data, reload, , err] = useLoad(() => api.get("/api/studio/library" + qs({ q, kind, domain, mode, offset, limit:30 })), [q,kind,domain,mode,offset]);
+  const [data, reload, , err] = useLoad(() => api.get("/api/studio/library" + qs({ q, kind, domain, mode, offset, cs_id:csId, limit:30 })), [q,kind,domain,mode,offset,csId]);
   const route = (ref: string) => "studio/library/" + encodeURIComponent(ref);
-  return <div className="studio"><Link path="studio">Knowledge Studio</Link><header><h1>Query library and catalog</h1><p>Explore published questions, business meanings and their source bindings.</p></header>
-    <div className="studio-toolbar"><input placeholder="Search published definitions…" aria-label="Search published definitions" value={q} onChange={e => {setQ(e.target.value);setOffset(0);}}/>
+  return <div className="studio"><Link path="studio">Knowledge Studio</Link><header><h1>Query library and catalog</h1><p>{csId ? "Catalog and changes in "+csId : "Published catalog"}</p></header>
+    <div className="studio-toolbar"><input placeholder="Search catalog definitions…" aria-label="Search catalog definitions" value={q} onChange={e => {setQ(e.target.value);setOffset(0);}}/>
       <select aria-label="Object type" value={kind} onChange={e => {setKind(e.target.value);setOffset(0);setMode("");}}>
         <option value="">All objects</option>{["reference_query","dataset","rule","concept","vocabulary"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>
       {kind === "reference_query" && <select aria-label="Implementation mode" value={mode} onChange={e => {setMode(e.target.value);setOffset(0);}}>
         <option value="">All implementations</option>{["fully_modeled","verified_sql_backed","evidence_only"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>}</div>
     {err || !data ? <Load error={err} retry={reload}/> : <><div className="studio-panel flush">{data.rows.length ? data.rows.map(row =>
       <div className="studio-list-row" key={row.ref}><div><Link path={route(row.ref)}>{row.label}</Link><small>{pretty(row.type)}</small></div>
-        {row.mode && <small>{pretty(row.mode)}</small>}</div>) : <p className="studio-empty">No published definitions match this search.</p>}</div>
+        {row.mode && <small>{pretty(row.mode)}</small>}</div>) : <p className="studio-empty">No definitions match this search.</p>}</div>
       <Pager offset={offset} total={data.total} set={setOffset}/></>}
-    {selected && <ObjectDetail key={selected} objectRef={selected} path={route}/>}
+    {selected && <><Link path={objectPath(selected,route(selected),csId)}>Open object editor</Link>
+      <ObjectDetail key={selected} cs={csId} objectRef={selected} path={route}/></>}
   </div>;
 }
 function Inbox() {
@@ -47,7 +49,7 @@ function Landing() {
   const outstanding = data.sessions.filter(s => !["cancelled","published"].includes(s.state) && (s.open || s.error || s.state === "ready"));
   return <div className="studio"><header className="studio-landing-head"><div>{model.elements.domain[domain]?.label && <span className="studio-context">{model.elements.domain[domain].label}</span>}
     <h1>Knowledge Studio</h1><p>Build and maintain the business knowledge your data agent uses.</p></div>
-    {["developer","reviewer"].includes(user.role) && <div className="studio-toolbar"><Link path="studio/import" primary>Add queries</Link><Link path="studio/compare">Compare variants</Link></div>}</header>
+    {["developer","reviewer"].includes(user.role) && <div className="studio-toolbar"><Link path="studio/import" primary>Add queries</Link><Link path="studio/create">Create object</Link><Link path="studio/compare">Compare variants</Link></div>}</header>
     <section className="studio-panel"><div className="studio-section-title"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
       <div className="studio-metrics">{Object.entries({dataset:"Datasets",concept:"Business concepts",metric:"Metrics",query:"Queries"}).map(([k,l]) =>
         <div key={k}><strong>{data.counts[k]}</strong><span>{l}</span></div>)}</div></section>
@@ -71,12 +73,9 @@ export function Studio() {
   if (id === "compare" || id === "evidence") return <SqlTools compare={id === "compare"}/>;
   if (id === "inbox") return <Inbox/>;
   if (id === "import") return <Import/>;
-  if (id === "object") {
-    const ref = decodeURIComponent(stage || ""), sid = route.query.get("session") || undefined;
-    const origin = route.query.get("from") || "studio";
-    return <div className="studio"><Link path={origin}>{origin.includes("/findings") ? "Return to findings" : "Return to Knowledge Studio"}</Link>
-      <ObjectDetail objectRef={ref} sid={sid} path={r=>objectPath(r,origin,route.query.get("cs"),sid)}/></div>;
-  }
+  if (id === "create") return stage?<ObjectEditor key={route.parts.join("/") + route.query} createType={stage}/>:<CreateObject/>;
+  if (id === "source") return <SourcePicker/>;
+  if (id === "object") return <ObjectEditor key={route.parts.join("/") + route.query} objectRef={decodeURIComponent(stage || "")}/>;
   if (id === "library") return <Library selected={decodeURIComponent(stage || "")}/>;
   return <SessionPage key={id} id={id} stage={stage || "queries"} selected={decodeURIComponent(item || "")}/>;
 }

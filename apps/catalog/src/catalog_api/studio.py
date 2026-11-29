@@ -156,6 +156,12 @@ def object_detail(ref: str, session_id: str | None = None, cs_id: str | None = N
     current = refs.body_of(model, ref)
     if session and drafts.selective(session) and session["state"] not in ("published", "cancelled"):
         model = drafts.Selection.load(session_id).preview(model)
+    base = store.model_at_version(change_set["base_version"]) if change_set else published
+    return describe_object(model, ref, base, current, session)
+
+
+def describe_object(model, ref, base, current, session=None):
+    session_id = session["id"] if session else None
     doc = refs.body_of(model, ref)
     if ref.startswith("technical:"):
         from ihub_semantic.sources import active_source
@@ -168,7 +174,6 @@ def object_detail(ref: str, session_id: str | None = None, cs_id: str | None = N
     def label(r):
         value = refs.body_of(model, r) or {}
         return {"ref": r, "label": value.get("label") or value.get("question") or r}
-    base = store.model_at_version(change_set["base_version"]) if change_set else published
     before = doc if kind == "technical" else refs.body_of(base, ref)
     changes = diff(before, doc)
     validation = None
@@ -180,7 +185,10 @@ def object_detail(ref: str, session_id: str | None = None, cs_id: str | None = N
             attestation = receipt(model, doc)
             verification = db.session(attestation["session_id"])["report"] if attestation else None
         validation = next((r for r in (verification or {}).get("queries", []) if r["query"] == eid), None)
+    evidence = next((f["queries"] for f in session["findings"] if f["ref"] == ref), []) if session else []
     return {"ref": ref, "body": doc, "in_draft": current is not None, "validation": validation, "changes": changes, "before": before,
+            "source_queries": [{k: q[k] for k in ("id", "question", "sql")} for qid in evidence
+                               if (q := model.get("reference_query", qid))],
             "descriptions": [describe_change(kind, before, doc, change) for change in changes],
             "upstream": [label(r) for r in neighborhood(model, ref)],
             "downstream": [label(r) for r in refs.all_refs(model) if ref in neighborhood(model, r)],
@@ -188,9 +196,9 @@ def object_detail(ref: str, session_id: str | None = None, cs_id: str | None = N
 
 
 @router.get("/library")
-def library(q: str = "", domain: str | None = None, kind: str | None = None, mode: str | None = None,
+def library(q: str = "", domain: str | None = None, kind: str | None = None, mode: str | None = None, cs_id: str | None = None,
             offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100)):
-    model = store.published_model()
+    model = store.get_model(cs_id)
     rows = []
     for k in ("reference_query", "concept", "rule", "dataset", "vocabulary"):
         if kind and k != kind:

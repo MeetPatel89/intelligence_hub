@@ -69,9 +69,7 @@ class Candidates:
             if ds.get("population"):
                 raise Unsupported(f"{ds['label']} has an approved population. Its raw rows require review.")
         else:
-            ds = discovered_dataset(table, self.domain)
-            if self.model.get("dataset", ds["id"]):
-                ds["id"] += "_" + fingerprint([self.domain, config.CONNECTION, table["name"]])[:12]
+            ds = discovered_dataset(table, self.domain, self.model)
             if self.model.get("dataset", ds["id"]):
                 raise Unsupported("The physical binding collides with a different catalog identifier")
             if len({f["id"] for f in ds["fields"]}) != len(ds["fields"]):

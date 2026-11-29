@@ -24,14 +24,14 @@ from ihub_semantic.describe import KIND_LABELS
 from ihub_semantic.diff import apply as apply_changes
 from ihub_semantic.extract import apply_option, extract, Extractor
 from ihub_semantic.model import Model
-from ihub_semantic.models import json_schema
+from ihub_semantic.models import json_schema, normalize
 from ihub_semantic.runtime import ask, example_from_answer, impact, run_examples
 from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
 from .wiring import open_services
 from .auth import current_user, editor, gateway_identity
-from .studio import router as studio_router
+from .studio import describe_object, router as studio_router
 from ihub_semantic.studio.workflow import Stale
 from ihub_semantic.studio.persistence import MissingSession
 
@@ -134,7 +134,8 @@ def status(request: Request):
     counting = {purpose: {"model": client.model_id, "method": getattr(client, "counting_method", "heuristic")}
                 for purpose, client in (("chat", services.chat), ("embedding", services.embedder)) if client}
     result = {"version": store.published_version(), "llm": services.info(), "token_counting": counting, "users": USERS,
-              "profile": config.PROFILE, "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
+              "profile": config.PROFILE, "connection": config.CONNECTION,
+              "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
         from ihub_semantic.clinvar_model import workbench_samples
         result["workbench_samples"] = workbench_samples()
@@ -743,11 +744,34 @@ class ApplyIn(BaseModel):
     cs_id: str | None = None
     option: dict
     evidence: list = []
+    draft_revision: str | None = None
+
+
+class OptionPreview(ApplyIn):
+    ref: str
+
+
+@app.post("/api/extract/preview")
+def preview_option(body: OptionPreview, user=Depends(editor)):
+    base = store.get_model(body.cs_id)
+    if body.draft_revision != refs.digest(base.elements):
+        raise Stale("The draft changed. Return to SQL evidence to refresh this suggestion.")
+    model = base.copy()
+    bodies = []
+    for prop in body.option["proposals"]:
+        kind, eid = prop["kind"], prop["element_id"]
+        after = normalize(kind, prop["after"])
+        model.put(kind, eid, after)
+        bodies.append({"kind": kind, "id": eid, "body": after})
+    return {"bodies": bodies, "detail": describe_object(model, body.ref, base, refs.body_of(base, body.ref))}
 
 
 @app.post("/api/extract/apply")
 def apply_finding_option(body: ApplyIn, user=Depends(editor)):
-    return apply_option(body.cs_id, body.option, body.evidence, user["name"])
+    with catalog_transaction():
+        if body.draft_revision and body.draft_revision != refs.digest(store.get_model(body.cs_id).elements):
+            raise Stale("The draft changed. Return to SQL evidence to refresh this suggestion.")
+        return apply_option(body.cs_id, body.option, body.evidence, user["name"])
 
 
 # ---------------------------------------------------------------- runtime: ask, verify, examples

@@ -71,3 +71,10 @@
 .studio .sql-keyword {color:#244d91;font-weight:600;}
 .studio .sql-string {color:#7e382c;}
 .studio .sql-comment {color:#556575;}
+
+.studio-object-form { border: 0; margin: 0; padding: 0; min-width: 0; }
+.studio-object-form .page { padding: 0; }
+.studio-object-form [id^="catalog-"]:focus, .studio .finding:focus { outline: 2px solid var(--accent, #275cb5); outline-offset: -2px; }
+.studio-related { margin: 1.5rem 0; }
+.studio-related a { display: inline-block; margin: .25rem 1rem .25rem 0; }
+.studio-evidence-option { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; }

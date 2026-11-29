@@ -6,7 +6,7 @@ import { useLoad } from "../state";
 type Item = { ref: string; label: string };
 type Direction = "upstream" | "downstream";
 type Neighborhood = { ref: string; upstream: Item[]; downstream: Item[] };
-type Props = { focus: Item; upstream: Item[]; downstream: Item[]; session?: string; url: (ref: string) => string };
+type Props = { focus: Item; upstream: Item[]; downstream: Item[]; session?: string; cs?: string | null; url: (ref: string) => string };
 const pageSize = 8;
 
 function kind(ref: string) {
@@ -21,11 +21,11 @@ function layer(ref: string) {
   return ["concept", "domain"].includes(type) ? "business" : "logical";
 }
 
-function Diagram({ focus, direct, direction, session, url }: Pick<Props, "focus" | "session" | "url"> &
+function Diagram({ focus, direct, direction, session, cs, url }: Pick<Props, "focus" | "session" | "cs" | "url"> &
     { direct: Item[]; direction: Direction }) {
   const [expanded, expand] = useState<string | null>(null);
   const [extra, retry, loading, error] = useLoad<Neighborhood | null>(() => expanded
-    ? api.get("/api/studio/object" + qs({ref: expanded, session_id: session})) : Promise.resolve(null), [expanded, session]);
+    ? api.get("/api/studio/object" + qs({ref: expanded, session_id: session, cs_id: cs})) : Promise.resolve(null), [expanded, session, cs]);
   const next = extra?.ref === expanded ? extra?.[direction] || [] : [];
   const nodes: Node[] = [], edges: Edge[] = [];
   const upstream = direction === "upstream";
@@ -91,7 +91,7 @@ export function Dependencies(props: Props) {
     <button type="button" className="btn small" aria-pressed={diagram} onClick={() => setDiagram(!diagram)}>{diagram ? "Show list" : "Show diagram"}</button>
   </div>
     {!matching.length ? <p>No matching dependencies.</p> : diagram ?
-      <Diagram key={direction + direct.map(d => d.ref).join("|")} focus={props.focus} direct={direct} direction={direction} session={props.session} url={props.url}/> :
+      <Diagram key={direction + direct.map(d => d.ref).join("|")} focus={props.focus} direct={direct} direction={direction} session={props.session} cs={props.cs} url={props.url}/> :
       <ul className="studio-tree">{direct.map(d => <li key={d.ref}><a href={props.url(d.ref)}>{d.label}</a></li>)}</ul>}
     {matching.length > pageSize && <div className="studio-toolbar"><button className="btn small" disabled={!offset}
       onClick={() => setOffset(offset - pageSize)}>Previous</button><span>{offset + 1}–{offset + direct.length} of {matching.length}</span>

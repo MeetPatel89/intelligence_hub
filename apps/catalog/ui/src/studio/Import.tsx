@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, qs } from "../api";
 import { Grid } from "../components";
 import { LICENSING_SAMPLES, newWorkbench, type Sample } from "../workbench";
 import { useApp, useLoad } from "../state";
@@ -134,7 +134,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
             catch(e:any) {setIssue(e.message);} finally {setBusy(false);}
           }}>Preview rows</button>
           <button type="button" className="link" disabled={!r.sql.trim() || !domain} onClick={() => {
-            setWorkbench({...newWorkbench(r), inspecting:true}); go("studio/evidence");
+            setWorkbench({...newWorkbench(r), inspecting:true}); go("studio/evidence"+qs({from:session ? "studio/"+session.id+"/import" : undefined}));
           }}>Inspect SQL evidence</button>
           {rows.length > 1 && <button type="button" className="link" onClick={() => setRows(rows.filter((_, n) => n !== i))}>Remove</button>}</div>
         {preview?.row === r && <section aria-label="Query preview"><h3>Result preview</h3>

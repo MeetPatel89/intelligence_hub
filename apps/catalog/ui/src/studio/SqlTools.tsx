@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, qs } from "../api";
 import { useApp } from "../state";
 import { Badge, DomainNotice, Grid, SqlView } from "../components";
 
 import { findingKey, LICENSING_SAMPLES, type Sample } from "../workbench";
+import { objectPath, Link } from "./shared";
 
 const GROUPS: [string, string][] = [
   ["dataset", "Datasets"],
@@ -22,10 +23,10 @@ const ORDER = GROUPS.map(([k]) => k);
 const DIALECTS = ["sqlite", "tsql", "snowflake", "postgres", "databricks"];
 
 export function SqlTools({compare = false}: {compare?: boolean}) {
-  const { status } = useApp();
+  const { status, route } = useApp();
   const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
   return <div className="studio">
-    <a href="#/studio/import">Return to query editor</a>
+    <Link path={route.query.get("from") || "studio/import"}>Return to query editor</Link>
     <h1>{compare ? "Compare variants" : "SQL evidence"}</h1>
     <DomainNotice action="stage findings from your SQL" />
     {compare ? <CompareView samples={samples.slice(0, status.profile === "clinvar" ? 2 : 4)} /> : <Evidence />}
@@ -33,7 +34,7 @@ export function SqlTools({compare = false}: {compare?: boolean}) {
 }
 
 function Evidence() {
-  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench, setRightTab, setAssistantSeed } = useApp();
+  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench, setRightTab, setAssistantSeed, route } = useApp();
   const { query, inspecting } = workbench;
   const { sql, question } = query;
   const scope = JSON.stringify([csId, domain]);
@@ -73,6 +74,12 @@ function Evidence() {
   }, [inspecting, current, query, revision, scope, csId, domain, model.cs_id, applying, setWorkbench, toast]);
 
   const findings = (result?.findings || []).slice().sort((a: any, b: any) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+  const focus = route.query.get("focus");
+  useEffect(() => {
+    const finding = result?.findings.find(f => findingKey(f) === focus);
+    if (finding) {setPinned(focus); document.getElementById("finding-"+finding.id)?.focus();}
+  }, [result, focus]);
+  const origin = f => "studio/evidence"+qs({focus:findingKey(f), from:route.query.get("from")});
   const allSpans = findings.flatMap((f: any) => f.spans);
   const decisions = findings.filter((f: any) => f.options.length > 0);
   const open = decisions.filter((f: any) => applied[findingKey(f)] === undefined);
@@ -140,7 +147,7 @@ function Evidence() {
           {findings.map((f: any, i: number) => (
             <div key={findingKey(f)}>
               {(i === 0 || findings[i - 1].kind !== f.kind) && <h4 className="group-head">{GROUPS.find(([k]) => k === f.kind)?.[1] || f.kind}</h4>}
-            <div id={`finding-${f.id}`} className={`finding ${f.severity} ${pinned === findingKey(f) ? "pinned" : ""}`} onMouseEnter={() => setHover(f)} onMouseLeave={() => setHover(null)}>
+            <div tabIndex={-1} id={`finding-${f.id}`} className={`finding ${f.severity} ${pinned === findingKey(f) ? "pinned" : ""}`} onMouseEnter={() => setHover(f)} onMouseLeave={() => setHover(null)}>
               <div className="row between">
                 <b>{f.title}</b>
                 {f.severity !== "info" && <Badge kind={f.severity === "conflict" ? "err" : "warn"}>{f.severity === "conflict" ? "conflicts with published" : f.options.length ? "needs a decision" : "check"}</Badge>}
@@ -158,6 +165,7 @@ function Evidence() {
                 ) : null,
               )}
               <div className="row gap wrap">
+                {f.targets.map(t => <Link key={t.ref} origin={origin(f)} path={objectPath(t.ref,origin(f),csId)}>Open {t.label}</Link>)}
                 {!readOnly && <button className="link small" onClick={() => {
                   setRightTab("assistant");
                   setAssistantSeed(`Explain the finding “${f.title}” in my query. ${f.detail}`.trim());
@@ -169,11 +177,13 @@ function Evidence() {
                   </>
                 ) : (
                   <>
-                    {!readOnly && f.options.map((o: any) => (
-                      <button key={o.label} className="btn small" disabled={busy} onClick={() => apply([{ finding: f, option: o }])}>
+                    {!readOnly && f.options.map((o: any, index: number) => (
+                      <div className="studio-evidence-option" key={o.label}><button className="btn small" disabled={busy} onClick={() => apply([{ finding: f, option: o }])}>
                         {o.label}
                         {o.needs_confirmation_by && <span className="muted tiny"> · needs {o.needs_confirmation_by.replace("_", " ")}</span>}
-                      </button>
+                      </button>{o.targets.map(t=><Link key={t.ref} origin={origin(f)}
+                        path={objectPath(t.ref,origin(f),csId)+"&evidence="+encodeURIComponent(f.id)+"&option="+index+"&revision="+revision}>
+                        Review proposed {t.label}</Link>)}</div>
                     ))}
                     {f.options.length > 0 && <button className="link tiny" disabled={busy} onClick={() => setWorkbench(w => ({ ...w, decisions: { ...applied, [findingKey(f)]: "" } }))}>Not needed</button>}
                   </>

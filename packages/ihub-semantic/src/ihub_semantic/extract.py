@@ -19,7 +19,9 @@ from .config import CONNECTION
 from .sources import active_source, read_tree
 from .db import QueryRejected, catalog_transaction, run_source_query, source_schema
 from .describe import USE_SHORT
+from .diff import diff
 from .model import Model
+from .studio.analysis import fingerprint
 from .technical import dataset_match_stats
 
 
@@ -65,8 +67,10 @@ def _sql_literal(v: str) -> str:
     return "'" + v.replace("'", "''") + "'"
 
 
-def discovered_dataset(t: dict, domain: str) -> dict:
+def discovered_dataset(t: dict, domain: str, model: Model | None = None) -> dict:
     ds_id = slug(t["name"])
+    if model and model.dataset(ds_id):
+        ds_id += "_" + fingerprint([domain, CONNECTION, t["name"]])[:12]
     return {
         "id": ds_id, "label": humanize(t["name"]).title(), "domain": domain,
         "source": {"connection": CONNECTION, "table": t["name"]}, "row_meaning": "",
@@ -96,7 +100,7 @@ class Extractor:
 
     # ------------------------------------------------------------ helpers
     def add(self, kind: str, title: str, *, detail: str = "", node=None, spans=None, evidence=None,
-            severity: str = "info", options=None, conflict: str | None = None) -> dict:
+            severity: str = "info", options=None, conflict: str | None = None, targets=()) -> dict:
         f = {
             "kind": kind, "title": title, "detail": detail,
             "spans": spans if spans is not None else ([s] if node is not None and (s := _span(node)) else []),
@@ -104,6 +108,27 @@ class Extractor:
         }
         # A familiar title and ordinal can describe a different option after the draft changes.
         f["id"] = f"f{next(self.ids)}-{refs.digest([self.query_key, f])}"
+        links = list(targets)
+        if node is not None:
+            for column in node.find_all(exp.Column):
+                alias, name = self.col(column)
+                ds, field = self.ds_for(alias), self.field_for(alias, name)
+                if ds and field:
+                    links.append(refs.make("dataset", ds["id"], "fields", field["id"]))
+        f["targets"] = [{"ref": ref, "label": refs.body_of(self.model, ref)["label"]} for ref in dict.fromkeys(links)]
+        for option in f["options"]:
+            proposed = {}
+            for prop in option["proposals"]:
+                kind, eid, after = prop["kind"], prop["element_id"], prop["after"]
+                if not after:
+                    continue
+                for change in diff(prop.get("base"), after):
+                    ref, _, _ = refs.change_targets(kind, eid, change["path"])
+                    _, _, section, child = refs.parse(ref)
+                    body = next((v for v in after[section] if v["id"] == child), None) if section else after
+                    if body:
+                        proposed[ref] = body.get("label") or body.get("question") or eid
+            option["targets"] = [{"ref": ref, "label": label} for ref, label in proposed.items()]
         self.findings.append(f)
         return f
 
@@ -300,7 +325,8 @@ class Extractor:
                          detail="Subqueries in FROM/JOIN are not decomposed. Promote the query if needed.")
                 continue
             alias = src.alias_or_name
-            ds = self.model.dataset_for_table(src.name)
+            ds = next((d for d in self.model.datasets(self.domain) if d["source"]["connection"] == CONNECTION and
+                       (d["source"].get("table") or "").casefold() == src.name.casefold()), None)
             if src.name.lower() in self.cte_names:
                 ds = self.model.dataset(slug(src.name))  # a CTE published as a derived dataset earlier
             self.aliases[alias] = {"table": src.name, "dataset": ds["id"] if ds else None}
@@ -309,7 +335,7 @@ class Extractor:
             if src.name.lower() in self.cte_names and not ds:
                 continue
             if ds:
-                self.add("dataset", f"{src.name} → dataset “{ds['label']}”", node=src,
+                self.add("dataset", f"{src.name} → dataset “{ds['label']}”", node=src, targets=[refs.make("dataset", ds["id"])],
                          detail=f"One row = {ds['row_meaning'] or '(row meaning not defined)'}")
             else:
                 self.new_dataset_finding(src)
@@ -319,8 +345,11 @@ class Extractor:
         if not t:
             self.add("warning", f"Table {src.name} is not in the technical catalog", node=src, severity="warning")
             return
-        body = discovered_dataset(t, self.domain)
+        body = discovered_dataset(t, self.domain, self.model)
         ds_id = body["id"]
+        if self.model.dataset(ds_id):
+            self.add("warning", f"{t['name']} needs an explicit dataset binding", node=src, severity="warning")
+            return
         self.add("dataset", f"{t['name']} is not published yet", node=src, severity="warning",
                  detail=f"{t['row_count']} rows, {len(t['columns'])} columns. Publishing it lets the rest of this "
                         "query be extracted; row meaning and identity still need confirmation.",
@@ -450,6 +479,7 @@ class Extractor:
                                                   "after": after}]}])
             elif hint in rel["uses"] or (hint == "enrich" and "expand" in rel["uses"]):
                 self.add("relationship", title, spans=spans, evidence=evidence,
+                         targets=[refs.make("dataset", owner, "relationships", rel["id"])],
                          detail=f"Matches published “{rel['label']}” "
                                 f"({', '.join(USE_SHORT[u] for u in rel['uses'])}). {join_text} is consistent.")
             else:
@@ -508,6 +538,8 @@ class Extractor:
             return
         dom = self.model.get("domain", self.domain or "") or {}
         ident = (dom.get("identifier_default") or {}).get("pattern")
+        column_count = any(isinstance(a.this, exp.Column) for a in select.find_all(exp.Count)
+                           if a.find_ancestor(exp.Select) is select)
         for alias in self.null_rejected:
             self.add("warning", f"WHERE removes rows kept by LEFT JOIN {self.label_of(alias)}", severity="warning",
                      detail="A condition on a LEFT-joined table in WHERE discards the unmatched rows the LEFT JOIN "
@@ -549,17 +581,19 @@ class Extractor:
                         "proposals": [{"kind": "dataset", "element_id": ds["id"], "base": draft,
                                        "after": {**draft, "population": pred}}]}]
             self.add("filter", f"{ds['label']} › {f['label']} = {', '.join(literals)}", node=c,
-                     detail=("Looks like an identifier, so it is treated as a question input (parameter). "
+                     detail="Analyze the query to model this filter within the count." if column_count else (
+                             "Looks like an identifier, so it is treated as a question input (parameter). "
                              if is_ident else "Treated as a question input (parameter) by default. ")
                             + "Is it part of what the dataset means, or just this question's input?",
-                     options=[] if is_ident else options)
+                     options=[] if is_ident or column_count else options)
             vocab = self.model.vocab(f.get("values"))
             if vocab:
                 known = {lit for v in vocab["values"] for lit in v["literals"]}
                 for lit in literals:
                     if lit in known:
                         label = next(v["label"] for v in vocab["values"] if lit in v["literals"])
-                        self.add("values", f"{lit} → {label} in “{vocab['label']}”", node=c)
+                        self.add("values", f"{lit} → {label} in “{vocab['label']}”", node=c,
+                                 targets=[refs.make("vocabulary", vocab["id"])])
                     else:
                         after = {**vocab, "values": vocab["values"] + [{"id": slug(lit), "label": lit, "literals": [lit]}]}
                         self.add("values", f"{lit} is not in value set “{vocab['label']}”", node=c, severity="warning",

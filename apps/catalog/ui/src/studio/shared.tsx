@@ -25,8 +25,10 @@ export type Overview = { connection: string; counts: Record<string, number>; ses
 export const pretty = (s: string) => (s || "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
 export const date = (s: string) => new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 export const href = (path: string) => "#/" + path;
-export function Link({ path, children, primary = false }: { path: string; children: ReactNode; primary?: boolean }) {
-  return <a className={primary ? "btn primary" : undefined} href={href(path)}>{children}</a>;
+export function Link({ path, children, primary = false, origin }: { path: string; children: ReactNode; primary?: boolean; origin?:string }) {
+  return <a className={primary ? "btn primary" : undefined} href={href(path)} onClick={e=>{
+    if (origin && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) history.replaceState(history.state,"",href(origin));
+  }}>{children}</a>;
 }
 export function Status({ value }: { value: string }) {
   const color = ["ready", "published", "passed", "approved", "resolved"].includes(value) ? "good" :
@@ -50,8 +52,9 @@ export function Pager({ offset, total, set, size = 30 }: { offset: number; total
     <span>{offset+1}–{Math.min(total, offset+size)} of {total}</span>
     <button className="btn small" disabled={offset+size >= total} onClick={() => set(offset+size)}>Next</button></div> : null;
 }
-export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?: string; path: (r: string) => string }) {
-  const [data, retry, , error] = useLoad(() => api.get("/api/studio/object" + qs({ ref: objectRef, session_id: sid })), [objectRef, sid]);
+export function ObjectDetail({ objectRef, sid, cs, path, detail }: { objectRef: string; sid?: string; cs?: string | null; path: (r: string) => string; detail?:any }) {
+  const [data, retry, , error] = useLoad(() => detail ? Promise.resolve(detail) :
+    api.get("/api/studio/object" + qs({ ref: objectRef, session_id: sid, cs_id: cs })), [objectRef, sid, cs,detail]);
   if (error || !data || data.ref !== objectRef) return <Load error={error} retry={retry}/>;
   const b = data.body;
   return <section className="studio-panel inspector" aria-label="Definition details">
@@ -76,7 +79,7 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
       {data.validation.compiled_sql && <SqlBlock sql={data.validation.compiled_sql}/>}</Advanced>}
     <Advanced title="Dependencies and impact">
       <Dependencies focus={{ref: objectRef, label: b.label || b.question || b.id}} upstream={data.upstream}
-        downstream={data.downstream} session={sid} url={ref => href(path(ref))}/>
+        downstream={data.downstream} session={sid} cs={cs} url={ref => href(path(ref))}/>
     </Advanced>
     <Advanced title="Structured definition"><pre>{JSON.stringify(b, null, 2)}</pre></Advanced>
     {!!data.changes.length && <Advanced title="Changes from the base revision">

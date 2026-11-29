@@ -6,6 +6,7 @@ export type Selection = { kind: string; id: string; sub?: string } | null;
 export type Route = { page: string; parts: string[]; query: URLSearchParams };
 
 type Ctx = {
+  proposed?: string;
   user: User;
   setUser: (u: User) => void;
   users: User[];
@@ -41,6 +42,12 @@ type Ctx = {
 
 const AppContext = createContext<Ctx>(null as any);
 export const useApp = () => useContext(AppContext);
+
+/** Reuse the catalog editors for a pending Studio candidate and its draft. */
+export function EditorScope({overrides, children}: {overrides: Partial<Ctx>; children: ReactNode}) {
+  const app = useApp();
+  return <AppContext.Provider value={{...app, ...overrides}}>{children}</AppContext.Provider>;
+}
 
 function parseHash(): Route {
   const raw = window.location.hash.replace(/^#\/?/, "") || "home";
