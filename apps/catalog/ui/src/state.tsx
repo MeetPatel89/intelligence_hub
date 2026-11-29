@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
-import { newWorkbench, restoreWorkbench, type WorkbenchState } from "./workbench";
+import { newWorkbench, restoreWorkbench, type WorkbenchQuery, type WorkbenchState } from "./workbench";
 
 export type Selection = { kind: string; id: string; sub?: string } | null;
 export type Route = { page: string; parts: string[]; query: URLSearchParams };
+type StudioFocus = { label?: string; domain?: string; csId?: string | null; ref?: string; query?: WorkbenchQuery | null };
 
 type Ctx = {
   proposed?: string;
@@ -30,8 +31,13 @@ type Ctx = {
   refreshAll: () => void;
   rightTab: string;
   setRightTab: (t: string) => void;
+  openAssistant: () => void;
   assistantSeed: string | null;
   setAssistantSeed: (s: string | null) => void;
+  studioFocus: (StudioFocus & { route: Route }) | null;
+  setStudioFocus: Dispatch<SetStateAction<Ctx["studioFocus"]>>;
+  studioSource: { session: string; query: WorkbenchQuery; artifact?: string } | null;
+  setStudioSource: Dispatch<SetStateAction<Ctx["studioSource"]>>;
   /** The domain being worked on: datasets, examples, conventions and defaults are scoped to it. */
   domain: string;
   setDomain: (id: string) => void;
@@ -42,6 +48,27 @@ type Ctx = {
 
 const AppContext = createContext<Ctx>(null as any);
 export const useApp = () => useContext(AppContext);
+
+/** Associate assistant context with the current page, even when the panel is closed. */
+export function useStudioFocus(focus?: StudioFocus) {
+  const { route, setStudioFocus } = useApp();
+  const { label, domain, csId, ref, query } = focus || {};
+  const { sql, dialect, question } = query || {};
+  const active = !!focus;
+  const querySelected = query !== undefined;
+  useLayoutEffect(() => {
+    if (!active) return;
+    setStudioFocus({ route, label, domain, csId, ref,
+      query: sql?.trim() && dialect ? { sql, dialect, question: question || "" } : querySelected ? null : undefined });
+  }, [active, route, label, domain, csId, ref, sql, dialect, question, querySelected, setStudioFocus]);
+}
+
+export function selectionFromRef(ref: string): Selection {
+  const separator = ref.indexOf(":");
+  if (separator < 1) return null;
+  const [id, ...sub] = ref.slice(separator + 1).split("/");
+  return id ? { kind: ref.slice(0, separator), id, sub: sub.join("/") || undefined } : null;
+}
 
 /** Reuse the catalog editors for a pending Studio candidate and its draft. */
 export function EditorScope({overrides, children}: {overrides: Partial<Ctx>; children: ReactNode}) {
@@ -89,12 +116,17 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   }, [workbenchKey, workbench.query]);
   const [model, setModel] = useState<any>(null);
   const [selection, setSelection] = useState<Selection>(null);
-  const [route, setRoute] = useState<Route>(parseHash());
+  const [route, setRoute] = useState<Route>(parseHash);
   const [toasts, setToasts] = useState<any[]>([]);
   const [bump, setBump] = useState(0);
-  // On small screens the main area matters more; the panel starts collapsed and opens on demand.
-  const [rightTab, setRightTab] = useState(window.innerWidth < 1100 ? "hidden" : "assistant");
+  const [rightTab, setRightTab] = useState(() => route.query.get("assistant") === "1" ? "assistant" : "hidden");
+  const openAssistant = () => {
+    setRightTab("assistant");
+    requestAnimationFrame(() => document.getElementById("assistant-composer")?.focus());
+  };
   const [assistantSeed, setAssistantSeed] = useState<string | null>(null);
+  const [studioFocus, setStudioFocus] = useState<Ctx["studioFocus"]>(null);
+  const [studioSource, setStudioSource] = useState<Ctx["studioSource"]>(null);
   const [domainId, setDomainState] = useState<string>(localStorage.getItem(prefix + "domain") || "");
   const [failing, setFailing] = useState<Record<string, string[]>>({});
   const domains = Object.keys(model?.elements?.domain || {});
@@ -111,6 +143,8 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   }, []);
 
   const setUser = (u: User) => {
+    setAssistantSeed(null);
+    setStudioSource(null);
     setApiUser(u);
     setUserState(u);
     setBump((b) => b + 1);
@@ -220,8 +254,9 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     <AppContext.Provider
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
-        route, go, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab,
+        route, go, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
         assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing, workbench, setWorkbench,
+        studioFocus, setStudioFocus, studioSource, setStudioSource,
       }}
     >
       {children}

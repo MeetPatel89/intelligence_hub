@@ -2,6 +2,11 @@
 
 ## Author from a query or a catalog object
 
+Open **Assistant** in the header to discuss a business question before writing
+SQL. The panel follows the query you’re editing, the source query you choose
+from a finding and the object you open. **Close** returns the available space
+to the editor. Reopen **Assistant** to continue the same conversation in that tab.
+
 Choose **Knowledge Studio → Add queries**. Paste SQL, load a sample or saved query, or
 upload a batch. **Preview rows** runs the query on the configured source. A leading
 SQL comment fills the business question, and the first question supplies a default

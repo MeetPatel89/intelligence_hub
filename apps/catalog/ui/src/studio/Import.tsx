@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, qs } from "../api";
 import { Grid } from "../components";
 import { LICENSING_SAMPLES, newWorkbench, type Sample } from "../workbench";
-import { useApp, useLoad } from "../state";
+import { useApp, useLoad, useStudioFocus } from "../state";
 import { Advanced, Link, Load, type Overview, type Workspace } from "./shared";
 
 type Pair = { question: string; sql: string; dialect: string; connection: string };
 const commentQuestion = (sql: string) => (sql.match(/^\s*--[ \t]*([^\r\n]+)/)?.[1].trim() || "").slice(0,2000);
 export function Import({ session, onSaved }: { session?: Workspace; onSaved?: () => void }) {
-  const { status, model, domain, setDomain, user, go, toast, csId, setCsId, workbench, setWorkbench, setRightTab, route } = useApp();
+  const { status, model, domain, setDomain, user, go, toast, csId, setCsId, workbench, setWorkbench, openAssistant, setStudioSource, route } = useApp();
   const targetCs=session ? session.cs_id : csId;
   const wrongDraft=csId!==targetCs;
   const key = [status.profile, "studio.import", session?.id || "new"].join(".");
@@ -30,6 +30,9 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
       question:workbench.query.question || commentQuestion(workbench.query.sql)}];
     return [blank()];
   });
+  const [activeRow, setActiveRow] = useState(0);
+  const activeQuery = rows[activeRow] || rows[0];
+  useStudioFocus({ label: "Add queries", domain: session?.domain || dom, csId: targetCs, query: activeQuery });
   const [preview, setPreview] = useState<{row: Pair; result: any} | null>(null);
   useEffect(() => {
     try { sessionStorage.setItem(key, JSON.stringify({rows, title, domain: dom, scope, documentation})); } catch { /* Editor still works in memory. */ }
@@ -60,6 +63,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
     setRows(old => [...old.filter(r => r.question || r.sql), ...incoming.map(r=>({...r,question:r.question || commentQuestion(r.sql)}))]);
   };
   const set = (i: number, change: Partial<Pair>) => {
+    setActiveRow(i);
     const old = rows[i];
     if (change.sql !== undefined && (!old.question || old.question === commentQuestion(old.sql))) {
       change.question = commentQuestion(change.sql);
@@ -68,15 +72,11 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
     setRows(rows.map((r, n) => n === i ? next : r));
     setWorkbench(newWorkbench(next));
   };
-  const openQueryTool=(row:Pair, assistant:boolean)=>{
+  const inspectQuery = (row: Pair) => {
     const queryDomain=session?.domain || dom;
     if(queryDomain && model.elements.domain[queryDomain]) setDomain(queryDomain);
-    setWorkbench({...newWorkbench(row),inspecting:!assistant});
-    if(assistant) {
-      const params=new URLSearchParams(route.query);
-      params.set("assistant","1");
-      setRightTab("assistant"); go(route.parts.join("/")+"?"+params.toString());
-    } else go("studio/evidence"+qs({from:session ? "studio/"+session.id+"/import" : undefined}));
+    setWorkbench({...newWorkbench(row), inspecting: true});
+    go("studio/evidence"+qs({from:session ? "studio/"+session.id+"/import" : undefined}));
   };
   const upload = async (files: FileList | null) => {
     if (!files) return;
@@ -112,6 +112,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
         }
       }
       sessionStorage.removeItem(key);
+      if (activeQuery?.sql.trim()) setStudioSource({ session: s.id, query: activeQuery });
       onSaved?.();
       go(`studio/${s.id}/queries`);
     } catch (e: any) { setIssue(e.message); }
@@ -136,7 +137,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
         {!!saved.length && <select aria-label="Import a catalog query" value="" onChange={e => {
           const s = saved.find(q => q.id === e.target.value); if (s) add([{...blank(), question:s.question, sql:s.sql, dialect:s.dialect}]);
         }}><option value="">From query library…</option>{saved.map(q => <option key={q.id} value={q.id}>{q.question || q.id}</option>)}</select>}</div></div>
-      {rows.map((r, i) => <div className="studio-panel import-record" key={i}>
+      {rows.map((r, i) => <div className="studio-panel import-record" key={i} onFocus={() => setActiveRow(i)}>
         <label>Business question <span className="sr-only">{i+1}</span><input required maxLength={2000} value={r.question} onChange={e => set(i, { question: e.target.value })}/></label>
         <label>SQL <span className="sr-only">{i+1}</span><textarea required rows={5} maxLength={64000} spellCheck={false} className="mono" value={r.sql} onChange={e => set(i, { sql: e.target.value })}/></label>
         <div className="studio-toolbar"><label>Source<select required value={r.connection || overview.connection} onChange={e => set(i, {connection:e.target.value})}>
@@ -148,9 +149,12 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
             try { setPreview({row:r, result:await api.post("/api/extract/run",{sql:r.sql,dialect:r.dialect})}); }
             catch(e:any) {setIssue(e.message);} finally {setBusy(false);}
           }}>Preview rows</button>
-          <button type="button" className="link" disabled={!r.sql.trim() || !domain} onClick={()=>openQueryTool(r,false)}>Inspect SQL evidence</button>
-          <button type="button" className="link" disabled={!r.sql.trim()} onClick={()=>openQueryTool(r,true)}>Ask assistant</button>
-          {rows.length > 1 && <button type="button" className="link" onClick={() => setRows(rows.filter((_, n) => n !== i))}>Remove</button>}</div>
+          <button type="button" className="link" disabled={!r.sql.trim() || !domain} onClick={()=>inspectQuery(r)}>Inspect SQL evidence</button>
+          <button type="button" className="link" onClick={() => { setActiveRow(i); openAssistant(); }}>Ask assistant</button>
+          {rows.length > 1 && <button type="button" className="link" onClick={() => {
+            setRows(rows.filter((_, n) => n !== i));
+            setActiveRow(Math.min(i, rows.length - 2));
+          }}>Remove</button>}</div>
         {preview?.row === r && <section aria-label="Query preview"><h3>Result preview</h3>
           <Grid columns={preview.result.columns} rows={preview.result.rows} max={50}/></section>}
         {!["tsql","sqlite"].includes(r.dialect) && <p>Preview and inspect this dialect here. Modeling sessions support T-SQL and SQLite.</p>}

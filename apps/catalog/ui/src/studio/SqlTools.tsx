@@ -34,7 +34,7 @@ export function SqlTools({compare = false}: {compare?: boolean}) {
 }
 
 function Evidence() {
-  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench, setRightTab, setAssistantSeed, route } = useApp();
+  const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench, openAssistant, setAssistantSeed, route } = useApp();
   const { query, inspecting } = workbench;
   const { sql, question } = query;
   const scope = JSON.stringify([csId, domain]);
@@ -169,7 +169,7 @@ function Evidence() {
               <div className="row gap wrap">
                 {f.targets.map(t => <Link key={t.ref} origin={origin(f,t.ref)} path={objectPath(t.ref,origin(f,t.ref),csId)}>Open {t.label}</Link>)}
                 {!readOnly && <button className="link small" onClick={() => {
-                  setRightTab("assistant");
+                  openAssistant();
                   setAssistantSeed(`Explain the finding “${f.title}” in my query. ${f.detail}`.trim());
                 }}>Ask assistant</button>}
                 {applied[findingKey(f)] !== undefined ? (

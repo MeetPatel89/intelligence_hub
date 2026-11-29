@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api, qs } from "../api";
-import { useApp, useLoad } from "../state";
+import { selectionFromRef, useApp, useLoad, useStudioFocus } from "../state";
 import { Import } from "./Import";
 import { SessionPage } from "./Session";
 import { date, href, objectPath, Link, Load, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
@@ -9,7 +9,11 @@ import { SqlTools } from "./SqlTools";
 import "./studio.css";
 
 function Library({ selected }: { selected: string }) {
-  const { domain, csId } = useApp();
+  const { domain, csId, model } = useApp();
+  const selection = selectionFromRef(selected);
+  const selectedObject = selection && model.elements[selection.kind]?.[selection.id];
+  useStudioFocus(selectedObject ? { label: selectedObject.label || selectedObject.question, domain: selectedObject.domain,
+    ref: selected, query: selection.kind === "reference_query" ? selectedObject : undefined } : undefined);
   const [q,setQ] = useState(""), [kind,setKind] = useState("reference_query");
   const [mode,setMode] = useState(""), [offset,setOffset] = useState(0);
   const [data, reload, , err] = useLoad(() => api.get("/api/studio/library" + qs({ q, kind, domain, mode, offset, cs_id:csId, limit:30 })), [q,kind,domain,mode,offset,csId]);

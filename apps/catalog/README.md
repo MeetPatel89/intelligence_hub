@@ -41,6 +41,12 @@ default. Session inputs persist on the server after analysis. The browser also r
 unfinished import rows and the last SQL editor contents. Existing `#/query` and
 `#/query?mode=compare` links open the corresponding Studio views.
 
+Use **Assistant** in the header to start a conversation anywhere in Studio,
+including before entering SQL. The same conversation follows navigation and
+stays in the current tab while you close or reopen the panel. The panel shows
+the active query, object and change set when available. A reload or persona
+change starts a fresh conversation.
+
 `POST /api/assistant` and its context preview accept, for example,
 `"workbench": {"sql": "SELECT COUNT(*) FROM permits", "dialect": "tsql", "question": "How many permits?"}`.
 **Ask assistant** sends a finding as an explanation request. Follow-up

@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api, qs } from "../api";
-import { EditorScope, useApp, useLoad } from "../state";
+import { EditorScope, useApp, useLoad, useStudioFocus } from "../state";
 import { DatasetEditor } from "../pages/DatasetEditor";
 import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
@@ -97,6 +97,16 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     ]);
     return {session,snapshot,detail,targetCs,option:null,finding:null};
   },[sid,targetRef,requestedCs,createType,evidence,optionIndex,expectedRevision]);
+  const body = data?.detail?.body;
+  const sourceQueries = data?.detail?.source_queries;
+  const activeSource = sid && app.studioSource?.session === sid ? app.studioSource.query : undefined;
+  useStudioFocus(data && !error ? {
+    label: body?.label || body?.question || name || id,
+    ref: createType ? undefined : targetRef,
+    domain: body?.domain || data.session?.domain || domain,
+    csId: data.session && ["published", "cancelled"].includes(data.session.state) ? undefined : data.targetCs,
+    query: kind === "reference_query" && body?.sql ? body : activeSource || (sourceQueries?.length === 1 ? sourceQueries[0] : undefined),
+  } : undefined);
   const returnLabel=origin.includes("/findings")?"Return to findings":origin==="studio/create"?"Return to Create object":
     origin.startsWith("studio/evidence")?"Return to SQL evidence":"Return to Knowledge Studio";
   if(error || !data) return <div className="studio"><Link path={origin}>{returnLabel}</Link><Load retry={reload} error={error}/></div>;

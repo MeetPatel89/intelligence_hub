@@ -187,7 +187,7 @@ def describe_object(model, ref, base, current, session=None):
         validation = next((r for r in (verification or {}).get("queries", []) if r["query"] == eid), None)
     evidence = next((f["queries"] for f in session["findings"] if f["ref"] == ref), []) if session else []
     return {"ref": ref, "body": doc, "in_draft": current is not None, "validation": validation, "changes": changes, "before": before,
-            "source_queries": [{k: q[k] for k in ("id", "question", "sql")} for qid in evidence
+            "source_queries": [{k: q[k] for k in ("id", "question", "sql", "dialect")} for qid in evidence
                                if (q := model.get("reference_query", qid))],
             "descriptions": [describe_change(kind, before, doc, change) for change in changes],
             "upstream": [label(r) for r in neighborhood(model, ref)],

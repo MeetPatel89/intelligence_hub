@@ -23,6 +23,7 @@ test("distinguishes request capacity, turn totals, and historical byte diagnosti
   await page.goto("/#/home");
   await expect(page.getByRole("heading", { name: "Model usage" })).toBeVisible();
   await expect(page.getByRole("row", { name: /assistant 2 8,400 Unpriced/ })).toBeVisible();
+  await page.getByRole("banner").getByRole("button", { name: "Assistant", exact: true }).click();
   const send = async () => {
     await page.getByPlaceholder("Ask the modeling assistant…").fill("Explain this definition");
     await page.getByRole("button", { name: "Send", exact: true }).click();

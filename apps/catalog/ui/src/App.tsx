@@ -16,6 +16,7 @@ import { DomainPage } from "./pages/DomainPage";
 
 function Header() {
   const { user, setUser, users, csId, setCsId, status, go, model, bump, domain, setDomain, createDomain } = useApp();
+  const { rightTab, setRightTab, openAssistant } = useApp();
   const [open] = useLoad(() => api.get("/api/changesets?status=open"), [csId]);
   const newCs = async () => {
     const title = window.prompt("Change set title", "");
@@ -59,6 +60,9 @@ function Header() {
       </div>
       <Search />
       <div className="spacer" />
+      {user.role !== "viewer" && <button id="assistant-toggle" type="button" className="btn"
+        aria-controls="catalog-side-panel" aria-expanded={rightTab !== "hidden"}
+        onClick={() => rightTab === "assistant" ? setRightTab("hidden") : openAssistant()}>Assistant</button>}
       {user.role === "viewer" && <span className="badge warn" title="Viewers can ask questions and report issues; they cannot change the model">read-only</span>}
       <span className={`badge ${status?.llm?.configured ? "ok" : ""}`} title="Set IHUB_CHAT_MODEL or configure LLM_BASE_URL and LLM_MODEL">
         LLM: {status?.llm?.configured ? status.llm.model : "off (rules)"}
@@ -184,14 +188,14 @@ function Page() {
 }
 
 export default function App() {
-  const { toasts, model, route } = useApp();
+  const { toasts, model } = useApp();
   return (
     <div className="app">
       <Header />
       <div className="body">
         <Nav />
         <main className="main">{model ? <Page /> : <div className="muted pad">Loading…</div>}</main>
-        {(route.page !== "studio" || route.parts[1] === "evidence" || route.query.get("assistant") === "1") && <RightPanel />}
+        <RightPanel />
       </div>
       <div className="toasts">
         {toasts.map((t) => (

@@ -1,29 +1,34 @@
 import { useEffect, useRef, useState } from "react";
 import { api, qs } from "./api";
-import { useApp, useLoad } from "./state";
+import { selectionFromRef, useApp, useLoad, type Selection } from "./state";
 import { AnswerForm, Badge, CertBadges, Collapsible, ProposalCards, ROLE_LABEL, RichText, Tabs, refLabel } from "./components";
 
 import { RunUsage } from "./usage";
 
 export function RightPanel() {
-  const { rightTab, setRightTab } = useApp();
+  const { rightTab, setRightTab, user } = useApp();
+  const close = () => {
+    setRightTab("hidden");
+    document.getElementById("assistant-toggle")?.focus();
+  };
   return (
-    <aside className={`right${rightTab === "hidden" ? " collapsed" : ""}`}>
-      {rightTab === "hidden" ? (
-        <button className="link" onClick={() => setRightTab("assistant")} title="Show assistant and inspector">◂ Assistant</button>
-      ) : <div className="row">
+    <aside id="catalog-side-panel" className="right" aria-label="Catalog side panel" hidden={rightTab === "hidden"} onKeyDown={event => {
+      if (event.key === "Escape" && !event.defaultPrevented) close();
+    }}>
+      <div className="row">
         <div className="grow"><Tabs tabs={["assistant", "inspector"]} active={rightTab} onChange={setRightTab} /></div>
-        <button className="link" onClick={() => setRightTab("hidden")} title="Hide panel">▸</button>
-      </div>}
-      <Assistant hidden={rightTab !== "assistant"} />
+        <button className="link panel-close" type="button" onClick={close} aria-label="Close side panel">Close</button>
+      </div>
+      <Assistant key={user.name + ":" + user.role} hidden={rightTab !== "assistant"} />
       {rightTab === "inspector" && <Inspector />}
     </aside>
   );
 }
 
-function selectionLabel(model: any, sel: any) {
-  if (!sel) return "nothing selected";
-  return refLabel(model, `${sel.kind}:${sel.id}${sel.sub ? "/" + sel.sub : ""}`);
+function selectionLabel(model: any, selection: Selection) {
+  if (!selection) return "nothing selected";
+  const { kind, id, sub } = selection;
+  return refLabel(model, `${kind}:${id}${sub ? "/" + sub : ""}`);
 }
 
 /** What would be affected by changing the selection: verified examples and other datasets' relationships. */
@@ -52,51 +57,71 @@ function dependents(model: any, sel: any): string[] {
 type Msg = { role: "user" | "assistant"; content: string; result?: any };
 
 function Assistant({ hidden }: { hidden: boolean }) {
-  const { selection, csId, setCsId, model, toast, refreshAll, assistantSeed, setAssistantSeed, status, user, domain, route, workbench } = useApp();
+  const { selection, csId, setCsId, model, toast, refreshAll, assistantSeed, setAssistantSeed, status, user, domain, route,
+    workbench, studioFocus, studioSource } = useApp();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
-  const query = route.page === "studio" && (route.parts[1] === "evidence" || route.query.get("assistant") === "1") ? workbench.query : null;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const inStudio = route.page === "studio";
+  const focus = inStudio && studioFocus?.route === route ? studioFocus : null;
+  const inEvidence = inStudio && (route.parts[1] === "evidence" || route.query.get("from")?.startsWith("studio/evidence"));
+  const session = route.query.get("session") || route.parts[1];
+  const sessionQuery = inStudio && studioSource?.session === session ? studioSource?.query : undefined;
+  const query = focus?.query === null ? undefined :
+    focus?.query || (inEvidence && workbench.query.sql.trim() ? workbench.query : sessionQuery);
+  const targetDomain = focus?.domain || domain;
+  const targetSelection = inStudio ? selectionFromRef(focus?.ref || "") : selection;
+  const wrongDraft = focus?.csId !== undefined && focus.csId !== csId;
+  const objectLabel = focus?.label || (!inStudio && selection && selectionLabel(model, selection));
+  const queryLabel = query && (query.question || query.sql.trim().split("\n")[0].slice(0, 100));
 
-  const send = async (text: string) => {
-    if (!text.trim()) return;
+  const canSend = !busy && !wrongDraft && user.role !== "viewer";
+  const send = async (text: string, fromComposer = false) => {
+    if (!text.trim() || !canSend) return;
     const next: Msg[] = [...messages, { role: "user", content: text }];
     setMessages(next);
-    setInput("");
+    if (fromComposer) setInput("");
     setBusy(true);
     try {
       const res = await api.post("/api/assistant", {
         messages: next.map((m) => ({ role: m.role, content: m.content })),
-        selection: query || !selection ? { domain } : { ...selection, domain },
+        selection: { ...targetSelection, domain: targetDomain },
         ...(query && { workbench: query }),
         cs_id: csId,
       });
-      if (res.change_set_id && res.change_set_id !== csId) setCsId(res.change_set_id);
+      if (!mounted.current) return;
+      if (res.change_set_id && res.change_set_id !== csId) setCsId(res.change_set_id, csId);
       setMessages([...next, { role: "assistant", content: res.reply, result: res }]);
       refreshAll(); // Every completed turn contributes to the review metrics, including explanations.
     } catch (e: any) {
-      toast(e.message, "err");
+      if (mounted.current) toast(e.message, "err");
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   };
 
   useEffect(() => {
-    if (assistantSeed && !busy) {
+    if (assistantSeed && !busy && !hidden && !wrongDraft && user.role !== "viewer") {
       send(assistantSeed);
       setAssistantSeed(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assistantSeed, busy]);
+  }, [assistantSeed, busy, hidden, wrongDraft, user.role]);
 
   useEffect(() => {
     // Braces matter: scrollIntoView returns a Promise in newer Chromium, and React would call it as a cleanup.
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages]);
+    if (!hidden) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [messages, hidden]);
 
-  const chips = !domain ? ["How do I create a domain?"]
-    : query ? ["Explain this query", "What should I model next?"]
+  const chips = query ? ["Explain this query", "What should I model next?"]
+    : !targetDomain && !inStudio ? ["How do I create a domain?"]
+    : inStudio && !targetSelection ? ["How do I model a business question?"]
     : status?.llm?.tools
     ? ["Model this dataset with me", "Draft descriptions for the fields", "Suggest relationships", "Explain this"]
     : ["interview", "describe fields", "suggest relationships", "explain"];
@@ -113,15 +138,18 @@ function Assistant({ hidden }: { hidden: boolean }) {
 
   return (
     <div className="assistant" hidden={hidden}>
-      <div className="muted small">
-        Working on: <b>{query ? `Knowledge Studio · ${query.question || query.sql.trim().split("\n")[0].slice(0, 100) || "Empty SQL editor"}` : selectionLabel(model, selection)}</b>
-        {csId ? ` · change set ${csId}` : ""}
+      <div className="muted small assistant-context">
+        <b>{objectLabel || (inStudio ? "Knowledge Studio" : "Catalog")}</b>
+        {queryLabel && <div>Query · {queryLabel}</div>}
+        {csId && <div>Change set · {csId}</div>}
+        {wrongDraft && <div>Switch to {focus.csId || "the published catalog"} to discuss this page.</div>}
       </div>
-      <div className="messages">
+      <div className="messages" role="log" aria-label="Assistant conversation">
         {messages.length === 0 && (
           <div className="muted small pad">
-            {!domain ? "Start by naming the business area you want to model."
-              : query ? "Ask about this SQL, its findings, or which draft change to make next."
+            {query ? "Ask about this SQL, its findings, or which draft change to make next."
+              : inStudio ? "Ask about a business question, a query, or a definition you’re editing."
+              : !targetDomain ? "Start by naming the business area you want to model."
               : "Select a dataset to discuss its fields, relationships and questions for its owners."}
           </div>
         )}
@@ -159,7 +187,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
       </div>
       <div className="chips">
         {chips.map((c) => (
-          <button key={c} className="chip" onClick={() => send(c)} disabled={busy}>
+          <button key={c} className="chip" onClick={() => send(c)} disabled={busy || wrongDraft}>
             {c}
           </button>
         ))}
@@ -168,11 +196,12 @@ function Assistant({ hidden }: { hidden: boolean }) {
         className="row gap"
         onSubmit={(e) => {
           e.preventDefault();
-          send(input);
+          send(input, true);
         }}
       >
-        <input className="grow" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask the modeling assistant…" />
-        <button className="btn primary" disabled={busy}>
+        <input id="assistant-composer" className="grow" value={input} onChange={(e) => setInput(e.target.value)}
+          aria-label="Message to assistant" placeholder="Ask the modeling assistant…" />
+        <button className="btn primary" disabled={busy || wrongDraft || !input.trim()}>
           Send
         </button>
       </form>

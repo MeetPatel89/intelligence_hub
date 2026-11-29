@@ -219,3 +219,72 @@ test("edit a terminated-license finding, visit its field and return to the same 
   expect(answer.rows).toEqual([[2]]);
   expect(errors).toEqual([]);
 });
+
+test("carry a Studio assistant conversation from the business question into SQL and object editing", async ({ page }) => {
+  const turns: { messages: {role: string; content: string}[]; workbench?: {sql: string; question: string; dialect: string}; selection?: {kind: string; id: string} }[] = [];
+  await page.route("**/api/assistant", async route => {
+    turns.push(route.request().postDataJSON());
+    await route.fulfill({ json: {
+      reply: "Assistant reply " + turns.length,
+      context_sections: [], tool_log: [], proposals: [], questions: [],
+    } });
+  });
+
+  await page.goto("/#/studio");
+  const toggle = page.getByRole("banner").getByRole("button", { name: "Assistant", exact: true });
+  const panel = page.getByRole("complementary", { name: "Catalog side panel" });
+  const thread = panel.getByRole("log", { name: "Assistant conversation" });
+  const composer = panel.getByRole("textbox", { name: "Message to assistant" });
+  const send = async (message: string, turn: number) => {
+    await composer.fill(message);
+    await panel.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(thread).toContainText("Assistant reply " + turn);
+  };
+
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await send("How should I define terminated license counts?", 1);
+  expect(turns[0].workbench).toBeUndefined();
+  await page.getByRole("link", { name: "Add queries", exact: true }).click();
+  const question = "Count terminated license identifiers for the assistant walkthrough";
+  const sql = "-- " + question + "\nSELECT count(AGENT_AGENCY_LIC_ID_C) FROM dbo.PRODUCER_LICENSES WHERE LIC_STATUS_C IN ('7011')";
+  await page.getByLabel("SQL 1").fill(sql);
+  await page.getByRole("combobox", { name: "Dialect", exact: true }).selectOption("tsql");
+  await expect(thread).toContainText("Assistant reply 1");
+  await send("Does this count repeated identifiers?", 2);
+  expect(turns[1].workbench).toMatchObject({ sql, question, dialect: "tsql" });
+  expect(turns[1].messages.map(message => message.content)).toEqual([
+    "How should I define terminated license counts?", "Assistant reply 1", "Does this count repeated identifiers?",
+  ]);
+
+  await page.getByRole("button", { name: "Analyze queries", exact: true }).click();
+  await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
+  await page.getByRole("link", { name: "Findings", exact: true }).click();
+  const metric = page.getByRole("row").filter({ hasText: "Count non null" });
+  await metric.getByRole("button", { name: "Ask assistant", exact: true }).click();
+  await expect(thread).toContainText("Assistant reply 3");
+  expect(turns[2].workbench?.sql).toBe(sql);
+
+  await metric.getByRole("link", { name: /Review proposed/ }).click();
+  await expect(page.getByLabel("Counted field")).toBeVisible();
+  const description = "Count license identifiers present in rows with status 7011.";
+  await page.getByLabel("Business description").fill(description);
+  await expect(thread).toContainText("Assistant reply 3");
+  await send("What should I check before saving this metric?", 4);
+  expect(turns[3].workbench?.sql).toBe(sql);
+  expect(turns[3].selection?.kind).toBe("rule");
+  expect(turns[3].messages).toHaveLength(7);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await composer.press("Escape");
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByLabel("Business description")).toHaveValue(description);
+  await toggle.click();
+  await expect(composer).toBeFocused();
+  await expect(thread).toContainText("Assistant reply 4");
+  expect(await page.locator("body").evaluate(body => body.scrollWidth <= window.innerWidth)).toBe(true);
+
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.getByRole("link", { name: "Return to findings" }).click();
+  await expect(thread).toContainText("Assistant reply 4");
+});

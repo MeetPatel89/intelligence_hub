@@ -205,7 +205,7 @@ def _reference_query(args: dict, ctx: Ctx) -> dict:
     wb = ctx.workbench or {}
     sql = args.get("sql", wb.get("sql", ""))
     if not isinstance(sql, str) or not sql.strip():
-        raise ValueError("Enter SQL in Query workbench or supply sql to parse_reference_query.")
+        raise ValueError("Enter SQL in Knowledge Studio or supply sql to parse_reference_query.")
     dialect = args.get("dialect") or wb.get("dialect") or active_source().dialect
     question = args.get("question", wb.get("question", ""))
     if not isinstance(dialect, str) or not isinstance(question, str):
@@ -444,10 +444,11 @@ def _tool(ctx: Ctx, name: str, args: dict) -> dict:
 
 def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
     if not ctx.domain:
-        return "Choose Create domain in Query workbench or Technical catalog and name the business area. Your domain will appear in the active change set."
+        return ("In Knowledge Studio, choose Create object and select Domain. Name the business area and save it to "
+                "the active change set. You can also use Add queries to start from SQL.")
     if ctx.workbench is not None:
         if not ctx.workbench.get("sql", "").strip():
-            return "Enter trusted SQL in the workbench and add the question it answers."
+            return "In Knowledge Studio, open Add queries and enter trusted SQL and the question it answers."
         focus = re.match(r"Explain the finding “(.+?)” in my query\.", text, re.S)
         parsed = _tool(ctx, "parse_reference_query", {"title": focus[1]} if focus else {})
         if parsed.get("error") or parsed["errors"]:
@@ -458,8 +459,8 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
             if finding["title"] in text:
                 return "\n".join(filter(None, [finding["title"], finding["detail"], *finding["evidence"],
                     *(option["label"] for option in finding["options"])]))
-        return "Workbench findings:\n" + "\n".join(f"- {f['title']}" for f in parsed["findings"]) + (
-            "\nReview these options in Query workbench to add proposals to the draft.")
+        return "SQL findings:\n" + "\n".join(f"- {f['title']}" for f in parsed["findings"]) + (
+            "\nOpen Inspect SQL evidence in Knowledge Studio to review options and add proposals to the draft.")
     t = text.lower()
     ds = model.dataset(selection["id"]) if selection and selection.get("kind") == "dataset" else None
     if not ds:

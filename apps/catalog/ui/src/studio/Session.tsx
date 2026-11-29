@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { newWorkbench } from "../workbench";
-import { useApp, useLoad } from "../state";
+import { useApp, useLoad, useStudioFocus } from "../state";
 import { Import } from "./Import";
 import { Advanced, date, href, Link, Load, objectPath, ObjectDetail, Pager, pretty, SqlBlock, Status,
   type Decision, type Workspace } from "./shared";
@@ -54,7 +53,7 @@ function useFindingState<T,>(key: string, initial: T) {
   return [value,setValue] as const;
 }
 function Findings({ s, selected, act, busy }: StageProps) {
-  const {user,csId,go,setWorkbench,setRightTab,setAssistantSeed,toast} = useApp();
+  const {user,csId,setStudioSource,openAssistant,setAssistantSeed,toast} = useApp();
   const key = "studio.findings." + s.id + ".";
   const [text,setText] = useFindingState(key+"text",""), [group,setGroup] = useFindingState(key+"group","");
   const [action,setAction] = useFindingState(key+"action",""), [query,setQuery] = useFindingState(key+"query","");
@@ -67,8 +66,9 @@ function Findings({ s, selected, act, busy }: StageProps) {
   const ask = async (f: Workspace["findings"][number], queryId: string) => {
     try {
       const detail = await api.get("/api/studio/object" + "?session_id=" + s.id + "&ref=" + encodeURIComponent("reference_query:" + queryId));
-      setWorkbench(newWorkbench(detail.body));
-      setRightTab("assistant"); go(path(s,"findings",f.ref) + "?assistant=1");
+      const { sql, dialect, question } = detail.body;
+      setStudioSource({ session: s.id, query: { sql, dialect, question } });
+      openAssistant();
       setAssistantSeed("Explain the finding “"+f.label+"” in this query.");
     } catch(e:any) {toast(e.message,"err");}
   };
@@ -199,10 +199,29 @@ function Publish({ s, act, busy }: StageProps) {
 }
 
 export function SessionPage({ id, stage, selected }: { id:string; stage:string; selected:string }) {
-  const { refreshAll, csId, setCsId, reloadModel } = useApp();
+  const { refreshAll, csId, setCsId, reloadModel, studioSource, setStudioSource, rightTab } = useApp();
   const [s, reload, loading, error] = useLoad<Workspace>(() => api.get("/api/studio/sessions/"+id), [id]);
   const [busy,setBusy] = useState(false), [issue,setIssue] = useState("");
   const running = s && ["analyzing","validating"].includes(s.state);
+  const finding = stage === "findings" ? s?.findings.find(f => f.ref === selected) : undefined;
+  const artifact = stage === "queries" && selected ? s?.queries.find(q => q.artifact === selected)?.artifact : undefined;
+  const selectedSource = artifact && studioSource?.session === id && studioSource.artifact === artifact ? studioSource.query : null;
+  const defaultArtifact = studioSource?.session !== id && s?.queries.length === 1 ? s.queries[0].artifact : undefined;
+  useStudioFocus(s && stage !== "import" ? {
+    label: finding?.label || s.title, ref: finding?.ref, domain: s.domain,
+    csId: ["published", "cancelled"].includes(s.state) ? undefined : s.cs_id,
+    query: artifact ? selectedSource : undefined,
+  } : undefined);
+  useEffect(() => {
+    const source = artifact || (rightTab === "assistant" ? defaultArtifact : undefined);
+    if (!source || stage === "import" || selectedSource) return;
+    let active = true;
+    api.get(`/api/studio/sessions/${id}/queries/${source}`).then(item => {
+      if (active) setStudioSource({ session: id, artifact: source,
+        query: { sql: item.sql, dialect: item.dialect, question: item.questions[0] } });
+    }, () => { /* Query details show the error when opened. */ });
+    return () => { active = false; };
+  }, [id, stage, artifact, defaultArtifact, rightTab, selectedSource, setStudioSource]);
   useEffect(() => {
     if (!running || loading || error) return;
     const timer = window.setTimeout(reload, 900);

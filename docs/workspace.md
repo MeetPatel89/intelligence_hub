@@ -133,10 +133,14 @@ the finding kind, title and SQL spans so it can survive renumbering. The
 server's finding ID serves a different purpose. It identifies the particular
 query, finding and options the assistant is permitted to act on.
 
+The app shell keeps one assistant panel mounted across catalog and Studio
+navigation. Closing it releases the workspace and preserves the conversation
+in memory. Reloads and persona changes start a new conversation.
 `POST /api/assistant` and `/api/assistant/context` accept an optional
-`workbench` object with `sql`, `dialect` and `question`. The panel sends it
-from the query editor, SQL evidence, and the source query selected for a session finding. The full query counts against the required
-context budget. Extraction and Technical catalog discovery use the backend's
+`workbench` object with `sql`, `dialect` and `question`. Studio supplies it from
+the active import row, SQL evidence, or the source query selected in a session.
+Object editors also provide the catalog reference. The full query counts
+against the required context budget. Extraction and Technical catalog discovery use the backend's
 configured source identity. Applying an extracted option writes to the
 local catalog. [Semantic tool contracts](../packages/ihub-semantic/README.md#workbench-authoring)
 
