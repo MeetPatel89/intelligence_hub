@@ -4,6 +4,7 @@ import { useApp, useLoad } from "../state";
 import { Badge, Button, IconButton, Link } from "../ui";
 import { useDialogs } from "../ui/Dialog";
 import { Menu, MessageSquare, Plus } from "../ui/icons";
+import { Brand } from "./Brand";
 import { Search } from "./Search";
 
 export function Header({ navigationOpen, onToggleNavigation }: {
@@ -41,6 +42,7 @@ export function Header({ navigationOpen, onToggleNavigation }: {
       aria-controls="catalog-navigation" aria-expanded={navigationOpen} onClick={onToggleNavigation}>
       <Menu aria-hidden="true" />
     </IconButton>
+    <Brand />
     <label className="header-control domain-control">
       <span>Domain</span>
       <select value={domain} onChange={event => pickDomain(event.target.value)}>

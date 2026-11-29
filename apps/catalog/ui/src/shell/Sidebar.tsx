@@ -26,19 +26,19 @@ const groups = [
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { route, model, user, status } = useApp();
-  const brand = useRef<HTMLDivElement>(null);
+  const head = useRef<HTMLDivElement>(null);
   const datasets = useDomainDatasets();
   const [corrections] = useLoad(() => api.get("/api/corrections"), []);
   const openIssues = (corrections || []).filter((c: any) => !["resolved", "wont_fix"].includes(c.status)).length;
 
   useEffect(() => {
-    if (open) brand.current?.querySelector("button")?.focus();
+    if (open) head.current?.querySelector("button")?.focus();
   }, [open]);
 
   return <>
     {open && <div className="navigation-scrim" onClick={onClose} />}
     <aside id="catalog-navigation" className={`sidebar ${open ? "open" : ""}`} onKeyDown={event => {
-      const closeButton = brand.current?.querySelector("button");
+      const closeButton = head.current?.querySelector("button");
       if (!open || !closeButton?.getClientRects().length) return;
       if (event.key === "Escape") onClose();
       if (event.key !== "Tab") return;
@@ -52,8 +52,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         links[0].focus();
       }
     }}>
-      <div className="sidebar-brand" ref={brand}>
-        <Link path="home" onClick={event => { if (isPlainClick(event)) onClose(); }}><Layers aria-hidden="true" />Semantic Catalog</Link>
+      <div className="sidebar-head" ref={head}>
         <IconButton className="navigation-close" label="Close menu" variant="text" onClick={onClose}><X aria-hidden="true" /></IconButton>
       </div>
       <nav aria-label="Workspace navigation" className="sidebar-links">

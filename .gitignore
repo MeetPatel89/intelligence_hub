@@ -33,3 +33,5 @@ node_modules/
 !README.md
 !AGENTS.md
 !docs/*.md
+
+!unified_ui_redesign_55de7f14.plan.md

@@ -37,10 +37,39 @@ field hints as descriptions with `aria-describedby`.
 Use **Technical catalog** to discover source tables and add them to a draft.
 
 Use the semantic tokens in `ui/src/styles/tokens.css` for colors, font sizes,
-spacing and radii. Put common component styles in `components.css`, workspace
+font weights, spacing and radii. Put common component styles in `components.css`, workspace
 layout in `layout.css` and catalog-specific styles in `features.css`. The
-build rejects hex colors and pixel font sizes in other source stylesheets.
+build rejects hex colors, color functions such as `rgb()`, numeric font weights
+and pixel font sizes in other source stylesheets.
 Run the same check on its own with `npm --prefix apps/catalog/ui run check:styles`.
+
+### Brand
+
+The UI follows MetLife's public web styling, measured from www.metlife.com.
+Text is navy `--text` on the warm off-white `--bg`. Use `--brand` for primary
+buttons, selected tabs and the active navigation marker. Use `--accent` for
+links only: links take a lighter blue so they stay distinct from navy body
+text. Default buttons are MetLife's secondary style, a navy outline that fills
+on hover. Header controls are pills. Keyboard focus shows a 3px `--focus` ring.
+
+Inter is bundled from the `@fontsource-variable/inter` package, so the UI
+requests no external fonts. MetLife's IvyPresto heading face is licensed and is
+not used. The header shows the product name until the approved logo is added.
+Place the brand team's SVG at `ui/src/assets/metlife-logo.svg` and rebuild: the
+header then shows the logo, a divider and the product name. Do not copy the
+raster logo from metlife.com.
+
+Four values deliberately depart from metlife.com:
+
+- Controls stay 32 pixels tall, where metlife.com uses 48, so dense tables
+  still fit.
+- Input borders use `--border-control` because MetLife's light grey border
+  falls below 3:1 contrast.
+- Success text uses a darker green that reaches 4.5:1 contrast on its tint.
+- metlife.com has no warning amber, so the existing amber is kept.
+
+Keep those contrast limits when you change a token. The browser suite runs axe
+color-contrast checks on every route.
 
 After building, run `npm --prefix apps/catalog/ui run test:studio`. Playwright
 starts a disposable Studio demo catalog. The shell suite checks route layout

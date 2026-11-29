@@ -1,0 +1,4 @@
+[     997ms] [ERROR] Failed to load resource: the server responded with a status of 404 () @ https://www.metlife.com/1/content/dam/metlifecom/us/homepage/newsroom/scripts/hero-eyebrow.js:1
+[     997ms] [ERROR] Refused to execute script from 'https://www.metlife.com/1/content/dam/metlifecom/us/homepage/newsroom/scripts/hero-eyebrow.js' because its MIME type ('text/html') is not executable, and strict MIME type checking is enabled. @ https://www.metlife.com/:1
+[    1999ms] [WARNING] Multiple instances of jukebox were added to this page. @ https://cdn-app.pathfactory.com/production/jukebox-lite/current/861.js:1
+[    2069ms] [ERROR] Failed to load resource: net::ERR_NAME_NOT_RESOLVED @ https://d31y97ze264gaa.cloudfront.net/assets/st/js/st.js:1

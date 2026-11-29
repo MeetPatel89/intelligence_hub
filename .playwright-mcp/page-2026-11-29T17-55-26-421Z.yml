@@ -1,0 +1,26 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - button "Menu" [ref=e5] [cursor=pointer]
+    - link "Semantic Catalog" [ref=e7] [cursor=pointer]:
+      - /url: "#/home"
+    - generic [ref=e9]:
+      - generic [ref=e10]: Domain
+      - combobox "Domain" [ref=e11]:
+        - option "…" [selected]
+        - option "+ New domain…"
+    - generic [ref=e12]:
+      - generic [ref=e13]:
+        - generic [ref=e14]: Change set
+        - combobox "Change set" [ref=e15]:
+          - option "— published v0 (edits start a new one) —" [selected]
+      - button "New change set" [ref=e16] [cursor=pointer]
+    - searchbox "Search datasets, fields, values" [ref=e19]
+    - generic [ref=e20]:
+      - button "Assistant" [ref=e21] [cursor=pointer]
+      - combobox "Persona" [ref=e24]:
+        - option "a.patel — business owner"
+        - option "j.doe — developer" [selected]
+        - option "r.kim — reviewer"
+        - option "m.chen — viewer"
+  - main [ref=e26]:
+    - status [ref=e28]: Loading…

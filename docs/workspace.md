@@ -158,7 +158,8 @@ ClinVar and licensing sources have separate SQLite files. The blank Azure
 profile stores authoring history locally and queries its configured database.
 The packaged ClinVar CSVs and modeling evaluation cases live under
 `ihub_semantic/assets`. The standalone producer fixture and its SQL generation
-tools live under `samples/producer_licensing`.
+tools live under `samples/producer_licensing`. The Azure SQL walkthrough has a
+separate insert script for agency license and LOA examples. [Load the agency examples](../samples/producer_licensing/README.md#add-agency-licenses-to-the-walkthrough)
 
 Model configuration is read at application startup. FastAPI creates clients
 and a transport once, then binds the service holder for each request. A new
@@ -221,8 +222,10 @@ uv run python -m ihub_semantic.evaluate
 ```
 
 The UI build runs `npm --prefix apps/catalog/ui run check:styles` before
-TypeScript and Vite. The check rejects hex color declarations and pixel font
-sizes outside `ui/src/styles/tokens.css`. Run it on its own while editing CSS.
+TypeScript and Vite. The check rejects hex colors, color functions, numeric
+font weights and pixel font sizes outside `ui/src/styles/tokens.css`. Run it on
+its own while editing CSS. The catalog README's Brand section lists the MetLife
+token roles and the logo slot.
 The Playwright suite visits catalog and Studio routes at desktop and mobile
 widths and checks for page errors, horizontal overflow and text contrast.
 It also checks that opening **Datasets** for an empty domain uses the catalog

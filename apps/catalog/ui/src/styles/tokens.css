@@ -1,38 +1,61 @@
+/*
+ * MetLife brand tokens. Values come from the live www.metlife.com stylesheets
+ * (measured 2026-11-29). Text pairs are checked for WCAG AA in the browser
+ * suite; see apps/catalog/README.md "Brand" for the intentional deviations.
+ */
 :root {
-  --bg: #f7f8fa;
+  --bg: #fbfaf8;
   --surface: #fff;
-  --surface-subtle: #f1f3f6;
-  --border: #e2e5ea;
-  --border-strong: #c9ced6;
-  --text: #171c26;
-  --text-muted: #525c6c;
-  --accent: #2459c6;
-  --accent-hover: #1d4aa8;
-  --accent-soft: #e9f0fd;
-  --success-fg: #21663c;
-  --success-soft: #e4f5ea;
-  --success-border: #bfe3cc;
+  --surface-subtle: #f5f2ed;
+  --border: #eae7e1;
+  --border-strong: #c4beb5;
+  --border-control: #7c766e;
+  --text: #003652;
+  --text-muted: #67625b;
+
+  /* Brand navy drives actions and selection; --accent is the link color. */
+  --brand: #003652;
+  --brand-hover: #226587;
+  --brand-outline: rgb(0 54 82 / 70%);
+  --on-brand: #fff;
+  --accent: #0061a0;
+  --accent-soft: #effbff;
+  --focus: #01444c;
+
+  --success-fg: #3b6212;
+  --success-soft: #e3f0c8;
+  --success-border: #a4ce4e;
   --warning-fg: #805000;
   --warning-soft: #fdf1dc;
   --warning-border: #ebd29a;
-  --danger-fg: #a52727;
-  --danger-soft: #fbe6e6;
-  --danger-border: #ecc2c2;
-  --draft-fg: #5b3bb2;
-  --draft-soft: #efeafd;
-  --draft-border: #d8cff7;
+  --danger-fg: #943041;
+  --danger-hover: #5a1722;
+  --danger-soft: #fcefef;
+  --danger-border: #d9a3ad;
+  --draft-fg: #5f259f;
+  --draft-soft: #f1eaf8;
+  --draft-border: #d5c3ea;
+  --disabled-bg: #d9d9d6;
+  --disabled-fg: #a7a8aa;
   --highlight: #fff1b8;
   --highlight-active: #ffd34d;
   --highlight-border: #a27300;
-  --scrim: rgb(23 28 38 / 40%);
-  --shadow: 0 4px 18px rgb(23 28 38 / 14%);
-  --shadow-lg: 0 12px 40px rgb(23 28 38 / 20%);
+  --scrim: rgb(0 54 82 / 45%);
+  --shadow: 0 4px 18px rgb(0 54 82 / 12%);
+  --shadow-lg: 0 12px 40px rgb(0 54 82 / 20%);
+
+  --font-sans: "Inter Variable", Inter, Roboto, "Open Sans", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Menlo, monospace;
+  --weight-regular: 400;
+  --weight-semibold: 600;
+  --tracking-caps: .1em;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 14px;
   --text-lg: 16px;
   --text-xl: 20px;
   --text-2xl: 24px;
+
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -44,18 +67,18 @@
   --line: 1px;
   --line-strong: 2px;
   --line-marker: 3px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 10px;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
   --control-h: 32px;
   --control-h-sm: 28px;
   --icon: 16px;
+  --logo-h: 28px;
   --page-width: 1200px;
   --page-wide: 1520px;
   --sidebar-width: 216px;
   --panel-width: 380px;
-  --font-system: system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "Cascadia Code", Menlo, monospace;
   --size-280: 280px;
   --size-760: 760px;
   --size-320: 320px;

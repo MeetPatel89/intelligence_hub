@@ -1,0 +1,252 @@
+- generic [active] [ref=f7e1]:
+  - button "Cookie Preferences" [ref=f7e2] [cursor=pointer]
+  - generic [ref=f7e10]:
+    - generic [ref=f7e16]:
+      - button "Local Enterprise Menu" [ref=f7e17] [cursor=pointer]
+      - banner [ref=f7e18]:
+        - generic [ref=f7e21]:
+          - button "ABOUT METLIFE" [ref=f7e23] [cursor=pointer]:
+            - generic [ref=f7e24]: ABOUT METLIFE GLOBAL
+          - button "METLIFE MOMENTS" [ref=f7e28] [cursor=pointer]
+          - generic [ref=f7e32]:
+            - link "METLIFE INVESTMENT MANAGEMENT" [ref=f7e33] [cursor=pointer]:
+              - /url: https://investments.metlife.com/
+            - button "Search" [ref=f7e38] [cursor=pointer]
+        - generic [ref=f7e44]:
+          - generic [ref=f7e45]:
+            - link "MetLife" [ref=f7e47] [cursor=pointer]:
+              - /url: /global/
+            - button "Open Audience Dropdown" [ref=f7e50] [cursor=pointer]:
+              - generic [ref=f7e51]: INDIVIDUALS
+          - generic [ref=f7e54]:
+            - button "Products & Solutions" [ref=f7e55] [cursor=pointer]
+            - button "Support" [ref=f7e59] [cursor=pointer]
+            - button "Resources" [ref=f7e63] [cursor=pointer]
+          - generic [ref=f7e67]:
+            - button "Login" [ref=f7e70] [cursor=pointer]
+            - button "Open" [ref=f7e72] [cursor=pointer]:
+              - generic [ref=f7e74]: USA
+    - navigation [ref=f7e76]:
+      - list [ref=f7e81]:
+        - listitem [ref=f7e82]:
+          - link "Home" [ref=f7e84] [cursor=pointer]:
+            - /url: /
+        - listitem [ref=f7e86]:
+          - link "Support and Manage" [ref=f7e88] [cursor=pointer]:
+            - /url: /support-and-manage/
+        - listitem [ref=f7e90]:
+          - generic [ref=f7e91]: Contact Us
+    - generic [ref=f7e98]:
+      - generic [ref=f7e100]:
+        - heading "Contact Us" [level=1] [ref=f7e102]
+        - paragraph [ref=f7e104]: Let us help you connect with someone
+      - link "CALL 18006385433 to get help from Customer Support" [ref=f7e108] [cursor=pointer]:
+        - /url: tel:18006385433
+        - text: "CALL: 1-800-638-5433"
+    - main [ref=f7e109]:
+      - generic [ref=f7e110]:
+        - generic [ref=f7e116]:
+          - region "CHOOSE THE CATEGORY THAT BEST DESCRIBES" [ref=f7e120]:
+            - heading "CHOOSE THE CATEGORY THAT BEST DESCRIBES" [level=2] [ref=f7e127]
+          - heading "Quick Links" [level=2] [ref=f7e135]
+          - generic [ref=f7e139]:
+            - generic [ref=f7e146]:
+              - heading "For Individuals" [level=3] [ref=f7e149]
+              - list [ref=f7e151]:
+                - listitem [ref=f7e152]:
+                  - generic [ref=f7e153]: List item 1
+                  - link "Annuities >" [ref=f7e154] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#annuities
+                - listitem [ref=f7e155]:
+                  - generic [ref=f7e156]: List item 2
+                  - link "Brighthouse Financial >" [ref=f7e157] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#other
+                - listitem [ref=f7e158]:
+                  - generic [ref=f7e159]: List item 3
+                  - link "Dental >" [ref=f7e160] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#dental
+                - listitem [ref=f7e161]:
+                  - generic [ref=f7e162]: List item 4
+                  - link "Disability >" [ref=f7e163] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#disability
+                - listitem [ref=f7e164]:
+                  - generic [ref=f7e165]: List item 5
+                  - link "Group Legal services >" [ref=f7e166] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#grouplegalservices
+                - listitem [ref=f7e167]:
+                  - generic [ref=f7e168]: List item 6
+                  - link "Home & Auto Insurance >" [ref=f7e169] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#homeandautoinsurance
+                - listitem [ref=f7e170]:
+                  - generic [ref=f7e171]: List item 7
+                  - link "Identity Protection >" [ref=f7e172] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#identityprotection
+                - listitem [ref=f7e173]:
+                  - generic [ref=f7e174]: List item 8
+                  - link "Life Insurance >" [ref=f7e175] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#lifeinsurance
+                - listitem [ref=f7e176]:
+                  - generic [ref=f7e177]: List item 9
+                  - link "Long Term Care >" [ref=f7e178] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#longtermcare
+                - listitem [ref=f7e179]:
+                  - generic [ref=f7e180]: List item 10
+                  - link "Pet Insurance >" [ref=f7e181] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#petinsurance
+                - listitem [ref=f7e182]:
+                  - generic [ref=f7e183]: List item 11
+                  - link "Retirement Plans >" [ref=f7e184] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#retirementplans
+                - listitem [ref=f7e185]:
+                  - generic [ref=f7e186]: List item 12
+                  - link "Structured Settlements >" [ref=f7e187] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#other
+                - listitem [ref=f7e188]:
+                  - generic [ref=f7e189]: List item 13
+                  - link "Vision >" [ref=f7e190] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/contacts-for-individual/#vision
+            - generic [ref=f7e192]:
+              - generic [ref=f7e197]:
+                - heading "For Media / Press" [level=3] [ref=f7e200]
+                - list [ref=f7e202]:
+                  - listitem [ref=f7e203]:
+                    - generic [ref=f7e204]: List item 1
+                    - link "Media & Invester Relations >" [ref=f7e205] [cursor=pointer]:
+                      - /url: /support-and-manage/contact-us/media-press-contacts/#mediaandinvesterrelations
+                  - listitem [ref=f7e206]:
+                    - generic [ref=f7e207]: List item 2
+                    - link "For Members Of The News Media >" [ref=f7e208] [cursor=pointer]:
+                      - /url: /support-and-manage/contact-us/media-press-contacts/#formembersofthenewsmedia
+              - generic [ref=f7e213]:
+                - heading "For Investors" [level=3] [ref=f7e216]
+                - list [ref=f7e218]:
+                  - listitem [ref=f7e219]:
+                    - generic [ref=f7e220]: List item 1
+                    - link "Institutional Investors >" [ref=f7e221] [cursor=pointer]:
+                      - /url: /support-and-manage/contact-us/investor-contacts/#institutionalinvestors
+            - generic [ref=f7e228]:
+              - heading "General" [level=3] [ref=f7e231]
+              - list [ref=f7e233]:
+                - listitem [ref=f7e234]:
+                  - generic [ref=f7e235]: List item 1
+                  - link "IT Security Issues >" [ref=f7e236] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/general-contact-information/#itsecurityissues
+                - listitem [ref=f7e237]:
+                  - generic [ref=f7e238]: List item 2
+                  - link "Report Fraud >" [ref=f7e239] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/general-contact-information/#reportfraud
+                - listitem [ref=f7e240]:
+                  - generic [ref=f7e241]: List item 3
+                  - link "General Inquiries >" [ref=f7e242] [cursor=pointer]:
+                    - /url: /support-and-manage/contact-us/general-contact-information/#generalinquiries
+        - generic [ref=f7e249]:
+          - heading "Not sure who to contact?" [level=4] [ref=f7e252]
+          - generic [ref=f7e254]:
+            - generic [ref=f7e255]: "For general inquiries, please call:"
+            - link "CALL 18006385433 For general inquiries" [ref=f7e258] [cursor=pointer]:
+              - /url: tel:18006385433
+              - generic [aria-hidden] [ref=f7e259]: 1-800-638-5433
+    - contentinfo [ref=f7e268]:
+      - generic [ref=f7e271]:
+        - link "MetLife Footer Logo" [ref=f7e273] [cursor=pointer]:
+          - /url: /global/
+          - img "MetLife Footer Logo" [ref=f7e274]
+        - generic [ref=f7e276]:
+          - generic [ref=f7e278]:
+            - heading "PRODUCTS & SOLUTIONS" [level=3] [ref=f7e280]
+            - list [ref=f7e281]:
+              - listitem [ref=f7e282]:
+                - link "For Individuals" [ref=f7e283] [cursor=pointer]:
+                  - /url: /
+              - listitem [ref=f7e284]:
+                - link "For Business and Brokers" [ref=f7e285] [cursor=pointer]:
+                  - /url: /business-and-brokers/
+              - listitem [ref=f7e286]:
+                - link "Retirement & Income Solutions" [ref=f7e287] [cursor=pointer]:
+                  - /url: /retirement-and-income-solutions/
+              - listitem [ref=f7e288]:
+                - link "MetLife Pet Insurance" [ref=f7e289] [cursor=pointer]:
+                  - /url: https://www.metlifepetinsurance.com/
+              - listitem [ref=f7e290]:
+                - link "MetLife Legal Plans" [ref=f7e291] [cursor=pointer]:
+                  - /url: https://legalplans.com/
+              - listitem [ref=f7e292]:
+                - link "For Federal Employees" [ref=f7e293] [cursor=pointer]:
+                  - /url: https://fedvip.metlife.com/
+              - listitem [ref=f7e294]:
+                - link "For Veterans" [ref=f7e295] [cursor=pointer]:
+                  - /url: /vadip/
+          - generic [ref=f7e297]:
+            - heading "SUPPORT" [level=3] [ref=f7e299]
+            - list [ref=f7e300]:
+              - listitem [ref=f7e301]:
+                - link "Contact Us" [ref=f7e302] [cursor=pointer]:
+                  - /url: /support-and-manage/contact-us/
+              - listitem [ref=f7e303]:
+                - link "Find a Dentist" [ref=f7e304] [cursor=pointer]:
+                  - /url: https://www.metlife.com/information/
+              - listitem [ref=f7e305]:
+                - link "Find a Vision Provider" [ref=f7e306] [cursor=pointer]:
+                  - /url: /insurance/vision-insurance/#find-a-provider/
+              - listitem [ref=f7e307]:
+                - link "Register" [ref=f7e308] [cursor=pointer]:
+                  - /url: https://www.metlife.com/information/
+              - listitem [ref=f7e309]:
+                - link "Find a Form" [ref=f7e310] [cursor=pointer]:
+                  - /url: /support-and-manage/forms-library/
+              - listitem [ref=f7e311]:
+                - link "Find a Claim" [ref=f7e312] [cursor=pointer]:
+                  - /url: /support-and-manage/file-a-claim/
+              - listitem [ref=f7e313]:
+                - link "Claim Unclaimed Property" [ref=f7e314] [cursor=pointer]:
+                  - /url: /unclaimed-property/
+              - listitem [ref=f7e315]:
+                - link "Find an Insurance Policy" [ref=f7e316] [cursor=pointer]:
+                  - /url: /policyfinder/
+              - listitem [ref=f7e317]:
+                - link "Fraud Awareness" [ref=f7e318] [cursor=pointer]:
+                  - /url: /fraud/
+              - listitem [ref=f7e319]:
+                - link "Ethics & Fraud HelpLine" [ref=f7e320] [cursor=pointer]:
+                  - /url: /fraud/report-fraud/
+              - listitem [ref=f7e321]:
+                - link "Domestic Abuse Confidentiality" [ref=f7e322] [cursor=pointer]:
+                  - /url: /support-and-manage/confidential-communications/
+        - list [ref=f7e324]:
+          - listitem [ref=f7e325]:
+            - link "Newsroom" [ref=f7e326] [cursor=pointer]:
+              - /url: /newsstories/
+          - listitem [ref=f7e327]:
+            - link "Careers" [ref=f7e328] [cursor=pointer]:
+              - /url: https://www.metlifecareers.com/en_US/ml
+          - listitem [ref=f7e329]:
+            - link "Investor Relations" [ref=f7e330] [cursor=pointer]:
+              - /url: https://investor.metlife.com/overview/default.aspx
+          - listitem [ref=f7e331]:
+            - link "Global Locations" [ref=f7e332] [cursor=pointer]:
+              - /url: /global/company/global-locations/
+          - listitem [ref=f7e333]:
+            - link "Metlife Investment Management" [ref=f7e334] [cursor=pointer]:
+              - /url: https://investments.metlife.com/
+      - generic [ref=f7e337]:
+        - generic [ref=f7e338]:
+          - link "Facebook" [ref=f7e339] [cursor=pointer]:
+            - /url: https://www.facebook.com/metlife
+          - link "LinkedIn" [ref=f7e342] [cursor=pointer]:
+            - /url: https://www.linkedin.com/company/metlife
+          - link "Twitter" [ref=f7e345] [cursor=pointer]:
+            - /url: https://x.com/metlife?mx=2
+          - link "YouTube" [ref=f7e348] [cursor=pointer]:
+            - /url: https://www.youtube.com/user/Metlife
+        - generic [ref=f7e351]:
+          - list [ref=f7e352]:
+            - listitem [ref=f7e353]:
+              - link "Privacy Center" [ref=f7e354] [cursor=pointer]:
+                - /url: /about-us/privacy-policy/
+            - listitem [ref=f7e355]:
+              - link "Legal Notices" [ref=f7e356] [cursor=pointer]:
+                - /url: /about-us/terms-and-conditions/
+          - generic [ref=f7e357]:
+            - paragraph [ref=f7e358]: Metropolitan Life Insurance Company, 200 Park Ave., New York, NY 10166
+            - paragraph [ref=f7e359]: © 2026 MetLife Services and Solutions, LLC.
+          - paragraph [ref=f7e361]: NLR[0226]

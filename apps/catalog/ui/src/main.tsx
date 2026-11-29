@@ -2,6 +2,7 @@ import { DialogProvider } from "./ui/Dialog";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "@xyflow/react/dist/style.css";
+import "@fontsource-variable/inter";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";

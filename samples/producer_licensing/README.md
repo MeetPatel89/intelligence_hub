@@ -33,6 +33,16 @@ The CSVs preserve leading zeros and use the literal `\N` for SQL NULL. Dates use
 
 The separately maintained [walkthrough reload script](reload_walkthrough.sql) clears the seven tables in a dedicated demo database and loads additional Agency mappings. Its counts differ from the generated baseline and its verification manifest.
 
+## Add agency licenses to the walkthrough
+
+Run [load_agency_licenses.sql](load_agency_licenses.sql) against the populated walkthrough database. It inserts 13 synthetic active licenses for 12 existing `1002` producers across AL, CA, FL, GA, NC, NY, TX and VA. Each license has one open LOA mapped to health, life, or property and casualty through the walkthrough's `Agency` RegEd mappings. The script needs SELECT on `PRODUCER_KEY`, `RegEd_LOA_Codes_Licenses`, `PRODUCER_LICENSES` and `PRODUCER_LOA`, and INSERT on the last two.
+
+```bash
+sqlcmd -S "$SQL_SERVER" -d "$SQL_DATABASE" -G -b -i samples/producer_licensing/load_agency_licenses.sql
+```
+
+On a fresh walkthrough fixture, the script reports 13 license inserts and 13 LOA inserts. If you already ran the three-license version, the expanded script reports 10 inserts per table. Running it again reports zero inserts. After a walkthrough reload, rerun this script to restore the agency license examples.
+
 ## Test the agent
 
 To start with an empty catalog and model your own SQL through the UI, select the blank Azure SQL workspace and follow the authoring walkthrough. [Entra sign-in and building a catalog from scratch](../../docs/azure_sql_workspace.md)
