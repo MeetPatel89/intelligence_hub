@@ -1,8 +1,8 @@
-import { Button, Card, EmptyState, Field, Link, Page, PageHeader, SaveBar, Toolbar } from "../ui";
+import { Badge, Button, Card, Disclosure, EmptyState, Field, Link, Page, PageHeader, SaveBar, Toolbar } from "../ui";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp } from "../state";
-import { Badge, CertBadges, Collapsible } from "../components";
+import { CertBadges } from "../components";
 import { VocabEditor } from "../VocabEditor";
 
 export function DomainPage() {
@@ -70,9 +70,9 @@ export function DomainPage() {
       {datasets.length === 0 && <Card as="div" className="small">This domain has no datasets yet. <Link path="technical">Publish a table from the Technical catalog</Link> — it is created in this domain.</Card>}
       {vocabIds.filter((v) => usedVocabs.has(v)).map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
       {vocabIds.some((v) => !usedVocabs.has(v)) && (
-        <Collapsible title={`Value sets not used by this domain (${vocabIds.filter((v) => !usedVocabs.has(v)).length}) — shared with other domains`}>
+        <Disclosure title={`Value sets not used by this domain (${vocabIds.filter((v) => !usedVocabs.has(v)).length}) — shared with other domains`}>
           {vocabIds.filter((v) => !usedVocabs.has(v)).map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
-        </Collapsible>
+        </Disclosure>
       )}
 
       <h3>Conventions (reviewed guidance memory)</h3>

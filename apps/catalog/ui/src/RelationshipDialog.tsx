@@ -13,7 +13,7 @@ const USES = [
 ];
 
 export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: string; relId?: string; initial?: any; onClose: () => void }) {
-  const { model, edit, csId, toast, go } = useApp();
+  const { model, edit, csId, toast } = useApp();
   const ds = model.elements.dataset[dsId];
   const existing = relId ? ds.relationships.find((r: any) => r.id === relId) : null;
   const [rel, setRel] = useState<any>(

@@ -4,7 +4,7 @@ import { Dialog } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
-import { Grid, USE_LABEL, USE_TECH, refLabel } from "../components";
+import { ResultTable, USE_LABEL, USE_TECH, refLabel } from "../components";
 
 const CATEGORIES = [
   ["wrong_rows_included", "Wrong rows included"],
@@ -137,7 +137,7 @@ export function Verify() {
             <ol className="steps">
               {res.steps.map((s: any, i: number) => (
                 <li key={i}>
-                  {s.element ? <Button variant="text" onClick={() => selectStep(s)} title="Show the definition this step used in the Inspector">{s.text}</Button> : s.text}
+                  {s.element ? <Button variant="text" className="inline" onClick={() => selectStep(s)} title="Show the definition this step used in the Inspector">{s.text}</Button> : s.text}
                   {s.use && <Badge kind={s.use === "qualify" || s.use === "exclude" ? "ok" : ""} title={USE_TECH[s.use]}>{USE_LABEL[s.use]}</Badge>}
                   {(() => {
                     const rel = relOf(s);
@@ -199,7 +199,7 @@ export function Verify() {
                 <Button size="small" onClick={() => setReport({ step: null })}>Something is wrong — report</Button>
               </span>
             </div>
-            <Grid columns={res.columns} rows={res.rows} />
+            <ResultTable columns={res.columns} rows={res.rows} />
           </Card>
         </>
       )}

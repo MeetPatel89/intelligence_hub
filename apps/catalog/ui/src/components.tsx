@@ -2,7 +2,6 @@ import { Check, CircleAlert, RefreshCw, X } from "./ui/icons";
 import { useDialogs } from "./ui/Dialog";
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Badge, Button, Card, DataTable, Link, isPlainClick } from "./ui";
-export { Badge, Disclosure as Collapsible, Tabs } from "./ui";
 import { api } from "./api";
 import { useApp, useLoad } from "./state";
 
@@ -251,7 +250,7 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   );
 }
 
-export function Grid({ columns, rows, max = 200 }: { columns: { key: string; label: string }[] | string[]; rows: any[][]; max?: number }) {
+export function ResultTable({ columns, rows, max = 200 }: { columns: { key: string; label: string }[] | string[]; rows: any[][]; max?: number }) {
   const cols = columns.map((c: any) => (typeof c === "string" ? { key: c, label: c } : c));
   return (
     <DataTable dense>

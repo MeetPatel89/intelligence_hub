@@ -1,3 +1,4 @@
+import { Alert, Button, Card, Disclosure, Field, Link, LoadState, Page, PageHeader } from "../ui";
 import { useRef, useState, type FormEvent } from "react";
 import { api, qs } from "../api";
 import { EditorScope, useApp, useLoad, useStudioFocus } from "../state";
@@ -6,7 +7,7 @@ import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
 import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
-import { Advanced, Link, Load, ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
+import { ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
 
 const labels = {metric:"Metric", filter:"Filter", concept:"Business concept", vocabulary:"Value set",
   reference_query:"Reference query", dataset:"Dataset from a source table", field:"Dataset field",
@@ -30,23 +31,23 @@ export function CreateObject() {
     if (!id || model.elements[objectKind(type)]?.[id]) {setIssue("Choose a name with an unused identifier.");return;}
     go("studio/create/"+type+qs({name,cs:csId}));
   };
-  return <div className="studio"><Link path="studio">Knowledge Studio</Link><h1>Create object</h1>
+  return <Page className="studio"><PageHeader title="Create object" back={<Link path="studio">Knowledge Studio</Link>} />
     <p>{domain ? model.elements.domain[domain]?.label : "Choose a domain in the header, or create one here."} · {csId || "New change set on save"}</p>
-    <form className="studio-form" onSubmit={create}><fieldset disabled={!["developer","reviewer"].includes(user.role)}>
-      <label>Object type<select value={type} onChange={e=>{setType(e.target.value as ObjectType);setIssue("");}}>
-        {Object.entries(labels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
-      {nested ? <label>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
-        {datasets.map(ds=><option key={ds.id} value={ds.id}>{ds.label}</option>)}</select></label> :
-        type!=="dataset" && <label>{type==="reference_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></label>}
+    <form className="stack" onSubmit={create}><fieldset className="stack" disabled={!["developer","reviewer"].includes(user.role)}>
+      <Field>Object type<select value={type} onChange={e=>{setType(e.target.value as ObjectType);setIssue("");}}>
+        {Object.entries(labels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></Field>
+      {nested ? <Field>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
+        {datasets.map(ds=><option key={ds.id} value={ds.id}>{ds.label}</option>)}</select></Field> :
+        type!=="dataset" && <Field>{type==="reference_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></Field>}
       {issue && <p role="alert">{issue}</p>}
-      <button className="btn primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</button>
-    </fieldset></form></div>;
+      <Button type="submit" variant="primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</Button>
+    </fieldset></form></Page>;
 }
 
 export function SourcePicker() {
   const {go} = useApp();
-  return <div className="studio"><Link path="studio/create">Return to Create object</Link>
-    <Technical onCreated={(id,cs)=>go(objectPath("dataset:"+id,"studio",cs))}/></div>;
+  return <Page className="studio"><div className="page-back"><Link path="studio/create">Return to Create object</Link></div>
+    <Technical onCreated={(id,cs)=>go(objectPath("dataset:"+id,"studio",cs))}/></Page>;
 }
 
 function initialObject(type:string,name:string,domain:string,dialect:string) {
@@ -109,7 +110,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   } : undefined);
   const returnLabel=origin.includes("/findings")?"Return to findings":origin==="studio/create"?"Return to Create object":
     origin.startsWith("studio/evidence")?"Return to SQL evidence":"Return to Knowledge Studio";
-  if(error || !data) return <div className="studio"><Link path={origin}>{returnLabel}</Link><Load retry={reload} error={error}/></div>;
+  if(error || !data) return <Page className="studio"><Link path={origin}>{returnLabel}</Link><LoadState retry={reload} error={error}/></Page>;
   const {session:s,snapshot,detail,targetCs,option,finding}=data;
   const doc=createType?initialObject(createType,name,domain,status.dialect):snapshot.elements[kind]?.[id];
   const stageLabel = createType || detail?.in_draft===false ? "Create in change set" :
@@ -175,14 +176,14 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     return path;
   };
   const title=detail?.body?.label || doc?.label || doc?.question || id;
-  return <div className="studio">
-    <Link path={origin}>{returnLabel}</Link>
-    <header><h1>{title}</h1><p>{pretty(doc?.contract?.kind || kind)} · {targetCs || "New draft on first save"}</p></header>
-    {mismatch && (!s || !["published","cancelled"].includes(s.state)) && <p className="studio-alert">The header shows a different draft.{" "}
-      <button className="btn" onClick={()=>app.setCsId(targetCs)}>Use {targetCs || "published catalog"}</button></p>}
+  return <Page className="studio">
+    <PageHeader title={title} back={<Link path={origin}>{returnLabel}</Link>}
+      meta={`${pretty(doc?.contract?.kind || kind)} · ${targetCs || "New draft on first save"}`} />
+    {mismatch && (!s || !["published","cancelled"].includes(s.state)) && <Alert>The header shows a different draft.{" "}
+      <Button onClick={()=>app.setCsId(targetCs)}>Use {targetCs || "published catalog"}</Button></Alert>}
     {s && !s.staged && <p><Link path={reopen}>Reopen inputs in selected change set</Link> to edit these findings.</p>}
-    {issue && <p role="alert" className="studio-alert">{issue}</p>}
-    {s?.draft_changed && editable && <p className="studio-alert">The draft has changed. <Link path={origin}>Return to refresh findings</Link>.</p>}
+    {issue && <Alert tone="danger" role="alert">{issue}</Alert>}
+    {s?.draft_changed && editable && <Alert>The draft has changed. <Link path={origin}>Return to refresh findings</Link>.</Alert>}
     {option && <p>Saving applies “{option.label}” to this draft.</p>}
     {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
@@ -191,11 +192,11 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
          <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}
            save={body=>save(kind,id,body)} analyze={analyze}/>}
       </fieldset></EditorScope>}
-    {detail && <><section className="studio-related"><h2>Related objects</h2>
-      {detail.upstream.length ? detail.upstream.map(v=><Link key={v.ref} path={destination(v.ref)}>{v.label}</Link>) : <small>No upstream definitions.</small>}
-    </section>{!!detail.source_queries?.length && <Advanced title="Source query evidence">{detail.source_queries.map(q=><section key={q.id}>
-      <h3>{q.question}</h3><SqlBlock sql={q.sql}/></section>)}</Advanced>}
+    {detail && <><Card className="stack"><h2>Related objects</h2>
+      <div className="cluster">{detail.upstream.length ? detail.upstream.map(v=><Link key={v.ref} path={destination(v.ref)}>{v.label}</Link>) : <small>No upstream definitions.</small>}</div>
+    </Card>{!!detail.source_queries?.length && <Disclosure title="Source query evidence">{detail.source_queries.map(q=><section key={q.id}>
+      <h3>{q.question}</h3><SqlBlock sql={q.sql}/></section>)}</Disclosure>}
       {!editable || kind==="technical" ? <ObjectDetail objectRef={targetRef} sid={sid} cs={targetCs} path={destination} detail={detail}/> :
-        <Advanced title="Definition details and history"><ObjectDetail objectRef={targetRef} sid={sid} cs={targetCs} path={destination} detail={detail}/></Advanced>}</>}
-  </div>;
+        <Disclosure title="Definition details and history"><ObjectDetail objectRef={targetRef} sid={sid} cs={targetCs} path={destination} detail={detail}/></Disclosure>}</>}
+  </Page>;
 }

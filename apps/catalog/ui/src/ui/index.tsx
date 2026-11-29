@@ -42,9 +42,9 @@ export type Tone = "neutral" | "success" | "warning" | "danger" | "draft";
 const statusTones: Record<string, Tone> = {
   ok: "success", accepted: "success", approved: "success", certified: "success", ready: "success",
   published: "success", passed: "success", pass: "success", resolved: "success", fully_modeled: "success",
-  warn: "warning", warning: "warning", stale: "warning", deferred: "warning", inconclusive: "warning", awaiting_review: "warning",
+  warn: "warning", warning: "warning", needs_attention: "warning", stale: "warning", deferred: "warning", inconclusive: "warning", awaiting_review: "warning",
   err: "danger", error: "danger", conflict: "danger", fail: "danger", failed: "danger", failing: "danger", rejected: "danger", repair_required: "danger",
-  pending: "draft", draft: "draft", staged: "draft",
+  pending: "draft", draft: "draft", staged: "draft", open: "draft", analyzing: "draft", validating: "draft",
 };
 export function statusTone(status?: string): Tone {
   return statusTones[status?.toLowerCase().replaceAll(" ", "_") ?? ""] || "neutral";
@@ -103,8 +103,8 @@ export function DataTable({ dense, editable, tall, className, children, ...props
   </div>;
 }
 
-export function Disclosure({ title, children, open = false, className }: {
-  title: ReactNode; children: ReactNode; open?: boolean; className?: string;
+export function Disclosure({ title, children, open = false, keepMounted = false, className }: {
+  title: ReactNode; children: ReactNode; open?: boolean; keepMounted?: boolean; className?: string;
 }) {
   const [expanded, setExpanded] = useState(open);
   const id = useId();
@@ -112,7 +112,7 @@ export function Disclosure({ title, children, open = false, className }: {
   return <div className={classes("disclosure", className)}>
     <Button variant="text" className="disclosure-toggle" aria-expanded={expanded} aria-controls={id}
       onClick={() => setExpanded(!expanded)}><Icon aria-hidden="true" />{title}</Button>
-    <div id={id} className="disclosure-body" hidden={!expanded}>{expanded && children}</div>
+    <div id={id} className="disclosure-body" hidden={!expanded}>{(expanded || keepMounted) && children}</div>
   </div>;
 }
 

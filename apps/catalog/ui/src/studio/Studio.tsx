@@ -1,12 +1,13 @@
+import { ArrowRight } from "../ui/icons";
+import { Card, EmptyState, Link, ListRow, LoadState, Metric, Page, PageHeader, Toolbar } from "../ui";
 import { useState } from "react";
 import { api, qs } from "../api";
 import { selectionFromRef, useApp, useLoad, useStudioFocus } from "../state";
 import { Import } from "./Import";
 import { SessionPage } from "./Session";
-import { date, href, objectPath, Link, Load, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
+import { date, objectPath, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
 import { CreateObject, ObjectEditor, SourcePicker } from "./ObjectEditor";
 import { SqlTools } from "./SqlTools";
-import "./studio.css";
 
 function Library({ selected }: { selected: string }) {
   const { domain, csId, model } = useApp();
@@ -18,57 +19,61 @@ function Library({ selected }: { selected: string }) {
   const [mode,setMode] = useState(""), [offset,setOffset] = useState(0);
   const [data, reload, , err] = useLoad(() => api.get("/api/studio/library" + qs({ q, kind, domain, mode, offset, cs_id:csId, limit:30 })), [q,kind,domain,mode,offset,csId]);
   const route = (ref: string) => "studio/library/" + encodeURIComponent(ref);
-  return <div className="studio"><Link path="studio">Knowledge Studio</Link><header><h1>Query library and catalog</h1><p>{csId ? "Catalog and changes in "+csId : "Published catalog"}</p></header>
-    <div className="studio-toolbar"><input placeholder="Search catalog definitions…" aria-label="Search catalog definitions" value={q} onChange={e => {setQ(e.target.value);setOffset(0);}}/>
+  return <Page className="studio"><PageHeader title="Query library and catalog" back={<Link path="studio">Knowledge Studio</Link>} meta={csId ? "Catalog and changes in " + csId : "Published catalog"} />
+    <Toolbar><input placeholder="Search catalog definitions…" aria-label="Search catalog definitions" value={q} onChange={e => {setQ(e.target.value);setOffset(0);}}/>
       <select aria-label="Object type" value={kind} onChange={e => {setKind(e.target.value);setOffset(0);setMode("");}}>
         <option value="">All objects</option>{["reference_query","dataset","rule","concept","vocabulary"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>
       {kind === "reference_query" && <select aria-label="Implementation mode" value={mode} onChange={e => {setMode(e.target.value);setOffset(0);}}>
-        <option value="">All implementations</option>{["fully_modeled","verified_sql_backed","evidence_only"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>}</div>
-    {err || !data ? <Load error={err} retry={reload}/> : <><div className="studio-panel flush">{data.rows.length ? data.rows.map(row =>
-      <div className="studio-list-row" key={row.ref}><div><Link path={route(row.ref)}>{row.label}</Link><small>{pretty(row.type)}</small></div>
-        {row.mode && <small>{pretty(row.mode)}</small>}</div>) : <p className="studio-empty">No definitions match this search.</p>}</div>
+        <option value="">All implementations</option>{["fully_modeled","verified_sql_backed","evidence_only"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>}</Toolbar>
+    {err || !data ? <LoadState error={err} retry={reload}/> : <><Card as="div" className="flush">{data.rows.length ? data.rows.map(row =>
+      <ListRow key={row.ref}><div><Link path={route(row.ref)}>{row.label}</Link><small>{pretty(row.type)}</small></div>
+        {row.mode && <small>{pretty(row.mode)}</small>}</ListRow>) : <EmptyState>No definitions match this search.</EmptyState>}</Card>
       <Pager offset={offset} total={data.total} set={setOffset}/></>}
     {selected && <><Link path={objectPath(selected,route(selected),csId)}>Open object editor</Link>
       <ObjectDetail key={selected} cs={csId} objectRef={selected} path={route}/></>}
-  </div>;
+  </Page>;
 }
 function Inbox() {
   const {domain} = useApp();
   const [offset, setOffset] = useState(0);
   const [data, reload, , error] = useLoad(() => api.get("/api/studio/inbox" + qs({domain,offset,limit:30})), [domain,offset]);
-  return <div className="studio"><Link path="studio">Knowledge Studio</Link><h1>Decision inbox</h1>
-    {error || !data ? <Load error={error} retry={reload}/> : <>
-      <div className="studio-panel flush">{data.rows.length ? data.rows.map(d => <div className="studio-list-row" key={d.session+d.id}>
+  return <Page className="studio"><PageHeader title="Decision inbox" back={<Link path="studio">Knowledge Studio</Link>} />
+    {error || !data ? <LoadState error={error} retry={reload}/> : <>
+      <Card as="div" className="flush">{data.rows.length ? data.rows.map(d => <ListRow key={d.session+d.id}>
         <div><Link path={`studio/${d.session}/review/${d.id}`}>{d.title}</Link><small>{d.session_title} · {pretty(d.role)}{d.status === "assigned" && " · "+d.note}</small></div>
-        <Status value={d.status}/></div>) : <p className="studio-empty">All decisions have been resolved.</p>}</div>
-      <Pager offset={offset} total={data.total} set={setOffset}/></>}</div>;
+        <Status value={d.status}/></ListRow>) : <EmptyState>All decisions have been resolved.</EmptyState>}</Card>
+      <Pager offset={offset} total={data.total} set={setOffset}/></>}</Page>;
 }
 function Landing() {
   const { user, domain, model } = useApp();
   const [data, reload, , error] = useLoad<Overview>(() => api.get("/api/studio"+qs({domain})), [domain]);
   const [offset,setOffset] = useState(0), [filter,setFilter] = useState("active");
-  if (error || !data) return <div className="studio"><Load error={error} retry={reload}/></div>;
+  if (error || !data) return <Page className="studio"><LoadState error={error} retry={reload}/></Page>;
   const sessions = data.sessions.filter(s => filter === "all" || (filter === "attention" ? s.open || s.state === "failed" || s.state === "repair_required" :
     !["published","cancelled"].includes(s.state)));
   const outstanding = data.sessions.filter(s => !["cancelled","published"].includes(s.state) && (s.open || s.error || s.state === "ready"));
-  return <div className="studio"><header className="studio-landing-head"><div>{model.elements.domain[domain]?.label && <span className="studio-context">{model.elements.domain[domain].label}</span>}
-    <h1>Knowledge Studio</h1><p>Build and maintain the business knowledge your data agent uses.</p></div>
-    {["developer","reviewer"].includes(user.role) && <div className="studio-toolbar"><Link path="studio/import" primary>Add queries</Link><Link path="studio/create">Create object</Link><Link path="studio/compare">Compare variants</Link></div>}</header>
-    <section className="studio-panel"><div className="studio-section-title"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
-      <div className="studio-metrics">{Object.entries({dataset:"Datasets",concept:"Business concepts",metric:"Metrics",query:"Queries"}).map(([k,l]) =>
-        <div key={k}><strong>{data.counts[k]}</strong><span>{l}</span></div>)}</div></section>
-    <section><div className="studio-section-title"><h2>Modeling sessions</h2><select aria-label="Filter sessions" value={filter} onChange={e => {setFilter(e.target.value);setOffset(0);}}>
+  return <Page className="studio"><PageHeader title="Knowledge Studio"
+    meta={model.elements.domain[domain]?.label}
+    actions={["developer","reviewer"].includes(user.role) && <>
+      <Link path="studio/import" variant="primary">Add queries</Link>
+      <Link path="studio/create" variant="default">Create object</Link>
+      <Link path="studio/compare" variant="default">Compare variants</Link>
+    </>} />
+    <Card><div className="section-heading"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
+      <div className="metrics">{Object.entries({dataset:"Datasets",concept:"Business concepts",metric:"Metrics",query:"Queries"}).map(([k,l]) =>
+        <Metric key={k} label={l}>{data.counts[k]}</Metric>)}</div></Card>
+    <section><div className="section-heading"><h2>Modeling sessions</h2><select aria-label="Filter sessions" value={filter} onChange={e => {setFilter(e.target.value);setOffset(0);}}>
       <option value="active">In progress</option><option value="attention">Needs attention</option><option value="all">All sessions</option></select></div>
-      {sessions.length ? <div className="studio-panel flush">{sessions.slice(offset,offset+30).map(s => <div className="studio-list-row" key={s.id}>
+      {sessions.length ? <Card as="div" className="flush">{sessions.slice(offset,offset+30).map(s => <ListRow key={s.id}>
         <div><Link path={`studio/${s.id}/${s.open ? "review" : s.state === "ready" || s.state === "approved" ? "publish" : "queries"}`}>{s.title}</Link>
-          <small>{s.total} {s.total === 1 ? "query" : "queries"} · Updated {date(s.updated_at)}</small></div><Status value={s.state}/></div>)}</div> :
-        <div className="studio-empty">{data.sessions.length ? "No sessions in this view." : "Your first modeling session starts with a business question and its SQL."}</div>}
+          <small>{s.total} {s.total === 1 ? "query" : "queries"} · Updated {date(s.updated_at)}</small></div><Status value={s.state}/></ListRow>)}</Card> :
+        <EmptyState>{data.sessions.length ? "No sessions in this view." : "Your first modeling session starts with a business question and its SQL."}</EmptyState>}
       <Pager offset={offset} total={sessions.length} set={setOffset}/></section>
-    {outstanding.length > 0 && <section><div className="studio-section-title"><h2>Needs attention</h2><Link path="studio/inbox">Open decision inbox</Link></div><div className="studio-panel flush">{outstanding.slice(0,10).map(s =>
-      <div className="studio-list-row" key={s.id}><Link path={`studio/${s.id}/${s.open ? "review" : s.error ? "queries" : "publish"}`}>{s.title}</Link>
-        <small>{s.error ? "Analysis needs attention" : s.open ? `${s.open} decisions to review` : "Ready for final review"}</small></div>)}</div></section>}
-    <section><h2>Explore knowledge</h2><div className="studio-explore">{[["studio/library","Query library and catalog"],["technical","Source metadata"],["model","Dataset relationships"],
-      ["verify","Verify and ask"],["changesets","Publication history"]].map(([url,title]) => <a key={url} href={href(url)}>{title}<span aria-hidden="true">↗</span></a>)}</div></section></div>;
+    {outstanding.length > 0 && <section><div className="section-heading"><h2>Needs attention</h2><Link path="studio/inbox">Open decision inbox</Link></div><Card as="div" className="flush">{outstanding.slice(0,10).map(s =>
+      <ListRow key={s.id}><Link path={`studio/${s.id}/${s.open ? "review" : s.error ? "queries" : "publish"}`}>{s.title}</Link>
+        <small>{s.error ? "Analysis needs attention" : s.open ? `${s.open} decisions to review` : "Ready for final review"}</small></ListRow>)}</Card></section>}
+    <section><h2>Explore knowledge</h2><div className="cluster">{[["studio/library","Query library and catalog"],["technical","Source metadata"],["model","Dataset relationships"],
+      ["verify","Verify and ask"],["changesets","Publication history"]].map(([url,title]) => <Link key={url} path={url} className="cluster">{title}<ArrowRight className="inline-icon" aria-hidden="true" /></Link>)}</div></section></Page>;
 }
 export function Studio() {
   const { route } = useApp();

@@ -1,10 +1,12 @@
+import { Activity, Check } from "../ui/icons";
+import { Alert, Badge, Button, Card, DataTable, EmptyState, Link, LoadState, Page, PageHeader, Toolbar } from "../ui";
 import { useEffect, useState } from "react";
 import { api, qs } from "../api";
 import { useApp } from "../state";
-import { Badge, DomainNotice, Grid, SqlView } from "../components";
+import { DomainNotice, ResultTable, SqlView } from "../components";
 
 import { findingKey, LICENSING_SAMPLES, type Sample } from "../workbench";
-import { objectPath, Link } from "./shared";
+import { objectPath } from "./shared";
 
 const GROUPS: [string, string][] = [
   ["dataset", "Datasets"],
@@ -25,12 +27,12 @@ const DIALECTS = ["sqlite", "tsql", "snowflake", "postgres", "databricks"];
 export function SqlTools({compare = false}: {compare?: boolean}) {
   const { status, route } = useApp();
   const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
-  return <div className="studio">
-    <Link path={route.query.get("from") || "studio/import"}>Return to query editor</Link>
-    <h1>{compare ? "Compare variants" : "SQL evidence"}</h1>
+  return <Page className="studio">
+    <PageHeader title={compare ? "Compare variants" : "SQL evidence"}
+      back={<Link path={route.query.get("from") || "studio/import"}>Return to query editor</Link>} />
     <DomainNotice action="stage findings from your SQL" />
     {compare ? <CompareView samples={samples.slice(0, status.profile === "clinvar" ? 2 : 4)} /> : <Evidence />}
-  </div>;
+  </Page>;
 }
 
 function Evidence() {
@@ -130,8 +132,8 @@ function Evidence() {
           <SqlView sql={sql} spans={allSpans} activeSpans={hover?.spans} onMarkClick={jumpTo} />
         </div>
         <div className="wb-right">
-          {result?.errors?.map((e: string, i: number) => <div key={i} className="err-text">{e}</div>)}
-          {!result && <div className="muted pad" role="status">{busy ? "Refreshing findings…" : "Open the query editor to inspect SQL evidence."}</div>}
+          {result?.errors?.map((e: string, i: number) => <Alert key={i} tone="danger">{e}</Alert>)}
+          {!result && (busy ? <LoadState label="Refreshing findings…" /> : <EmptyState>Open the query editor to inspect SQL evidence.</EmptyState>)}
           {result && (
             <div className="row between small wrap">
               <span>
@@ -140,9 +142,9 @@ function Evidence() {
                 {findings.filter((f: any) => f.severity === "conflict").length} conflict(s) with the published model
               </span>
               {safe.length > 0 && !readOnly && (
-                <button className="btn small" disabled={busy} onClick={() => apply(safe.map((finding: any) => ({ finding, option: finding.options[0] })))} title={"Accepts only findings with no conflict and no confirmation requirement:\n" + safe.map((f: any) => `• ${f.options[0].label}`).join("\n")}>
+                <Button size="small" disabled={busy} onClick={() => apply(safe.map((finding: any) => ({ finding, option: finding.options[0] })))} title={"Accepts only findings with no conflict and no confirmation requirement:\n" + safe.map((f: any) => `• ${f.options[0].label}`).join("\n")}>
                   Accept all safe ({safe.length})
-                </button>
+                </Button>
               )}
             </div>
           )}
@@ -158,36 +160,36 @@ function Evidence() {
               {f.detail && <div className="small pre">{f.detail}</div>}
               {f.evidence.map((e: any, i: number) =>
                 typeof e === "string" ? (
-                  <div key={i} className="evidence small">📊 {e}</div>
+                  <div key={i} className="evidence small"><Activity className="inline-icon" aria-hidden="true" /> {e}</div>
                 ) : e.crosstab ? (
                   <div key={i} className="evidence small">
                     Published “{e.crosstab.against}” vs this query:
-                    <Grid columns={["published", "query", "rows"]} rows={e.crosstab.rows} />
+                    <ResultTable columns={["published", "query", "rows"]} rows={e.crosstab.rows} />
                   </div>
                 ) : null,
               )}
               <div className="row gap wrap">
                 {f.targets.map(t => <Link key={t.ref} origin={origin(f,t.ref)} path={objectPath(t.ref,origin(f,t.ref),csId)}>Open {t.label}</Link>)}
-                {!readOnly && <button className="link small" onClick={() => {
+                {!readOnly && <Button variant="text" size="small" onClick={() => {
                   openAssistant();
                   setAssistantSeed(`Explain the finding “${f.title}” in my query. ${f.detail}`.trim());
-                }}>Ask assistant</button>}
+                }}>Ask assistant</Button>}
                 {applied[findingKey(f)] !== undefined ? (
                   <>
-                    <Badge kind={applied[findingKey(f)] ? "ok" : ""}>{applied[findingKey(f)] ? `✓ ${applied[findingKey(f)]}` : "not needed"}</Badge>
-                    {!applied[findingKey(f)] && <button className="link tiny" disabled={busy} onClick={() => { const { [findingKey(f)]: _, ...rest } = applied; setWorkbench(w => ({ ...w, decisions: rest })); }}>undo</button>}
+                    <Badge kind={applied[findingKey(f)] ? "ok" : ""}>{applied[findingKey(f)] ? <><Check aria-hidden="true" />{applied[findingKey(f)]}</> : "not needed"}</Badge>
+                    {!applied[findingKey(f)] && <Button variant="text" size="small" disabled={busy} onClick={() => { const { [findingKey(f)]: _, ...rest } = applied; setWorkbench(w => ({ ...w, decisions: rest })); }}>undo</Button>}
                   </>
                 ) : (
                   <>
                     {!readOnly && f.options.map((o: any, index: number) => (
-                      <div className="studio-evidence-option" key={o.label}><button className="btn small" disabled={busy} onClick={() => apply([{ finding: f, option: o }])}>
+                      <div className="evidence-option" key={o.label}><Button size="small" disabled={busy} onClick={() => apply([{ finding: f, option: o }])}>
                         {o.label}
                         {o.needs_confirmation_by && <span className="muted tiny"> · needs {o.needs_confirmation_by.replace("_", " ")}</span>}
-                      </button>{o.targets.map(t=><Link key={t.ref} origin={origin(f,t.ref)}
+                      </Button>{o.targets.map(t=><Link key={t.ref} origin={origin(f,t.ref)}
                         path={objectPath(t.ref,origin(f,t.ref),csId)+"&evidence="+encodeURIComponent(f.id)+"&option="+index+"&revision="+revision}>
                         Review proposed {t.label}</Link>)}</div>
                     ))}
-                    {f.options.length > 0 && <button className="link tiny" disabled={busy} onClick={() => setWorkbench(w => ({ ...w, decisions: { ...applied, [findingKey(f)]: "" } }))}>Not needed</button>}
+                    {f.options.length > 0 && <Button variant="text" size="small" disabled={busy} onClick={() => setWorkbench(w => ({ ...w, decisions: { ...applied, [findingKey(f)]: "" } }))}>Not needed</Button>}
                   </>
                 )}
               </div>
@@ -206,7 +208,7 @@ const keysText = (cell: any) =>
 
 /** Several queries that claim to answer the same question, side by side with the published model (design 5.6). */
 function CompareView({ samples }: { samples: Sample[] }) {
-  const { csId, setCsId, toast, refreshAll, domain, go, user } = useApp();
+  const { csId, setCsId, toast, refreshAll, domain, user } = useApp();
   const [variants, setVariants] = useState(() => samples.map((s, i) => ({ name: `Variant ${i + 1}`, sql: s.sql, dialect: s.dialect })));
   const [question, setQuestion] = useState(samples[0].question);
   const [editing, setEditing] = useState<number | null>(null);
@@ -249,10 +251,10 @@ function CompareView({ samples }: { samples: Sample[] }) {
 
   return (
     <>
-      <div className="row gap wrap">
-        <input className="grow" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="The business question all of these queries answer" />
-        <button className="btn primary" onClick={compare} disabled={busy || variants.length < 2}>{busy ? "Comparing…" : "Compare"}</button>
-      </div>
+      <Toolbar>
+        <input aria-label="Business question" className="grow" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="The business question all of these queries answer" />
+        <Button variant="primary" onClick={compare} disabled={busy || variants.length < 2}>{busy ? "Comparing…" : "Compare"}</Button>
+      </Toolbar>
       <div className="variant-list">
         {variants.map((v, i) => (
           <div key={i} className="variant">
@@ -261,23 +263,22 @@ function CompareView({ samples }: { samples: Sample[] }) {
               <select value={v.dialect} onChange={(e) => set(i, { dialect: e.target.value })}>
                 {DIALECTS.map((d) => <option key={d}>{d}</option>)}
               </select>
-              <button className="link small" onClick={() => setEditing(editing === i ? null : i)}>{editing === i ? "Hide SQL" : "Show / edit SQL"}</button>
+              <Button variant="text" size="small" onClick={() => setEditing(editing === i ? null : i)}>{editing === i ? "Hide SQL" : "Show / edit SQL"}</Button>
               {out?.variants[i]?.error && <Badge kind="err" title={out.variants[i].error}>error</Badge>}
               <div className="spacer" />
-              {variants.length > 2 && <button className="link small" onClick={() => { setVariants(variants.filter((_, n) => n !== i)); setOut(null); }}>Remove</button>}
+              {variants.length > 2 && <Button variant="text" size="small" onClick={() => { setVariants(variants.filter((_, n) => n !== i)); setOut(null); }}>Remove</Button>}
             </div>
             {editing === i && <textarea className="code short" value={v.sql} onChange={(e) => set(i, { sql: e.target.value })} spellCheck={false} />}
           </div>
         ))}
-        <button className="link small" onClick={() => { setVariants([...variants, { name: `Variant ${variants.length + 1}`, sql: "", dialect: samples[0]?.dialect || "tsql" }]); setEditing(variants.length); }}>+ Add a query</button>
+        <Button variant="text" size="small" onClick={() => { setVariants([...variants, { name: `Variant ${variants.length + 1}`, sql: "", dialect: samples[0]?.dialect || "tsql" }]); setEditing(variants.length); }}>+ Add a query</Button>
       </div>
-      {!out && <div className="muted pad">Compare the sample queries to see which records each returns and how often each record appears.</div>}
+      {!out && <EmptyState>Compare the sample queries to see which records each returns and how often each record appears.</EmptyState>}
       {out && (
         <>
           {out.variants.filter((v: any) => v.error).map((v: any) => <div key={v.name} className="err-text small">{v.name}: {v.error}</div>)}
           <h3>What each query does</h3>
-          <div className="grid-wrap tall">
-            <table className="grid compare">
+          <DataTable dense tall className="compare">
               <thead>
                 <tr><th>Element</th>{out.variants.map((v: any) => <th key={v.name}>{v.name}</th>)}<th>Published model</th></tr>
               </thead>
@@ -293,8 +294,7 @@ function CompareView({ samples }: { samples: Sample[] }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+            </DataTable>
           {out.notes.map((n: string, i: number) => <div key={i} className="muted small">{n}</div>)}
           {out.instances.length > 0 && (
             <>
@@ -302,8 +302,7 @@ function CompareView({ samples }: { samples: Sample[] }) {
               <div className="muted small">
                 Each query was run for every input combination in the data, not only the literals in the SQL. Cells list the {out.base?.identity.join(" + ")} returned; ×n means the record repeats.
               </div>
-              <div className="grid-wrap tall">
-                <table className="grid compare">
+              <DataTable dense tall className="compare">
                   <thead>
                     <tr><th /><th>Case</th>{out.variants.map((v: any) => <th key={v.name}>{v.name}</th>)}<th>Published model</th></tr>
                   </thead>
@@ -323,9 +322,8 @@ function CompareView({ samples }: { samples: Sample[] }) {
                       </tr>
                     ))}
                   </tbody>
-                </table>
-              </div>
-              <div className="card">
+                </DataTable>
+              <Card as="div">
                 <b>Which semantics are intended?</b>
                 <div className="row gap wrap">
                   {[...out.variants.filter((v: any) => !v.error).map((v: any) => v.name), "published"].map((n: string) => (
@@ -339,15 +337,15 @@ function CompareView({ samples }: { samples: Sample[] }) {
                   does not give that answer today, the new test fails in the change set until the model is corrected — that is the point.
                 </div>
                 <div className="row gap">
-                  <button className="btn primary" disabled={!chosen.length || user.role === "viewer"} onClick={createTests}>Create counterexample tests ({chosen.length})</button>
+                  <Button variant="primary" disabled={!chosen.length || user.role === "viewer"} onClick={createTests}>Create counterexample tests ({chosen.length})</Button>
                   {made && (
                     <span className="small">
                       {made.proposals.length} test(s) proposed{made.skipped.length > 0 && `, ${made.skipped.length} skipped (question not understood)`} —{" "}
-                      <a onClick={() => go(`changesets/${made.change_set_id}`)}>review {made.change_set_id}</a>
+                      <Link path={`changesets/${made.change_set_id}`}>review {made.change_set_id}</Link>
                     </span>
                   )}
                 </div>
-              </div>
+              </Card>
             </>
           )}
         </>

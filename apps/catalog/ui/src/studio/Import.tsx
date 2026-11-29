@@ -1,9 +1,10 @@
+import { Alert, Button, Card, Disclosure, Field, Link, LoadState, Page, PageHeader, SaveBar, Toolbar } from "../ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, qs } from "../api";
-import { Grid } from "../components";
+import { ResultTable } from "../components";
 import { LICENSING_SAMPLES, newWorkbench, type Sample } from "../workbench";
 import { useApp, useLoad, useStudioFocus } from "../state";
-import { Advanced, Link, Load, type Overview, type Workspace } from "./shared";
+import { type Overview, type Workspace } from "./shared";
 
 type Pair = { question: string; sql: string; dialect: string; connection: string };
 const commentQuestion = (sql: string) => (sql.match(/^\s*--[ \t]*([^\r\n]+)/)?.[1].trim() || "").slice(0,2000);
@@ -58,7 +59,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
   }, [copy]);
   const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
   const saved = Object.values<any>(model.elements.reference_query).filter(q => q.domain === (session?.domain || dom));
-  if (error || !overview) return <Load error={error} retry={reload}/>;
+  if (error || !overview) return <LoadState error={error} retry={reload}/>;
   const add = (incoming: Pair[]) => {
     setRows(old => [...old.filter(r => r.question || r.sql), ...incoming.map(r=>({...r,question:r.question || commentQuestion(r.sql)}))]);
   };
@@ -118,54 +119,54 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
     } catch (e: any) { setIssue(e.message); }
     finally { setBusy(false); }
   };
-  return <div className="studio"><Link path="studio">Knowledge Studio</Link><header><h1>Add queries</h1>
-    <p>{targetCs ? `Findings will use draft ${targetCs}.` : "A change set will be created when you first stage a finding."} <Link path="studio/compare">Compare variants</Link></p></header>
-    {wrongDraft && <p className="studio-alert">This session uses a different draft. <button className="link" onClick={()=>setCsId(targetCs)}>
-      Use {targetCs || "published catalog"}</button></p>}
-    <form onSubmit={submit} className="studio-form"><fieldset disabled={busy || wrongDraft || !["developer", "reviewer"].includes(user.role)}>
-      {!session && <div className="studio-toolbar"><label>Session name<input maxLength={180} value={title} onChange={e => setTitle(e.target.value)} placeholder={rows[0]?.question || "Defaults to the first business question"}/></label>
-        <label>Domain{Object.keys(model.elements.domain).length ? <select value={dom} onChange={e => setDom(e.target.value)}>
+  return <Page className="studio"><PageHeader title="Add queries" back={<Link path="studio">Knowledge Studio</Link>}
+    meta={<>{targetCs ? `Findings will use draft ${targetCs}.` : "A change set will be created when you first stage a finding."} <Link path="studio/compare">Compare variants</Link></>} />
+    {wrongDraft && <Alert>This session uses a different draft. <Button variant="text" onClick={()=>setCsId(targetCs)}>
+      Use {targetCs || "published catalog"}</Button></Alert>}
+    <form onSubmit={submit} className="stack"><fieldset className="stack" disabled={busy || wrongDraft || !["developer", "reviewer"].includes(user.role)}>
+      {!session && <Toolbar className="field-toolbar"><Field>Session name<input maxLength={180} value={title} onChange={e => setTitle(e.target.value)} placeholder={rows[0]?.question || "Defaults to the first business question"}/></Field>
+        <Field label="Domain">{Object.keys(model.elements.domain).length ? <select value={dom} onChange={e => setDom(e.target.value)}>
           {Object.values<any>(model.elements.domain).map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select> :
-          <input value={dom} onChange={e => setDom(e.target.value)} placeholder="general" pattern="[A-Za-z0-9_-]+"/>}</label></div>}
-      <div className="studio-section-title"><h2>Imported queries</h2><div className="studio-toolbar">
+          <input value={dom} onChange={e => setDom(e.target.value)} placeholder="general" pattern="[A-Za-z0-9_-]+"/>}</Field></Toolbar>}
+      <div className="section-heading"><h2>Imported queries</h2><Toolbar>
         <input type="file" ref={file} hidden multiple accept=".sql,.csv,.json" onChange={e => upload(e.target.files)}/>
-        <button type="button" className="btn" onClick={() => file.current?.click()}>Upload files</button>
+        <Button type="button" onClick={() => file.current?.click()}>Upload files</Button>
         {!!samples.length && <select aria-label="Load sample query" value="" onChange={e => {
           const sample: Sample = samples[Number(e.target.value)];
           add([{...blank(), question: sample.question, sql: sample.sql, dialect: sample.dialect}]);
         }}><option value="">Load a sample…</option>{samples.map((v: Sample,i: number) => <option key={i} value={i}>{v.name}</option>)}</select>}
         {!!saved.length && <select aria-label="Import a catalog query" value="" onChange={e => {
           const s = saved.find(q => q.id === e.target.value); if (s) add([{...blank(), question:s.question, sql:s.sql, dialect:s.dialect}]);
-        }}><option value="">From query library…</option>{saved.map(q => <option key={q.id} value={q.id}>{q.question || q.id}</option>)}</select>}</div></div>
-      {rows.map((r, i) => <div className="studio-panel import-record" key={i} onFocus={() => setActiveRow(i)}>
-        <label>Business question <span className="sr-only">{i+1}</span><input required maxLength={2000} value={r.question} onChange={e => set(i, { question: e.target.value })}/></label>
-        <label>SQL <span className="sr-only">{i+1}</span><textarea required rows={5} maxLength={64000} spellCheck={false} className="mono" value={r.sql} onChange={e => set(i, { sql: e.target.value })}/></label>
-        <div className="studio-toolbar"><label>Source<select required value={r.connection || overview.connection} onChange={e => set(i, {connection:e.target.value})}>
+        }}><option value="">From query library…</option>{saved.map(q => <option key={q.id} value={q.id}>{q.question || q.id}</option>)}</select>}</Toolbar></div>
+      {rows.map((r, i) => <Card as="div" className="stack" key={i} onFocus={() => setActiveRow(i)}>
+        <Field>Business question <span className="sr-only">{i+1}</span><input required maxLength={2000} value={r.question} onChange={e => set(i, { question: e.target.value })}/></Field>
+        <Field>SQL <span className="sr-only">{i+1}</span><textarea required rows={5} maxLength={64000} spellCheck={false} className="mono" value={r.sql} onChange={e => set(i, { sql: e.target.value })}/></Field>
+        <Toolbar className="field-toolbar"><Field>Source<select required value={r.connection || overview.connection} onChange={e => set(i, {connection:e.target.value})}>
           {r.connection && r.connection !== overview.connection && <option value={r.connection} disabled>{r.connection} (unavailable)</option>}
-          <option value={overview.connection}>{overview.connection}</option></select></label>
-          <label>Dialect<select value={r.dialect} onChange={e => set(i, {dialect:e.target.value})}><option value="tsql">T-SQL</option><option value="sqlite">SQLite</option>{["postgres","snowflake","databricks"].map(d => <option key={d}>{d}</option>)}</select></label>
-          <button type="button" className="btn" disabled={!r.sql.trim()} onClick={async () => {
+          <option value={overview.connection}>{overview.connection}</option></select></Field>
+          <Field>Dialect<select value={r.dialect} onChange={e => set(i, {dialect:e.target.value})}><option value="tsql">T-SQL</option><option value="sqlite">SQLite</option>{["postgres","snowflake","databricks"].map(d => <option key={d}>{d}</option>)}</select></Field>
+          <Button type="button" disabled={!r.sql.trim()} onClick={async () => {
             setBusy(true); setIssue("");
             try { setPreview({row:r, result:await api.post("/api/extract/run",{sql:r.sql,dialect:r.dialect})}); }
             catch(e:any) {setIssue(e.message);} finally {setBusy(false);}
-          }}>Preview rows</button>
-          <button type="button" className="link" disabled={!r.sql.trim() || !domain} onClick={()=>inspectQuery(r)}>Inspect SQL evidence</button>
-          <button type="button" className="link" onClick={() => { setActiveRow(i); openAssistant(); }}>Ask assistant</button>
-          {rows.length > 1 && <button type="button" className="link" onClick={() => {
+          }}>Preview rows</Button>
+          <Button variant="text" type="button" disabled={!r.sql.trim() || !domain} onClick={()=>inspectQuery(r)}>Inspect SQL evidence</Button>
+          <Button variant="text" type="button" onClick={() => { setActiveRow(i); openAssistant(); }}>Ask assistant</Button>
+          {rows.length > 1 && <Button variant="text" type="button" onClick={() => {
             setRows(rows.filter((_, n) => n !== i));
             setActiveRow(Math.min(i, rows.length - 2));
-          }}>Remove</button>}</div>
+          }}>Remove</Button>}</Toolbar>
         {preview?.row === r && <section aria-label="Query preview"><h3>Result preview</h3>
-          <Grid columns={preview.result.columns} rows={preview.result.rows} max={50}/></section>}
+          <ResultTable columns={preview.result.columns} rows={preview.result.rows} max={50}/></section>}
         {!["tsql","sqlite"].includes(r.dialect) && <p>Preview and inspect this dialect here. Modeling sessions support T-SQL and SQLite.</p>}
-      </div>)}
-      <button className="btn" type="button" onClick={() => setRows([...rows, blank()])}>Add another query</button>
-      {!session && <Advanced title="Reporting scope and supporting documentation"><label>Reporting scope<input value={scope} maxLength={1000} onChange={e => setScope(e.target.value)}/></label>
-        <label>Supporting documentation<textarea rows={4} value={documentation} maxLength={16000} onChange={e => setDoc(e.target.value)}/></label></Advanced>}
-      {!session && status.llm?.configured && <label className="studio-check"><input type="checkbox" checked={infer} onChange={e => setInfer(e.target.checked)}/>
+      </Card>)}
+      <Button type="button" onClick={() => setRows([...rows, blank()])}>Add another query</Button>
+      {!session && <Disclosure title="Reporting scope and supporting documentation"><Field>Reporting scope<input value={scope} maxLength={1000} onChange={e => setScope(e.target.value)}/></Field>
+        <Field>Supporting documentation<textarea rows={4} value={documentation} maxLength={16000} onChange={e => setDoc(e.target.value)}/></Field></Disclosure>}
+      {!session && status.llm?.configured && <label className="check"><input type="checkbox" checked={infer} onChange={e => setInfer(e.target.checked)}/>
         Use {status.llm.model} to interpret the submitted SQL, questions and documentation</label>}
-      {issue && <p role="alert" className="studio-alert">{issue}</p>}
-      <button type="submit" className="btn primary" disabled={rows.some(r => !["tsql","sqlite"].includes(r.dialect) || !r.sql.trim() || !r.question.trim() || (r.connection && r.connection !== overview.connection))}>
-        {busy ? "Working…" : "Analyze queries"}</button>
-    </fieldset></form></div>;
+      {issue && <Alert tone="danger" role="alert">{issue}</Alert>}
+      <SaveBar><Button variant="primary" type="submit" disabled={rows.some(r => !["tsql","sqlite"].includes(r.dialect) || !r.sql.trim() || !r.question.trim() || (r.connection && r.connection !== overview.connection))}>
+        {busy ? "Working…" : "Analyze queries"}</Button></SaveBar>
+    </fieldset></form></Page>;
 }

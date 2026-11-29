@@ -1,3 +1,4 @@
+import { Button, Link, Toolbar } from "../ui";
 import { useState } from "react";
 import { Background, Controls, MarkerType, Position, ReactFlow, type Edge, type Node } from "@xyflow/react";
 import { api, qs } from "../api";
@@ -35,10 +36,10 @@ function Diagram({ focus, direct, direction, session, cs, url }: Pick<Props, "fo
       sourcePosition: Position.Right, targetPosition: Position.Left, style: {pointerEvents: "auto"},
       className: depth === 0 ? "studio-graph-focus" : undefined,
       data: { label: <>
-        {depth === 0 ? <strong>{item.label}</strong> : <a className="nodrag nopan" href={url(item.ref)}>{item.label}</a>}
-        {depth === 1 && <button type="button" className="link nodrag nopan" aria-expanded={isOpen}
+        {depth === 0 ? <strong>{item.label}</strong> : <Link className="nodrag nopan" href={url(item.ref)}>{item.label}</Link>}
+        {depth === 1 && <Button variant="text" type="button" className="nodrag nopan" aria-expanded={isOpen}
           aria-label={(isOpen ? "Collapse" : "Expand") + " dependencies of " + item.label}
-          onClick={() => expand(isOpen ? null : item.ref)}>{isOpen ? "Collapse" : "Expand"}</button>}
+          onClick={() => expand(isOpen ? null : item.ref)}>{isOpen ? "Collapse" : "Expand"}</Button>}
       </> } });
   };
   const connect = (parent: string, item: Item) => {
@@ -63,7 +64,7 @@ function Diagram({ focus, direct, direction, session, cs, url }: Pick<Props, "fo
         <Background/><Controls showInteractive={false}/>
       </ReactFlow>
     </div>
-    {expanded && (error ? <p role="alert">{error} <button className="link" onClick={retry}>Retry</button></p> :
+    {expanded && (error ? <p role="alert">{error} <Button variant="text" onClick={retry}>Retry</Button></p> :
       <small role="status">{loading || extra?.ref !== expanded ? "Loading dependencies…" :
         next.length === 0 ? "This definition has no further dependencies in this direction." :
         `Showing ${shown.length} of ${next.length} related definitions at the next level.`}</small>)}
@@ -78,7 +79,7 @@ export function Dependencies(props: Props) {
   const matching = all.filter(d => (!type || kind(d.ref) === type) && (!scope || layer(d.ref) === scope) &&
     (d.label + " " + d.ref).toLowerCase().includes(search.trim().toLowerCase()));
   const direct = matching.slice(offset, offset + pageSize);
-  return <div className="studio-dependencies"><div className="studio-toolbar">
+  return <div className="stack"><Toolbar>
     <select aria-label="Dependency direction" value={direction} onChange={e => {
       setDirection(e.target.value as Direction); setType(""); setOffset(0);
     }}><option value="upstream">Depends on</option><option value="downstream">Used by</option></select>
@@ -88,13 +89,13 @@ export function Dependencies(props: Props) {
     <select aria-label="Dependency layer" value={scope} onChange={e => {setScope(e.target.value); setOffset(0);}}>
       <option value="">All layers</option><option value="business">Business</option><option value="logical">Logical</option><option value="technical">Technical</option></select>
     <input aria-label="Filter dependencies" placeholder="Search dependencies…" value={search} onChange={e => {setSearch(e.target.value); setOffset(0);}}/>
-    <button type="button" className="btn small" aria-pressed={diagram} onClick={() => setDiagram(!diagram)}>{diagram ? "Show list" : "Show diagram"}</button>
-  </div>
+    <Button size="small" type="button" aria-pressed={diagram} onClick={() => setDiagram(!diagram)}>{diagram ? "Show list" : "Show diagram"}</Button>
+  </Toolbar>
     {!matching.length ? <p>No matching dependencies.</p> : diagram ?
       <Diagram key={direction + direct.map(d => d.ref).join("|")} focus={props.focus} direct={direct} direction={direction} session={props.session} cs={props.cs} url={props.url}/> :
-      <ul className="studio-tree">{direct.map(d => <li key={d.ref}><a href={props.url(d.ref)}>{d.label}</a></li>)}</ul>}
-    {matching.length > pageSize && <div className="studio-toolbar"><button className="btn small" disabled={!offset}
-      onClick={() => setOffset(offset - pageSize)}>Previous</button><span>{offset + 1}–{offset + direct.length} of {matching.length}</span>
-      <button className="btn small" disabled={offset + direct.length >= matching.length} onClick={() => setOffset(offset + pageSize)}>Next</button></div>}
+      <ul className="studio-tree">{direct.map(d => <li key={d.ref}><Link href={props.url(d.ref)}>{d.label}</Link></li>)}</ul>}
+    {matching.length > pageSize && <Toolbar><Button size="small" disabled={!offset}
+      onClick={() => setOffset(offset - pageSize)}>Previous</Button><span>{offset + 1}–{offset + direct.length} of {matching.length}</span>
+      <Button size="small" disabled={offset + direct.length>= matching.length} onClick={() => setOffset(offset + pageSize)}>Next</Button></Toolbar>}
   </div>;
 }

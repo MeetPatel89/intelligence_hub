@@ -359,7 +359,7 @@ function DraftCode({ ds }: { ds: any }) {
 }
 
 function Code({ ds }: { ds: any }) {
-  const { csId, setCsId, toast, refreshAll, go } = useApp();
+  const { csId, setCsId, toast, refreshAll } = useApp();
   const [format, setFormat] = useState("yaml");
   const [notice, setNotice] = useState<any>(null);
   // A validation error points at a key path; the same thing can be fixed in the matching tab.

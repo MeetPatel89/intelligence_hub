@@ -1,9 +1,9 @@
-import { Alert, Button, Card, DataTable, EmptyState, Link, ListRow, Page, PageHeader } from "../ui";
+import { Alert, Badge, Button, Card, DataTable, Disclosure, EmptyState, Link, ListRow, Page, PageHeader } from "../ui";
 import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { AnswerForm, Badge, Collapsible, Issues, ROLE_LABEL, refLabel } from "../components";
+import { AnswerForm, Issues, ROLE_LABEL, refLabel } from "../components";
 
 import { DomainUsage } from "../usage";
 
@@ -137,7 +137,7 @@ export function Home() {
         </Card>
         {user.role !== "viewer" && <DomainUsage domain={domain} />}
         {user.role !== "viewer" && assistantMetrics && <Card>
-          <Collapsible title="Assistant review outcomes">
+          <Disclosure title="Assistant review outcomes">
             <p className="small muted">{assistantMetrics.runs} assistant turns in this domain. Acceptance uses reviewed proposals only; pending proposals are counted separately.</p>
             {assistantMetrics.proposals.length > 0 ? <DataTable dense tall>
               <thead><tr><th>Mode / kind</th><th>Accepted</th><th>Rejected</th><th>Pending</th><th>Accepted with edits</th><th>Acceptance</th></tr></thead>
@@ -150,10 +150,10 @@ export function Home() {
             <p className="small">Questions: {assistantMetrics.questions.answered} answered · {assistantMetrics.questions.open} open · {assistantMetrics.questions.abandoned} closed without an answer.</p>
             {assistantMetrics.proposals.flatMap((group: any) => group.rejection_reasons).map((reason: string, i: number) =>
               <div key={i} className="small muted">Rejection: {reason}</div>)}
-          </Collapsible>
+          </Disclosure>
         </Card>}
         {!blank && <Card>
-          <Collapsible title="Demo walkthrough">
+          <Disclosure title="Demo walkthrough">
           <ol className="demo">
             {(clinvar ? CLINVAR_WALKTHROUGH : DEMO).map(([t, d]) => (
               <li key={t}>
@@ -161,7 +161,7 @@ export function Home() {
               </li>
             ))}
           </ol>
-          </Collapsible>
+          </Disclosure>
         </Card>}
       </div>
     </Page>

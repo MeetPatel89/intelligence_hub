@@ -1,14 +1,14 @@
-import { Button, Card, EmptyState, Link, Page, PageHeader } from "../ui";
+import { Badge, Button, Card, Disclosure, EmptyState, Link, Page, PageHeader } from "../ui";
 import { RefLink } from "../components";
 import { useState } from "react";
 import { api } from "../api";
 import { useApp, useLoad } from "../state";
-import { Badge, Collapsible, ProposalCards, RichText, refLabel } from "../components";
+import { ProposalCards, RichText, refLabel } from "../components";
 
 const TRIAGE = ["model_defect", "agent_misuse", "ambiguity", "data_defect", "not_a_defect", "needs_review"];
 
 export function IssuesPage() {
-  const { go, setCsId, toast, refreshAll, user, openRef, model } = useApp();
+  const { setCsId, toast, refreshAll, user, model } = useApp();
   const [list, reload] = useLoad(() => api.get("/api/corrections"), []);
   const [fix, setFix] = useState<Record<string, any>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -53,14 +53,14 @@ export function IssuesPage() {
           </div>
           <div><b>Saw:</b> {c.observed}</div>
           <div><b>Expected:</b> {c.expected}</div>
-          <Collapsible title="Trace">
+          <Disclosure title="Trace">
             <ol className="steps">
               {(c.trace?.steps || []).map((s: any, i: number) => (
                 <li key={i} className={i === c.step_index ? "flagged" : ""}>{s.text}</li>
               ))}
             </ol>
             <div className="small">Result: {c.trace?.row_count} rows, model v{c.trace?.model_version ?? "draft"}</div>
-          </Collapsible>
+          </Disclosure>
           {c.status !== "resolved" && (
             <div className="row gap">
               <Button variant="primary" size="small" disabled={busy === c.id || user.role === "viewer"} onClick={() => draftFix(c.id)}>

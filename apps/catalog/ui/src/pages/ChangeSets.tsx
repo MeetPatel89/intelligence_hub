@@ -58,7 +58,7 @@ export function ChangeSets() {
 
 export function ChangeSetReview({ id }: { id: string }) {
   const { prompt } = useDialogs();
-  const { user, toast, refreshAll, csId, setCsId, openRef, model: draftModel } = useApp();
+  const { user, toast, refreshAll, csId, setCsId, model: draftModel } = useApp();
   const [data, reload, loading] = useLoad(() => api.get(`/api/changesets/${id}`), [id]);
   const [tab, setTab] = useState("Business view");
   const [publishErr, setPublishErr] = useState<any>(null);

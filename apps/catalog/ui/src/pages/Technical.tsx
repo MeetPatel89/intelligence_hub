@@ -3,7 +3,7 @@ import { Alert, Badge, Button, Card, DataTable, EmptyState, Link, LoadState, Pag
 import { useState } from "react";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { DomainNotice, Grid } from "../components";
+import { DomainNotice, ResultTable } from "../components";
 
 export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => void} = {}) {
   const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
@@ -86,7 +86,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
                 {profile.top_values.map((v: any) => `${v.value} (${v.count})`).join(", ")}
               </Card>
             )}
-            {sample && <><h4>Sample</h4><Grid columns={sample.columns} rows={sample.rows} /></>}
+            {sample && <><h4>Sample</h4><ResultTable columns={sample.columns} rows={sample.rows} /></>}
           </div>
         )}
       </div>}

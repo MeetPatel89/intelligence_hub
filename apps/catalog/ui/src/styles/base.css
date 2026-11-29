@@ -25,3 +25,14 @@ fieldset { min-inline-size: 0; margin: 0; border: 0; padding: 0; }
 legend { padding: 0; font-weight: 650; }
 input, select, textarea { min-width: 0; max-width: 100%; }
 input:not([type="checkbox"], [type="radio"]), select { min-height: var(--control-h); }
+
+.sr-only {
+  position: absolute;
+  width: var(--line);
+  height: var(--line);
+  padding: 0;
+  margin: calc(-1 * var(--line));
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
