@@ -159,19 +159,21 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .ds-node-head { flex-wrap: wrap; }
 .flow { min-height: var(--size-320); }
 .flow, .studio-dependency-graph {
-  --xy-background-color-default: var(--bg);
-  --xy-node-background-color-default: var(--surface);
-  --xy-node-color-default: var(--text);
-  --xy-edge-label-color-default: var(--text);
-  --xy-edge-label-background-color-default: var(--surface);
-  --xy-edge-stroke-default: var(--text-muted);
-  --xy-edge-stroke-selected-default: var(--accent);
-  --xy-handle-background-color-default: var(--accent);
-  --xy-controls-button-background-color-default: var(--surface);
-  --xy-controls-button-background-color-hover-default: var(--surface-subtle);
-  --xy-controls-button-color-default: var(--text);
-  --xy-controls-button-border-color-default: var(--border);
+  --xy-background-color: var(--bg);
+  --xy-node-background-color: var(--surface);
+  --xy-node-color: var(--text);
+  --xy-edge-label-color: var(--text);
+  --xy-edge-label-background-color: var(--surface);
+  --xy-edge-stroke: var(--text-muted);
+  --xy-edge-stroke-selected: var(--accent);
+  --xy-handle-background-color: var(--accent);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--surface-subtle);
+  --xy-controls-button-color: var(--text);
+  --xy-controls-button-border-color: var(--border);
+  --xy-attribution-background-color: var(--surface);
 }
+.react-flow .react-flow__attribution a { color: var(--text-muted); font-size: var(--text-xs); }
 @media (max-width: 56.25em) {
   .home-columns { grid-template-columns: minmax(0, 1fr); }
 }

@@ -39,7 +39,19 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   return <>
     {open && <div className="navigation-scrim" onClick={onClose} />}
     <aside id="catalog-navigation" className={`sidebar ${open ? "open" : ""}`} onKeyDown={event => {
-      if (open && event.key === "Escape") onClose();
+      const closeButton = brand.current?.querySelector("button");
+      if (!open || !closeButton?.getClientRects().length) return;
+      if (event.key === "Escape") onClose();
+      if (event.key !== "Tab") return;
+      const links = event.currentTarget.querySelectorAll<HTMLAnchorElement>("a[href]");
+      const last = links[links.length - 1];
+      if (event.shiftKey && event.target === links[0]) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && event.target === last) {
+        event.preventDefault();
+        links[0].focus();
+      }
     }}>
       <div className="sidebar-brand" ref={brand}>
         <Link path="home" onClick={event => { if (isPlainClick(event)) onClose(); }}><Layers aria-hidden="true" />Semantic Catalog</Link>

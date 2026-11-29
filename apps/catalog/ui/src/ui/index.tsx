@@ -1,5 +1,5 @@
 import {
-  useId, useState, type ComponentPropsWithoutRef, type ReactNode,
+  useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode,
 } from "react";
 import { ArrowLeft, ChevronDown, ChevronRight } from "./icons";
 
@@ -92,7 +92,17 @@ export function Tabs({ tabs, active, onChange, label }: {
 }
 
 export function TabNav({ children, className, ...props }: ComponentPropsWithoutRef<"nav">) {
-  return <nav {...props} className={classes("tabs", className)}>{children}</nav>;
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = ref.current!;
+    const current = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!current) return;
+    const left = current.offsetLeft;
+    const right = left + current.offsetWidth;
+    if (left < nav.scrollLeft) nav.scrollLeft = left;
+    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
+  }, [children]);
+  return <nav {...props} ref={ref} className={classes("tabs", className)}>{children}</nav>;
 }
 
 export function DataTable({ dense, editable, tall, className, children, ...props }:
