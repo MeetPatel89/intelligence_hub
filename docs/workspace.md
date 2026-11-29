@@ -118,15 +118,15 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    resolves catalog references into SQL and `runtime.py` executes the query
    through the chosen source. The API returns both the results and their trace.
 
-### Follow a workbench edit
+### Follow a Knowledge Studio edit
 
 `CatalogProvider` owns the editor and its last extraction. The per-profile
 `<profile>.workbench` browser storage entry holds only SQL, dialect and question.
-Findings and decisions live in memory. The query picker's saved entries come from
+The SQL evidence panel keeps quick decisions in memory. Studio sessions persist their findings and decisions on the server. The query picker's saved entries come from
 `model.elements.reference_query` in the selected domain and change set.
 
 `GET /api/model` includes `cs_id` and a `draft_revision` fingerprint of the
-model elements. Returning to the workbench checks the current revision. The
+model elements. Returning to SQL evidence checks the current revision. The
 extract view refreshes findings after an option is staged or the revision
 changes. A decision belongs to this query, domain and change set and uses
 the finding kind, title and SQL spans so it can survive renumbering. The
@@ -135,7 +135,7 @@ query, finding and options the assistant is permitted to act on.
 
 `POST /api/assistant` and `/api/assistant/context` accept an optional
 `workbench` object with `sql`, `dialect` and `question`. The panel sends it
-from the single-query editor. The full query counts against the required
+from the query editor, SQL evidence, and the source query selected for a session finding. The full query counts against the required
 context budget. Extraction and Technical catalog discovery use the backend's
 configured source identity. Applying an extracted option writes to the
 local catalog. [Semantic tool contracts](../packages/ihub-semantic/README.md#workbench-authoring)
@@ -305,8 +305,12 @@ profile explicitly when the service manager chooses the working directory.
 
 ## Query-first knowledge authoring
 
-Knowledge Studio uses the same catalog proposals, domain model, source adapters
-and injected AI services as the workbench. Its workflow, immutable input
+Knowledge Studio combines query import, SQL evidence, comparison and direct catalog editing.
+The UI creates selective sessions against the current draft. Staging checks the session
+revision and draft fingerprint and includes required dependencies. The object editor
+uses canonical catalog references, including field and relationship IDs. Opening a
+finding previews its form. Saving writes to the same change set. A return link restores the
+original stage and finding. Its workflow, immutable input
 artifacts, revision guards, optional gateway identity and API routes are
 documented in the [implementation and operations guide](knowledge_studio.md).
 Run a disposable two-query workspace with

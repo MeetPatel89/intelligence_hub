@@ -32,12 +32,14 @@ root and standalone installs default to the working directory.
 precedence over values in `.env`. See the repository README for SQL
 credentials, available profiles and the authoring workflow.
 
-Query workbench and Technical catalog offer **Create domain** when the
-workspace has none. In the single-query editor, taking an extraction option
-refreshes findings against the draft. You can leave to edit a dataset and
-return to the same SQL. The browser retains the SQL, dialect and question per
-profile on reload. **Saved queries** comes from the active domain's catalog
-definitions and includes pending changes in the selected change set.
+Open **Knowledge Studio → Add queries** to preview SQL, inspect evidence, compare
+variants or analyze a batch. **Create object** opens catalog forms directly. From a
+finding, open the proposed object or one of its dependencies, save into the selected
+change set and use **Return to findings** to continue reviewing. An unsaved form can
+be closed without staging. The SQL comment on the first line supplies a question by
+default. Session inputs persist on the server after analysis. The browser also retains
+unfinished import rows and the last SQL editor contents. Existing `#/query` and
+`#/query?mode=compare` links open the corresponding Studio views.
 
 `POST /api/assistant` and its context preview accept, for example,
 `"workbench": {"sql": "SELECT COUNT(*) FROM permits", "dialect": "tsql", "question": "How many permits?"}`.
@@ -45,7 +47,7 @@ definitions and includes pending changes in the selected change set.
 requests can propose an extraction option for review. The backend includes
 the current workbench SQL in model context and logs provider exceptions while
 returning a short category and recovery advice to the panel.
-[Workbench walkthrough](../../docs/azure_sql_workspace.md#discuss-a-workbench-finding)
+[SQL evidence walkthrough](../../docs/azure_sql_workspace.md#discuss-a-workbench-finding)
 
 ## Model selection and startup
 

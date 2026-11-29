@@ -102,10 +102,13 @@ from the domain wheel and lets the application own live provider selection.
 
 ## Query-first builder
 
-`ihub_semantic.studio` adds a durable batch workflow over the existing
+`ihub_semantic.studio` supports individual queries and durable batch sessions over the existing
 proposal store. Its version-one query definition extends `reference_query`.
 Rules and business concepts share normal catalog history and YAML export.
-The standalone analyzer retains scoped SQLGlot evidence. The compiler binds
+Selective staging uses an ordinary change set and records the generated bodies and
+proposal IDs owned by each session. Only selected objects and their dependencies
+are merged into the current draft. `count_non_null` binds the counted column and
+its metric-specific population filters. The standalone analyzer retains scoped SQLGlot evidence. The compiler binds
 approved fields, vocabularies, predicates, matching rules and metric grain.
 Checkpoints and immutable artifacts live in additional SQLite tables created
 by `store.init()`. Published recipe execution requires an exact approval

@@ -119,21 +119,23 @@ The persona selector controls the prototype's authoring roles. The Azure SQL con
 ## Create your domain
 
 1. Select **j.doe — Developer** in the top-right persona selector.
-2. In **Query workbench** or **Technical catalog**, choose **Create domain** in the notice above the workspace. You can also use **Domain → + New domain…** in the header.
+2. In **Knowledge Studio → Create object**, choose **Domain**, or use **Create domain** in the **Technical catalog** notice. You can also use **Domain → + New domain…** in the header.
 3. Enter a business-area name, such as `Producer licensing`. The app derives its ID from the name.
 4. The app selects the proposed domain and opens a change set if needed. Creating it from the notice keeps you on the same page with your SQL or table selection. Keep that change set active while building the domain.
 5. Open **Domain & values**, enter its purpose and save with **Save to change set**. You can add example questions as you decide which questions your model should support.
 
 The active change set gives you a draft view of proposed definitions. The header's published option lets you view the last published version. You can build and inspect the draft before accepting its proposals.
 
-## Run your SQL in Query workbench
+## Run your SQL in Knowledge Studio
 
-Open **Query workbench** from the left navigation. On first use the blank profile starts with an empty custom query and the `tsql` dialect. The browser remembers your SQL, dialect and question for each profile, including across reloads. Findings and local decisions survive navigation within the tab. After a browser reload, click **Extract** to reconstruct findings for the current draft.
+Open **Knowledge Studio → Add queries**. The blank profile starts with the T-SQL
+dialect. The browser retains your SQL, dialect and question across reloads. Saved
+sessions retain their registered inputs, findings and review decisions.
 
 1. Paste a trusted SELECT query, including any CTEs or joins it needs.
 2. Keep **tsql** selected for Azure SQL syntax such as `TOP`, bracketed identifiers and T-SQL date functions.
 3. Enter the business question the query answers in the question input.
-4. Click **Run** and inspect the result preview. This works before you create datasets.
+4. Click **Preview rows** and inspect the result preview. This works before you create datasets.
 5. Confirm the result grain and the values you expect before extracting definitions.
 
 Each run permits one read-only SELECT statement, has a five-second execution budget and returns up to 200 rows to the UI. The preview grid displays the first 50. A truncated preview requires a more selective query or an aggregate when checking counts. Write queries against the configured schema. `GO` batch separators belong in database scripts.
@@ -151,15 +153,15 @@ The supplied baseline returns 1,000 agents for 1001 and 100 agencies for 1002. B
 
 ## Extract datasets and relationships
 
-Click **Extract** to inspect findings derived from your SQL. Each finding identifies its SQL evidence and offers specific actions.
+Click **Inspect SQL evidence** to inspect findings derived from your SQL. Each finding identifies its SQL evidence and offers specific actions.
 
 1. On the first extraction, physical tables can appear as **is not published yet** findings. Choose **Publish as draft dataset** for a table you want to model. Findings refresh automatically against the resulting change set. After the query's tables are mapped, the extractor can show their filters, value mappings and relationships.
 2. Open each new dataset from the left navigation. In **Overview**, give it a business name, a description and a precise answer to **What does one row represent?**. Confirm the fields under **What identifies a row?** against the actual data.
 3. In **Fields**, give the useful columns business names and aliases, arrange default columns and retain the source-column bindings. Save your edits.
-4. Return to **Query workbench** in the same change set. Your query is still open. If you or another editor changed the draft, the findings refresh when you return.
+4. Use **Return to SQL evidence** in the same change set. Your query is still open. If you or another editor changed the draft, the findings refresh when you return.
 5. Read the evidence and choose the action that represents the business rule. **Not needed** dismisses a finding and **undo** brings it back. **Accept all safe** stages the eligible options in sequence and refreshes the findings. Table onboarding and options requiring confirmation remain individual decisions. On repeated extractions of this query, matching findings keep their decisions in this draft.
 
-For a table-backed dataset, the catalog answers counts by counting dataset rows with the applicable filters and grouping. The `COUNT(*)` finding reports the dataset population. `COUNT(column)` also reports how many of those rows have a SQL NULL in the column. Filter to rows with the column present to reproduce that count. The evidence describes the dataset before this query's filters and joins. Verify the effect of joins on row counts. Other aggregates, including sums, averages and distinct counts, stay with the saved SQL.
+For a table-backed dataset, the catalog answers counts by counting dataset rows with the applicable filters and grouping. The `COUNT(*)` finding reports the dataset population. `COUNT(column)` also reports how many of those rows have a SQL NULL in the column. Choose **Analyze queries** to model a filtered count of a single column. Studio preserves repeated values, excludes SQL NULL and scopes its filters to the metric. The evidence describes the dataset before this query's filters and joins. Verify the effect of joins on row counts. Other aggregates, including sums, averages and distinct counts, stay with the saved SQL.
 
 The **Publish as draft dataset** action creates a local semantic definition. The final **Publish** action happens in Change sets after review.
 
@@ -198,7 +200,7 @@ To stage a change, send a new message naming the option, for example, “Propose
 
 1. Open each dataset's **Checks** tab. Inspect missing definitions, identity uniqueness, unmapped values and relationship checks.
 2. Click **Review** beside the active change set in the header. Inspect **Business view**, **YAML diff**, **Impact** and **Validation**.
-3. Review and accept or reject each proposal. A finding action in Query workbench adds proposals, and the change-set review records their acceptance.
+3. Review and accept or reject each proposal. A finding action in Knowledge Studio adds proposals, and the change-set review records their acceptance.
 4. Switch the persona to **a.patel — Business owner** when confirming meanings and vocabulary decisions. Switch to **r.kim — Reviewer** for review and publication. The reviewer can also resolve confirmation requirements.
 5. Fix validation errors and conflicts, and decide all pending proposals. Inspect any failing verified examples.
 6. As reviewer, click **Publish**. The first publication produces version 1, and the header returns to the published model.
@@ -232,7 +234,7 @@ datasets, business labels and value sets you have reviewed.
 
 **Compare variants** lets you paste two or more queries that should answer the same question. In a blank workspace, use **+ Add a query** to add the second variant. Comparisons against the semantic model become more informative after you define the base dataset and identity. Review differences in returned keys and multiplicity before creating counterexample tests.
 
-The fixture supplies 17 SQL reference questions with expected results. You can run each item's `metadata.reference_sql` in Query workbench and choose which questions to model. Their counts apply to the generated baseline. [Fixture evaluations](../samples/producer_licensing/baseline/evaluations.json)
+The fixture supplies 17 SQL reference questions with expected results. You can run each item's `metadata.reference_sql` in Knowledge Studio and choose which questions to model. Their counts apply to the generated baseline. [Fixture evaluations](../samples/producer_licensing/baseline/evaluations.json)
 
 ## Resume, reset and diagnose connection errors
 

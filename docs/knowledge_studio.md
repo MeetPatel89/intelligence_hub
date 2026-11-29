@@ -1,45 +1,40 @@
 # Knowledge Studio
 
-## Repository assessment and delivery plan
+## Author from a query or a catalog object
 
-The React/Vite catalog uses hash routes, a shared CatalogProvider, plain CSS,
-a contextual assistant, and React Flow for dataset neighborhoods. The query
-workbench saves one editor in browser storage. Its extraction options, source
-onboarding, YAML imports and manual edits already share catalog proposals.
-Keep those entry points and add a batch workspace alongside them.
+Choose **Knowledge Studio → Add queries**. Paste SQL, load a sample or saved query, or
+upload a batch. **Preview rows** runs the query on the configured source. A leading
+SQL comment fills the business question, and the first question supplies a default
+session name. **Inspect SQL evidence** links highlighted SQL to fields, relationships
+and proposed edits. **Compare variants** compares queries that answer the same question.
 
-FastAPI selects the source and AI services for one profile. SQLite stores
-published elements, element history, optimistic proposal diffs, owner questions
-and change sets. SQLAlchemy provides bounded source reads under the configured
-database principal. SQLGlot 30.34 is locked. The existing extractor describes
-selected SQL patterns for interactive editing and can run source profiles. Its
-flat display findings cannot serve as a lossless nested query representation.
-The existing compiler supports dataset plans, related-record qualification and
-expansion. Its aggregation contract does not express a distinct tuple with a
-raw source status. The binary dataset relationship cannot encode a lookup that
-needs fields from three preceding inputs.
+**Analyze queries** saves the inputs and opens a modeling session. Under **Findings**,
+open a definition to see its form and follow its related objects. **Return to findings**
+restores the selected row, filters and checked findings, including after a reload.
+Opening a proposal is read-only until you choose **Create in change set** or save
+your edits. Alternatively, check findings and choose **Stage selected**. Studio
+includes their required dependencies. To author an object directly, choose
+**Knowledge Studio → Create object**. Both paths use the change set selected in
+the header. The first save creates one when the header shows the published catalog.
 
-1. Extend the existing catalog schema with versioned query implementations,
-   reusable executable rules and business concepts. Preserve historical
-   reference queries, their identifiers and the existing dataset-plan compiler.
-2. Bind SQL scopes against discovered source metadata. Build reviewed contracts
-   for tuple counts, existence predicates, mappings and contextual detail
-   joins. Keep the original artifact and explicit coverage diagnostics.
-3. Add a persisted, bounded workflow over the existing change-set store. Keep
-   checkpoints, evidence, validation and approvals separate from published
-   elements. Use injected, schema-checked inference with no source tools.
-   Compare whole bounded results on one read snapshot.
-4. Integrate scoped runtime retrieval, FastAPI actions and a five-stage Studio
-   with links to the existing sources, model, verification and history pages.
-5. Exercise both supplied SQL shapes and the publication lifecycle with
-   synthetic sources, then run the workspace and browser checks.
+For an example on the producer licensing source, paste this as a single query.
 
-The existing workbench and answering assistant use provider-neutral synchronous
-calls. There is no installed workflow framework. A database-backed state
-machine allows checkpoints and proposal writes to share the same SQLite
-transaction and avoids another worker service. Per-query inference can run
-outside catalog write transactions. Existing telemetry sinks accept neutral
-call records. The vector index is derived on retrieval from the visible model.
+```sql
+-- Fetch terminated license counts
+select count(AGENT_AGENCY_LIC_ID_C) from dbo.PRODUCER_LICENSES
+where LIC_STATUS_C in ('7011')
+```
+
+The metric counts each matching row whose license ID is present, including repeated
+IDs. Its filter uses the text literal `7011` and applies to that metric. Open the
+metric, follow its counted field or filter, then return and stage the reference
+query. The validation report compares the compiled count with the original SQL
+on the same source snapshot. The isolated fixture returns **2** from three
+matching rows, two with the same ID and one with a null ID.
+
+Existing sessions retain their review history and change sets. **Reopen inputs in
+selected change set** starts a new session from their immutable SQL. Editing a
+governed query's SQL or dialect also registers a new input for analysis.
 
 The deployment profile is the workspace and source authorization boundary.
 The application currently trusts persona headers and has one source per
@@ -60,8 +55,7 @@ npm --prefix apps/catalog/ui run build
 uv run python samples/producer_licensing/studio_demo.py
 ```
 
-Open **Knowledge Studio** at `http://127.0.0.1:8000/#/studio`. Choose **Build
-from queries**, enter a session name, upload
+Open **Knowledge Studio** at `http://127.0.0.1:8000/#/studio`. Choose **Add queries**, upload
 [samples/producer_licensing/studio_queries.json](../samples/producer_licensing/studio_queries.json),
 then choose **Analyze queries**. The harness creates a separate SQLite source
 and catalog in a temporary directory. Pass `--directory /path/to/demo` to keep
@@ -74,6 +68,7 @@ fragment. The example selects producer ID, LOA code and classification so
 the validation has a defined result shape. A standalone FROM fragment stays
 available as evidence until its projection is supplied.
 
+Under **Findings**, select the reference queries and choose **Stage selected**.
 Use the business-owner persona in **Review**. Confirm metric-specific grain,
 keep the observed status scope, preserve lookup multiplicity and choose
 **Require a caller input** for the producer ID. A reviewer runs **Validate**,
@@ -134,17 +129,21 @@ The current catalog still owns authoritative definitions:
 | Contract | Storage and use |
 | --- | --- |
 | Dataset, field, vocabulary | Existing objects and identifiers. Physical fields use introspection. CASE mappings use the existing vocabulary contract. |
-| Rule | A versioned executable value filter, relationship, related-record predicate or distinct-tuple metric. Relationship uses preserve operand order and contextual prerequisites. |
+| Rule | A versioned executable value filter, relationship, related-record predicate or metric counting distinct tuples or non-null column values. Relationship uses preserve operand order and contextual prerequisites. |
 | Concept | A reviewed business concept or property with explicit bindings. |
-| ReferenceQuery | Existing shape plus an optional version-one definition. It records the immutable artifact, source, implementation, questions, inputs, dependencies, reporting scope, owner and result columns. Historical queries continue to round-trip through the workbench and YAML. |
+| ReferenceQuery | Existing shape plus an optional version-one definition. It records the immutable artifact, source, implementation, questions, inputs, dependencies, reporting scope, owner and result columns. Historical queries continue to round-trip through Studio and YAML. |
 
 Startup applies idempotent `CREATE TABLE IF NOT EXISTS` migrations in
 `store.init`. New tables are `studio_sessions`, `studio_artifacts`,
-`studio_items`, `studio_expectations`, `studio_holdouts`, `studio_changesets`, `studio_events`
-and `studio_releases`. Existing catalog rows require no rewrite. The original
+`studio_items`, `studio_expectations`, `studio_holdouts`, `studio_changesets`, `studio_events`,
+`studio_releases`, `studio_selections` and `studio_selected_proposals`. Existing catalog rows require no rewrite. The original
 SQL is content-addressed by connection, dialect and exact text. Draft objects
-are ordinary catalog proposals. A material rebuild can create a superseding
-change set, retaining the earlier proposals for audit.
+are ordinary catalog proposals. The session stores its selected roots, candidates
+and generated changes. Staging checks the session revision and draft fingerprint in
+one write transaction. Reanalysis merges the generated differences with hand edits.
+A reviewer approves the session's proposals. Other pending proposals and outstanding
+change requests in the shared change set require ordinary review. All contributing
+sessions must approve the same draft before publication.
 
 Validation rebinds the source, checks shared contracts and catalog regression
 cases, profiles relevant data and compiles the reviewed definitions. Reference
@@ -191,16 +190,18 @@ reviewers resolve meaning. Reviewers approve and publish.
 | --- | --- |
 | `GET /` (also `GET /api/studio`) | Published counts, configured connection and persisted session summaries, optionally restricted by domain. |
 | `POST /preview` | Multipart SQL, CSV or JSON, up to 2 MB. Returns editable question/SQL/source/dialect rows before registration. |
-| `POST /sessions` | Title, domain, request key, and 1–64 query records. Optional scope, documentation, tags, inference and new domain label. Repeating the same import key and payload returns the same session. |
+| `POST /sessions` | Title, domain, request key, and 1–64 query records. The UI sends `staging: "selective"` and optionally `cs_id`. Historical clients can retain automatic staging. Repeating the same import key and payload returns the same session. |
 | `GET /sessions/{id}` | Current revision, state, progress, decisions, findings, validation, approval and change set. |
 | `POST /sessions/{id}/queries` | Append records with the current revision. Duplicate SQL artifacts accumulate distinct question formulations. |
+| `POST /sessions/{id}/stage` | Supply `revision`, `draft_revision` and a list of finding `refs`. Supply `after` with one object to edit and stage it with dependencies in one transaction. |
+| `GET /sessions/{id}/model` | Read the draft with unstaged candidates for the object forms. |
 | `GET /sessions/{id}/queries/{artifact}` | Immutable SQL, scoped AST, verified source snapshot, observations and optional expected results. |
 | `POST /sessions/{id}/analyze`, `/validate` | Supply `{"revision": n}`. HTTP 202 reserves a worker and returns its checkpoint. |
 | `GET /sessions/{id}/events`, `/events/stream` | Ordered event records with an `after` cursor. The SSE endpoint supports Last-Event-ID. |
 | `POST /sessions/{id}/decisions/{decision}` | Current revision, a choice from that decision, optional note and explicitly approved grain dimensions. Corrections and assignments require notes. |
 | `POST /sessions/{id}/control/pause`, `/control/cancel` | Stop further checkpoint writes for the current run. Analyze resumes a paused session. |
 | `POST /sessions/{id}/approve`, `/publish` | Exact revision and reviewer identity. A publication retry returns the committed revision. The ordinary change-set publish endpoint also enforces Studio ownership. |
-| `GET /inbox`, `/library`, `/object` | Paged decision inbox, published catalog search and object detail with upstream/downstream references, changes, validation and history. |
+| `GET /inbox`, `/library`, `/object` | Paged decision inbox, catalog search scoped by optional `cs_id` and object detail with upstream/downstream references, changes, validation and history. |
 
 A query import record includes `question`, `sql`, `connection` and `dialect`.
 JSON records can additionally include business-supplied expected results, for
@@ -224,7 +225,7 @@ dependency inspector has a keyboard-accessible list and a React Flow diagram.
 Both support direction, name, type and layer filters. Expand a neighboring
 definition in the diagram to inspect a second level or open its detail page.
 The inspector pages neighborhoods with more than eight direct references. The
-published library and decision inbox paginate. Sources, dataset diagrams,
+query library and decision inbox paginate. Sources, dataset diagrams,
 Verify / ask and catalog history link to their existing workspaces.
 
 SQLite catalog data includes submitted SQL literals, documentation, business
@@ -256,15 +257,19 @@ npm --prefix apps/catalog/ui exec -- playwright install chromium
 npm --prefix apps/catalog/ui run test:studio
 ```
 
-The browser test starts its own disposable source and catalog. It covers
+The browser suite starts its own disposable source and catalog. It covers
 upload, recovery from a failed analysis request, session restoration, targeted
 decisions, grouping approval, reference comparison, final approval, publication,
-dependency navigation and answering. It runs an axe scan on
+dependency navigation and answering. A separate case pastes the terminated-license
+query, previews its scalar result, opens a field, edits a proposed value set,
+reuses a hand-created filter, reloads the metric editor and returns to the original
+finding. It verifies that ordinary proposals still require review before publication.
+The suite runs an axe scan on
 the landing page and checks mobile overflow.
 
 The declarative compiler covers raw projections, scalar literal filters,
-ordered string CASE mappings, conjunctive inner/left matches and the
-distinct-tuple/related-record count shape. Other admitted read-only constructs
+ordered string CASE mappings, conjunctive inner/left matches, filtered non-null
+column counts and distinct-tuple counts with related-record eligibility. Other admitted read-only constructs
 can use exact, reviewed SQL-backed recipes. Unknown functions, out-of-scope or
 ambiguous bindings, unsupported inputs and write statements remain evidence.
 Unmapped CASE values return NULL. Numeric decimal tolerances, arbitrary metric
@@ -280,11 +285,16 @@ The application uses in-process workers with durable checkpoints and explicit
 resume. Recovery across a fleet, partitioned publication, richer identity
 policies, scheduled holdout evaluation across sources, background schema-change
 monitoring and scheduled revalidation are follow-on work.
-A sensible next release would first exercise SQL Server snapshot permissions
-and deployment identity in the target tenant, then expand holdout coverage
-and native SQL equivalence fixtures before broadening the compiler.
-
 ### Delivery verification
+
+For the unified Studio workflow, the terminated-license query was exercised in Chromium
+against Azure SQL and a disposable copy of a catalog with existing draft edits.
+The source preview, compiled result in a SQL Server snapshot and published recipe
+answer all returned the same count. A configured model supplied reviewed observations.
+Automated coverage includes invalid model citations, stale writes and two Studio
+sessions contributing to one change set.
+
+#### Initial two-query release
 
 The workspace check at code revision `39d4ac6` passed the lockfile, Ruff,
 import contracts and isolated package checks. The combined suite reported

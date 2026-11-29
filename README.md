@@ -49,9 +49,9 @@ The seven-table producer fixture targets the existing `dbo` schema from `data_re
 
 ## Build your own catalog on Azure SQL
 
-The `blank` profile connects Query workbench and Technical catalog to an existing Azure SQL database and starts with an empty semantic catalog. Copy `.env.example` to `.env`, fill in the server, database and Entra tenant, then sign in with MFA and check the connection.
+The `blank` profile connects Knowledge Studio and Technical catalog to an existing Azure SQL database and starts with an empty semantic catalog. Copy `.env.example` to `.env`, fill in the server, database and Entra tenant, then sign in with MFA and check the connection.
 
-An unset, empty or whitespace-only `CATALOG_PROFILE` also selects `blank`. This workspace defaults to `CATALOG_SOURCE=azure-sql` when the source is unset. Create your semantic objects through Technical catalog and Query workbench; demo content is loaded only when you explicitly select a demo profile.
+An unset, empty or whitespace-only `CATALOG_PROFILE` also selects `blank`. This workspace defaults to `CATALOG_SOURCE=azure-sql` when the source is unset. Create your semantic objects through Technical catalog and Knowledge Studio. Demo content is loaded only when you explicitly select a demo profile.
 
 ```bash
 uv sync --package catalog-app --extra azure-sql
@@ -74,7 +74,7 @@ The bundle contains six CFTR and PAH variants from NCBI's October 2026 archive. 
 | `interpretation_conditions` | 36 | An RCV–condition pair, keyed by `(rcv_accession, condition_id)` |
 | `submissions` | 133 | A versioned SCV linked to its parent RCV |
 
-In **Verify / ask**, run **Which variants have conflicting classifications for cystic fibrosis?** The condition and classification must belong to the same RCV. Variation ID `35839` appears once. In **Query workbench**, compare the first two samples to see the nine submissions behind that result. The third sample shows four conditions listed together on RCV000763150. The catalog joins the existing tables to expose an interpretation-by-condition dataset for these questions.
+In **Verify / ask**, run **Which variants have conflicting classifications for cystic fibrosis?** The condition and classification must belong to the same RCV. Variation ID `35839` appears once. In **Knowledge Studio → Add queries → Compare variants**, compare the first two samples to see the nine submissions behind that result. The third sample shows four conditions listed together on RCV000763150. The catalog joins the existing tables to expose an interpretation-by-condition dataset for these questions.
 
 **Show P/LP interpretations** matches three source literals and returns 19 RCVs. **Show Likely pathogenic interpretations** matches that specific source literal and returns three. **Show one-star interpretations** matches two aggregate review statuses and returns 15 RCVs. **Show one-star submissions** uses the submission vocabulary and returns 100 SCVs. These counts apply to this snapshot. [NCBI review status definitions](https://www.ncbi.nlm.nih.gov/clinvar/docs/review_status/)
 
@@ -210,7 +210,7 @@ There is no login. The persona switcher in the header sends `X-User` / `X-Role` 
 
 The assistant assembles the selected element, certification, draft proposals/questions, required dependencies,
 element decisions, domain conventions, search candidates and conversation history in the design's priority order.
-On **Query workbench**, it also receives the SQL, dialect, question and active domain. Choose **Ask assistant**
+In **Knowledge Studio**, it also receives the SQL, dialect, question and active domain. Choose **Ask assistant**
 on a finding for an explanation, or ask it to stage a particular option for review. It can inspect source
 tables and columns, parse the current SQL and propose the option with evidence and a confirming role.
 The assistant estimates each request in model tokens and reconciles it with the provider's reported usage.
@@ -282,11 +282,12 @@ certifications; substantive edits still invalidate their affected aspects, and a
 3. **Review and publish.** Open the change set: business-language diff, YAML diff, impact (5 rows → 2). Accept and publish.
    The same question now returns 2 rows and the issue is resolved. As `m.chen`, Home says the report was fixed and in
    which version.
-4. **Extract trusted SQL.** As `j.doe`, open *Query workbench*, pick a sample, choose *Run* to preview it and click *Extract*.
-   In an empty workspace, *Create domain* enables extraction. Staging an option or choosing *Accept all safe* refreshes
-   the findings against the draft. You can leave to edit a dataset and return to the query. Choose *Save as reference
-   query (evidence)* to put it in the active domain's *Saved queries* picker.
-5. **Compare variants.** *Query workbench* → *Compare variants* → *Compare*. The four licensing queries are compared on
+4. **Extract trusted SQL.** As `j.doe`, open *Knowledge Studio → Add queries*. Paste SQL or load a sample.
+   Choose *Preview rows* to run it or *Inspect SQL evidence* to inspect individual expressions. Choose
+   *Analyze queries* to produce findings. Open a proposed object, inspect its fields or change its definition,
+   then use *Return to findings*. *Stage selected* writes the chosen findings and their dependencies to the
+   selected draft. You can also start from *Knowledge Studio → Create object*.
+5. **Compare variants.** *Knowledge Studio → Add queries → Compare variants → Compare*. The four licensing queries are compared on
    structure and on every producer/state in the data; the cases that tell them apart (no key row, both key rows) become
    counterexample tests for the semantics you pick.
 6. **Onboard a table.** *Technical catalog* → `PRODUCER_APPOINTMENTS` → *Publish as dataset*. The assistant interviews and
