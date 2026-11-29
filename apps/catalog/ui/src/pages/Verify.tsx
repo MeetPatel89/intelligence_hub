@@ -1,7 +1,8 @@
+import { Dialog } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
-import { Badge, Collapsible, Grid, Modal, USE_LABEL, USE_TECH, refLabel } from "../components";
+import { Badge, Collapsible, Grid, USE_LABEL, USE_TECH, refLabel } from "../components";
 
 const CATEGORIES = [
   ["wrong_rows_included", "Wrong rows included"],
@@ -201,7 +202,7 @@ export function Verify() {
         </>
       )}
       {report && (
-        <Modal title={report.step === null ? "Report a problem with this answer" : `Report a problem with step ${report.step + 1}`} onClose={() => setReport(null)}>
+        <Dialog title={report.step === null ? "Report a problem with this answer" : `Report a problem with step ${report.step + 1}`} onClose={() => setReport(null)}>
           <form className="form" onSubmit={submitReport}>
             {report.step !== null && <div className="card small">{res.steps[report.step].text}</div>}
             <label>What is wrong?
@@ -212,7 +213,7 @@ export function Verify() {
             <div className="muted small">The full trace (plan, SQL, model version, result) is attached automatically.</div>
             <button className="btn primary">Submit report</button>
           </form>
-        </Modal>
+        </Dialog>
       )}
     </div>
   );

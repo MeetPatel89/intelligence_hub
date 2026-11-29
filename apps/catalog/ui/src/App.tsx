@@ -1,3 +1,4 @@
+import { useDialogs } from "./ui/Dialog";
 import { useMemo, useState } from "react";
 import { api } from "./api";
 import { useApp, useLoad } from "./state";
@@ -15,11 +16,12 @@ import { Technical } from "./pages/Technical";
 import { DomainPage } from "./pages/DomainPage";
 
 function Header() {
+  const { prompt } = useDialogs();
   const { user, setUser, users, csId, setCsId, status, go, model, bump, domain, setDomain, createDomain } = useApp();
   const { rightTab, setRightTab, openAssistant } = useApp();
   const [open] = useLoad(() => api.get("/api/changesets?status=open"), [csId]);
   const newCs = async () => {
-    const title = window.prompt("Change set title", "");
+    const title = await prompt({ title: "New change set", label: "Change set title", action: "Create" });
     if (title === null) return;
     const cs = await api.post("/api/changesets", { title });
     setCsId(cs.id);

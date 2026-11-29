@@ -1,3 +1,4 @@
+import { useDialogs } from "../ui/Dialog";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useApp, useLoad } from "../state";
@@ -53,6 +54,7 @@ export function ChangeSets() {
 }
 
 export function ChangeSetReview({ id }: { id: string }) {
+  const { prompt } = useDialogs();
   const { user, toast, refreshAll, csId, setCsId, openRef, model: draftModel } = useApp();
   const [data, reload, loading] = useLoad(() => api.get(`/api/changesets/${id}`), [id]);
   const [tab, setTab] = useState("Business view");
@@ -80,7 +82,7 @@ export function ChangeSetReview({ id }: { id: string }) {
     reload();
   };
   const review = async (decision: string) => {
-    const note = decision === "request_changes" ? window.prompt("What needs to change before this can be published?") : "";
+    const note = decision === "request_changes" ? await prompt({ title: "Request changes", label: "What needs to change before this can be published?", multiline: true, action: "Request changes" }) : "";
     if (note === null) return;
     try {
       await api.post(`/api/changesets/${id}/review`, { decision, note });
@@ -174,7 +176,10 @@ export function ChangeSetReview({ id }: { id: string }) {
           {publishErr.errors.length > 0 && <Issues issues={publishErr.errors} />}
           {(publishErr.changes_requested || []).map((r: any) => <div key={r.by}>✗ {r.by} requested changes: {r.note || "(no note)"}</div>)}
           {publishErr.failing_examples.map((f: any) => <div key={f.id}>✗ {f.question}: {f.after.failures.join("; ")}</div>)}
-          <button className="btn small" onClick={() => { const w = window.prompt("Waiver reason (recorded)"); if (w) publish(w); }}>Publish with waiver…</button>
+          <button className="btn small" onClick={async () => {
+            const waiver = await prompt({ title: "Publish with waiver", label: "Waiver reason (recorded)", multiline: true, action: "Publish" });
+            if (waiver) publish(waiver);
+          }}>Publish with waiver…</button>
         </div>
       )}
       <Tabs tabs={["Business view", "YAML diff", "Impact", "Validation"]} active={tab} onChange={setTab} />

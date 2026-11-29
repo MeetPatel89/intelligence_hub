@@ -1,3 +1,4 @@
+import { useDialogs } from "./ui/Dialog";
 import { useState, type ReactNode } from "react";
 import { Badge, Button, Card, DataTable } from "./ui";
 export { Badge, Disclosure as Collapsible, Tabs } from "./ui";
@@ -181,6 +182,7 @@ export function ConflictView({ pid, items, onChange, resolvable = true }: { pid:
 /** Answer a routed question. Where the answer has an obvious home in the model it becomes a proposal. */
 export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   const { toast, refreshAll, setCsId, csId, user } = useApp();
+  const { prompt } = useDialogs();
   const section = (q.about.split(":")[1] || "").split("/")[1];
   const targets: [string, string][] = !q.about.includes(":") || user.role === "viewer" ? []
     : section ? [["description", "the description"]]
@@ -189,7 +191,7 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   const becomes = q.action?.type === "value_set" ? "a value set (write: CODE = business name, CODE = business name)"
     : q.action?.path ? `the ${q.action.path.replaceAll("_", " ")}` : null;
   const close = async () => {
-    const reason = window.prompt("Why is this question no longer needed?");
+    const reason = await prompt({ title: "Close question", label: "Why is this question no longer needed?", multiline: true, action: "Close question" });
     if (!reason?.trim()) return;
     try {
       await api.post(`/api/questions/${q.id}/close`, { reason });
@@ -238,22 +240,6 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   );
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className={`modal ${wide ? "wide" : ""}`} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <h3>{title}</h3>
-          <button className="link" onClick={onClose}>
-            ✕
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 export function Grid({ columns, rows, max = 200 }: { columns: { key: string; label: string }[] | string[]; rows: any[][]; max?: number }) {
   const cols = columns.map((c: any) => (typeof c === "string" ? { key: c, label: c } : c));
   return (
@@ -296,11 +282,13 @@ export function ProposalCards({ proposals, compact }: { proposals: any[]; compac
 export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: any; onChange?: () => void; compact?: boolean; readOnly?: boolean }) {
   const { toast, refreshAll, domain, model, setCsId, csId, user } = useApp();
   const [busy, setBusy] = useState(false);
+  const { prompt } = useDialogs();
   const canAccept = !p.needs_confirmation_by || [p.needs_confirmation_by, "reviewer"].includes(user.role);
   const decide = async (decision: string) => {
     let reason = "";
     if (decision === "reject") {
-      const answer = window.prompt("Why reject? (stored in the element's decision log so it is not proposed again)");
+      const answer = await prompt({ title: "Reject proposal", label: "Reason", multiline: true, action: "Reject",
+        message: "The reason is stored in the element's decision log so the change is not proposed again." });
       if (answer === null) return;
       reason = answer;
     }
@@ -318,7 +306,8 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
   // Design 7.5: a rejected proposal that would have changed an answer becomes a test with one click.
   const guard = async () => {
     const examples: string[] = model?.elements?.domain?.[domain]?.example_questions || [];
-    const question = window.prompt("Which question would this rejected change have answered differently? It becomes a verified example that fails if the change ever comes back.", examples[0] || "");
+    const question = await prompt({ title: "Add counterexample", label: "Which question would this rejected change have answered differently?",
+      message: "It becomes a verified example that fails if the change ever comes back.", initial: examples[0], action: "Add counterexample" });
     if (!question) return;
     try {
       const r = await api.post(`/api/proposals/${p.id}/counterexample`, { question, domain });

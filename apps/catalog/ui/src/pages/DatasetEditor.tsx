@@ -1,3 +1,4 @@
+import { useDialogs } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp, useLoad } from "../state";
@@ -120,12 +121,14 @@ function Overview({ ds }: { ds: any }) {
 }
 
 function Fields({ ds }: { ds: any }) {
+  const { prompt } = useDialogs();
   const { edit, model, csId, setCsId, go, toast, refreshAll, setSelection, setRightTab, proposed } = useApp();
   const [d, setD, dirty] = useDraft(ds);
   const [tech, setTech] = useState(false);
   // IDs are stable: changing one is an explicit rename that updates every reference in the same change set.
   const rename = async (f: any) => {
-    const newId = window.prompt(`New id for field “${f.label}” (currently ${f.id}). Every reference — identity, default columns, relationships, examples, the identifier default — is updated in the same change set.`, f.id);
+    const newId = await prompt({ title: `Rename field “${f.label}”`, label: "New field ID", initial: f.id, action: "Rename",
+      message: "References in identity, default columns, relationships, examples and the identifier default are updated in the same change set." });
     if (!newId || newId === f.id) return;
     try {
       const r = await api.post("/api/rename", { cs_id: csId, ref: `dataset:${ds.id}/fields/${f.id}`, new_id: newId });

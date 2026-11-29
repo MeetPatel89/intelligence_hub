@@ -1,3 +1,4 @@
+import { useDialogs } from "./ui/Dialog";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
 import { newWorkbench, restoreWorkbench, type WorkbenchQuery, type WorkbenchState } from "./workbench";
@@ -103,6 +104,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 }
 
 function CatalogProvider({ children, status, setStatus }: { children: ReactNode; status: any; setStatus: (s: any) => void }) {
+  const { prompt } = useDialogs();
   const prefix = status.profile === "licensing" ? "" : status.profile + ".";
   const [user, setUserState] = useState<User>(status.identity || JSON.parse(localStorage.getItem("user") || "null") || { name: "j.doe", role: "developer" });
   const [csId, setCsIdState] = useState<string | null>(localStorage.getItem(prefix + "csId"));
@@ -234,7 +236,8 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   };
 
   const createDomain = async () => {
-    const label = window.prompt("Name of the new domain (a business area with its own owners, datasets and examples)")?.trim();
+    const label = (await prompt({ title: "New domain", label: "Name of the new domain",
+      message: "A business area with its own owners, datasets and examples.", action: "Create" }))?.trim();
     if (!label) return null;
     const id = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
     if (!id || domains.includes(id)) {

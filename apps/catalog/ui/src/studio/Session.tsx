@@ -1,3 +1,4 @@
+import { useDialogs } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp, useLoad, useStudioFocus } from "../state";
@@ -23,6 +24,7 @@ function ArtifactDetail({ sid, id }: { sid: string; id: string }) {
   </section>;
 }
 function Queries({ s, act, busy, selected }: StageProps) {
+  const { confirm } = useDialogs();
   const { user } = useApp();
   const editable = ["developer","reviewer"].includes(user.role);
   const running = ["analyzing","validating"].includes(s.state);
@@ -39,8 +41,9 @@ function Queries({ s, act, busy, selected }: StageProps) {
     <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}{q.inference_status && ["inference_failed","inferred_partial","context_limit"].includes(q.inference_status) && (" · " + (q.inference_detail || "Semantic inference needs attention"))}</small></div>
     <Status value={q.issues.length ? "needs_attention" : q.complete ? "analyzed" : "registered"}/></div>)}</div>
   {selected && <ArtifactDetail key={selected} sid={s.id} id={selected}/>}
-  {editable && open && <Advanced title="Session controls"><button className="btn" disabled={busy} onClick={() => {
-    if (window.confirm(s.staged ? "Close this session and withdraw its staged findings?" : "Close this modeling session and cancel its unpublished change set?")) act("control/cancel");
+  {editable && open && <Advanced title="Session controls"><button className="btn" disabled={busy} onClick={async () => {
+    const message = s.staged ? "Close this session and withdraw its staged findings?" : "Close this modeling session and cancel its unpublished change set?";
+    if (await confirm({ title: "Cancel session", message, action: "Cancel session", destructive: true })) act("control/cancel");
   }}>Cancel session</button></Advanced>}</>;
 }
 function useFindingState<T,>(key: string, initial: T) {

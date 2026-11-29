@@ -67,12 +67,6 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--surface);
 .grid.edit input:hover, .grid.edit select:hover { border-color: var(--border); }
 .list-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: var(--line) solid var(--surface-subtle); }
 
-/* modal & toast */
-.modal-backdrop { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; z-index: 50; }
-.modal { background: var(--surface); border-radius: var(--radius-lg); padding: var(--space-3) var(--space-4); width: var(--size-520); max-width: 94vw; max-height: 90vh; overflow: auto; box-shadow: var(--shadow); }
-.modal.wide { width: var(--size-760); }
-.modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-2); }
-.modal-head h3 { margin: 0; }
 .toasts { position: fixed; bottom: var(--space-4); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: var(--space-2); z-index: 60; }
 .toast { background: var(--text); color: var(--surface); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); box-shadow: var(--shadow); max-width: var(--size-600); }
 .toast.err { background: var(--danger-fg); }
@@ -150,3 +144,22 @@ table.grid { border-collapse: collapse; width: 100%; background: var(--surface);
 .alert, .empty-state { overflow-wrap: anywhere; min-width: 0; padding: var(--space-3) var(--space-4); border: var(--line) solid var(--border); border-radius: var(--radius-md); }
 .alert { border-left-width: var(--line-marker); background: var(--surface-subtle); }
 .empty-state { background: var(--surface); border-style: dashed; border-color: var(--border-strong); color: var(--text-muted); }
+
+.dialog {
+  padding: 0;
+  width: min(var(--size-520), calc(100% - var(--space-6)));
+  max-width: none;
+  max-height: calc(100% - var(--space-6));
+  border: var(--line) solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+.dialog.wide { width: min(var(--size-760), calc(100% - var(--space-6))); }
+.dialog::backdrop { background: var(--scrim); }
+.dialog-content { padding: var(--space-4); }
+.dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.dialog-head h2 { margin: 0; overflow-wrap: anywhere; }
+.dialog-head .icon-button { flex: none; }
+.dialog-actions { justify-content: flex-end; }

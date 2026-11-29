@@ -1,3 +1,4 @@
+import { useDialogs } from "../ui/Dialog";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { AnswerForm, Badge, Collapsible, Issues, ROLE_LABEL, refLabel } from "../components";
@@ -25,6 +26,7 @@ const CLINVAR_WALKTHROUGH = [
 ];
 
 export function Home() {
+  const { confirm } = useDialogs();
   const { user, go, setCsId, toast, refreshAll, openRef, model, domain, status } = useApp();
   const clinvar = status.profile === "clinvar";
   const blank = status.profile === "blank";
@@ -46,7 +48,7 @@ export function Home() {
   const reset = async () => {
     const message = blank ? "Delete this workspace's local catalog history and start with an empty catalog?"
       : clinvar ? "Restore the initial ClinVar catalog and discard its local edits?" : "Reset demo data and catalog to the seeded state?";
-    if (!window.confirm(message)) return;
+    if (!(await confirm({ title: blank || clinvar ? "Reset local catalog" : "Reset demo", message, action: "Reset", destructive: true }))) return;
     await api.post("/api/admin/reset");
     setCsId(null);
     refreshAll();

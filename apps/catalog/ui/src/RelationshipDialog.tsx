@@ -1,7 +1,7 @@
+import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
 import { useApp } from "./state";
-import { Modal } from "./components";
 
 const USES = [
   ["qualify", "Keep {base} that HAVE a matching {target}", "Qualify (EXISTS)"],
@@ -49,7 +49,7 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
   };
 
   return (
-    <Modal title={existing ? `Relationship: ${existing.label}` : `New relationship from ${ds.label}`} onClose={onClose} wide>
+    <Dialog title={existing ? `Relationship: ${existing.label}` : `New relationship from ${ds.label}`} onClose={onClose} wide>
       <div className="form">
         <label>
           Related dataset
@@ -155,6 +155,6 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
           <button className="btn" onClick={onClose}>Cancel</button>
         </div>
       </div>
-    </Modal>
+    </Dialog>
   );
 }
