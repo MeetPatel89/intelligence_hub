@@ -25,6 +25,27 @@ From the workspace root, run `npm --prefix apps/catalog/ui ci` and
 the application wheel. Hatch includes the Vite output as `catalog_api/static`.
 In a checkout the server also discovers the Vite build under `ui/dist`.
 
+## React UI
+
+The Catalog and Knowledge Studio share the shell, page layouts and components in
+`ui/src/shell` and `ui/src/ui`. Compose new screens with `Page`, `PageHeader`,
+`Card`, `DataTable` and `Field`. Use `Link` for routes, `Button` for actions
+and `useDialogs()` for prompts and confirmations. Keep selects native and attach
+field hints as descriptions with `aria-describedby`.
+
+Use the semantic tokens in `ui/src/styles/tokens.css` for colors, font sizes,
+spacing and radii. Put common component styles in `components.css`, workspace
+layout in `layout.css` and catalog-specific styles in `features.css`. The
+build rejects hex colors and pixel font sizes in other source stylesheets.
+Run the same check on its own with `npm --prefix apps/catalog/ui run check:styles`.
+
+After building, run `npm --prefix apps/catalog/ui run test:studio`. Playwright
+starts a disposable Studio demo catalog. The shell suite checks route layout
+and text contrast at 1440 and 390 pixels and writes route screenshots under
+`ihub-studio-browser-results` in the system temporary directory.
+
+## Workspace configuration
+
 Set `CATALOG_HOME` to the deployment directory for the application's `.env`
 and default `data/` directory. Editable installs default to the workspace
 root and standalone installs default to the working directory.

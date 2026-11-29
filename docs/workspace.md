@@ -220,6 +220,13 @@ npm --prefix apps/catalog/ui run build
 uv run python -m ihub_semantic.evaluate
 ```
 
+The UI build runs `npm --prefix apps/catalog/ui run check:styles` before
+TypeScript and Vite. The check rejects hex color declarations and pixel font
+sizes outside `ui/src/styles/tokens.css`. Run it on its own while editing CSS.
+The Playwright suite visits catalog and Studio routes at desktop and mobile
+widths and checks for page errors, horizontal overflow and text contrast.
+[Catalog UI development](../apps/catalog/README.md#react-ui)
+
 The Python check verifies the lockfile, runs Ruff and checks imports against
 the workspace layers. It checks the core's imports against the standard
 library. It runs each member's tests in its own installed, non-editable
