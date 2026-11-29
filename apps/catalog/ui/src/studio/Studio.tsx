@@ -3,7 +3,8 @@ import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { Import } from "./Import";
 import { SessionPage } from "./Session";
-import { date, href, Link, Load, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
+import { date, href, objectPath, Link, Load, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
+import { SqlTools } from "./SqlTools";
 import "./studio.css";
 
 function Library({ selected }: { selected: string }) {
@@ -46,7 +47,7 @@ function Landing() {
   const outstanding = data.sessions.filter(s => !["cancelled","published"].includes(s.state) && (s.open || s.error || s.state === "ready"));
   return <div className="studio"><header className="studio-landing-head"><div>{model.elements.domain[domain]?.label && <span className="studio-context">{model.elements.domain[domain].label}</span>}
     <h1>Knowledge Studio</h1><p>Build and maintain the business knowledge your data agent uses.</p></div>
-    {["developer","reviewer"].includes(user.role) && <Link path="studio/import" primary>Build from queries</Link>}</header>
+    {["developer","reviewer"].includes(user.role) && <div className="studio-toolbar"><Link path="studio/import" primary>Add queries</Link><Link path="studio/compare">Compare variants</Link></div>}</header>
     <section className="studio-panel"><div className="studio-section-title"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
       <div className="studio-metrics">{Object.entries({dataset:"Datasets",concept:"Business concepts",metric:"Metrics",query:"Queries"}).map(([k,l]) =>
         <div key={k}><strong>{data.counts[k]}</strong><span>{l}</span></div>)}</div></section>
@@ -67,8 +68,15 @@ export function Studio() {
   const { route } = useApp();
   const [,id,stage,item] = route.parts;
   if (!id) return <Landing/>;
+  if (id === "compare" || id === "evidence") return <SqlTools compare={id === "compare"}/>;
   if (id === "inbox") return <Inbox/>;
   if (id === "import") return <Import/>;
+  if (id === "object") {
+    const ref = decodeURIComponent(stage || ""), sid = route.query.get("session") || undefined;
+    const origin = route.query.get("from") || "studio";
+    return <div className="studio"><Link path={origin}>{origin.includes("/findings") ? "Return to findings" : "Return to Knowledge Studio"}</Link>
+      <ObjectDetail objectRef={ref} sid={sid} path={r=>objectPath(r,origin,route.query.get("cs"),sid)}/></div>;
+  }
   if (id === "library") return <Library selected={decodeURIComponent(stage || "")}/>;
   return <SessionPage key={id} id={id} stage={stage || "queries"} selected={decodeURIComponent(item || "")}/>;
 }

@@ -9,8 +9,8 @@ const DEMO = [
   ["Triage with the assistant", "As r.kim (reviewer), open Issues and click “Draft fix”. The assistant proposes adding Qualify to the relationship and a regression example."],
   ["Review and publish", "Open the change set: business-language diff, YAML diff, and impact (5 rows → 2). Accept both proposals (the example needs a business owner or reviewer) and publish."],
   ["See that it stuck", "Back as m.chen, Home says the report was fixed and in which version, with a link to the change. The relationship's Inspector shows the decision and the regression example that now guards it."],
-  ["Paste reference SQL", "As j.doe (developer), open the Query workbench, load a sample variant and extract. Run previews the rows; “Accept all safe” takes the findings that need no decision. Look at the conflicts with the published model and the Holder type crosstab."],
-  ["Compare the four variants", "Query workbench → Compare variants → Compare. The structure table shows where the queries differ; the cases table finds the producers that tell them apart (no key, both keys). Pick the intended semantics and create counterexample tests."],
+  ["Paste reference SQL", "As j.doe (developer), open the Knowledge Studio, load a sample variant and extract. Run previews the rows; “Accept all safe” takes the findings that need no decision. Look at the conflicts with the published model and the Holder type crosstab."],
+  ["Compare the four variants", "Knowledge Studio → Compare variants → Compare. The structure table shows where the queries differ; the cases table finds the producers that tell them apart (no key, both keys). Pick the intended semantics and create counterexample tests."],
   ["Onboard a table", "In Technical catalog, publish PRODUCER_APPOINTMENTS. The assistant runs the interview and routes business questions to a.patel."],
   ["Answer as the business owner", "Switch to a.patel. Home shows the questions; an answer like “A = Active, T = Terminated” becomes a value-set proposal, a row-meaning answer becomes a row-meaning proposal. Certify meanings field by field."],
   ["Edit as code", "Open a dataset's Code tab, change YAML and save: it becomes an atomic proposal reviewed in business language. Change a field id and the review asks whether it is a rename; long SQL lives in .sql files in the exported zip."],
@@ -20,7 +20,7 @@ const DEMO = [
 
 const CLINVAR_WALKTHROUGH = [
   ["Find a reported conflict", "In Verify, ask the first example question. Look for Variation ID 35839 and inspect how the condition and classification apply to the same RCV."],
-  ["Inspect the submissions", "In Query workbench, run the first two samples. The first returns one variant. The second shows the nine submissions linked to its cystic fibrosis interpretation."],
+  ["Inspect the submissions", "In Knowledge Studio, run the first two samples. The first returns one variant. The second shows the nine submissions linked to its cystic fibrosis interpretation."],
   ["Explore the mappings", "Open Interpretations and inspect Values. In Verify, compare “Show P/LP interpretations” with “Show Likely pathogenic interpretations”."],
 ];
 
@@ -61,7 +61,7 @@ export function Home() {
       </div>
       {blank && !Object.keys(model.elements.domain).length && (
         <div className="card">
-          Create a domain using <b>Domain → + New domain…</b> in the header, then open <a onClick={() => go("query")}>Query workbench</a> to run your SQL and extract proposals.
+          Create a domain using <b>Domain → + New domain…</b> in the header, then open <a onClick={() => go("studio/import")}>Knowledge Studio</a> to run your SQL and extract proposals.
           You can inspect tables in the <a onClick={() => go("technical")}>Technical catalog</a>.
         </div>
       )}

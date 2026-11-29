@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
-import { Badge, DomainNotice, Grid, SqlView, Tabs } from "../components";
+import { Badge, DomainNotice, Grid, SqlView } from "../components";
 
-import { findingKey, LICENSING_SAMPLES, newWorkbench, type Sample, type WorkbenchQuery } from "../workbench";
+import { findingKey, LICENSING_SAMPLES, type Sample } from "../workbench";
 
 const GROUPS: [string, string][] = [
   ["dataset", "Datasets"],
@@ -21,41 +21,36 @@ const GROUPS: [string, string][] = [
 const ORDER = GROUPS.map(([k]) => k);
 const DIALECTS = ["sqlite", "tsql", "snowflake", "postgres", "databricks"];
 
-export function QueryWorkbench() {
-  const { status, route, go } = useApp();
+export function SqlTools({compare = false}: {compare?: boolean}) {
+  const { status } = useApp();
   const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
-  const compareCount = status.profile === "clinvar" ? 2 : 4;
-  const mode = route.query.get("mode") === "compare" ? "Compare variants" : "Extract one query";
-  return (
-    <div className="page">
-      <h2>Query workbench</h2>
-      <DomainNotice action="extract proposals from your SQL" />
-      <div className="muted small">
-        Paste SQL your team already trusts. Extraction proposes relationships, value mappings, calculated fields and filters — with evidence from the data and
-        conflicts against the published model. Nothing changes until you accept an option and the change set is reviewed.
-      </div>
-      <Tabs tabs={["Extract one query", "Compare variants"]} active={mode} onChange={m => go(m === "Compare variants" ? "query?mode=compare" : "query")} />
-      {mode === "Extract one query" ? <ExtractView samples={samples} /> : <CompareView samples={samples.slice(0, compareCount)} />}
-    </div>
-  );
+  return <div className="studio">
+    <a href="#/studio/import">Return to query editor</a>
+    <h1>{compare ? "Compare variants" : "SQL evidence"}</h1>
+    <DomainNotice action="stage findings from your SQL" />
+    {compare ? <CompareView samples={samples.slice(0, status.profile === "clinvar" ? 2 : 4)} /> : <Evidence />}
+  </div>;
 }
 
-function ExtractView({ samples }: { samples: Sample[] }) {
+function Evidence() {
   const { csId, setCsId, toast, refreshAll, domain, user, model, reloadModel, workbench, setWorkbench, setRightTab, setAssistantSeed } = useApp();
   const { query, inspecting } = workbench;
-  const { sql, dialect, question } = query;
+  const { sql, question } = query;
   const scope = JSON.stringify([csId, domain]);
   const revision = model.draft_revision;
   const inScope = workbench.scope === scope;
   const current = inScope && workbench.revision === revision && model.cs_id === csId;
   const result = inspecting && current ? workbench.result : null;
   const applied = inScope ? workbench.decisions : {};
-  const [preview, setPreview] = useState<any>(null);
+
   const [hover, setHover] = useState<any>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const busy = applying || (inspecting && !current && !!domain);
   const readOnly = user.role === "viewer";
+  useEffect(() => {
+    if (query.sql.trim() && domain) setWorkbench(w => w.inspecting ? w : {...w, inspecting: true});
+  }, [query, domain, setWorkbench]);
 
   // Another editor can change this draft without touching this tab's refresh counter.
   // Reusing the revision below avoids re-extracting an unchanged query on return.
@@ -76,21 +71,6 @@ function ExtractView({ samples }: { samples: Sample[] }) {
     });
     return () => { live = false; };
   }, [inspecting, current, query, revision, scope, csId, domain, model.cs_id, applying, setWorkbench, toast]);
-
-  const load = (q: WorkbenchQuery) => {
-    setWorkbench(newWorkbench(q));
-    setPreview(null);
-    setHover(null);
-    setPinned(null);
-  };
-  const extract = () => setWorkbench(w => ({ ...w, inspecting: true, revision: null }));
-  const run = async () => {
-    try {
-      setPreview(await api.post("/api/extract/run", { sql, dialect }));
-    } catch (e: any) {
-      setPreview({ error: e.message });
-    }
-  };
 
   const findings = (result?.findings || []).slice().sort((a: any, b: any) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
   const allSpans = findings.flatMap((f: any) => f.spans);
@@ -126,10 +106,6 @@ function ExtractView({ samples }: { samples: Sample[] }) {
       setApplying(false);
     }
   };
-  const saved = Object.values<any>(model.elements.reference_query).filter(q => q.domain === domain);
-  const matches = (q: WorkbenchQuery) => q.sql === sql && q.dialect === dialect && q.question === question;
-  const savedQuery = saved.find(matches);
-  const sampleIndex = samples.findIndex(matches);
   // Clicking highlighted SQL jumps to the first finding derived from that span.
   const jumpTo = ([s, e]: number[]) => {
     const f = findings.find((x: any) => x.spans.some(([a, b]: number[]) => a < e && b > s));
@@ -140,49 +116,13 @@ function ExtractView({ samples }: { samples: Sample[] }) {
 
   return (
     <>
-      <div className="row gap wrap">
-        <select aria-label="Query picker" disabled={applying} value={savedQuery ? "saved:" + savedQuery.id : sampleIndex >= 0 ? "sample:" + sampleIndex : ""}
-          onChange={e => {
-            const [group, id] = e.target.value.split(":");
-            load(group === "saved" ? model.elements.reference_query[id] : samples[Number(id)]);
-          }}>
-          <option value="" disabled>Current query</option>
-          <optgroup label="Samples">{samples.map((s, i) => <option key={i} value={"sample:" + i}>{s.name}</option>)}</optgroup>
-          {saved.length > 0 && <optgroup label="Saved queries">{saved.map(q => <option key={q.id} value={"saved:" + q.id}>{q.question || q.id}</option>)}</optgroup>}
-        </select>
-        <select aria-label="SQL dialect" disabled={applying} value={dialect} onChange={(e) => load({ ...query, dialect: e.target.value })}>
-          {DIALECTS.map((d) => <option key={d}>{d}</option>)}
-        </select>
-        <input className="grow" value={question} disabled={applying} onChange={(e) => load({ ...query, question: e.target.value })} placeholder="Question this query answers (optional)" />
-        <button className="btn" onClick={run} title="Preview the rows this query returns (read-only, at most 200 rows)">Run</button>
-        <button className="btn primary" onClick={extract} disabled={busy || !domain || !sql.trim()}>{busy ? "Extracting…" : "Extract"}</button>
-      </div>
       <div className="workbench">
         <div className="wb-left">
-          {inspecting && domain ? (
-            <>
-              <SqlView sql={sql} spans={allSpans} activeSpans={hover?.spans} onMarkClick={jumpTo} />
-              <div className="row between small">
-                <button className="link" disabled={applying} onClick={() => { setWorkbench(w => ({ ...w, inspecting: false, revision: null })); setPinned(null); }}>Edit SQL</button>
-                <span className="muted">Hover a proposal to see its SQL; click highlighted SQL to find its proposals.</span>
-              </div>
-            </>
-          ) : (
-            <textarea className="code" value={sql} aria-label="Workbench SQL" onChange={(e) => load({ ...query, sql: e.target.value })} spellCheck={false} />
-          )}
-          {preview && (
-            <div className="preview">
-              <div className="row between small">
-                <b>{preview.error ? "Could not run" : `Result preview: ${preview.rows.length}${preview.truncated ? "+" : ""} row(s)`}</b>
-                <button className="link" onClick={() => setPreview(null)}>✕</button>
-              </div>
-              {preview.error ? <div className="err-text small">{preview.error}</div> : <Grid columns={preview.columns} rows={preview.rows} max={50} />}
-            </div>
-          )}
+          <SqlView sql={sql} spans={allSpans} activeSpans={hover?.spans} onMarkClick={jumpTo} />
         </div>
         <div className="wb-right">
           {result?.errors?.map((e: string, i: number) => <div key={i} className="err-text">{e}</div>)}
-          {!result && <div className="muted pad" role="status">{busy ? "Refreshing findings…" : "Run Extract to see proposals."}</div>}
+          {!result && <div className="muted pad" role="status">{busy ? "Refreshing findings…" : "Open the query editor to inspect SQL evidence."}</div>}
           {result && (
             <div className="row between small wrap">
               <span>
@@ -317,7 +257,7 @@ function CompareView({ samples }: { samples: Sample[] }) {
             {editing === i && <textarea className="code short" value={v.sql} onChange={(e) => set(i, { sql: e.target.value })} spellCheck={false} />}
           </div>
         ))}
-        <button className="link small" onClick={() => { setVariants([...variants, { name: `Variant ${variants.length + 1}`, sql: "", dialect: samples[0].dialect }]); setEditing(variants.length); }}>+ Add a query</button>
+        <button className="link small" onClick={() => { setVariants([...variants, { name: `Variant ${variants.length + 1}`, sql: "", dialect: samples[0]?.dialect || "tsql" }]); setEditing(variants.length); }}>+ Add a query</button>
       </div>
       {!out && <div className="muted pad">Compare the sample queries to see which records each returns and how often each record appears.</div>}
       {out && (

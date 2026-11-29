@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { newWorkbench } from "../workbench";
 import { useApp, useLoad } from "../state";
 import { Import } from "./Import";
-import { Advanced, date, href, Link, Load, ObjectDetail, Pager, pretty, SqlBlock, Status,
+import { Advanced, date, href, Link, Load, objectPath, ObjectDetail, Pager, pretty, SqlBlock, Status,
   type Decision, type Workspace } from "./shared";
 
 const stages = ["queries", "findings", "review", "validate", "publish"];
@@ -28,6 +29,7 @@ function Queries({ s, act, busy, selected }: StageProps) {
   const running = ["analyzing","validating"].includes(s.state);
   const open = !["published","cancelled"].includes(s.state);
   return <><div className="studio-section-title"><h2>Queries</h2><div className="studio-toolbar">
+    {s.analyzed > 0 && <Link path={path(s,"findings")}>Review findings</Link>}
     {editable && open && !running && <Link path={path(s,"import")}>Add queries</Link>}
     {editable && open && !running && <button className="btn primary" disabled={busy} onClick={() => act("analyze")}>
       {s.state === "paused" ? "Resume analysis" : s.analyzed ? "Analyze again" : "Analyze queries"}</button>}
@@ -35,16 +37,44 @@ function Queries({ s, act, busy, selected }: StageProps) {
   </div></div>
   <p role="status">{s.analyzed} of {s.total} queries analyzed{s.state === "analyzing" && s.analyzed === s.total ? " · Consolidating definitions" : ""}</p>
   <div className="studio-panel flush">{s.queries.map(q => <div className="studio-list-row" key={q.artifact}>
-    <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}{q.inference_status && ["inference_failed","context_limit"].includes(q.inference_status) && " · Semantic inference needs attention"}</small></div>
+    <div><Link path={path(s,"queries",q.artifact)}>{q.questions[0]}</Link><small>{q.connection} · {q.dialect.toUpperCase()}{q.inference_status && ["inference_failed","context_limit"].includes(q.inference_status) && (" · " + (q.inference_detail || "Semantic inference needs attention"))}</small></div>
     <Status value={q.issues.length ? "needs_attention" : q.complete ? "analyzed" : "registered"}/></div>)}</div>
   {selected && <ArtifactDetail key={selected} sid={s.id} id={selected}/>}
   {editable && open && <Advanced title="Session controls"><button className="btn" disabled={busy} onClick={() => {
     if (window.confirm("Close this modeling session and cancel its unpublished change set?")) act("control/cancel");
   }}>Cancel session</button></Advanced>}</>;
 }
-function Findings({ s, selected }: StageProps) {
-  const [text, setText] = useState(""), [group, setGroup] = useState(""), [action,setAction] = useState("");
-  const [query,setQuery] = useState(""), [review,setReview] = useState(""), [offset,setOffset] = useState(0);
+function useFindingState<T,>(key: string, initial: T) {
+  const [value,setValue] = useState<T>(() => {
+    try { return JSON.parse(sessionStorage.getItem(key) || "null") ?? initial; } catch { return initial; }
+  });
+  useEffect(() => {
+    try {sessionStorage.setItem(key, JSON.stringify(value));} catch { /* In-memory fallback. */ }
+  }, [key,value]);
+  return [value,setValue] as const;
+}
+function Findings({ s, selected, act, busy }: StageProps) {
+  const {user,csId,go,setWorkbench,setRightTab,setAssistantSeed,toast} = useApp();
+  const key = "studio.findings." + s.id + ".";
+  const [text,setText] = useFindingState(key+"text",""), [group,setGroup] = useFindingState(key+"group","");
+  const [action,setAction] = useFindingState(key+"action",""), [query,setQuery] = useFindingState(key+"query","");
+  const [review,setReview] = useFindingState(key+"review",""), [offset,setOffset] = useFindingState(key+"offset",0);
+  const [picked,setPicked] = useFindingState<string[]>(key+"picked",[]);
+  const writable = ["developer","reviewer"].includes(user.role) && s.cs_id === csId && !s.draft_changed
+    && ["awaiting_review","ready","approved","repair_required"].includes(s.state);
+  const choices = s.findings.filter(f => !f.ref.startsWith("technical:") && !s.selected?.includes(f.ref));
+  const pending = picked.filter(ref => choices.some(f => f.ref === ref));
+  const ask = async (f: Workspace["findings"][number], queryId: string) => {
+    try {
+      const detail = await api.get("/api/studio/object" + "?session_id=" + s.id + "&ref=" + encodeURIComponent("reference_query:" + queryId));
+      setWorkbench(newWorkbench(detail.body));
+      setRightTab("assistant"); go(path(s,"findings",f.ref) + "?assistant=1");
+      setAssistantSeed("Explain the finding “"+f.label+"” in this query.");
+    } catch(e:any) {toast(e.message,"err");}
+  };
+  useEffect(() => {
+    if (selected) document.getElementById("studio-finding-"+selected)?.focus();
+  }, [selected]);
   const rows = s.findings.filter(f => (f.label+" "+f.ref).toLowerCase().includes(text.toLowerCase()) &&
     (!group || f.type === group || f.layer === group) && (!action || f.action === action) && (!query || f.queries.includes(query)) &&
     (!review || (review === "conflict" ? f.evidence.conflicting_evidence : s.decisions.some(d => d.status !== "resolved" && d.affected.includes(f.ref)))));
@@ -60,9 +90,24 @@ function Findings({ s, selected }: StageProps) {
     <select aria-label="Source query" value={query} onChange={e => {setQuery(e.target.value);setOffset(0);}}><option value="">All source queries</option>
       {s.findings.filter(f => f.type === "reference_query").map(q => <option key={q.ref} value={q.ref.slice(16)}>{q.label}</option>)}</select>
   </div>
-  {rows.length ? <div className="studio-scroll"><table className="studio-table"><thead><tr><th>Definition</th><th>Proposed action</th><th>Evidence</th></tr></thead>
-    <tbody>{rows.slice(offset,offset+30).map(f => <tr key={f.ref}><td><Link path={route(f.ref)}>{f.label}</Link><small>{pretty(f.type)}</small></td>
-      <td>{pretty(f.action)}</td><td>{f.queries.length} {f.queries.length === 1 ? "query" : "queries"}{f.evidence.conflicting_evidence && " · Conflict"}</td></tr>)}</tbody></table></div> :
+  {s.staged && <div className="studio-toolbar">
+    <button className="btn" disabled={!writable || !choices.length} onClick={() => setPicked(choices.map(f=>f.ref))}>Select all findings</button>
+    <button className="btn primary" disabled={!writable || busy || !pending.length} onClick={() =>
+      act("stage", {refs:pending, draft_revision:s.draft_revision})}>Stage selected{pending.length ? " ("+pending.length+")" : ""}</button>
+    {s.staged.length > 0 && <small>{s.staged.length} objects in draft</small>}
+  </div>}
+  {rows.length ? <div className="studio-scroll"><table className="studio-table"><thead><tr><th>Definition</th><th>Proposed action</th><th>Evidence</th><th>Actions</th></tr></thead>
+    <tbody>{rows.slice(offset,offset+30).map(f => <tr key={f.ref}><td>{s.staged && !f.ref.startsWith("technical:") && <input aria-label={"Select "+f.label} type="checkbox"
+        checked={!!s.selected?.includes(f.ref) || pending.includes(f.ref)} disabled={!writable || !!s.selected?.includes(f.ref)}
+        onChange={e => setPicked(e.target.checked ? [...pending,f.ref] : pending.filter(ref=>ref!==f.ref))}/>}{" "}
+        <a id={"studio-finding-"+f.ref} href={href(route(f.ref))}>{f.label}</a><small>{pretty(f.type)}</small></td>
+      <td>{pretty(f.action)}</td><td>{f.queries.length} {f.queries.length === 1 ? "query" : "queries"}{f.evidence.conflicting_evidence && " · Conflict"}</td><td>
+        <Link path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}>{f.action === "create" && s.staged && !s.staged.includes(f.ref) ? "Review proposed " : "Open "}{f.label}</Link>
+        {csId === s.cs_id && f.queries.length > 0 && (f.queries.length === 1
+          ? <button className="link small" onClick={()=>ask(f,f.queries[0])}>Ask assistant</button>
+          : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(f,e.target.value)}><option value="">Ask assistant…</option>
+            {f.queries.map(q=><option key={q} value={q}>{s.findings.find(v=>v.ref==="reference_query:"+q)?.label || q}</option>)}</select>)}
+        </td></tr>)}</tbody></table></div> :
     <p className="studio-empty">{s.findings.length ? "No findings match these filters." : "Findings appear when analysis finishes."}</p>}
   <Pager offset={offset} total={rows.length} set={setOffset}/>
   {selected && <><ObjectDetail key={selected} objectRef={selected} sid={s.id} path={route}/>
@@ -108,8 +153,9 @@ function Validate({ s, act, busy, selected }: StageProps) {
   const {user} = useApp();
   const report = s.report, query = report?.queries.find(r => r.query === selected);
   return <><div className="studio-section-title"><h2>Validation</h2>{["developer","reviewer"].includes(user.role) &&
-    <button className="btn primary" disabled={busy || s.open > 0 || !["ready","awaiting_review","repair_required","approved"].includes(s.state)}
+    <button className="btn primary" disabled={busy || s.open > 0 || (s.staged && !s.staged.length) || s.draft_changed || !["ready","awaiting_review","repair_required","approved"].includes(s.state)}
       onClick={() => act("validate")}>Run validation</button>}</div>
+    {s.staged && !s.staged.length && <p><Link path={path(s,"findings")}>Choose findings to stage</Link> before validation.</p>}
     {s.open > 0 && <p><Link path={path(s,"review")}>Resolve {s.open} open decisions</Link> before validating.</p>}
     {!report ? <p role="status" className="studio-empty">{s.state === "validating" ? "Checking bindings, compiling queries and comparing source results…" : "Validation has not run for this revision."}</p> :
       <><p><Status value={report.passed ? "passed" : "failed"}/> · {date(report.at)}</p>
@@ -153,7 +199,7 @@ function Publish({ s, act, busy }: StageProps) {
 }
 
 export function SessionPage({ id, stage, selected }: { id:string; stage:string; selected:string }) {
-  const { refreshAll } = useApp();
+  const { refreshAll, csId, setCsId, reloadModel } = useApp();
   const [s, reload, loading, error] = useLoad<Workspace>(() => api.get("/api/studio/sessions/"+id), [id]);
   const [busy,setBusy] = useState(false), [issue,setIssue] = useState("");
   const running = s && ["analyzing","validating"].includes(s.state);
@@ -166,15 +212,24 @@ export function SessionPage({ id, stage, selected }: { id:string; stage:string; 
   if (stage === "import") return <Import session={s} onSaved={reload}/>;
   const act: Act = async (action, extra = {}) => {
     setBusy(true);setIssue("");
-    try { await api.post(`/api/studio/sessions/${id}/${action}`, { revision:s.revision,...extra });
-      if (action === "publish") refreshAll();
+    try { const updated = await api.post(`/api/studio/sessions/${id}/${action}`, { revision:s.revision,...extra });
+      if (action === "stage" && updated.cs_id !== s.cs_id) setCsId(updated.cs_id, s.cs_id);
+      if (action === "stage" || action === "publish" || action.startsWith("decisions/")) {
+        await reloadModel(updated.cs_id);
+        refreshAll();
+      }
     } catch(e:any) {setIssue(e.message);} finally {setBusy(false); reload();}
   };
   let current = stages.includes(stage) ? stage : "queries";
   const Component = {queries:Queries,findings:Findings,review:Review,validate:Validate,publish:Publish}[current] || Queries;
   return <div className="studio"><Link path="studio">Knowledge Studio</Link>
     <header><div className="studio-section-title"><h1>{s.title}</h1><Status value={s.state}/></div>
-      <p>{s.domain} · {s.owner} · Saved {date(s.updated_at)}</p></header>
+      <p>{s.domain} · {s.owner} · {s.cs_id || "New draft on first save"} · Saved {date(s.updated_at)}</p>
+      {(!s.staged || csId !== s.cs_id) && <div className="studio-toolbar">
+        {s.cs_id && csId !== s.cs_id && !["published","cancelled"].includes(s.state) && <button className="btn" onClick={()=>setCsId(s.cs_id)}>Use draft {s.cs_id}</button>}
+        <Link path={"studio/import?copy="+s.id}>Reopen inputs in selected change set</Link></div>}
+      {s.staged && s.draft_changed && !["published","cancelled","analyzing","validating"].includes(s.state) &&
+        <p className="studio-alert">The draft changed since analysis. <button className="link" disabled={busy} onClick={()=>act("analyze")}>Refresh findings</button></p>}</header>
     <nav className="studio-stages" aria-label="Modeling stages">{stages.map(v => <a key={v} aria-current={v === current ? "page" : undefined}
       href={href(path(s,v))}>{pretty(v)}{v === "review" && s.open > 0 && <small>{s.open}</small>}</a>)}</nav>
     {(issue || s.error) && <p role="alert" className="studio-alert">{issue || s.error}</p>}

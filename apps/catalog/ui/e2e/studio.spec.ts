@@ -23,7 +23,7 @@ test("review both imported queries, restore the session, publish and answer", as
   await page.goto("/#/studio");
   await expect(page.getByRole("heading", {name:"Knowledge Studio"})).toBeVisible();
   expect((await new AxeBuilder({page}).include(".studio").analyze()).violations).toEqual([]);
-  await page.getByRole("link", {name:"Build from queries"}).click();
+  await page.getByRole("link", {name:"Add queries"}).click();
   await page.getByLabel("Session name").fill("Producer licensing reports");
   await page.locator('input[type="file"]').setInputFiles(fileURLToPath(new URL("../../../../samples/producer_licensing/studio_queries.json", import.meta.url)));
   await expect(page.getByLabel("Business question 2")).toHaveValue(/line-of-authority/);
@@ -33,6 +33,9 @@ test("review both imported queries, restore the session, publish and answer", as
   await expect(page.getByRole("heading", {name:"Producer licensing reports"})).toBeVisible();
   await page.getByRole("link", {name:"Findings",exact:true}).click();
   await expect(page.getByRole("table")).toContainText("Count distinct tuples");
+  await page.getByRole("button",{name:"Select all findings"}).click();
+  await page.getByRole("button",{name:/Stage selected/}).click();
+  await expect(page.getByText(/objects in draft/)).toBeVisible();
   await page.locator(".user-select").selectOption("a.patel");
   await page.getByRole("navigation",{name:"Modeling stages"}).getByRole("link",{name:/Review/}).click();
   const queue = page.getByRole("navigation",{name:"Decision queue"});

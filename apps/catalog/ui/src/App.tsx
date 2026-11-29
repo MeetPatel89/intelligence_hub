@@ -7,7 +7,7 @@ import { Studio } from "./studio/Studio";
 import { Home } from "./pages/Home";
 import { ModelView } from "./pages/ModelView";
 import { DatasetEditor } from "./pages/DatasetEditor";
-import { QueryWorkbench } from "./pages/QueryWorkbench";
+
 import { Verify } from "./pages/Verify";
 import { ChangeSets, ChangeSetReview } from "./pages/ChangeSets";
 import { IssuesPage } from "./pages/IssuesPage";
@@ -122,7 +122,6 @@ const NAV = [
   ["domain", "Domain & values"],
   ["model", "Model view"],
   ["datasets", "Datasets"],
-  ["query", "Query workbench"],
   ["verify", "Verify / ask"],
   ["changesets", "Change sets"],
   ["issues", "Issues"],
@@ -170,8 +169,7 @@ function Page() {
       return <ModelView />;
     case "datasets":
       return <DatasetEditor id={route.parts[1]} tab={route.query.get("tab") || "Overview"} />;
-    case "query":
-      return <QueryWorkbench />;
+
     case "verify":
       return <Verify />;
     case "changesets":
@@ -193,7 +191,7 @@ export default function App() {
       <div className="body">
         <Nav />
         <main className="main">{model ? <Page /> : <div className="muted pad">Loading…</div>}</main>
-        {route.page !== "studio" && <RightPanel />}
+        {(route.page !== "studio" || route.parts[1] === "evidence" || route.query.get("assistant") === "1") && <RightPanel />}
       </div>
       <div className="toasts">
         {toasts.map((t) => (

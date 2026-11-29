@@ -84,7 +84,7 @@ export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: st
             onChange={(e) => set({ conditions: e.target.value ? e.target.value.split(/\s+AND\s+/i) : [] })} />
           <div className="muted small">
             Logic involving a third dataset or non-equality rules?{" "}
-            <a onClick={() => { onClose(); go("query"); }}>Implement it as reviewed SQL in the Query workbench</a> instead of stretching this form.
+            <a onClick={() => { onClose(); go("studio/import"); }}>Implement it as reviewed SQL in the Knowledge Studio</a> instead of stretching this form.
           </div>
         </div>
         <div>

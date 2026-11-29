@@ -12,11 +12,12 @@ export type Finding = { ref: string; label: string; type: string; layer: string;
 export type Decision = { id: string; title: string; detail: string; affected: string[]; queries: string[];
   options: Record<string, string>; dimension_options?: Record<string,string>; dimensions?: string[]; status: string; choice: string | null; actor: string | null; note: string; role: string };
 export type Artifact = { artifact: string; dialect: string; connection: string; questions: string[]; complete: boolean;
-  issues: string[]; inference_status: string | null };
+  issues: string[]; inference_status: string | null; inference_detail?: string };
 export type Report = { query: string; mode: string; structural: string; reference: string; equivalence: string; columns?: string[];
   snapshot?: string; rows?: number; reference_dialect?: string; execution_dialect?: string; holdouts?: {question:string; expect:string; outcome:string; passed:boolean}[]; group_tests?: Record<string,string>; business_test?: string; expected_rows?: number; compiled_sql?: string; reference_count?: number; compiled_count?: number; limitation?: string };
 type Issue = { element: string; level: string; message: string };
-export type Workspace = Session & { queries: Artifact[]; findings: Finding[]; decisions: Decision[];
+export type Workspace = Session & { context: {staging?: string}; selected?: string[]; staged?: string[];
+  draft_revision?: string; draft_changed?: boolean; queries: Artifact[]; findings: Finding[]; decisions: Decision[];
   current_version: number; approval: { by: string; at: string; digest: string } | null;
   report: { at: string; passed: boolean; queries: Report[]; structural: Issue[]; profiling: Issue[]; profiles?: {ref:string; kind:string; max_matches?:number; keys_seen?:number; rows?:number; unmapped_non_null?:number; limitation:string}[]; regression_failures: string[] } | null;
   change_set: { published_version: number | null } | null };
@@ -85,4 +86,8 @@ export function ObjectDetail({ objectRef, sid, path }: { objectRef: string; sid?
       {data.history.map((r: any) => <p key={r.revision}>v{r.version} · {r.changed_by} · {date(r.changed_at)}</p>)}
       {data.decisions.map((d: any) => <p key={d.id}>{d.text} · {d.author}</p>)}</> : <p>No published revisions.</p>}</Advanced>
   </section>;
+}
+
+export function objectPath(ref: string, origin: string, cs: string | null, session?: string) {
+  return "studio/object/" + encodeURIComponent(ref) + qs({from:origin, cs, session});
 }

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
-import { LICENSING_SAMPLES, newWorkbench, restoreWorkbench, type WorkbenchState } from "./workbench";
+import { newWorkbench, restoreWorkbench, type WorkbenchState } from "./workbench";
 
 export type Selection = { kind: string; id: string; sub?: string } | null;
 export type Route = { page: string; parts: string[]; query: URLSearchParams };
@@ -44,6 +44,11 @@ export const useApp = () => useContext(AppContext);
 
 function parseHash(): Route {
   const raw = window.location.hash.replace(/^#\/?/, "") || "home";
+  if (raw === "query" || raw.startsWith("query?")) {
+    const compare = new URLSearchParams(raw.split("?")[1]).get("mode") === "compare";
+    window.history.replaceState(null, "", "#/" + (compare ? "studio/compare" : "studio/import?resume=1"));
+    return parseHash();
+  }
   const [path, query] = raw.split("?");
   const parts = path.split("/").filter(Boolean);
   return { page: parts[0] || "home", parts, query: new URLSearchParams(query || "") };
@@ -70,7 +75,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   const currentCs = useRef(csId);
   const modelRequest = useRef(0);
   const workbenchKey = status.profile + ".workbench";
-  const [workbench, setWorkbench] = useState(() => restoreWorkbench(workbenchKey, (status.workbench_samples || LICENSING_SAMPLES)[0]));
+  const [workbench, setWorkbench] = useState(() => restoreWorkbench(workbenchKey, {sql: "", question: "", dialect: status.dialect, name: ""}));
   useEffect(() => {
     try { localStorage.setItem(workbenchKey, JSON.stringify(workbench.query)); }
     catch { /* The query stays available during navigation if storage is full or disabled. */ }
@@ -167,14 +172,14 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     else if (kind === "reference_query") {
       const saved = model?.elements?.reference_query?.[id];
       if (saved) setWorkbench(newWorkbench(saved));
-      go("query");
+      go("studio/import?resume=1");
     }
     else go("domain");
   };
 
   const edit = async (kind: string, elementId: string, after: any, summary?: string, extra: any = {}) => {
     try {
-      const res = await api.post("/api/edit", { cs_id: csId, kind, element_id: elementId, after, summary, ...extra });
+      const res = await api.post("/api/edit", { cs_id: csId, kind, element_id: elementId, after, summary, base: model.elements[kind]?.[elementId] ?? null, ...extra });
       if (res.change_set_id !== csId) setCsId(res.change_set_id);
       if (res.proposal) toast(`Added to ${res.change_set_id}: ${res.proposal.summary}`);
       else toast("No change");

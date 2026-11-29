@@ -57,7 +57,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
-  const query = route.page === "query" && route.query.get("mode") !== "compare" ? workbench.query : null;
+  const query = route.page === "studio" && (route.parts[1] === "evidence" || route.query.get("assistant") === "1") ? workbench.query : null;
 
   const send = async (text: string) => {
     if (!text.trim()) return;
@@ -114,7 +114,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
   return (
     <div className="assistant" hidden={hidden}>
       <div className="muted small">
-        Working on: <b>{query ? `Query workbench · ${query.question || query.sql.trim().split("\n")[0].slice(0, 100) || "Empty SQL editor"}` : selectionLabel(model, selection)}</b>
+        Working on: <b>{query ? `Knowledge Studio · ${query.question || query.sql.trim().split("\n")[0].slice(0, 100) || "Empty SQL editor"}` : selectionLabel(model, selection)}</b>
         {csId ? ` · change set ${csId}` : ""}
       </div>
       <div className="messages">
