@@ -60,7 +60,13 @@ against Ossie's conformance fixtures) and renders them for the source dialect.
 Authored YAML refers to objects by bare name and to fields as `dataset.field`.
 System addresses such as certifications and decisions use `refs.py`
 (`dataset:licenses/fields/status`). `deps.py` is the single dependency walker
-used by validation, rename, cards, Studio drafts and release receipts.
+used by validation, rename, cards, Studio drafts and release receipts;
+`deps.dependents(model, ref)` is its inverse. `removal.plan(model, kind, id)` says
+what a deletion takes with it (a domain's objects, a dataset's relationships) and
+what it leaves pointing at nothing. `removal.deleted` and `removal.restore` read
+`element_history` to list published deletions and the bodies that bring them back.
+`store.abandon_change_set` and `store.reopen_change_set` move a change set between
+`open` and `abandoned` and log it in its `reviews`.
 
 `files.py` writes and reads the catalog as one file per object
 (`<domain>/<folder>/<name>.yaml`). The app's `catalog export|validate|diff|apply`

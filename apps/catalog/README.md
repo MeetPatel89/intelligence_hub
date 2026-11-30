@@ -87,6 +87,29 @@ Change-set review shows each object's published and draft text side by side,
 since `GET /api/changesets/{id}` returns `before` and `after` with each
 `yaml_diff` entry.
 
+Deleting is a proposal like any edit, so it takes effect only when a reviewer
+publishes, and `element_history` keeps every version. **Delete …** appears on a
+dataset or base query page, on the domain page, in the panel of a metric, value
+mapping, verified query or concept, and in the relationship form. One dialog
+(`ui/src/DeleteObject.tsx`) lists what goes with the object and what still uses
+it, from `GET /api/removal?kind=&id=&cs=`. `POST /api/remove {cs_id, kind,
+element_id}` proposes the deletion: a domain goes with everything in it (and
+waits for a reviewer to accept), a dataset with the relationships that join it,
+anything else alone. A domain with an unfinished Knowledge Studio session cannot
+be deleted, since the session would recreate it. The Change sets page lists
+published deletions from `GET /api/deleted` with **Restore**, which calls `POST
+/api/restore {cs_id, kind, element_id}` to propose the object as it was just
+before, with what was deleted with it.
+
+**Abandon…** on an open change set asks for an optional reason and calls `POST
+/api/changesets/{id}/abandon {reason}`. Abandoned, superseded and cancelled change
+sets are kept but drop out of the lists until **Show abandoned** is ticked.
+`POST /api/changesets/{id}/reopen` brings one back. Both are recorded in the change
+set's `reviews` log with `decision: "abandon" | "reopen"`. `PATCH
+/api/changesets/{id}` changes only the title and description. The `remover`
+dependency in `catalog_api/auth.py` decides who may delete, restore, abandon and
+reopen. It allows every editor today; narrow it there for production.
+
 A dataset page has one meta line (row meaning, source, domain) and the tabs
 **Overview**, **Fields**, **Relationships**, **Values**, **Checks** and **Code**.
 **Overview** shows a readiness line, the meaning, the **Grain**, the rows included,
