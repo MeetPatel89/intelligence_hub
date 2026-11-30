@@ -6,7 +6,7 @@
 
 **Status:** This document describes the target authoring experience. Section 6.1.1 records the implemented model-provider contract. The developer guide describes current package boundaries and workflows, and the root README maps the prototype to the design. Names of proposed screens, objects, and tools are working names. [Developer guide](workspace.md) · [Implementation map](../README.md#conformance-to-the-design-doc)
 
-**Object format update (catalog/v2):** objects now follow Apache Ossie where Ossie defines the concept. Sections 4 and 5 describe the current format. Elsewhere, read *relationship uses* (Qualify, Exclude, Enrich, Expand) as behaviour that follows from relationship cardinality and the typed query (`related` keeps or drops rows with a match, `include` adds columns). Read *reference query* as **verified query** (or **base query** when promoted), *vocabulary* or *value set* as **value mapping**, and *rule* as **metric**, **relationship** or a field's value mapping. [Object model](../packages/ihub-semantic/README.md#object-model)
+**Object format update (catalog/v2):** objects now follow Apache Ossie where Ossie defines the concept. Sections 4 and 5 describe the current format. Elsewhere, read *relationship uses* (Qualify, Exclude, Enrich, Expand) as behaviour that follows from relationship cardinality and the typed query (`related` keeps or drops rows with a match, `include` adds columns). Read *reference query* as **verified query** (a promoted query is a database view with a dataset over it; the base query kind was removed in format 4), *vocabulary* or *value set* as **value mapping**, and *rule* as **metric**, **relationship** or a field's value mapping. [Object model](../packages/ihub-semantic/README.md#object-model)
 
 ## 0. The one idea everything else hangs on
 
@@ -397,7 +397,7 @@ Conflict rules:
 
 ### 4.6 JSON Schema instead of a DSL
 
-- Publish a versioned JSON Schema (`catalog/v2`) for every `kind` (Domain, Concept, Dataset, BaseQuery, Relationship, Metric, ValueMapping, VerifiedQuery, Test). Developers get autocompletion, hover docs, and validation in VS Code/Cursor via the standard YAML language server, with no plugin to maintain.
+- Publish a versioned JSON Schema (`catalog/v2`) for every `kind` (Domain, Concept, Dataset, Relationship, Metric, ValueMapping, VerifiedQuery, Test). Developers get autocompletion, hover docs, and validation in VS Code/Cursor via the standard YAML language server, with no plugin to maintain.
 - Schema validation checks shape. A second, server-side **semantic validation** checks what JSON Schema cannot: references resolve, source columns exist in the technical catalog, SQL parses for its dialect, identity fields exist, expressions use the portable Ossie subset, and metric and verified-query definitions compile.
 - The schema is intentionally small and mirrors the UI one to one. If a concept needs a new YAML key, it also needs a UI control, and vice versa. Anything that would require nested expression trees is expressed as a reference to SQL instead.
 
@@ -418,7 +418,7 @@ Add one object type, **Verified Query** (originally called Reference Query): a S
 A reference query has two possible roles, and the design keeps them distinct:
 
 1. **Evidence and authoring input (default).** The query is parsed into proposals (relationships, mappings, calculated fields, filters, default columns, measures). After the proposals are decided, the query stays attached as provenance ("this relationship was derived from these 3 queries") and, if it has a question and expected result, becomes a **verified example** (regression test).
-2. **Promoted implementation (when decomposition is the wrong answer).** Some logic is clearer and safer as one reviewed SQL unit than as many small model elements — the three-way A/B/C match, the license-product-line mapping, a survivor rule. The query is then promoted to a **base query** (an Ossie dataset whose source is the SELECT) with a declared output contract (columns, row meaning, identity), which can be filtered, related and measured like any dataset. A **verified** query also answers its own question directly: its SQL runs as written with declared `:name` parameters, and its optional `semantic_query` is the typed equivalent that validation compares with it.
+2. **Promoted implementation (when decomposition is the wrong answer).** Some logic is clearer and safer as one reviewed SQL unit than as many small model elements — the three-way A/B/C match, the license-product-line mapping, a survivor rule. The query is then promoted to a database view with a **dataset** over it, declaring the output contract (columns, row meaning, identity), so it can be filtered, related and measured like any dataset. (Format 3 held such SQL in a base query kind; format 4 removed it.) A **verified** query also answers its own question directly: its SQL runs as written with declared `:name` parameters, and its optional `semantic_query` is the typed equivalent that validation compares with it.
 
 What it deliberately is **not**: a free-floating runtime artifact the agent can pick and execute, or a second place where the same rule lives. Once a rule has been extracted into the model, the model is authoritative; the query is evidence. If a promoted query and a decomposed definition would both exist for the same rule, validation flags it.
 
@@ -455,7 +455,7 @@ Lifecycle:
 flowchart LR
     draftQ["draft: SQL pasted, findings reviewed"] --> verified["verified: validated against its reference result"]
     draftQ --> evidence["evidence: kept as provenance, never executed"]
-    draftQ --> promoted["promoted: becomes a base query"]
+    draftQ --> promoted["promoted: a view with a dataset over it"]
     verified --> retired[retired]
     evidence --> retired
 ```

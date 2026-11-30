@@ -8,7 +8,11 @@ from a finding and the object you open. **Close** returns the available space
 to the editor. Reopen **Assistant** to continue the same conversation in that tab.
 
 Choose **Knowledge Studio → Add queries**. Paste SQL, load a sample or saved query, or
-upload a batch. **Preview rows** runs the query on the configured source. A leading
+upload a batch. A batch is a CSV with the columns `query`, `label` and `description`
+(the business question) and an optional `ai_context`, a JSON list with the same keys,
+or a single `.sql` file; the page shows the format and offers a template. Each query
+card also takes a label and AI context, which fill the verified query's label and
+agent instructions without replacing what someone already wrote. **Preview rows** runs the query on the configured source. A leading
 SQL comment fills the business question, and the first question supplies a default
 session name. **Inspect SQL evidence** links highlighted SQL to fields, relationships
 and proposed edits. **Compare variants** compares queries that answer the same question.
@@ -136,16 +140,20 @@ Studio writes ordinary catalog objects (see the
 | --- | --- |
 | Dataset, field, value mapping | Existing objects and identifiers. Physical fields use introspection. A CASE mapping becomes a value mapping. |
 | Relationship | One per join or EXISTS, keyed by its column pairs and reused across queries. Studio creates it as `many_to_many` until profiling or review confirms the cardinality. |
-| Metric | `COUNT(column)` becomes `COUNT(dataset.field) FILTER (WHERE ...)` over its dataset. `COUNT(*)` over a `SELECT DISTINCT` becomes a base query of the distinct tuples plus a `COUNT(*)` metric. Names describe what is counted. |
+| Metric | `COUNT(column)` becomes `COUNT(dataset.field) FILTER (WHERE ...)` over its dataset. `COUNT(*)` over a single-table `SELECT DISTINCT` becomes a distinct dataset of the tuples plus a `COUNT(*)` metric; an outer `WHERE EXISTS` becomes a relationship the query uses to keep matching rows. Names describe what is counted. |
 | Concept | A reviewed business concept or property with explicit bindings. |
 | VerifiedQuery | One per reviewed query. The submitted SQL runs as written, apart from approved literal inputs, which become `:name` parameters with the reviewed value as default. When lowering succeeds, `semantic_query` holds the typed equivalent. Validation checks it against the reference result, and consumption uses it for approved grouping. `artifact`, `sql`, `dialect`, `connection` and `parameters` cannot be edited in the object editor. Evidence-only queries keep `status: evidence` and never execute. |
 
-When agents should filter the rows of a query their own way, rather than only
-supplying its declared parameters, use **Save as base query**. It is on the
-verified query editor and on each row of **Add queries**. The SQL opens in the
-base query form, with parameters replaced by their reviewed values. Its output
-columns become fields. A base query takes no parameters and no ORDER BY, and
-every output column needs a name.
+Datasets are the only tabular objects, and each reads one table or view. When
+agents should filter the rows of a multi-table query their own way, rather than
+only supplying its declared parameters, publish the SQL as a database view and
+add a dataset over it; until then it answers as a verified query. CTE, UNION,
+window and complex-join findings say so.
+
+A release receipt covers what a verified query computes: its SQL, wordings,
+scope, parameters and each dependency's definition. Its label, description and
+AI context, and the AI context of the datasets and fields it reads, are outside
+the receipt, so editing them keeps the approval.
 
 Knowledge Studio is where reviewed SQL becomes knowledge. Objects that already exist
 are also edited where they are listed: a dataset on its own page, and metrics,
@@ -155,7 +163,10 @@ tab.
 
 Catalog migration converts sessions published before this format. Rules become
 metrics, relationships or field references, reference queries become verified
-queries, and release receipts that matched before are signed again.
+queries, and release receipts that matched before are signed again. Format 4
+turns a base query over one table into a dataset of the same name and any other
+into a draft verified query; run `catalog migrate --dry-run` to read the report
+first.
 
 Startup applies idempotent `CREATE TABLE IF NOT EXISTS` migrations in
 `store.init`. New tables are `studio_sessions`, `studio_artifacts`,
@@ -213,7 +224,8 @@ reviewers resolve meaning. Reviewers approve and publish.
 | Route under `/api/studio` | Contract |
 | --- | --- |
 | `GET /` (also `GET /api/studio`) | Published counts, configured connection and persisted session summaries, optionally restricted by domain. |
-| `POST /preview` | Multipart SQL, CSV or JSON, up to 2 MB. Returns editable question/SQL/source/dialect rows before registration. |
+| `POST /preview` | Multipart CSV (`query`, `label`, `description`, optional `ai_context`; `sql` and `question` accepted), JSON or SQL, up to 2 MB and 64 queries. Returns editable rows before registration; a CSV missing a required column is rejected by name. |
+| `GET /template.csv` | The CSV template. |
 | `POST /sessions` | Title, domain, request key, and 1–64 query records. The UI sends `staging: "selective"` and optionally `cs_id`. Historical clients can retain automatic staging. Repeating the same import key and payload returns the same session. |
 | `GET /sessions/{id}` | Current revision, state, progress, decisions, findings, validation, approval and change set. |
 | `POST /sessions/{id}/queries` | Append records with the current revision. Duplicate SQL artifacts accumulate distinct question formulations. |
@@ -227,16 +239,21 @@ reviewers resolve meaning. Reviewers approve and publish.
 | `POST /sessions/{id}/approve`, `/publish` | Exact revision and reviewer identity. A publication retry returns the committed revision. The ordinary change-set publish endpoint also enforces Studio ownership. |
 | `GET /inbox`, `/library`, `/object` | Paged decision inbox, catalog search scoped by optional `cs_id` and object detail with upstream/downstream references, changes, validation and history. |
 
-A query import record includes `question`, `sql`, `connection` and `dialect`.
+A query import record includes `question`, `sql`, `connection` and `dialect`, and
+optionally `label`, `description` and `ai_context` (the last filled value wins).
 JSON records can additionally include business-supplied expected results, for
 example `"expected": {"columns":["total"],"rows":[[2]],"ordered":false}` for
 a query with a result column named `total`. An optional `holdouts` array
 accepts objects with a separate `question` and an expected routing disposition
 of `select` or `clarify`. Validation exercises the production recipe selector
-after review. The inference prompt excludes these cases. Register an expected result with
+after review; a question that only gets suggestions counts as `clarify`. The inference prompt excludes these cases. Register an expected result with
 its original column names. Its rows and the SQL artifact remain immutable
 within the session. `POST /api/ask` also accepts a dictionary of reviewed
-`parameters` and an optional approved `dimension`.
+`parameters` and an optional approved `dimension`. An exact approved wording runs
+its verified query; a close one returns `suggestions`, which run with
+`verified_query` or are declined with `route: "catalog"`. In a change set,
+developers and reviewers can run draft verified queries, which answer as planner
+`draft_recipe` with `approved: false`.
 
 ## User interface and operations
 

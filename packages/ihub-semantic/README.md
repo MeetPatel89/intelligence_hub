@@ -25,15 +25,14 @@ Keys Ossie does not define are plain extra keys. Documents carry
 | Layer | Kind | Notes |
 |---|---|---|
 | Business | `Domain`, `Concept` | A concept binds business meaning to catalog objects. |
-| Logical | `Dataset` | Fields over one physical table. `filter` keeps some source rows. `distinct: true` keeps one row per distinct combination of the fields, after the filter, as in `SELECT DISTINCT`; counts, metrics, joins and key checks then see those rows. |
-| Logical | `BaseQuery` | An Ossie dataset whose `source` is a reviewed SELECT. Its output columns are its fields, so it can be filtered, related and measured like a dataset. |
+| Logical | `Dataset` | Fields over one physical table or view. `filter` keeps some source rows. `distinct: true` keeps one row per distinct combination of the fields, after the filter, as in `SELECT DISTINCT`; counts, metrics, joins and key checks then see those rows. A field may look a value up in another table with a scalar subquery written for `ANSI_SQL`. Datasets are the only tabular object: SQL that reads several tables is a verified query, or a database view a dataset then reads. |
 | Logical | `Relationship` | `cardinality` (`many_to_one`, `one_to_one`, `many_to_many`) and `join_type` (`left_outer`, `inner`) are extra keys. Grain behaviour follows from them. |
-| Logical | `Metric` | An Ossie expression such as `COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A')`. `dataset` names its home dataset or base query. |
+| Logical | `Metric` | An Ossie expression such as `COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A')`. `dataset` names its home dataset. |
 | Logical | `ValueMapping` | Business labels for stored codes. A field links to it by `value_mapping`. |
 | Logical | `VerifiedQuery` | A vetted question and SQL that runs as written, in the shape of Snowflake's `verified_queries`. `parameters` declare `:name` placeholders with a reviewed default. An optional `semantic_query` is the typed equivalent, which validation compiles and compares but never executes. `status` is `draft`, `evidence`, `verified` or `retired`. |
 | Logical | `Test` | A question with the answer the catalog must keep giving. |
 
-`compiler.source_tree` is the single reading of a dataset or base query, so a
+`compiler.source_tree` is the single reading of a dataset, so a
 distinct dataset is de-duplicated everywhere. `RowsQuery.distinct` de-duplicates a
 listing, and with `count` it counts distinct combinations of the chosen columns. An
 aggregate over several distinct fields, such as `COUNT(DISTINCT a, b)`, is rejected
@@ -44,16 +43,12 @@ names the other fields that tell them apart, and whether one alone completes the
 source column type to an Ossie datatype. `technical.tables()` and
 `technical.columns(table)` attach it to each column; `columns` reads metadata only.
 
-`base_query.draft(sql, dialect, parameters)` prepares a new base query. It
-reads the SELECT's output columns by running it as a subquery against the
-active source, then proposes fields with `extract.discovered_field` and
-datatypes inferred from sample values. It lists what stops the SQL being a base
-query. Given a verified query's parameter declarations, it inlines their
-defaults with `compiler.literal_sql`.
-
 `ai_context` holds `synonyms`, `instructions` and `examples`. Label and
 description stay the primary display and agent text, and `cards.py` builds the
-text retrieval and the planner see from both. `expressions.py` parses Ossie
+text retrieval sees from both; `cards.planner_context` builds what the LLM planner
+sees. A release receipt does not cover a verified query's label, description or
+`ai_context`, nor the `ai_context` of the datasets and fields it reads
+(`studio/provenance.signed_body`), so guidance can improve without a new approval. `expressions.py` parses Ossie
 expressions with sqlglot, checks them against the portable subset (validated
 against Ossie's conformance fixtures) and renders them for the source dialect.
 
@@ -75,6 +70,15 @@ the system of record. `upgrade.py` converts `catalog/v1` bundles, and
 `migrate.py` upgrades a stored catalog in place after making a backup.
 `store.require_current()` refuses to start on an older format.
 
+Format 4 removed the base query kind. `upgrade.retire_base_queries` turns a base
+query over one table into a dataset of the same name (`upgrade.dataset_from_select`).
+Any other becomes a draft verified query that keeps its SQL, and the relationships,
+metrics and tests that depended on it are removed. The migration rewrites published
+elements, history and every change set's proposals, re-signs receipts that were
+valid, and writes a report beside the backup; `dry_run=True` reports without
+writing. YAML, v1 and Ossie imports apply the same rule to SELECT sources and
+reject SQL that cannot become a dataset.
+
 ### Apache Ossie export and import
 
 `ossie.py` writes one strict Ossie document per domain (`export_domain`) and
@@ -89,20 +93,58 @@ import keeps it as `ai_context.category` and export restores it. The pydantic
 models mirror the vendored `ossie-schema.json`, and `test_ossie.py` compares
 them.
 
+## Answering a question
+
+`runtime.ask` answers in this order:
+
+1. **Verified queries.** An exact approved wording runs that verified query
+   (`studio/consumption.select_recipe`). Otherwise retrieval ranks the verified
+   queries, and up to three close ones come back as `suggestions`: a wording that
+   shares at least two key terms with the question and covers most of its own
+   terms, or an embedding similarity of at least 0.5. The response keeps an
+   `error` key. The caller runs a suggestion with `verified_query=<name>` or
+   declines with `route="catalog"`. A verified query runs only with a release
+   receipt for its current definition (`consumption.gate`); in a change set,
+   `drafts=True` lets developers and reviewers run draft verified queries,
+   answered as planner `draft_recipe` with `approved: false`. `ask_query` applies
+   the same gate to a typed `verified` call.
+2. **Datasets.** `routing.rank_datasets` searches every dataset and field card in
+   scope. A dataset scores its best word and meaning match, relative to the top;
+   datasets within `DATASET_TIE_MARGIN` (10%) are tied and the one the question
+   names earliest wins. With no match, the named dataset, the identifier-default
+   dataset or the first dataset answers, with a note. Every answer carries
+   `routing` with the decision, the choice, the reason and the candidates.
+3. **Planning.** `planner.plan_question` uses the LLM planner when asked and a
+   chat model with JSON output is configured; otherwise the rule-based planner.
+   The rules apply identifiers, value labels and explicit dates (`dates.py`:
+   "between 1st September 2025 and 31st December 2025", "after 2025-03-01",
+   "in March 2024") to the one date field the question names or the dataset has,
+   and say in the notes what they could not apply. The LLM planner sees the top
+   four ranked datasets in full, with field types, codes and AI context, and
+   today's date; a plan that fails to parse or compile is sent back once.
+
+`tracing.py` collects a developer trace when a request asks for one: timed
+spans, every retrieval candidate, what the planner model saw and returned, and
+the run's usage. It does nothing otherwise and nothing is stored.
+
 ## Typed contract
 
 `semantic_query.py` defines what an agent may ask for. Its `SemanticQuery` is
 a union discriminated by `type`:
 
-- `rows`: a dataset or base query with columns, filters, `related` (EXISTS or
+- `rows`: a dataset with columns, filters, `related` (EXISTS or
   NOT EXISTS across a relationship), `include` (columns across a
   relationship), `count`, `distinct`, `order_by` and `limit`.
 - `metric`: metrics from one home dataset, with dimensions (home fields, or
   `other.field` along a many-to-one path) and an optional time `grain`.
 - `verified`: a verified query by name, with parameter values.
 
-Filters are an AND-list of `{field, op, values}`. The engine resolves
-value-mapping labels to codes. `compiler.compile_semantic` builds one sqlglot
+Filters are an AND-list of `{field, op, values}` on any field. The engine resolves
+value-mapping labels to codes, and the compiler binds values by the field's data
+type: ISO dates for date fields (a date alone on a date-time field means the whole
+day), numbers for numeric fields, true or false for booleans. Reversed `between`
+bounds are put in order and noted; a value of the wrong form fails with the field
+and the expected form. On SQL Server the parameter is cast to the column type. `compiler.compile_semantic` builds one sqlglot
 tree and renders it for the source dialect with bound parameters. The model
 never writes executed SQL: the planner, the assistant's `run_query` tool and
 `POST /api/ask` all go through this contract.
@@ -202,8 +244,9 @@ from the domain wheel and lets the application own live provider selection.
 proposal store. Each reviewed query becomes a `VerifiedQuery`, and lowering
 (`studio/modeling.py`) turns what it can express into catalog objects:
 relationships for joins, metrics for counts (a column count becomes
-`COUNT(x) FILTER (WHERE ...)`, a distinct-tuple count a base query plus a
-`COUNT(*)` metric) and a `semantic_query` for the verified query. Approved
+`COUNT(x) FILTER (WHERE ...)`, a distinct-tuple count over one table a distinct
+dataset plus a `COUNT(*)` metric, an outer `WHERE EXISTS` a relationship used by
+`related`) and a `semantic_query` for the verified query. Approved
 literal inputs become `:name` parameters whose reviewed value is the default.
 Generated names describe what an object contains. Selective staging uses an
 ordinary change set and records the generated bodies and proposal IDs owned by

@@ -169,7 +169,7 @@ For the supplied schema, `PRODUCER_KEY` has one row per user ID, while `PRODUCER
 
 Open a dataset's **Relationships** tab to inspect or create relationships manually. The dialog lets you select the target dataset, all matching field pairs, the cardinality and whether unmatched rows are kept. Run its data check to inspect uniqueness and matches. In Apache Ossie the `from` dataset is the many side. A question can keep the rows that have a match, keep those that have none, or add columns across the relationship. Cardinality decides whether adding columns keeps the result grain. The **Model view** draws the same relationships with crow's-foot ends.
 
-For conditions involving several tables together, review the extractor's base query option. **Keep this query → Promote to a base query** creates a base query: an Ossie dataset whose source is the reviewed SELECT. Give its outputs unique names and then set its row meaning and identity. Promotion can expose question filters as columns when the extractor recognizes them. Inspect the proposed SQL in the dataset's **Overview → Source (developer)** or **Code** tab before accepting it.
+A dataset reads one table or view. For conditions involving several tables together, keep the query as a verified query: **Keep this query → Save as a draft verified query**. When agents should filter its rows freely, publish the SQL as a database view in Azure SQL and add a dataset over the view from **Datasets → + Dataset**.
 
 ## Create canonical value mappings
 
@@ -188,7 +188,7 @@ Inspect the **Value mappings** finding and choose its value-set action. Then ope
 
 Use the same flow with your trusted status queries. For this fixture, license status `7011` means Terminated and `7013` means Active. Individual contract status `'93874864'` means Terminated and `'9992143'` means Completed in the baseline encoding. Each field needs the mapping for its own domain. The reference pack provides the full lists and their provenance. [Canonical values and literal mappings](../data_reference_artefacts/producer_synthetic_data_reference_pack/02_value_mappings.md)
 
-Under **Keep this query**, **Save as a draft verified query** proposes the SQL, dialect and question in the active change set. A draft is not used to answer questions until Knowledge Studio validates it. Use the query picker's **Saved queries** group to reopen a verified query from the active domain, including one staged in the current draft. **Promote to a base query** additionally makes the result queryable with any filters.
+Under **Keep this query**, **Save as a draft verified query** proposes the SQL, dialect and question in the active change set. A draft is not used to answer questions until Knowledge Studio validates it. Use the query picker's **Saved queries** group to reopen a verified query from the active domain, including one staged in the current draft. In a change set, developers and reviewers can already ask its question on **Verify / ask**; the answer is marked "Unapproved draft".
 
 ## Discuss a workbench finding
 

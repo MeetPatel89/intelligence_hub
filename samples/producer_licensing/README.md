@@ -53,6 +53,8 @@ Historical `LLM_*` settings also select Responses. The fixture's reference SQL
 and expected counts provide the checks for either integration.
 [Model configuration](../../README.md#optional-llm-configuration)
 
+To try verified queries, upload [studio_queries.csv](studio_queries.csv) on **Knowledge Studio → Add queries**. It uses the documented columns `query`, `label`, `description` (the business question) and `ai_context`. [studio_queries.json](studio_queries.json) holds the two queries the Studio walkthrough and browser tests use. After publication, ask a question on **Verify / ask** in other words to see the "Did you mean…" suggestions; turn on **Trace** as a developer to see what retrieval found and what the planner saw.
+
 Give the agent the natural-language `input` from an evaluation item and compare its numeric answer with `expectedOutput`. Each item includes the intended grain and a read-only reference query. Python calculates the expected counts from the generated records. Running `verify.sql` compares SQL results with those counts. [17 evaluation questions and answers](baseline/evaluations.json)
 
 | Question or distinction | Baseline answer |

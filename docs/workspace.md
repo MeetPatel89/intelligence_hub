@@ -120,10 +120,17 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    returns a field's values. Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
    version and updates certification and decision history.
-5. For a business question, `planner.py` proposes a typed `SemanticQuery`
-   (rows, metric or verified query; see `semantic_query.py`), `compiler.py`
-   resolves catalog references into SQL and `runtime.py` executes the query
-   through the chosen source. The API returns both the results and their trace.
+5. For a business question, `runtime.ask` first looks for a verified query: an
+   exact approved wording runs it, close ones come back as suggestions
+   (`studio/consumption.py`). Otherwise `routing.py` ranks the datasets by
+   retrieval, `planner.py` proposes a typed `SemanticQuery` (rows, metric or
+   verified query; see `semantic_query.py`) with the rules or the configured
+   chat model, `compiler.py` resolves catalog references into SQL with values
+   typed by field, and `runtime.py` executes the query through the chosen
+   source. The API returns the results, their interpretation steps and how the
+   question was routed. With `trace: true`, developers and reviewers also get
+   `tracing.py`'s record of timed steps, retrieval candidates, planner context
+   and usage; it is not stored.
 
 ### Follow a Knowledge Studio edit
 
@@ -346,6 +353,13 @@ history, proposals, certifications, decisions and Studio release receipts under
 the new names. The app refuses to start on an older format and names this
 command. Uploaded `catalog/v1` YAML is upgraded on import.
 
+Format 4 removes base queries. A base query over one table becomes a dataset of
+the same name; any other becomes a draft verified query, and the relationships,
+metrics and tests that depended on it are removed. `uv run catalog migrate
+--dry-run` prints that report without changing anything, and a real run saves
+it beside the backup as `<backup>.report.json`. Read it before migrating a
+shared catalog.
+
 To move a domain to or from another Apache Ossie tool:
 
 ```bash
@@ -390,7 +404,9 @@ finding previews its form. Saving writes to the same change set. A return link r
 original stage and finding. Its workflow, immutable input
 artifacts, revision guards, optional gateway identity and API routes are
 documented in the [implementation and operations guide](knowledge_studio.md).
-Run a disposable two-query workspace with
+Batch uploads use the CSV columns `query`, `label`, `description` and optional
+`ai_context` (`catalog_api/uploads.py`); `samples/producer_licensing/studio_queries.csv`
+is an example. Run a disposable two-query workspace with
 `uv run python samples/producer_licensing/studio_demo.py` after building the UI.
 The dedicated browser check is `npm --prefix apps/catalog/ui run test:studio`.
 

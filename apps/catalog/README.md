@@ -63,9 +63,8 @@ example question per line. Saving to the change set skips blank lines.
 The **Model view** is the main modelling surface. Drag between two fields to
 relate their datasets. Edges use crow's-foot ends. The `from` side, which is the
 many side in Apache Ossie, gets a fork. The other side gets a bar, or a circle
-and a bar when unmatched rows are kept (`join_type: left_outer`). Base queries
-are drawn as dashed view nodes, and metrics are listed under the dataset they
-measure. Diagram positions are presentation only, stored per domain outside the
+and a bar when unmatched rows are kept (`join_type: left_outer`). Metrics are
+listed under the dataset they measure. Diagram positions are presentation only, stored per domain outside the
 semantic objects (`GET` and `PUT /api/layout/{domain}`). Viewers can rearrange
 the diagram, but their changes are not saved.
 
@@ -89,7 +88,7 @@ since `GET /api/changesets/{id}` returns `before` and `after` with each
 
 Deleting is a proposal like any edit, so it takes effect only when a reviewer
 publishes, and `element_history` keeps every version. **Delete …** appears on a
-dataset or base query page, on the domain page, in the panel of a metric, value
+dataset page, on the domain page, in the panel of a metric, value
 mapping, verified query or concept, and in the relationship form. One dialog
 (`ui/src/DeleteObject.tsx`) lists what goes with the object and what still uses
 it, from `GET /api/removal?kind=&id=&cs=`. `POST /api/remove {cs_id, kind,
@@ -144,16 +143,13 @@ pointing to the new dataset for counting. It also adds a many-to-one relationshi
 from the original to the new dataset on the picked fields. The new dataset, the update
 and the relationship land in the same change set; the update can be switched off.
 
-To create a base query, choose **+ Base query** on the Datasets page or
-**Base query** in Knowledge Studio's **Create object**. **Save as base query**
-on a verified query, or on a row of **Add queries**, opens the same form with
-that SQL. `POST /api/base_query/columns` reads the SELECT's output columns
-without saving anything. It runs the query as a subquery, the way validation
-and the compiler will, and infers datatypes from up to 100 sample rows. It
-returns one proposed field per column. It reports what must change first:
-unnamed output columns, duplicate names, ORDER BY, `:name` parameters, or an
-error from the source. A verified query's parameters take their reviewed
-defaults. Saving creates the base query in the change set.
+A dataset reads one table or view. **+ Dataset** on the Datasets page opens
+Knowledge Studio's source picker. SQL that reads several tables is saved as a
+verified query, or published as a database view that a dataset then reads.
+The dataset Overview, the field panel and the verified query editor each have
+an **AI context** box for instructions agents read when they find, choose and
+explain the object; the verified query editor also edits its label and
+description. None of these edits revokes an approval.
 
 Knowledge Studio's **Published knowledge** counts come from the published
 catalog only. With a change set selected, `GET /api/studio?cs_id=` also returns
@@ -336,8 +332,29 @@ remain in place. The catalog never needs that table to rebuild its index.
 ## Knowledge Studio
 
 Open `/#/studio` to import queries, review a session or inspect published
-definitions. `/api/studio` serves the authoring APIs. `/api/ask` resolves
-published recipes and accepts reviewed inputs. For an existing local
+definitions. `/api/studio` serves the authoring APIs. **Add queries** uploads
+a CSV with the columns `query`, `label` and `description` (the business
+question) and an optional `ai_context`; headers match without regard to case,
+and `sql` and `question` are accepted for `query` and `description`. A CSV
+missing a required column is rejected by name. JSON lists with the same keys
+and single `.sql` files are also accepted, up to 64 queries and 2 MB a file.
+`GET /api/studio/template.csv` serves the template, and
+`samples/producer_licensing/studio_queries.csv` is a worked example
+(`uploads.py` owns the format).
+
+`POST /api/ask` answers a question (see the
+[semantic guide](../../packages/ihub-semantic/README.md#answering-a-question)).
+An exact approved wording runs its verified query; close ones return
+`suggestions`, run with `verified_query` or declined with `route: "catalog"`;
+other questions go to the dataset retrieval ranks best. `planner` is `auto`
+(the chat model when one with JSON output is configured), `llm` or `rules`;
+only developers and reviewers can choose. In a change set, developers and
+reviewers can run draft verified queries, which answer with `approved: false`.
+`trace: true` from a developer or reviewer adds a trace of the answer's steps,
+retrieval candidates, planner context and usage. **Verify / ask** shows the
+suggestions as "Did you mean…", marks draft answers "Unapproved draft", states
+how each answer was routed, and gives developers and reviewers the planner
+choice and the trace panel. For an existing local
 read-only SQLite source, set `CATALOG_PROFILE=local`, `CATALOG_SOURCE=sqlite`
 and `CATALOG_SQLITE_PATH` to the source file. Each resolved source path has
 a separate catalog in the configured data directory. The local adapter accepts
