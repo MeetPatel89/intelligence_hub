@@ -101,13 +101,9 @@ def check_api():
         details_only = post("/api/extract/compare", {"queries": [samples[1], samples[1]]})
         assert details_only["instances"][0]["differs"]  # Same variant key, different multiplicity from the model.
         options = next(f["options"] for f in extracted["findings"] if f["kind"] == "save")
-        promote = next(o for o in options if o["label"].startswith("Promote to a base query"))
-        dataset = promote["proposals"][0]["after"]
-        assert dataset["connection"] == "clinvar"
-        draft = post("/api/extract/apply", {"option": promote})
-        promoted = post("/api/technical/profile", {"cs_id": draft["change_set_id"], "dataset": dataset["name"],
-                                                   "column": "condition_id"})
-        assert promoted["rows"] == len(links)
+        assert [o["label"] for o in options] == ["Save as a draft verified query"]
+        members = post("/api/technical/profile", {"dataset": "interpretation_members", "column": "condition_id"})
+        assert members["rows"] == len(links)
         native = post("/api/extract/run", {"dialect": "tsql", "sql":
             "SELECT TOP 2 v.[variation_id] FROM [clinvar_sample].[variants] AS v ORDER BY v.[variation_id]"})
         assert native["rows"] == [[7199], [35839]]

@@ -32,8 +32,8 @@ test("review both imported queries, restore the session, publish and answer", as
   await page.reload();
   await expect(page.getByRole("heading", {name:"Producer licensing reports"})).toBeVisible();
   await page.getByRole("link", {name:"Findings",exact:true}).click();
-  // A distinct-tuple count becomes a base query of the tuples plus a COUNT(*) metric over it.
-  await expect(page.getByRole("table")).toContainText("Base query");
+  // A distinct-tuple count becomes a distinct dataset of the tuples plus a COUNT(*) metric over it.
+  await expect(page.getByRole("table")).toContainText("Distinct");
   await expect(page.getByRole("table")).toContainText("Metric");
   await page.getByRole("button",{name:"Select all findings"}).click();
   await page.getByRole("button",{name:/Stage selected/}).click();

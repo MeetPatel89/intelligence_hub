@@ -206,12 +206,8 @@ def check_blank_api():
         post("/api/extract/apply", {"cs_id": cs, "option": onboard})
         second = post("/api/extract", body)
         assert any(f["kind"] == "values" and f["options"] for f in second["findings"])
-        promote = next(o for f in second["findings"] if f["kind"] == "save"
-                       for o in f["options"] if o["label"].startswith("Promote to a base query"))
-        post("/api/extract/apply", {"cs_id": cs, "option": promote})
-        derived = promote["proposals"][0]["after"]
-        assert derived["connection"] == "blank"
-        assert post("/api/technical/profile", {"dataset": derived["name"], "column": "producer_type", "cs_id": cs})["rows"] == 1100
+        save = next(f["options"] for f in second["findings"] if f["kind"] == "save")
+        assert [o["label"] for o in save] == ["Save as a draft verified query"]
         review = client.get(f"/api/changesets/{cs}").json()
         assert not [issue for issue in review["validation"] if issue["level"] == "error"]
         for proposal in review["proposals"]:

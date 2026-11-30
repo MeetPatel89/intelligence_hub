@@ -202,25 +202,10 @@ class Extractor:
         found = list(self.tree.find_all(exp.CTE))
         self.cte_names = {c.alias.lower() for c in found}
         for cte in found:
-            body = cte.this
-            outputs = [e.alias_or_name for e in body.expressions] if isinstance(body, exp.Select) else []
-            uses_ctes = {t.name.lower() for t in body.find_all(exp.Table)} & self.cte_names
-            options = []
-            if outputs and all(o and o != "*" for o in outputs) and len(set(outputs)) == len(outputs) and not uses_ctes:
-                ds_id = slug(cte.alias)
-                ds = {"name": ds_id, "label": humanize(cte.alias).title(), "domain": self.domain,
-                      "connection": CONNECTION, "dialect": "sqlite",
-                      "source": self._portable(body).sql(dialect="sqlite", pretty=True), "row_meaning": "",
-                      "fields": [{"name": slug(o), "label": humanize(o), "expression": column_expression(o)}
-                                 for o in outputs],
-                      "settings": {"default_columns": [slug(o) for o in outputs[:5]]}}
-                options.append({"label": "Publish this CTE as a base query",
-                                "needs_confirmation_by": "developer",
-                                "proposals": [{"kind": "base_query", "element_id": ds_id, "base": None, "after": ds}]})
-            self.add("dataset", f"CTE {cte.alias}: candidate base query", node=cte, severity="warning",
-                     detail="Does this intermediate result have a meaning of its own (a row meaning someone would "
-                            "name)? If yes, publish it as a base query. If it only exists to make this query "
-                            "work, keep it inside the query and promote the query as a whole.", options=options)
+            self.add("dataset", f"CTE {cte.alias}: intermediate result", node=cte, severity="warning",
+                     detail="A dataset reads one table or view, so this intermediate result stays inside the reviewed "
+                            "SQL: save the query as a verified query. If the result has a meaning of its own (a row "
+                            "meaning someone would name), publish it as a database view and a dataset over that view.")
 
     def unions(self) -> None:
         if not isinstance(self.tree, exp.Union):
@@ -249,7 +234,7 @@ class Extractor:
                  node=self.tree, severity="warning", evidence=evidence,
                  detail=f"What does one row mean across the branches, and can the same record legitimately come "
                         f"from more than one branch? This query {keeps} duplicates. A union stays as reviewed SQL: "
-                        f"promote the query to a base query. The findings below describe the first "
+                        f"save the query as a verified query. The findings below describe the first "
                         f"branch only.")
 
     def windows(self) -> None:
@@ -281,11 +266,11 @@ class Extractor:
                          severity="warning", evidence=evidence,
                          detail=f"If the query keeps only the first row, this defines a grain: one row per {ptext}. "
                                 "Confirm that this is the dataset's row meaning and identity, and that the ordering "
-                                "breaks every tie. Survivor rules stay as reviewed SQL: promote the query to a "
-                                "base query whose primary key is the partition columns.")
+                                "breaks every tie. Survivor rules stay as reviewed SQL: save the query as a "
+                                "verified query.")
             else:
                 self.add("measure", f"Window function {w.sql(dialect=self.dialect)[:80]}", node=w,
-                         detail="Window calculations are kept as reviewed SQL (a calculated field or a base "
+                         detail="Window calculations are kept as reviewed SQL (a calculated field or a verified "
                                 "query); confirm what the value means at the row's grain.")
 
     def _portable(self, node: exp.Expression) -> exp.Expression:
@@ -334,13 +319,11 @@ class Extractor:
         for n, src in enumerate(sources):
             if not isinstance(src, exp.Table):
                 self.add("warning", "Derived table not extracted", node=src, severity="warning",
-                         detail="Subqueries in FROM/JOIN are not decomposed. Promote the query if needed.")
+                         detail="Subqueries in FROM/JOIN are not decomposed; the query stays reviewed SQL.")
                 continue
             alias = src.alias_or_name
             ds = next((d for d in self.model.tables(self.domain) if d["connection"] == CONNECTION and
                        d["source"].split(".")[-1].casefold() == src.name.casefold() and is_raw(d)), None)
-            if src.name.lower() in self.cte_names:
-                ds = self.model.dataset(slug(src.name))  # a CTE published as a base query earlier
             self.aliases[alias] = {"table": src.name, "dataset": ds["name"] if ds else None}
             if n == 0:
                 self.base_alias = alias
@@ -411,8 +394,8 @@ class Extractor:
                 self.add("relationship", f"Join of {self.label_of(right)} depends on {len(involved)} tables",
                          node=on, severity="warning",
                          detail=f"The conditions involve {names} together. A pairwise relationship would lose a "
-                                "condition, and conditions must match the same row. Recommended: promote this query to "
-                                "a base query (see “Save or promote”).")
+                                "condition, and conditions must match the same row. Recommended: save this query as "
+                                "a verified query (see “Save this query”).")
                 continue
             for left, plist in pairs.items():
                 self.relationship_finding(left, right, plist, technical, join_type, effective, on)
@@ -445,7 +428,7 @@ class Extractor:
             conditions = "; ".join(text for _, text, _ in technical)
             self.add("relationship", title, spans=spans, severity="warning",
                      detail=f"The join also requires {conditions}. A relationship matches equal fields only, so "
-                            "this join is reviewed SQL: promote the query to a base query (see “Save or promote”).")
+                            "this join is reviewed SQL: save the query as a verified query (see “Save this query”).")
             return
         try:
             stats = dataset_match_stats(self.model, lds["name"], rds["name"], match)
@@ -667,7 +650,7 @@ class Extractor:
         owners = self.top_aliases(case)
         if len(owners) != 1:
             self.add("calculated", "Calculated expression spans several tables", node=case, severity="warning",
-                     detail="Put this logic in a base query (promote the query).")
+                     detail="Keep this logic in a verified query (reviewed SQL).")
             return
         alias = owners.pop()
         ds = self.ds_for(alias)
@@ -797,7 +780,7 @@ class Extractor:
         except QueryRejected:
             return detail, ["The source could not provide row-count evidence for this dataset."]
 
-    # ------------------------------------------------------------ save / promote
+    # ------------------------------------------------------------ save
     def _ensure_output(self, select: exp.Select, alias: str | None, column: str) -> str:
         """Name of the SELECT output that carries alias.column, adding it to the SELECT if it is not there."""
         names = []
@@ -812,9 +795,8 @@ class Extractor:
         return name
 
     def build_promoted(self, strip: set[str] | None = None) -> dict | None:
-        """The query as a reusable implementation: question-specific filters (parameters) are removed and
-        their columns exposed as outputs, so the question's values become filters on the promoted dataset.
-        `strip` limits which parameter fields are removed (None = all)."""
+        """The query with question-specific filters (parameters) removed and their columns exposed as outputs,
+        so variants can be compared for any value. `strip` limits which parameter fields are removed (None = all)."""
         portable = self._portable(self.tree)
         select = portable if isinstance(portable, exp.Select) else None
         stripped: dict[str, str] = {}
@@ -849,16 +831,6 @@ class Extractor:
         return {"sql": portable.sql(dialect="sqlite", pretty=True), "outputs": outputs, "stripped": stripped,
                 "identity": identity}
 
-    def _output_field(self, name: str, promoted: dict) -> dict:
-        """A base query's field; outputs that carry a published field inherit its name and value mapping."""
-        field = {"name": slug(name), "label": humanize(name), "expression": column_expression(name)}
-        for ref, out in promoted["stripped"].items():
-            if out == name:
-                src = self.model.field(*ref.split(".", 1))
-                field = {**field, "name": src["name"], "label": src["label"],
-                         "value_mapping": src.get("value_mapping"), "datatype": src.get("datatype")}
-        return {k: v for k, v in field.items() if v is not None}
-
     def save_option(self, select: exp.Select) -> None:
         dom = self.domain
         base = slug(self.question)[:40] if self.question else f"query_{refs.digest(self.sql)[:6]}"
@@ -867,58 +839,8 @@ class Extractor:
               "connection": CONNECTION, "dialect": self.dialect, "sql": self.sql, "status": "draft"}
         options = [{"label": "Save as a draft verified query", "needs_confirmation_by": None,
                     "proposals": [{"kind": "verified_query", "element_id": rq_id, "base": None, "after": rq}]}]
-        detail = ""
-        try:
-            promoted = self.build_promoted()
-        except (sqlglot.errors.SqlglotError, QueryRejected):
-            promoted = None
-        if promoted:
-            ds_id = slug(f"{base}_base")
-            fields = [self._output_field(o, promoted) for o in promoted["outputs"]]
-            outputs = dict(zip(promoted["outputs"], fields))
-            bq = {"name": ds_id, "label": (self.question or "Promoted query")[:60], "domain": dom,
-                  "connection": CONNECTION, "dialect": "sqlite", "source": promoted["sql"], "row_meaning": "",
-                  "fields": fields, "settings": {"default_columns": [f["name"] for f in fields]}}
-            removed = ", ".join(self.model.field(*r.split(".", 1))["label"] for r in promoted["stripped"])
-            if removed:
-                detail = (f" Promotion removes the question's own filters ({removed}) from the SQL and exposes "
-                          f"them as columns, so the same logic answers the question for any value.")
-            options.append({
-                "label": "Promote to a base query" + (" (question filters become columns)" if removed else ""),
-                "needs_confirmation_by": "developer",
-                "proposals": [{"kind": "base_query", "element_id": ds_id, "base": None, "after": bq},
-                              {"kind": "verified_query", "element_id": rq_id, "base": None,
-                               "after": {**rq, "description": f"Promoted to base query {ds_id}."}}]})
-            owner = self.ds_for(self.base_alias)
-            if owner and promoted["identity"]:
-                rel_id = slug(base)[:40]
-                keys = [(fid, outputs[out]["name"]) for fid, out in promoted["identity"]]
-                try:
-                    cols = ", ".join(q(out) for _, out in promoted["identity"])
-                    most = run_source_query(f"SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) n FROM "
-                                            f"({promoted['sql']}) AS detail GROUP BY {cols}) AS grouped")["rows"][0][0]
-                except QueryRejected:
-                    most = 2
-                many = most > 1
-                rel = {"name": rel_id, "domain": dom,
-                       "label": (self.question or f"{owner['label']} matching the promoted query")[:60],
-                       "description": f"Joins {owner['label']} to the base query promoted from reference query {rq_id}.",
-                       "from": ds_id if many else owner["name"], "to": owner["name"] if many else ds_id,
-                       "from_columns": [b for _, b in keys] if many else [a for a, _ in keys],
-                       "to_columns": [a for a, _ in keys] if many else [b for _, b in keys],
-                       "cardinality": "many_to_one" if many else "one_to_one"}
-                if not self.model.relationship(rel_id):
-                    options.append({
-                        "label": f"Promote to a base query related to {owner['label']} "
-                                 f"(up to {most} matching row(s) per record)",
-                        "needs_confirmation_by": "reviewer",
-                        "proposals": [
-                            {"kind": "base_query", "element_id": ds_id, "base": None, "after": bq},
-                            {"kind": "relationship", "element_id": rel_id, "base": None, "after": rel},
-                            {"kind": "verified_query", "element_id": rq_id, "base": None,
-                             "after": {**rq, "description": f"Promoted to base query {ds_id} and relationship {rel_id}."}}]})
         params = ", ".join(f"{p['literal']} → {p['field']}" for p in self.parameters) or "none"
-        self.add("save", "Save or promote this query", detail=f"Parameters detected: {params}.{detail}",
+        self.add("save", "Save this query", detail=f"Parameters detected: {params}.",
                  severity="warning" if self.composite else "info", options=options)
 
 

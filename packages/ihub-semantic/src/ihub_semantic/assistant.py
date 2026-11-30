@@ -43,7 +43,8 @@ Rules:
 - Prefer existing definitions. Before proposing a new element, search for one that already means the same thing.
 - Every proposal cites evidence: a tool result, a SQL span, a recorded decision, or the user's statement.
 - Objects follow Apache Ossie: fields have an `expression` ({sql: portable Ossie SQL}); relationships have
-  `from` (the many side), `to`, `from_columns` and `to_columns`. Complex logic goes in a base query (reviewed SQL).
+  `from` (the many side), `to`, `from_columns` and `to_columns`. A dataset reads one table or view; logic that
+  needs several tables at once stays in a verified query (reviewed SQL).
 - Respect recorded decisions and rejections; if you think one should be revisited, say so and explain why.
 - To answer data questions use run_query with a typed semantic query; never write SQL. A related dataset can
   keep rows that have a match (related, exists: true), that have none (exists: false), or add its columns (include).
@@ -74,7 +75,7 @@ def build_context(selection: dict | None, cs_id: str | None, model: Model, user:
 OFFSET = {"type": "integer", "minimum": 0, "description": "Start at next_offset to read the next page."}
 
 TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
-    {"name": "search_catalog", "description": "Search datasets, base queries, fields, relationships, value mappings and source tables.",
+    {"name": "search_catalog", "description": "Search datasets, fields, relationships, metrics, value mappings, verified queries and source tables.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"},
          "domain": {"type": "string"}, "kinds": {"type": "array", "items": {"type": "string"}}},
                     "required": ["query"]}},

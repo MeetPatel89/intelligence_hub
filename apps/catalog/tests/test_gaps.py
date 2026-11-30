@@ -251,32 +251,12 @@ def test_explicit_rename_updates_every_reference():
 
 # ---------------------------------------------------------------- workbench
 
-def test_promotion_strips_question_filters_and_offers_a_relationship():
+def test_save_offers_only_a_draft_verified_query():
+    """A dataset reads one table, so the query as a whole is saved as reviewed SQL."""
     res = extract(V1, store.published_model(), "tsql", "licenses with accident and health")
     save = next(f for f in res["findings"] if f["kind"] == "save")
-    labels = [o["label"] for o in save["options"]]
-    assert labels[0] == "Save as a draft verified query" and save["safe"]
-    promote = next(o for o in save["options"] if o["label"].startswith("Promote to a base query ("))
-    bq = promote["proposals"][0]
-    assert bq["kind"] == "base_query"
-    bq = bq["after"]
-    assert "A9906586" not in bq["source"] and "'OH'" not in bq["source"]
-    assert {"holder_key", "state"} <= {f["name"] for f in bq["fields"]}
-    assert next(f for f in bq["fields"] if f["name"] == "state")["value_mapping"] == "us_states"
-
-    as_rel = next(o for o in save["options"] if "related to Licenses" in o["label"])
-    cs = store.create_change_set("Promote", "j.doe")
-    for prop in as_rel["proposals"]:
-        store.add_proposal(cs["id"], prop["kind"], prop["element_id"], after=prop["after"], base=prop["base"],
-                           use_base=True)
-    draft, _ = store.draft_model(cs["id"])
-    rel = next(r for r in draft.all("relationship") if bq["name"] in (r["from"], r["to"]))
-    # Several matching rows per license: Ossie's many side (`from`) is the base query.
-    assert (rel["from"], rel["to"], rel["cardinality"]) == (bq["name"], "licenses", "many_to_one")
-    assert rel["to_columns"] == ["license_id"]
-    answer = ask("licenses with accident and health", draft, "producer_licensing")
-    assert not answer.get("error")
-    assert not [i for i in validate(draft) if i["level"] == "error"]
+    assert [o["label"] for o in save["options"]] == ["Save as a draft verified query"] and save["safe"]
+    assert save["options"][0]["proposals"][0]["kind"] == "verified_query"
     assert not any(f["safe"] for f in res["findings"] if f["severity"] == "conflict")
 
 
@@ -291,8 +271,7 @@ def test_window_union_and_cte_are_reported():
     survivor = next(f for f in res["findings"] if f["kind"] == "survivor")
     assert "PRODUCER_USERID_C" in survivor["title"] and "tied" in survivor["evidence"][0]
     cte = next(f for f in res["findings"] if f["title"].startswith("CTE latest"))
-    proposal = cte["options"][0]["proposals"][0]
-    assert proposal["kind"] == "base_query" and proposal["after"]["source"].startswith("SELECT")
+    assert not cte["options"] and "verified query" in cte["detail"]
 
     res = extract("""SELECT PRODUCER_USERID_C, STATE FROM PRODUCER_APPOINTMENTS
                      UNION ALL SELECT PRODUCER_USERID_C, LIC_JURIS_ID_C FROM PRODUCER_LICENSES""", model)

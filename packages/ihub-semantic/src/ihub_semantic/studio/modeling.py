@@ -3,7 +3,7 @@
 Lowering turns one reviewed query into:
 
 - datasets for its source tables, relationships for its equi-joins, and a metric for its count (with a
-  base query holding the counted rows when the count is over distinct tuples);
+  distinct dataset holding the counted rows when the count is over distinct tuples of one table);
 - the typed semantic query that reproduces the SQL from those objects. Validation compiles it and
   compares its result with the reviewed SQL; the verified query itself always runs as written;
 - the literal comparisons it filters on, which reviewers may turn into parameters.
@@ -21,7 +21,6 @@ from .. import config
 from ..extract import _conjuncts, discovered_dataset
 from ..model import Model, field_column, is_raw
 from ..models import element_id, normalize
-from ..upgrade import column_expression
 from .analysis import Analysis, parsed
 
 
@@ -113,7 +112,7 @@ class Candidates:
 
     def unique(self, kind: str, base: str) -> str:
         def taken(name):
-            return self.model.dataset(name) if kind == "base_query" else self.model.get(kind, name)
+            return self.model.dataset(name) if kind == "dataset" else self.model.get(kind, name)
         name, n = base, 2
         while taken(name):
             name, n = f"{base}_{n}", n + 1
@@ -165,15 +164,21 @@ class Candidates:
                                    "description": f"Observed in “{question}”.",
                                    "expression": {"sql": expression}, "datatype": "Integer"})
 
-    def base_query(self, label: str, sql: str, dialect: str, fields: list[dict], meaning: str) -> str:
-        for bq in self.model.all("base_query"):
-            if bq["domain"] == self.domain and bq["source"] == sql and bq["dialect"] == dialect:
-                return self.use(f"base_query:{bq['name']}")
-        name = self.unique("base_query", slug(label))
-        return self.put("base_query", {
-            "name": name, "domain": self.domain, "label": label, "connection": config.CONNECTION,
-            "source": sql, "dialect": dialect, "row_meaning": meaning, "fields": fields,
-            "primary_key": [f["name"] for f in fields], "settings": {"default_columns": [f["name"] for f in fields]}})
+    def distinct_dataset(self, label: str, source: dict, fields: list[dict], where: str | None, meaning: str) -> str:
+        """Distinct rows of one table: the counted rows of a COUNT(*) over SELECT DISTINCT. Every field is the key."""
+        expected = {"source": source["source"], "connection": source["connection"], "distinct": True,
+                    "filter": {"sql": where, "dialects": []} if where else None,
+                    "fields": [f["expression"] for f in fields]}
+        for ds in self.model.tables(self.domain):
+            if ({"source": ds["source"], "connection": ds["connection"], "distinct": bool(ds.get("distinct")),
+                 "filter": ds.get("filter"), "fields": [f["expression"] for f in ds["fields"]]} == expected):
+                return self.use(f"dataset:{ds['name']}")
+        name = self.unique("dataset", slug(label))
+        return self.put("dataset", {
+            "name": name, "domain": self.domain, "label": label, "connection": source["connection"],
+            "source": source["source"], "distinct": True, "filter": {"sql": where} if where else None,
+            "row_meaning": meaning, "fields": fields, "primary_key": [f["name"] for f in fields],
+            "settings": {"default_columns": [f["name"] for f in fields]}})
 
 
 class Lowering:
@@ -274,40 +279,73 @@ class Lowering:
             raise Unsupported("Expected a SELECT DISTINCT projection")
         if not inner.args.get("from_"):
             raise Unsupported("The distinct projection needs a bound source")
-        self.source(inner.args["from_"].this)
-        fields, labels = [], []
+        source = self.c.model.dataset(self.source(inner.args["from_"].this))
+        # The counted rows are distinct combinations of columns of one table, after the inner filter.
+        fields, labels, outputs = [], [], {}
         for output in inner.expressions:
             dataset, field = self.column(output.unalias())
             bound = self.c.model.field(dataset, field)
-            name = output.alias_or_name
-            fields.append({"name": slug(name), "label": bound["label"], "expression": column_expression(name),
-                           "datatype": bound.get("datatype"), "value_mapping": bound.get("value_mapping")})
+            name = slug(output.alias_or_name)
+            fields.append({k: v for k, v in {
+                "name": name, "label": bound["label"], "expression": bound["expression"],
+                "datatype": bound.get("datatype"), "value_mapping": bound.get("value_mapping")}.items() if v is not None})
             labels.append(bound["label"])
-        for term in parts(inner.args.get("where")):
-            self.site(term)  # only modelled comparisons are accepted inside the counted rows
-        if len({f["name"] for f in fields}) != len(fields):
+            outputs[output.alias_or_name.casefold()] = name
+        if len(set(outputs.values())) != len(fields):
             raise Unsupported("The counted columns need distinct names")
-        where = tree.args.get("where")
-        if where is not None and not isinstance(where.this, exp.Exists):
-            raise Unsupported("Expected an outer EXISTS eligibility predicate")
-        # The counted rows are the query without its COUNT: a base query whose key is the distinct tuple.
-        rows = tree.copy()
-        rows.set("expressions", [exp.Column(this=exp.Star(), table=exp.to_identifier(sub.alias))])
-        for table in rows.find_all(exp.Table):
-            ds = self.tables.get(table.name.casefold())
-            if ds is not None:
-                table.set("db", None)
-                table.set("catalog", None)
-                table.set("this", exp.to_identifier(ds["source"].split(".")[-1]))
-        sql = rows.sql(dialect=dialect, pretty=True)
+        conditions = []
+        for term in parts(inner.args.get("where")):
+            site = self.site(term)  # only modelled comparisons are accepted inside the counted rows
+            column = field_column(self.c.model.field(site.dataset, site.field))
+            literals = [sql_literal(t, is_string) for t, is_string in site.members]
+            conditions.append(f"{column} = {literals[0]}" if site.operator == "equals"
+                              else f"{column} IN ({', '.join(literals)})")
+        related = self.eligibility(tree.args.get("where"), sub.alias.casefold(), outputs)
         shown = [v.lower() for v in labels]
-        # The full list stays in the base query's row meaning; the label names the first few.
+        # The full list stays in the dataset's row meaning; the label names the first few.
         distinct = "Distinct " + (", ".join(shown) if len(shown) <= 3 else f"{', '.join(shown[:2])} and {len(shown) - 2} more")
-        base = self.c.base_query(distinct, sql, dialect, [{k: v for k, v in f.items() if v is not None} for f in fields],
-                                 "One distinct combination of " + ", ".join(labels))
-        metric = self.c.metric("Count of " + distinct[0].lower() + distinct[1:], base.split(":", 1)[1],
-                               "COUNT(*)", question)
-        return {"type": "metric", "metrics": [{"metric": metric.split(":", 1)[1], "alias": alias}]}, []
+        rows = self.c.distinct_dataset(distinct, source, fields, " AND ".join(conditions) or None,
+                                       "One distinct combination of " + ", ".join(labels))
+        home = rows.split(":", 1)[1]
+        steps = []
+        for target, pairs, sites in related:
+            rel = self.c.relationship(home, target, [(outputs[a], b) for a, b in pairs], False)
+            steps.append({"relationship": rel.split(":", 1)[1], "exists": True, "where": [s.filter() for s in sites]})
+        metric = self.c.metric("Count of " + distinct[0].lower() + distinct[1:], home, "COUNT(*)", question)
+        query = {"type": "metric", "metrics": [{"metric": metric.split(":", 1)[1], "alias": alias}]}
+        if steps:
+            query["related"] = steps
+        return query, []
+
+    def eligibility(self, where, alias: str, outputs: dict[str, str]):
+        """An outer `WHERE EXISTS (SELECT ... FROM t WHERE t.x = alias.y AND t.z = 'lit')`: keep counted rows that
+        have a match in one table. Returns [(target dataset, [(output column, target field)], [literal sites])]."""
+        if where is None:
+            return []
+        if not isinstance(where.this, exp.Exists) or not isinstance(where.this.this, exp.Select):
+            raise Unsupported("Expected an outer EXISTS eligibility predicate")
+        probe = where.this.this
+        only(probe, "expressions", "from_", "where")
+        target = self.source(probe.args["from_"].this)
+        pairs, sites = [], []
+        for term in parts(probe.args.get("where")):
+            if isinstance(term, exp.EQ) and any(isinstance(side, exp.Column) and side.table.casefold() == alias
+                                                for side in (term.left, term.right)):
+                outer, mine = (term.left, term.right) if term.left.table.casefold() == alias else (term.right, term.left)
+                if outer.name.casefold() not in outputs:
+                    raise Unsupported(f"{outer.name} is not one of the counted columns")
+                dataset, field = self.column(mine)
+                if dataset != target:
+                    raise Unsupported("The eligibility match must compare the counted rows with one table")
+                pairs.append((outer.name.casefold(), field))
+                continue
+            site = self.site(term)
+            if site.dataset != target:
+                raise Unsupported("The eligibility filter must be on the matched table")
+            sites.append(site)
+        if not pairs:
+            raise Unsupported("The eligibility predicate needs an equality with the counted rows")
+        return [(target, pairs, sites)]
 
     def detail(self, tree):
         only(tree, "expressions", "from_", "joins", "where", "distinct")

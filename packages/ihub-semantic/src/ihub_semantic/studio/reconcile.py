@@ -204,7 +204,7 @@ def reconcile(session, items, published: Model):
     for ref, f in list(findings.items()):
         kind, eid, _, _ = refs.parse(ref)
         body = refs.body_of(c.model, ref)
-        if kind == "metric" and body.get("dataset") and c.model.kind_of(body["dataset"]) == "base_query" \
+        if kind == "metric" and body.get("dataset") and (c.model.dataset(body["dataset"]) or {}).get("distinct") \
                 and not refs.body_of(published, ref):
             rows = c.model.dataset(body["dataset"])
             names = [fld["label"] for fld in rows["fields"]]

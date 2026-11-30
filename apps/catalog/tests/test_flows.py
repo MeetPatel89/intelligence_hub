@@ -106,7 +106,7 @@ def test_extraction_recognises_published_relationship_and_new_one():
     rel = next(f for f in res["findings"] if f["kind"] == "relationship")
     # A condition on one table cannot be part of an equi-join relationship: it stays reviewed SQL.
     assert rel["title"] == "Producers → Licenses on holder_key = holder_key"
-    assert "LIC_STATUS = 'A'" in rel["detail"] and "base query" in rel["detail"] and not rel["options"]
+    assert "LIC_STATUS = 'A'" in rel["detail"] and "verified query" in rel["detail"] and not rel["options"]
 
     sql = """SELECT p.PRODUCER_NAME, a.STATE FROM PRODUCERS p
              LEFT JOIN PRODUCER_APPOINTMENTS a ON a.PRODUCER_USERID_C = p.PRODUCER_USERID_C"""

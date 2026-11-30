@@ -89,12 +89,19 @@ def test_count(source, change, roles, expected):
     assert report["equivalence"] == "passed"
     assert report["reference_count"] == report["compiled_count"] == expected
     assert candidates.model.dataset("producer_licenses")["primary_key"] == []
-    # A distinct-tuple count is a COUNT(*) metric over a base query that holds the counted rows.
-    metric = candidates.model.get("metric", query["semantic_query"]["metrics"][0]["metric"])
-    rows = candidates.model.get("base_query", metric["dataset"])
+    # A distinct-tuple count is a COUNT(*) metric over a distinct dataset that holds the counted rows;
+    # the outer EXISTS keeps the rows that have a matching agent key.
+    semantic = query["semantic_query"]
+    metric = candidates.model.get("metric", semantic["metrics"][0]["metric"])
+    rows = candidates.model.get("dataset", metric["dataset"])
     assert metric["expression"] == {"sql": "COUNT(*)", "dialects": []}
+    assert rows["distinct"] and rows["source"].lower().endswith("producer_licenses")
     assert rows["primary_key"] == [f["name"] for f in rows["fields"]] and len(rows["fields"]) == 6
-    assert "EXISTS" in rows["source"] and "dbo." not in rows["source"]
+    assert "IN ('7010', '7013')" in rows["filter"]["sql"]
+    rel = candidates.model.relationship(semantic["related"][0]["relationship"])
+    assert (rel["from"], rel["from_columns"]) == (rows["name"], ["producer_userid_c"])
+    assert semantic["related"][0]["exists"] and semantic["related"][0]["where"] == [
+        {"field": "producer_ind_id", "op": "eq", "values": ["1001"]}]
 
 
 @pytest.mark.parametrize("alias", ["", " AS terminated"])
