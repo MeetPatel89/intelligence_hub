@@ -244,10 +244,33 @@ def review_change_set(cs_id: str, user: str, role: str, decision: str, note: str
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")
-    reviews = [r for r in cs["reviews"] if r["by"] != user]
+    # The latest review per person counts; abandon and reopen entries stay as the change set's own log.
+    reviews = [r for r in cs["reviews"] if r["by"] != user or r["decision"] not in ("approve", "request_changes")]
     reviews.append({"by": user, "role": role, "decision": decision, "note": note, "at": now()})
     update_change_set(cs_id, reviews=json.dumps(reviews))
     return get_change_set(cs_id)
+
+
+def _move_change_set(cs_id: str, user: str, role: str, frm: str, to: str, decision: str, note: str) -> dict:
+    studio_store.guard(cs_id)
+    with catalog_transaction(), catalog_conn() as c:
+        row = c.execute("SELECT status, reviews FROM change_sets WHERE id = ?", (cs_id,)).fetchone()
+        if not row:
+            raise KeyError(f"Change set {cs_id} not found")
+        if row["status"] != frm:
+            raise ValueError(f"Change set {cs_id} is {row['status']}, not {frm}")
+        log = (_uj(row["reviews"]) or []) + [{"by": user, "role": role, "decision": decision, "note": note, "at": now()}]
+        c.execute("UPDATE change_sets SET status = ?, reviews = ? WHERE id = ?", (to, json.dumps(log), cs_id))
+    return get_change_set(cs_id)
+
+
+def abandon_change_set(cs_id: str, user: str, role: str, reason: str = "") -> dict:
+    """Set an open change set aside. Nothing is removed: it can be reopened, and its proposals stay readable."""
+    return _move_change_set(cs_id, user, role, "open", "abandoned", "abandon", reason.strip())
+
+
+def reopen_change_set(cs_id: str, user: str, role: str) -> dict:
+    return _move_change_set(cs_id, user, role, "abandoned", "open", "reopen", "")
 
 
 def _load_proposal(row) -> dict:

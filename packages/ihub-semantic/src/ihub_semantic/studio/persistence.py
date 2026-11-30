@@ -74,6 +74,13 @@ def shared_sessions(cs_id):
                 ORDER BY s.id""", (cs_id,))]
 
 
+def active_sessions(domain: str) -> list[str]:
+    """Knowledge Studio sessions on a domain that have not finished: they would recreate a removed domain."""
+    with catalog_conn() as c:
+        return [r[0] for r in c.execute("SELECT id FROM studio_sessions WHERE domain=? AND state NOT IN "
+                                        "('cancelled','published') ORDER BY id", (domain,))]
+
+
 def guard_publish(cs_id):
     guard(cs_id)
     if cs_id != _managed.get() and shared_sessions(cs_id):

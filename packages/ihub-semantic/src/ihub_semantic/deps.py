@@ -44,6 +44,17 @@ def dependencies(model: Model, kind: str, body: dict) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def dependents(model: Model, ref: str) -> list[str]:
+    """Objects (kind:name) that use `ref` or one of its fields: the inverse of `dependencies`."""
+    out = []
+    for kind, items in model.elements.items():
+        for eid, body in items.items():
+            if f"{kind}:{eid}" != ref and any(d == ref or d.startswith(ref + "/")
+                                              for d in dependencies(model, kind, body)):
+                out.append(f"{kind}:{eid}")
+    return out
+
+
 def _metric_refs(model: Model, body: dict) -> list[str]:
     from . import expressions as ex
     from .compiler import PlanError, metric_home
