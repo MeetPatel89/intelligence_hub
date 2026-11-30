@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 import difflib
 import re
 from pathlib import Path
@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import DBAPIError
 
-from ihub_semantic import accounting, ai, assistant, files, refs, removal, rename, seed, store, technical, usage_ledger
+from ihub_semantic import accounting, ai, assistant, files, refs, removal, rename, seed, store, technical, tracing, usage_ledger
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
@@ -1009,24 +1009,33 @@ class AskIn(BaseModel):
     verified_query: str | None = Field(default=None, max_length=200,
                                        description="A suggested verified query the person confirmed.")
     route: Literal["auto", "catalog"] = Field(default="auto", description="catalog answers from datasets only.")
+    trace: bool = Field(default=False, description="Return a developer trace (developers and reviewers).")
 
 
 @app.post("/api/ask")
 def run_ask(body: AskIn, user=Depends(current_user)):
     """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
-    shown in the interpretation and never stored."""
+    shown in the interpretation and never stored. trace returns, for developers and reviewers, the timed
+    steps, what retrieval ranked, what the planner model saw and the usage of this answer; it is not stored."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     model = store.get_model(body.cs_id)
+    developer = user["role"] in ("developer", "reviewer")
     # Developers and reviewers testing a change set can run its draft verified queries, marked unapproved.
-    drafts = bool(body.cs_id) and user["role"] in ("developer", "reviewer")
-    if body.query is not None:
-        return ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
-    chosen = "llm" if body.use_llm else body.planner if user["role"] in ("developer", "reviewer") else "auto"
-    with accounting.run("planner", author=user["name"], domain=body.domain):
-        return ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
-                   overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
-                   verified_query=body.verified_query, route=body.route, drafts=drafts)
+    drafts = bool(body.cs_id) and developer
+    chosen = "llm" if body.use_llm else body.planner if developer else "auto"
+    with ExitStack() as stack:
+        trace = stack.enter_context(tracing.collect()) if body.trace and developer else None
+        meter = stack.enter_context(accounting.run("planner", author=user["name"], domain=body.domain))
+        if body.query is not None:
+            result = ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
+        else:
+            result = ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
+                         overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
+                         verified_query=body.verified_query, route=body.route, drafts=drafts)
+        if trace is not None:
+            result["trace"] = tracing.export(trace, meter.summary())
+    return result
 
 
 @app.get("/api/examples/run")

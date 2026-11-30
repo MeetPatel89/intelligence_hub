@@ -6,6 +6,7 @@ from collections import Counter
 import re
 
 from .compiler import PlanError, compile_semantic
+from . import tracing
 from .db import QueryRejected, run_source_query
 from .model import Model
 from .planner import plan_question
@@ -18,16 +19,19 @@ USE_LABEL = {"qualify": "keep rows that have a match", "exclude": "keep rows tha
 def execute_query(query: RowsQuery | MetricQuery | VerifiedCall, model: Model) -> dict:
     """Compile a typed semantic query and run it on the source."""
     from .sources import active_source
-    compiled = compile_semantic(query, model)
+    with tracing.span("Compile"):
+        compiled = compile_semantic(query, model)
     limit = getattr(query, "limit", 1000)
-    if compiled.get("native"):
-        # A verified query runs as reviewed, in its own dialect.
-        res = active_source().query(compiled["sql"], tuple(compiled["params"]), max_rows=limit, trace=True,
-                                    dialect=compiled["dialect"], preserve_native=True)
-        compiled["columns"] = [{"key": c, "label": c} for c in res["columns"]]
-    else:
-        res = run_source_query(compiled["sql"], compiled["params"], max_rows=limit, trace=True,
-                               dialect=compiled["dialect"])
+    with tracing.span("Run SQL", dialect=compiled["dialect"]) as step:
+        if compiled.get("native"):
+            # A verified query runs as reviewed, in its own dialect.
+            res = active_source().query(compiled["sql"], tuple(compiled["params"]), max_rows=limit, trace=True,
+                                        dialect=compiled["dialect"], preserve_native=True)
+            compiled["columns"] = [{"key": c, "label": c} for c in res["columns"]]
+        else:
+            res = run_source_query(compiled["sql"], compiled["params"], max_rows=limit, trace=True,
+                                   dialect=compiled["dialect"])
+        step.update(rows=len(res["rows"]))
     return {**compiled, "sql": res["sql"], "params": res["params"], "rows": res["rows"], "truncated": res["truncated"],
             "row_count": len(res["rows"])}
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from ihub_retrieval import terms
 
+from .. import tracing
 from ..compiler import PlanError, bind_parameters, compile_metric, literal_sql
 from ..retrieval import search
 from ..semantic_query import MetricQuery
@@ -71,11 +72,10 @@ def closeness(question: str, q: dict, vector: float) -> dict | None:
 
 
 def select_recipe(question, model, domain, dimension=None, *, chosen: str | None = None, dense: bool = True,
-                  candidates: list | None = None, drafts: bool = False) -> Selection:
+                  drafts: bool = False) -> Selection:
     """The verified query for a question: an exact approved wording, or the one the person confirmed.
-    Otherwise up to three close verified queries are offered as suggestions. `candidates`, when given,
-    collects the retrieval hits considered, for the developer trace. `drafts` includes draft verified
-    queries, for developers and reviewers testing a change set."""
+    Otherwise up to three close verified queries are offered as suggestions. `drafts` includes draft
+    verified queries, for developers and reviewers testing a change set."""
     # Otherwise a draft has not been reviewed yet, so the question is planned from the catalog as usual.
     queries = [q for q in model.all("verified_query") if (not domain or q["domain"] == domain)
                and (drafts or q["status"] != "draft")]
@@ -95,22 +95,23 @@ def select_recipe(question, model, domain, dimension=None, *, chosen: str | None
             exact = grouped
             dimension = grouping
     if not exact:
-        ranked = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[],
-                        dense=dense)["hits"]
+        result = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[], dense=dense)
+        ranked = result["hits"]
         by_ref = {"verified_query:" + q["name"]: q for q in queries}
-        suggestions = []
+        suggestions, candidates = [], []
         for hit in ranked:
             q = by_ref.get(hit["ref"])
             runnable = q and (q["status"] == "verified" or (drafts and q["status"] == "draft"))
             close = closeness(question, q, hit["vector_score"]) if runnable else None
-            if candidates is not None:
-                candidates.append({"ref": hit["ref"], "label": hit["label"], "score": hit["score"],
-                                   "lexical": hit["lexical_score"], "vector": hit["vector_score"],
-                                   "close": bool(close), "why": close["why"] if close else None})
+            candidates.append({"ref": hit["ref"], "label": hit["label"], "score": hit["score"],
+                               "lexical": hit["lexical_score"], "vector": hit["vector_score"],
+                               "close": bool(close), "why": close["why"] if close else None})
             if close and len(suggestions) < MAX_SUGGESTIONS:
                 suggestions.append({"name": q["name"], "ref": hit["ref"], "question": q["question"],
                                     "label": q.get("label") or "", "inputs": [p["name"] for p in q["parameters"]],
                                     **close})
+        tracing.add_retrieval("verified queries", result, candidates,
+                              reason=f"{len(suggestions)} close enough to suggest" if suggestions else "None close enough")
         return Selection(suggestions=suggestions)
     if len(exact) != 1:
         return Selection(clarification="Several query definitions match. Select a domain or clarify the reporting question.")
@@ -161,11 +162,12 @@ def gate(q: dict, model, *, drafts: bool = False):
     return (None, None) if in_draft else (None, NOT_APPROVED)
 
 
-def answer(question, model, domain, parameters, overrides, dimension=None, *, chosen=None, dense=True, candidates=None,
-           drafts=False):
+def answer(question, model, domain, parameters, overrides, dimension=None, *, chosen=None, dense=True, drafts=False):
     drafts = drafts and model.version is None
-    selection = select_recipe(question, model, domain, dimension, chosen=chosen, dense=dense, candidates=candidates,
-                              drafts=drafts)
+    with tracing.span("Match verified queries") as step:
+        selection = select_recipe(question, model, domain, dimension, chosen=chosen, dense=dense, drafts=drafts)
+        step.update(outcome="chosen" if chosen else "exact" if selection.query else
+                    "suggestions" if selection.suggestions else "clarify" if selection.clarification else "none")
     if selection.clarification:
         return {"question": question, "error": selection.clarification}
     if selection.suggestions:
@@ -212,10 +214,14 @@ def answer(question, model, domain, parameters, overrides, dimension=None, *, ch
             compiled = compile_metric(grouped_query(q, dimension), model)
         except PlanError as e:
             return blocked(str(e))
-        result = source.query(compiled["sql"], compiled["params"], dialect=compiled["dialect"], trace=True)
+        with tracing.span("Run SQL", dialect=compiled["dialect"]) as step:
+            result = source.query(compiled["sql"], compiled["params"], dialect=compiled["dialect"], trace=True)
+            step.update(rows=len(result["rows"]))
     else:
         sql, args = bind_parameters(q["sql"], q["dialect"], parameters)
-        result = source.query(sql, tuple(args), dialect=q["dialect"], trace=True, preserve_native=True)
+        with tracing.span("Run SQL", dialect=q["dialect"]) as step:
+            result = source.query(sql, tuple(args), dialect=q["dialect"], trace=True, preserve_native=True)
+            step.update(rows=len(result["rows"]))
     use = (f"Use the approved query from catalog v{release['version']}" if release else
            "Run the draft verified query as written; it has no release approval yet")
     steps = [{"kind": "recipe", "element": ref, "text": use}, *(compiled["steps"] if dimension else [])]

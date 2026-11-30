@@ -13,7 +13,7 @@ import re
 
 from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
-from . import accounting, ai, refs
+from . import accounting, ai, refs, tracing
 from .budgets import BudgetStop
 from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
@@ -262,7 +262,8 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     trace = {"system": system, "context": user, "datasets": full, "attempts": []}
     with accounting.run("planner", domain=domain_id) as meter:
         for attempt in range(2):
-            text = meter.complete(ChatRequest(tuple(messages), json_output=True)).message.text
+            with tracing.span("Model call", attempt=attempt + 1):
+                text = meter.complete(ChatRequest(tuple(messages), json_output=True)).message.text
             try:
                 query = _validated(question, model, text)
             except (ValueError, TypeError, KeyError, PlanError) as exc:
@@ -288,7 +289,18 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
 def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False, *,
                   dense: bool = True) -> dict:
     domain = model.get("domain", domain_id or model.default_domain() or "") or {}
-    ranking = rank_datasets(question, model, domain.get("name"), dense=dense)
+    with tracing.span("Rank datasets") as step:
+        ranking = rank_datasets(question, model, domain.get("name"), dense=dense)
+        step.update(chosen=ranking["dataset"]["name"] if ranking["dataset"] else None)
+    with tracing.span("Plan") as step:
+        planned = _plan(question, model, domain_id, prefer_llm, ranking)
+        step.update(planner=planned["planner"])
+    tracing.set_planner({"used": planned["planner"], "requested": "llm" if prefer_llm else "rules",
+                         "llm": planned.get("llm")})
+    return planned
+
+
+def _plan(question: str, model: Model, domain_id: str | None, prefer_llm: bool, ranking: dict) -> dict:
     chat_model = ai.current().chat
     if prefer_llm and chat_model and chat_model.capabilities.json_output:
         try:

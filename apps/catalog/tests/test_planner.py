@@ -89,3 +89,24 @@ def test_developers_and_reviewers_can_choose_the_rules_planner():
         assert rules["planner"] == "rules"
         owner = http.post("/api/ask", json={**body, "planner": "rules"}, headers={"X-Role": "business_owner"}).json()
         assert owner["planner"] == "llm" and len(fake.requests) == 2
+
+
+def test_the_trace_shows_steps_retrieval_context_and_usage_to_developers_only():
+    http = TestClient(app)
+    body = {"domain": DOMAIN, "question": DATE_QUESTION, "trace": True}
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "filters": [
+        {"field": "termination_date", "op": "between", "values": ["2025-09-01", "2025-12-31"]}]})])
+    with ai.use(ai.Services(chat=fake)):
+        answer = http.post("/api/ask", json=body, headers={"X-Role": "developer"}).json()
+    trace = answer["trace"]
+    names = [s["name"] for s in trace["spans"]]
+    assert names[:2] == ["Match verified queries", "Rank datasets"] and "Model call" in names
+    assert names[-2:] == ["Compile", "Run SQL"] and all(s["duration_ms"] is not None for s in trace["spans"])
+    assert next(s for s in trace["spans"] if s["name"] == "Search")["depth"] == 1
+    datasets = next(r for r in trace["retrieval"] if r["purpose"] == "datasets")
+    assert datasets["candidates"][0] == {**datasets["candidates"][0], "ref": "dataset:licenses", "chosen": True}
+    assert trace["planner"]["used"] == "llm" and "Today is" in trace["planner"]["llm"]["context"]
+    assert trace["usage"]["model_calls"] == 1 and trace["usage"]["calls"][0]["operation"] == "chat"
+    assert trace["duration_ms"] >= trace["spans"][-1]["duration_ms"]
+    for role in ("business_owner", "viewer"):
+        assert "trace" not in http.post("/api/ask", json={**body, "planner": "rules"}, headers={"X-Role": role}).json()

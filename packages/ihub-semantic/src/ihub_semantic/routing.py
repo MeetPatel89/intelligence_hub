@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 
-from . import refs
+from . import refs, tracing
 from .model import Model
 from .retrieval import search
 
@@ -107,5 +107,6 @@ def rank_datasets(question: str, model: Model, domain: str | None = None, *, den
                    "lexical": round(lexical.get(n, 0.0), 4), "vector": round(vector.get(n, 0.0), 4),
                    "via": via[n][1] if n in via else None, "named": positions[n] is not None,
                    "tied": n in tied and len(tied) > 1, "chosen": n == chosen} for n in ranked]
+    tracing.add_retrieval("datasets", result, candidates, reason=reason, tie_margin=DATASET_TIE_MARGIN)
     return {"dataset": names[chosen], "reason": reason, "fallback": fallback, "mode": result["mode"],
             "warnings": result["warnings"], "candidates": candidates}

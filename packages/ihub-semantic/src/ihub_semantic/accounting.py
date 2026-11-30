@@ -265,6 +265,7 @@ class TokenAccountant:
 
     def summary(self):
         return {"run_id": self.run_id, "stop_reason": self.stop_reason, "model_calls": self.model_calls,
+                "duration_ms": round((monotonic() - self.started) * 1000, 3),
                 "execution_tokens": self.execution_tokens, "provider_usage": {k: v for k, v in asdict(self.usage).items() if k != "reported"},
                 "cost_micro_usd": self.spent if all(c["cost_micro_usd"] is not None for c in self.calls) else None,
                 "priced_micro_usd": self.spent, "estimated_usage": any(c["usage_source"] == "estimated" for c in self.calls),

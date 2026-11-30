@@ -5,7 +5,7 @@ import json
 from sqlalchemy.exc import SQLAlchemyError
 
 from ihub_retrieval import Document, search as search_documents, terms
-from . import accounting, ai, cards, refs
+from . import accounting, ai, cards, refs, tracing
 from .db import source_schema
 from .model import Model
 
@@ -53,10 +53,11 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
     scope = json.dumps([services.embedding_namespace, domain, sorted(set(kinds or []))])
     if model.version is None:
         scope += ":draft"
-    with accounting.run("retrieval", domain=domain):
+    with accounting.run("retrieval", domain=domain), tracing.span("Search", documents=len(visible)) as step:
         result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
                                   query, namespace=scope, limit=max(1, min(limit, cap)),
                                   embedder=services.embedder if dense else None, store=services.store)
+        step.update(mode=result.mode, hits=len(result.hits))
     hits = []
     for hit in result.hits:
         doc = visible[hit.id]
