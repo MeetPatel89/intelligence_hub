@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import DBAPIError
 
-from ihub_semantic import accounting, ai, assistant, base_query, files, refs, removal, rename, seed, store, technical, usage_ledger
+from ihub_semantic import accounting, ai, assistant, files, refs, removal, rename, seed, store, technical, usage_ledger
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
@@ -892,18 +892,6 @@ def run_extract(body: ExtractIn):
 def run_reference_query(body: ExtractIn):
     """Preview the query on the active source with bounded read access."""
     return run_source_query(body.sql, max_rows=200, dialect=body.dialect, trace=True)
-
-
-class BaseQueryDraftIn(BaseModel):
-    sql: str = Field(min_length=1, max_length=64000)
-    dialect: Literal["tsql", "sqlite"] = "tsql"
-    parameters: list[dict] = Field(default_factory=list)
-
-
-@app.post("/api/base_query/columns")
-def base_query_columns(body: BaseQueryDraftIn, user=Depends(editor)):
-    """Read a SELECT's output columns and propose fields for a new base query, without saving anything."""
-    return base_query.draft(body.sql, body.dialect, body.parameters)
 
 
 class CompareIn(BaseModel):

@@ -120,7 +120,7 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
           <Button variant="text" onClick={() => setPairs([...pairs, ["", ""]])}>+ Add condition</Button>
           <div className="muted small">
             A relationship matches equal fields, as in Apache Ossie. Logic involving a third dataset, a filter, or a non-equality rule?{" "}
-            <Link path="studio/import" onClick={onCancel}>Write it as a base query (reviewed SQL)</Link> instead.
+            <Link path="studio/import" onClick={onCancel}>Save the SQL as a verified query</Link> instead.
           </div>
         </div>
         <div>

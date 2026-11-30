@@ -93,7 +93,5 @@ export function initialObject(type: string, name: string, domain: string, dialec
   if(type==="value_mapping") return {name:id,domain,label:name,description:"",values:[]};
   if(type==="verified_query") return {name:id,domain,question:name,questions:[],sql:"",dialect,parameters:[],status:"draft"};
   if(type==="concept") return {name:id,domain,label:name,description:"",category:"concept",bindings:[]};
-  if(type==="base_query") return {name:id,domain,label:name,description:"",row_meaning:"",source:"",dialect,
-    primary_key:[],unique_keys:[],fields:[],settings:{default_columns:[]}};
   return {name:id,domain,label:name,description:"",dataset:null,expression:{sql:"COUNT(*)"},datatype:"Integer"};
 }

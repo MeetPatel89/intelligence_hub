@@ -9,7 +9,7 @@ export function Datasets() {
   return (
     <Page>
       <PageHeader title="Datasets" meta={model.elements.domain[domain]?.label}
-        actions={domain && user.role !== "viewer" && <Link variant="default" size="small" path="studio/create?type=base_query">+ Base query</Link>} />
+        actions={domain && user.role !== "viewer" && <Link variant="default" size="small" path="studio/source">+ Dataset</Link>} />
       {!domain ? <DomainNotice action="organize datasets" /> : datasets.length ? (
         <Card as="div" className="flush">
           {datasets.map(dataset => (
@@ -26,8 +26,7 @@ export function Datasets() {
       ) : (
         <EmptyState className="stack">
           <div>No datasets in this domain.</div>
-          {user.role !== "viewer" && <div>To add one, publish a source table from the <Link path="technical">Technical catalog</Link>,
-            or create a <Link path="studio/create?type=base_query">base query</Link> from a SELECT.</div>}
+          {user.role !== "viewer" && <div>To add one, publish a source table from the <Link path="technical">Technical catalog</Link>.</div>}
         </EmptyState>
       )}
     </Page>
