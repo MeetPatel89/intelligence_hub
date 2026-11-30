@@ -1,17 +1,41 @@
-"""Content-addressed artifacts and exact approvals for a dependency closure."""
+"""Content-addressed artifacts and exact approvals for a dependency closure.
+
+An approval covers what a verified query computes, not how it is introduced. The query's label,
+description and AI context, and the AI context of the datasets and fields it reads, are left out of the
+signature, so improving guidance for people and agents keeps the approval. Its SQL, wordings, scope,
+parameters and every dependency's definition stay inside."""
 from .. import refs
 from ..db import catalog_conn
 from .analysis import fingerprint
+
+# Values a verified query's guidance takes in the signature; they match the model defaults.
+UNSIGNED = {"label": "", "description": "", "ai_context": None}
 
 
 def schema_signature(metadata):
     return fingerprint(sorted(({k: v for k, v in t.items() if k != "row_count"} for t in metadata), key=lambda t: t["name"]))
 
 
-def signature(model, query):
-    """Fingerprint of a verified query and everything it depends on, as published together."""
+def signed_body(kind, doc, *, root=False):
+    """The part of a body an approval covers."""
+    if root:
+        return {**doc, **UNSIGNED}
+    if kind != "dataset":
+        return doc
+    # A dataset body, or one of its fields reached by a dataset:x/fields/y reference.
+    signed = {k: v for k, v in doc.items() if k != "ai_context"}
+    if "fields" in signed:
+        signed["fields"] = [{k: v for k, v in f.items() if k != "ai_context"} for f in signed["fields"]]
+    return signed
+
+
+def signature(model, query, *, legacy=False):
+    """Fingerprint of a verified query and everything it depends on, as published together.
+
+    `legacy` reproduces the signature before guidance was left out, to accept receipts written then."""
     from ..deps import dependencies
 
+    root = "verified_query:" + query["name"]
     seen = {}
 
     def visit(ref):
@@ -20,19 +44,31 @@ def signature(model, query):
         doc = refs.body_of(model, ref)
         if not doc:
             raise ValueError(f"Missing dependency {ref}")
-        seen[ref] = doc
         kind, eid, section, _ = refs.parse(ref)
+        seen[ref] = doc if legacy else signed_body(kind, doc, root=ref == root)
         if section:
             visit(f"{kind}:{eid}")
         for dep in dependencies(model, kind, doc):
             if not dep.startswith("domain:"):
                 visit(dep)
-    visit("verified_query:" + query["name"])
+    visit(root)
     return fingerprint(seen)
 
 
 def receipt(model, query):
+    """The newest release receipt that still covers this query, up to the model's version.
+
+    A receipt signed before guidance was left out is accepted once and re-signed."""
+    sql = """SELECT * FROM studio_releases WHERE query_id=? AND signature=? AND version<=?
+             ORDER BY version DESC LIMIT 1"""
+    current = signature(model, query)
     with catalog_conn() as c:
-        return c.execute("""SELECT * FROM studio_releases WHERE query_id=? AND signature=? AND version<=?
-                            ORDER BY version DESC LIMIT 1""",
-                         (query["name"], signature(model, query), model.version)).fetchone()
+        row = c.execute(sql, (query["name"], current, model.version)).fetchone()
+        if row:
+            return row
+        row = c.execute(sql, (query["name"], signature(model, query, legacy=True), model.version)).fetchone()
+        if row:
+            c.execute("UPDATE studio_releases SET signature=? WHERE version=? AND query_id=? AND signature=?",
+                      (current, row["version"], row["query_id"], row["signature"]))
+            row = c.execute(sql, (query["name"], current, model.version)).fetchone()
+        return row

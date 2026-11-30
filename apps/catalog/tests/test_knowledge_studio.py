@@ -1,5 +1,6 @@
 """Authoring from HTTP and consumption from the existing answering entry point."""
 import json
+from copy import deepcopy
 
 from fastapi.testclient import TestClient
 
@@ -7,7 +8,8 @@ from catalog_api.app import app
 from ihub_core import ChatResponse, Message
 from ihub_core.testing import FakeChatModel
 from ihub_semantic import ai, store
-from ihub_semantic.studio import persistence, workflow
+from ihub_semantic.db import catalog_conn
+from ihub_semantic.studio import persistence, provenance, workflow
 
 http = TestClient(app)
 REVIEWER = {"X-User": "steward", "X-Role": "reviewer"}
@@ -395,3 +397,66 @@ def test_two_studio_sessions_sharing_a_change_set_approve_the_same_snapshot():
     b = action(ready(resolve(analyze(detail(b)))), "approve", REVIEWER)
     assert action(a, "publish", REVIEWER)["state"] == "published"
     assert detail(b)["state"] == "published"
+
+
+def published_georgia_query():
+    s = resolve(analyze(create(key="guidance")), lambda d: "input" if "input" in d["options"] else "confirm")
+    action(action(ready(s), "approve", REVIEWER), "publish", REVIEWER)
+    return next(iter(store.published_model().all("verified_query")))
+
+
+def publish_edit(kind, eid, edit):
+    cs = store.create_change_set("Edit " + eid, "steward")
+    after = deepcopy(store.published_model().get(kind, eid))
+    edit(after)
+    p = store.add_proposal(cs["id"], kind, eid, after=after, author="steward")
+    store.decide_proposal(p["id"], "accept", "steward", "reviewer")
+    post(f"/api/changesets/{cs['id']}/publish", {}, REVIEWER)
+
+
+def georgia():
+    return post("/api/ask", {"domain": "producer_licensing", "question": Q["question"], "parameters": {"state": "GA"}})
+
+
+def test_guidance_is_outside_the_approval():
+    q = published_georgia_query()
+    assert georgia()["planner"] == "published_recipe"
+    # Better wording for people and agents keeps the approval.
+    publish_edit("verified_query", q["name"], lambda b: b.update(
+        label="Georgia licenses", description="License numbers issued in Georgia",
+        ai_context={"instructions": "Use for Georgia license lookups", "synonyms": ["GA licenses"]}))
+    publish_edit("dataset", "licenses", lambda b: (b.update(ai_context={"instructions": "One row per license"}),
+                                                   b["fields"][0].update(ai_context={"instructions": "Key"})))
+    answer = georgia()
+    assert answer["planner"] == "published_recipe", answer
+    # What a dependency means is inside it: its description changes the approved answer's meaning.
+    publish_edit("dataset", "licenses", lambda b: b.update(description=b["description"] + " (restated)"))
+    assert "approval" in georgia()["error"]
+
+
+def test_scope_and_wordings_are_inside_the_approval():
+    q = published_georgia_query()
+    model = store.published_model()
+    signed = provenance.signature(model, q)
+    for change in ({"scope": "Georgia only"}, {"questions": ["Georgia license numbers"]}, {"sql": q["sql"] + " "}):
+        edited = model.copy()
+        edited.put("verified_query", q["name"], {**q, **change})
+        assert provenance.signature(edited, {**q, **change}) != signed, change
+    for change in ({"label": "x"}, {"description": "y"}, {"ai_context": {"instructions": "z"}}):
+        edited = model.copy()
+        edited.put("verified_query", q["name"], {**q, **change})
+        assert provenance.signature(edited, {**q, **change}) == signed, change
+
+
+def test_receipts_signed_with_guidance_are_accepted_once_and_re_signed():
+    q = published_georgia_query()
+    publish_edit("verified_query", q["name"], lambda b: b.update(label="Georgia licenses"))
+    model = store.published_model()
+    q = model.get("verified_query", q["name"])
+    legacy, current = provenance.signature(model, q, legacy=True), provenance.signature(model, q)
+    assert legacy != current
+    with catalog_conn() as c:
+        c.execute("UPDATE studio_releases SET signature=? WHERE query_id=?", (legacy, q["name"]))
+    assert georgia()["planner"] == "published_recipe"
+    with catalog_conn() as c:
+        assert {r[0] for r in c.execute("SELECT signature FROM studio_releases WHERE query_id=?", (q["name"],))} == {current}
