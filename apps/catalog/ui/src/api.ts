@@ -42,6 +42,16 @@ export const api = {
   patch: (p: string, b?: any) => request("PATCH", p, b ?? {}),
 };
 
+/** Save a file the API serves to signed-in users. */
+export async function download(path: string, filename: string) {
+  const res = await fetch(path, { headers: { "X-User": currentUser.name, "X-Role": currentUser.role } });
+  if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.append(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function qs(params: Record<string, any>) {
   const s = Object.entries(params)
     .filter(([, v]) => v !== undefined && v !== null && v !== "")

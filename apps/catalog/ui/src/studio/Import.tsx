@@ -1,12 +1,20 @@
-import { Alert, Button, Card, Disclosure, Field, Link, LoadState, Page, PageHeader, SaveBar, Toolbar } from "../ui";
+import { Alert, Button, Card, DataTable, Disclosure, Field, Link, LoadState, Page, PageHeader, SaveBar, Toolbar } from "../ui";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, qs } from "../api";
+import { api, download, qs } from "../api";
 import { ResultTable } from "../components";
 import { LICENSING_SAMPLES, newWorkbench, type Sample } from "../workbench";
 import { useApp, useLoad, useStudioFocus } from "../state";
 import { type Overview, type Workspace } from "./shared";
 
-type Pair = { question: string; sql: string; dialect: string; connection: string };
+type Pair = { question: string; sql: string; dialect: string; connection: string; label?: string; description?: string; ai_context?: string };
+const COLUMNS: [string, string, string][] = [
+  ["query", "Required", "The reviewed SQL. Also accepted as sql."],
+  ["label", "Required", "A short name for the verified query. The cell may be empty."],
+  ["description", "Required", "The business question the SQL answers. Also accepted as question."],
+  ["ai_context", "Optional", "Guidance for agents that choose and explain the query, such as when to use it."],
+];
+const guidance = (q: any) => ({label: q.label || "", description: q.description || "",
+  ai_context: (typeof q.ai_context === "string" ? q.ai_context : q.ai_context?.instructions) || ""});
 const commentQuestion = (sql: string) => (sql.match(/^\s*--[ \t]*([^\r\n]+)/)?.[1].trim() || "").slice(0,2000);
 export function Import({ session, onSaved }: { session?: Workspace; onSaved?: () => void }) {
   const { status, model, domain, setDomain, user, go, toast, csId, setCsId, workbench, setWorkbench, openAssistant, setStudioSource, route } = useApp();
@@ -51,7 +59,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
       const items = await Promise.all(source.queries.map(q => api.get(`/api/studio/sessions/${source.id}/queries/${q.artifact}`)));
       if (active) {
         setRows(items.flatMap(item => item.questions.map(question => ({sql: item.sql, dialect: item.dialect,
-          connection: item.connection, question, expected: item.expected, holdouts: item.holdouts || []}))));
+          connection: item.connection, question, ...guidance(item), expected: item.expected, holdouts: item.holdouts || []}))));
         setTitle(source.title); setDom(domain || source.domain);
       }
     })().catch(e => active && setIssue(e.message)).finally(() => active && setBusy(false));
@@ -129,18 +137,31 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
           {Object.values<any>(model.elements.domain).map(d => <option key={d.name} value={d.name}>{d.label}</option>)}</select> :
           <input value={dom} onChange={e => setDom(e.target.value)} placeholder="general" pattern="[A-Za-z0-9_-]+"/>}</Field></Toolbar>}
       <div className="section-heading"><h2>Imported queries</h2><Toolbar>
-        <input type="file" ref={file} hidden multiple accept=".sql,.csv,.json" onChange={e => upload(e.target.files)}/>
+        <input type="file" ref={file} hidden multiple accept=".csv,.json,.sql" onChange={e => upload(e.target.files)}/>
         <Button type="button" onClick={() => file.current?.click()}>Upload files</Button>
         {!!samples.length && <select aria-label="Load sample query" value="" onChange={e => {
           const sample: Sample = samples[Number(e.target.value)];
           add([{...blank(), question: sample.question, sql: sample.sql, dialect: sample.dialect}]);
         }}><option value="">Load a sample…</option>{samples.map((v: Sample,i: number) => <option key={i} value={i}>{v.name}</option>)}</select>}
         {!!saved.length && <select aria-label="Import a catalog query" value="" onChange={e => {
-          const s = saved.find(q => q.name === e.target.value); if (s) add([{...blank(), question:s.question, sql:s.sql, dialect:s.dialect}]);
+          const s = saved.find(q => q.name === e.target.value); if (s) add([{...blank(), question:s.question, sql:s.sql, dialect:s.dialect, ...guidance(s)}]);
         }}><option value="">From query library…</option>{saved.map(q => <option key={q.name} value={q.name}>{q.question || q.name}</option>)}</select>}</Toolbar></div>
+      <div className="upload-format">
+        <p className="muted">Upload a CSV with the columns <code>query</code>, <code>label</code> and <code>description</code> (the business question),
+          and optionally <code>ai_context</code>. JSON files use the same keys; a .sql file holds one query. Up to 64 queries and 2 MB per file.{" "}
+          <Button variant="text" onClick={() => download("/api/studio/template.csv", "verified_queries.csv").catch(e => setIssue(e.message))}>Download CSV template</Button></p>
+        <Disclosure title="File format">
+          <DataTable dense aria-label="Upload columns"><thead><tr><th scope="col">Column</th><th scope="col">Required</th><th scope="col">Meaning</th></tr></thead>
+            <tbody>{COLUMNS.map(([name, need, meaning]) => <tr key={name}><td><code>{name}</code></td><td>{need}</td><td>{meaning}</td></tr>)}</tbody></DataTable>
+          <p className="muted">Headers are matched without regard to case. A CSV without one of the required columns is rejected.</p>
+        </Disclosure>
+      </div>
       {rows.map((r, i) => <Card as="div" className="stack" key={i} onFocus={() => setActiveRow(i)}>
-        <Field>Business question <span className="sr-only">{i+1}</span><input required maxLength={2000} value={r.question} onChange={e => set(i, { question: e.target.value })}/></Field>
+        <Toolbar className="field-toolbar"><Field className="grow">Business question <span className="sr-only">{i+1}</span><input required maxLength={2000} value={r.question} onChange={e => set(i, { question: e.target.value })}/></Field>
+          <Field>Label <span className="sr-only">{i+1}</span><input maxLength={180} value={r.label || ""} placeholder="Optional short name" onChange={e => set(i, { label: e.target.value })}/></Field></Toolbar>
         <Field>SQL <span className="sr-only">{i+1}</span><textarea required rows={5} maxLength={64000} spellCheck={false} className="mono" value={r.sql} onChange={e => set(i, { sql: e.target.value })}/></Field>
+        <Field hint="Optional. Agents read it with the label and question when they choose and explain this query.">{hintId => <>AI context <span className="sr-only">{i+1}</span>
+          <textarea rows={2} maxLength={4000} value={r.ai_context || ""} aria-describedby={hintId} onChange={e => set(i, { ai_context: e.target.value })}/></>}</Field>
         <Toolbar className="field-toolbar"><Field>Source<select required value={r.connection || overview.connection} onChange={e => set(i, {connection:e.target.value})}>
           {r.connection && r.connection !== overview.connection && <option value={r.connection} disabled>{r.connection} (unavailable)</option>}
           <option value={overview.connection}>{overview.connection}</option></select></Field>

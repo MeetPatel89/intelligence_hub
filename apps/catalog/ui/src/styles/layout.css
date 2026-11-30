@@ -29,6 +29,7 @@
 .page-heading { justify-content: space-between; align-items: flex-start; }
 .page-title { min-width: 0; overflow-wrap: anywhere; }
 .page-meta { margin-top: var(--space-1); color: var(--text-muted); }
+.page-meta a { text-decoration: underline; }
 .stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 @media (max-width: 43.75em) {
   .page { padding: var(--space-4) var(--space-3) var(--space-6); }

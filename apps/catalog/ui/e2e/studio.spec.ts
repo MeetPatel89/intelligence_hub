@@ -17,6 +17,21 @@ test("resume a saved import after the analysis request fails", async ({page}) =>
   await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
 });
 
+test("the upload format is documented and a CSV carries label and AI context", async ({page}) => {
+  await page.goto("/#/studio/import");
+  await expect(page.getByText(/Upload a CSV with the columns/)).toBeVisible();
+  await page.getByRole("button", {name: "File format"}).click();
+  await expect(page.getByRole("table", {name: "Upload columns"})).toContainText("ai_context");
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", {name: "Download CSV template"}).click();
+  expect((await saved).suggestedFilename()).toBe("verified_queries.csv");
+  await page.locator('input[type="file"]').setInputFiles(fileURLToPath(new URL("../../../../samples/producer_licensing/studio_queries.csv", import.meta.url)));
+  await expect(page.getByLabel("Label 1")).toHaveValue("Georgia licenses");
+  await expect(page.getByLabel("Business question 3")).toHaveValue(/terminated between September and December 2025/);
+  await expect(page.getByLabel("AI context 2")).toHaveValue(/status code is A/);
+  expect((await new AxeBuilder({page}).include(".studio").analyze()).violations).toEqual([]);
+});
+
 test("review both imported queries, restore the session, publish and answer", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
