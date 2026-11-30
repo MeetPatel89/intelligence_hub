@@ -62,7 +62,8 @@ test.describe("catalog shell routes", () => {
       const datasetRoute = `datasets/${dataset.name}`;
       const session = `studio/${workspace.id}`;
       const queryId = workspace.report.queries[0].query;
-      const queryRef = encodeURIComponent(`reference_query:${queryId}`);
+      const queryRef = encodeURIComponent(`verified_query:${queryId}`);
+      const metric = Object.keys(model.elements.metric || {})[0];
       const object = `studio/object/${encodeURIComponent(`dataset:${dataset.name}`)}?cs=${workspace.cs_id}`;
       const routes = [
         { name: "home", path: "home", heading: /^My work/, ready: "Model usage" },
@@ -74,6 +75,11 @@ test.describe("catalog shell routes", () => {
         ...["Fields", "Relationships", "Values", "Checks", "Code"].map(tab => ({
           name: `dataset-${tab.toLowerCase()}`, path: `${datasetRoute}?tab=${tab}`, heading: dataset.label,
         })),
+        { name: "relationships", path: "relationships", heading: "Relationships" },
+        { name: "metrics", path: "metrics", heading: "Metrics" },
+        ...(metric ? [{ name: "metric", path: `metrics/${metric}`, heading: "Metrics" }] : []),
+        { name: "values", path: "values", heading: "Value mappings" },
+        { name: "queries", path: "queries", heading: "Verified queries" },
         { name: "verify", path: "verify", heading: "Verify / ask" },
         { name: "changesets", path: "changesets", heading: "Change sets" },
         { name: "change-set-review", path: `changesets/${workspace.cs_id}`, heading: workspace.cs_id },

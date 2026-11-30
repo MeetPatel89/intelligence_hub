@@ -44,6 +44,33 @@ domain's own dataset (`GET /api/technical/tables?domain=`). With a change set
 selected, each row's `draft` flag marks a dataset that exists only in that
 change set; the page shows it as a draft until the change set merges.
 
+The sidebar groups pages by layer. **Business** holds the domain and its
+concepts. **Logical model** holds the **Model view**, **Datasets** and the list
+pages for **Relationships**, **Metrics**, **Value mappings** and **Verified
+queries** (`#/relationships/<name>` and so on). **Technical** holds the source
+tables.
+
+The **Model view** is the main modelling surface. Drag between two fields to
+relate their datasets. Edges use crow's-foot ends. The `from` side, which is the
+many side in Apache Ossie, gets a fork. The other side gets a bar, or a circle
+and a bar when unmatched rows are kept (`join_type: left_outer`). Base queries
+are drawn as dashed view nodes, and metrics are listed under the dataset they
+measure. Diagram positions are presentation only, stored per domain outside the
+semantic objects (`GET` and `PUT /api/layout/{domain}`). Viewers can rearrange
+the diagram, but their changes are not saved.
+
+Selecting a node or edge, or a row on a list page, opens `ObjectPanel` with
+**Properties**, **YAML** and **JSON** views. The text views show exactly what
+`catalog export` writes. Every code surface uses the one `CodeEditor`
+(`ui/src/ui/CodeEditor.tsx`, CodeMirror 6), which is loaded on first use.
+As you type, `POST /api/yaml/validate` dry-runs the edit and returns parse
+errors and model issues with line numbers, plus the changes it would make.
+Nothing is proposed. **Save as proposals** sends the text to `PUT /api/yaml`.
+`POST /api/yaml/render` returns the canonical text for an unsaved body.
+Change-set review shows each object's published and draft text side by side,
+since `GET /api/changesets/{id}` returns `before` and `after` with each
+`yaml_diff` entry.
+
 Knowledge Studio's **Published knowledge** counts come from the published
 catalog only. With a change set selected, `GET /api/studio?cs_id=` also returns
 `pending`, the objects the change set adds in the domain, and the page notes

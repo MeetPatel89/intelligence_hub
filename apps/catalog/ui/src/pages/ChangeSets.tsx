@@ -1,5 +1,6 @@
 import { Check, X } from "../ui/icons";
-import { Alert, Badge, Button, Card, DataTable, EmptyState, Link, LoadState, Page, PageHeader, Tabs, Toolbar } from "../ui";
+import { Alert, Badge, Button, Card, DataTable, Disclosure, EmptyState, Link, LoadState, Page, PageHeader, Tabs, Toolbar } from "../ui";
+import { DiffView } from "../ui/CodeEditor";
 import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { useState } from "react";
@@ -219,13 +220,21 @@ export function ChangeSetReview({ id }: { id: string }) {
         </div>
       )}
       {tab === "YAML diff" && (
-        <div>
+        <div className="stack">
+          {(data.yaml_diff || []).length === 0 && <EmptyState>No object text changes.</EmptyState>}
           {(data.yaml_diff || []).map((d: any) => (
-            <pre key={d.kind + d.id} className="diff">
-              {d.diff.split("\n").map((l: string, i: number) => (
-                <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>
-              ))}
-            </pre>
+            <section key={d.kind + d.id} className="stack">
+              <h3 className="diff-title"><RefLink targetRef={`${d.kind}:${d.id}`}>{refLabel(draftModel, `${d.kind}:${d.id}`)}</RefLink>{" "}
+                <span className="muted small">{!d.before ? "added" : !d.after ? "deleted" : "changed"} · published ← → this change set</span></h3>
+              <DiffView before={d.before ?? ""} after={d.after ?? ""} label={`Changes to ${d.kind} ${d.id}`} />
+              <Disclosure title="Unified diff (text)">
+                <pre className="diff">
+                  {d.diff.split("\n").map((l: string, i: number) => (
+                    <div key={i} className={l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}>{l}</div>
+                  ))}
+                </pre>
+              </Disclosure>
+            </section>
           ))}
         </div>
       )}

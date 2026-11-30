@@ -1,0 +1,116 @@
+import { expect, test, type APIResponse } from "@playwright/test";
+
+const developer = { "X-User": "j.doe", "X-Role": "developer" };
+
+async function json(response: APIResponse) {
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json();
+}
+
+test("model on the canvas, then edit an object as YAML and review the diff", async ({ page, request }) => {
+  const domain = "modeling_canvas";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Canvas modeling" } }));
+  const edit = async (kind: string, after: { name: string; [key: string]: unknown }) =>
+    json(await request.post("/api/edit", { headers: developer, data: { kind, cs_id: cs, element_id: after.name, after } }));
+  await edit("domain", { name: domain, label: "Canvas modeling" });
+  await edit("dataset", {
+    name: "canvas_licenses", label: "Canvas licenses", domain, row_meaning: "One license row", connection: "local",
+    source: "PRODUCER_LICENSES", primary_key: ["license_id"],
+    fields: [{ name: "license_id", label: "License ID", expression: { sql: "AGENT_AGENCY_LIC_ID_C" } },
+             { name: "producer_id", label: "Producer", expression: { sql: "PRODUCER_USERID_C" } },
+             { name: "status", label: "Status", expression: { sql: "LIC_STATUS_C" } }],
+  });
+  await edit("dataset", {
+    name: "canvas_producers", label: "Canvas producers", domain, row_meaning: "One producer", connection: "local",
+    source: "PRODUCER_KEY", primary_key: ["producer_id"],
+    fields: [{ name: "producer_id", label: "Producer", expression: { sql: "PRODUCER_USERID_C" } }],
+  });
+  await edit("relationship", {
+    name: "canvas_license_producer", label: "License held by producer", domain, from: "canvas_licenses", to: "canvas_producers",
+    from_columns: ["producer_id"], to_columns: ["producer_id"], cardinality: "many_to_one", join_type: "left_outer",
+  });
+  await edit("metric", {
+    name: "canvas_terminated", label: "Terminated licenses", domain, dataset: "canvas_licenses",
+    expression: { sql: "COUNT(canvas_licenses.license_id) FILTER (WHERE canvas_licenses.status = '7011')" }, datatype: "Integer",
+  });
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+
+  await page.goto("/#/model");
+  const canvas = page.getByRole("region", { name: "Dataset relationships diagram" });
+  const licenses = canvas.locator(".ds-node").filter({ hasText: "Canvas licenses" });
+  await expect(licenses).toContainText("Σ Terminated licenses");
+  // `from` is the many side: a fork there, and an optional one at the producer end because unmatched rows are kept.
+  const edge = canvas.locator(".react-flow__edge-path").first();
+  await expect(edge).toHaveAttribute("marker-start", /card-many/);
+  await expect(edge).toHaveAttribute("marker-end", /card-optional/);
+
+  // Moving a dataset saves the layout for the domain on the server.
+  const head = canvas.locator(".ds-node").filter({ hasText: "Canvas producers" }).locator(".ds-node-head");
+  const box = (await head.boundingBox())!;
+  const saved = page.waitForResponse(r => r.url().includes(`/api/layout/${domain}`) && r.request().method() === "PUT");
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + 120, { steps: 8 });
+  await page.mouse.up();
+  await saved;
+  const layout = await json(await request.get(`/api/layout/${domain}`));
+  expect(Object.keys(layout.positions)).toContain("canvas_producers");
+
+  // Selecting a dataset opens its properties, YAML and JSON beside the canvas.
+  await licenses.locator(".ds-node-head").click();
+  const panel = page.getByRole("complementary", { name: "Selected object" });
+  await expect(panel.getByRole("heading", { name: /Canvas licenses/ })).toBeVisible();
+  await expect(panel).toContainText("One license row");
+  await panel.getByRole("button", { name: "YAML", exact: true }).click();
+  await expect(panel.getByRole("textbox", { name: "Dataset canvas_licenses (YAML)" })).toContainText("apiVersion: catalog/v2");
+  await panel.getByRole("button", { name: "JSON", exact: true }).click();
+  await expect(panel.getByRole("textbox", { name: "Dataset canvas_licenses (JSON)" })).toContainText('"kind": "Dataset"');
+
+  // A relationship opens the same panel, with its own editor one click away.
+  await panel.getByRole("button", { name: "Close object panel" }).click();
+  await expect(panel).toBeHidden();
+  // The edge label sits in SVG; a click event on the edge is what xyflow handles.
+  await canvas.locator(".react-flow__edge").first().dispatchEvent("click");
+  await expect(panel.getByRole("heading", { name: /License held by producer/ })).toBeVisible();
+  await expect(panel).toContainText("Kept (Canvas licenses rows without a match stay)");
+  await panel.getByRole("button", { name: "Edit relationship" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // The metrics page edits the same object as text: problems are reported before saving.
+  const navigation = page.getByRole("navigation", { name: "Workspace navigation" });
+  await navigation.getByRole("link", { name: "Metrics", exact: true }).click();
+  const main = page.getByRole("main");
+  await main.getByRole("link", { name: "Terminated licenses", exact: true }).click();
+  await expect(page).toHaveURL(/#\/metrics\/canvas_terminated$/);
+  await main.getByRole("button", { name: "YAML", exact: true }).click();
+  const editor = main.getByRole("textbox", { name: "Metric canvas_terminated (YAML)" });
+  await expect(editor).toContainText("FILTER");
+  const { text } = await json(await request.get("/api/yaml/metric/canvas_terminated", { params: { cs } }));
+  await editor.fill(text.replace("label: Terminated licenses", "label: [unclosed"));
+  await expect(main.getByText(/problem\(s\) to fix before saving/)).toBeVisible();
+  await expect(main.getByRole("button", { name: "Save as proposals" })).toBeDisabled();
+  await editor.fill(text.replace("canvas_licenses.status", "canvas_licenses.nope"));
+  await expect(main.getByText(/Field 'nope' not in Canvas licenses/).first()).toBeVisible();
+  await editor.fill(text.replace("label: Terminated licenses", "label: Terminated license count"));
+  await expect(main.getByText("Update Metric canvas_terminated (1 change)")).toBeVisible();
+  await main.getByRole("button", { name: "Save as proposals" }).click();
+  await expect(main.getByRole("link", { name: "Terminated license count", exact: true })).toBeVisible();
+
+  await page.goto(`/#/changesets/${cs}`);
+  await page.getByRole("button", { name: "YAML diff", exact: true }).click();
+  const diff = page.getByRole("region", { name: "Changes to metric canvas_terminated" });
+  await expect(diff).toContainText("Terminated license count");
+
+  for (const [link, heading] of [["Relationships", "Relationships"], ["Value mappings", "Value mappings"], ["Verified queries", "Verified queries"]]) {
+    await navigation.getByRole("link", { name: link, exact: true }).click();
+    await expect(main.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+  }
+  await expect(main.getByText("No verified queries yet.", { exact: false })).toBeVisible();
+  expect(errors).toEqual([]);
+});

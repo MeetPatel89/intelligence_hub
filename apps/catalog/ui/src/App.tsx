@@ -15,6 +15,7 @@ import { ChangeSets, ChangeSetReview } from "./pages/ChangeSets";
 import { IssuesPage } from "./pages/IssuesPage";
 import { Technical } from "./pages/Technical";
 import { DomainPage } from "./pages/DomainPage";
+import { ObjectsPage } from "./pages/Objects";
 
 function RoutePage() {
   const { route } = useApp();
@@ -29,6 +30,11 @@ function RoutePage() {
       return route.parts[1]
         ? <DatasetEditor id={route.parts[1]} tab={route.query.get("tab") || "Overview"} />
         : <Datasets />;
+    case "relationships":
+    case "metrics":
+    case "values":
+    case "queries":
+      return <ObjectsPage key={route.page} page={route.page} />;
     case "verify":
       return <Verify />;
     case "changesets":

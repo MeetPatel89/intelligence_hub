@@ -1,5 +1,7 @@
 import { ArrowDown, ArrowUp, Check, X } from "../ui/icons";
-import { Badge, Button, Card, DataTable, Disclosure, EmptyState, Field, IconButton, Link, ListRow, LoadState, Page, PageHeader, SaveBar, TabNav } from "../ui";
+import { Badge, Button, Card, DataTable, Disclosure, EmptyState, Field, IconButton, Link, ListRow, LoadState, Page, PageHeader, SaveBar, TabNav, Tabs } from "../ui";
+import { CodeEditor } from "../ui/CodeEditor";
+import { ObjectCode } from "../ObjectPanel";
 import { useDialogs } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api, ApiError, qs } from "../api";
@@ -356,83 +358,31 @@ function DraftCode({ ds, kind }: { ds: any; kind: string }) {
       if(body.name!==ds.name) throw Error("Keep the dataset name when editing this definition.");
       await edit(kind,ds.name,body);
     } catch(e:any){setError(e.message);}
-  }}><Field>Dataset definition (JSON)<textarea className="code" rows={16} value={text} onChange={e=>setText(e.target.value)}/></Field>
+  }}><CodeEditor label="Dataset definition (JSON)" language="json" value={text} onChange={setText} minLines={16}/>
     {error && <p role="alert">{error}</p>}
     <Button type="submit" variant="primary" disabled={!proposed && text===initial}>{proposed || "Save to change set"}</Button>
   </form>;
 }
 
 function Code({ ds, kind }: { ds: any; kind: string }) {
-  const { csId, setCsId, toast, refreshAll } = useApp();
-  const [format, setFormat] = useState("yaml");
-  const [notice, setNotice] = useState<any>(null);
+  const [format, setFormat] = useState<"yaml" | "json">("yaml");
   // A validation error points at a key path; the same thing can be fixed in the matching tab.
-  const fixTab = (path: string = "") => {
+  const fixLink = (path: string = "") => {
     const head = path.split(".")[0];
-    return head === "fields" ? "Fields"
+    const tab = head === "fields" ? "Fields"
       : ["row_meaning", "primary_key", "unique_keys", "filter", "source", "dialect", "label", "description"].includes(head) ? "Overview" : null;
-  };
-  const [text, setText] = useState("");
-  const [orig, setOrig] = useState("");
-  const [errors, setErrors] = useState<any[]>([]);
-  useEffect(() => {
-    api.get(`/api/yaml/${kind}/${ds.name}${qs({ cs: csId, format })}`).then((r) => {
-      setText(r.text);
-      setOrig(r.text);
-    });
-  }, [ds.name, csId, format, JSON.stringify(ds)]);
-  const save = async () => {
-    setErrors([]);
-    try {
-      const res = await api.put("/api/yaml", { cs_id: csId, text, filename: `${ds.name}.${format}` });
-      if (res.change_set_id !== csId) setCsId(res.change_set_id);
-      toast(`${res.proposals.length} proposal(s) added to ${res.change_set_id}`);
-      setNotice(res.conflicts.length || res.renames.length ? res : null);
-      refreshAll();
-    } catch (e: any) {
-      if (e instanceof ApiError && e.body?.errors) setErrors(e.body.errors);
-      else toast(e.message, "err");
-    }
+    return tab && <> — <Link path={`datasets/${ds.name}?tab=${tab}`}>fix in the {tab} tab</Link></>;
   };
   return (
-    <div>
-      <div className="row between">
+    <div className="stack">
+      <div className="row between wrap">
         <span className="muted small">
-          The same definition as the tabs above. Saving turns your edit into atomic proposals, reviewed in business language. Schema:{" "}
-          <Link href="/api/schema" target="_blank">/api/schema</Link> (use with the YAML language server for autocomplete).
+          The same definition as the tabs above, as <span className="mono">catalog export</span> writes it. Saving turns your edit into
+          atomic proposals, reviewed in business language. Schema: <Link href="/api/schema" target="_blank">/api/schema</Link>.
         </span>
-        <span>
-          <select value={format} onChange={(e) => setFormat(e.target.value)}>
-            <option value="yaml">YAML</option>
-            <option value="json">JSON</option>
-          </select>{" "}
-          <Link variant="default" size="small" href={`/api/export.zip${qs({ cs: csId })}`}>Download all</Link>
-        </span>
+        <Tabs label="Text format" tabs={["YAML", "JSON"]} active={format.toUpperCase()} onChange={t => setFormat(t === "JSON" ? "json" : "yaml")} />
       </div>
-      <textarea className="code" value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} />
-      {errors.length > 0 && (
-        <ul className="issues">
-          {errors.map((e, i) => (
-            <li key={i} className="error">
-              {e.line ? `line ${e.line}: ` : ""}{e.message}
-              {fixTab(e.path) && <> — <Link path={`datasets/${ds.name}?tab=${fixTab(e.path)}`}>fix in the {fixTab(e.path)} tab</Link></>}
-            </li>
-          ))}
-        </ul>
-      )}
-      {notice && (
-        <Card as="div" className="small">
-          {notice.conflicts.length > 0 && <div><Badge kind="err">{notice.conflicts.length} conflict(s)</Badge> Someone changed the same attribute since this text was loaded. Choose between the two versions in the review.</div>}
-          {notice.renames.map((r: any) => (
-            <div key={r.ref}><Badge kind="warn">probable rename</Badge> {r.kind} <span className="mono">{r.from}</span> → <span className="mono">{r.to}</span>: in a file this is a delete plus an add. Confirm the rename in the review to update {r.dangling.length} reference(s).</div>
-          ))}
-          <Link path={`changesets/${notice.change_set_id}`}>Open review of {notice.change_set_id}</Link>
-        </Card>
-      )}
-      <div className="row gap">
-        <Button variant="primary" disabled={text === orig} onClick={save}>Save as proposals</Button>
-        <Button disabled={text === orig} onClick={() => setText(orig)}>Revert</Button>
-      </div>
+      <ObjectCode key={format} kind={kind} id={ds.name} format={format} fixLink={fixLink} />
     </div>
   );
 }

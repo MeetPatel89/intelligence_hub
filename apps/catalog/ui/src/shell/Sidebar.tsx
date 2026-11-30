@@ -2,26 +2,33 @@ import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { useApp, useDomainDatasets, useLoad } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
-import { Activity, BookOpen, CircleAlert, Database, FlaskConical, GitBranch, Home, Layers, Network, X } from "../ui/icons";
+import { Activity, BookOpen, CircleAlert, Database, FileCode, FlaskConical, GitBranch, HardDrive, Home, Layers, Link2, Network, Sigma, Tags, X } from "../ui/icons";
 import { refOf } from "../model";
 
+// Grouped by the layer each object belongs to: business meaning, the logical model agents query, and physical sources.
 const groups = [
   { label: "Workspace", entries: [
     { page: "home", label: "Home", Icon: Home },
     { page: "studio", label: "Knowledge Studio", Icon: BookOpen },
   ] },
-  { label: "Model", entries: [
-    { page: "domain", label: "Domain & values", Icon: Layers },
+  { label: "Business", entries: [
+    { page: "domain", label: "Domain & concepts", Icon: Layers },
+  ] },
+  { label: "Logical model", entries: [
     { page: "model", label: "Model view", Icon: Network },
     { page: "datasets", label: "Datasets", Icon: Database },
+    { page: "relationships", label: "Relationships", Icon: Link2 },
+    { page: "metrics", label: "Metrics", Icon: Sigma },
+    { page: "values", label: "Value mappings", Icon: Tags },
+    { page: "queries", label: "Verified queries", Icon: FileCode },
+  ] },
+  { label: "Technical", entries: [
+    { page: "technical", label: "Technical catalog", Icon: HardDrive },
   ] },
   { label: "Quality", entries: [
     { page: "verify", label: "Verify / ask", Icon: FlaskConical },
     { page: "changesets", label: "Change sets", Icon: GitBranch },
     { page: "issues", label: "Issues", Icon: CircleAlert },
-  ] },
-  { label: "Sources", entries: [
-    { page: "technical", label: "Technical catalog", Icon: Database },
   ] },
 ];
 

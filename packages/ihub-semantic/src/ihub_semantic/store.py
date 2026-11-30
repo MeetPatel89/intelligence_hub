@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS assistant_runs (
   selection TEXT, model TEXT, prompt_digest TEXT, proposals TEXT, questions TEXT, budget TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS proposal_outcomes (
   proposal_id TEXT PRIMARY KEY, decision TEXT, edited INTEGER, reason TEXT, decided_at TEXT);
+CREATE TABLE IF NOT EXISTS layouts (
+  domain TEXT PRIMARY KEY, positions TEXT NOT NULL, updated_by TEXT, updated_at TEXT);
 """
 
 ROLES = ("business_owner", "developer", "reviewer")
@@ -91,6 +93,24 @@ def schema_version() -> int:
     with catalog_conn() as c:
         row = c.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     return int(row[0]) if row else SCHEMA_VERSION
+
+
+def get_layout(domain: str) -> dict:
+    """Diagram positions for a domain's model view. Presentation only: not part of the semantic objects."""
+    with catalog_conn() as c:
+        row = c.execute("SELECT positions, updated_by, updated_at FROM layouts WHERE domain = ?", (domain,)).fetchone()
+    if not row:
+        return {"domain": domain, "positions": {}, "updated_by": None, "updated_at": None}
+    return {"domain": domain, "positions": json.loads(row[0]), "updated_by": row[1], "updated_at": row[2]}
+
+
+def put_layout(domain: str, positions: dict, author: str) -> dict:
+    with catalog_conn() as c:
+        c.execute("""INSERT INTO layouts (domain, positions, updated_by, updated_at) VALUES (?, ?, ?, ?)
+                     ON CONFLICT(domain) DO UPDATE SET positions = excluded.positions,
+                     updated_by = excluded.updated_by, updated_at = excluded.updated_at""",
+                  (domain, json.dumps(positions, sort_keys=True), author, now()))
+    return get_layout(domain)
 
 
 class OutdatedCatalog(RuntimeError):

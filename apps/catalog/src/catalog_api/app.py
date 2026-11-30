@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import difflib
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -26,7 +27,7 @@ from ihub_semantic.extract import apply_option, extract, Extractor
 from ihub_semantic.model import Model
 from ihub_semantic.models import json_schema, normalize
 from ihub_semantic.runtime import ask, ask_query, example_from_answer, impact, run_examples
-from ihub_semantic.validation import validate
+from ihub_semantic.validation import validate, validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
 from .wiring import open_services
@@ -242,6 +243,11 @@ def _yaml_diff(published: Model, draft: Model, kind: str, eid: str) -> str:
                                         f"draft/{kind}/{eid}.yaml"))
 
 
+def _text(model: Model, kind: str, eid: str) -> str:
+    body = model.get(kind, eid)
+    return to_yaml(kind, body) if body else ""
+
+
 @app.get("/api/changesets/{cs_id}")
 def review_cs(cs_id: str, full: bool = True):
     cs = store.get_change_set(cs_id)
@@ -256,7 +262,8 @@ def review_cs(cs_id: str, full: bool = True):
     touched = sorted({(p["kind"], p["element_id"]) for p in proposals if p["status"] != "rejected"})
     out["conflicts"] = conflicts
     out["renames"] = _renames(cs_id, published, draft) if cs["status"] == "open" else []
-    out["yaml_diff"] = [{"kind": k, "id": i, "diff": _yaml_diff(published, draft, k, i)} for k, i in touched]
+    out["yaml_diff"] = [{"kind": k, "id": i, "diff": _yaml_diff(published, draft, k, i),
+                         "before": _text(published, k, i), "after": _text(draft, k, i)} for k, i in touched]
     if cs["status"] == "open":
         out["validation"] = validate(draft)
         out["impact"] = impact(published, draft)
@@ -549,6 +556,80 @@ def put_yaml(body: YamlIn, user=Depends(editor)):
     created, conflicts = files.propose(docs, cs_id, user["name"], "yaml")
     renames = _renames(cs_id, store.published_model(), store.get_model(cs_id))
     return {"change_set_id": cs_id, "proposals": created, "conflicts": conflicts, "renames": renames}
+
+
+class YamlCheckIn(BaseModel):
+    cs_id: str | None = None
+    text: str
+    filename: str = "edit.yaml"
+
+
+def _name_line(text: str, eid: str) -> int | None:
+    for n, line in enumerate(text.splitlines(), start=1):
+        if re.match(rf"\s*(name|id)\s*:\s*[\"']?{re.escape(eid)}[\"']?\s*$", line):
+            return n
+    return None
+
+
+@app.post("/api/yaml/validate")
+def check_yaml(body: YamlCheckIn):
+    """Dry run of a YAML or JSON edit: parse errors with lines, what would change, and model issues it causes."""
+    try:
+        docs = parse_documents(body.text, body.filename)
+    except ParseIssue as e:
+        return {"ok": False, "errors": e.errors, "changes": [], "issues": []}
+    draft = store.get_model(body.cs_id)
+    changes = files.plan_apply(docs, draft)
+    after = draft.copy()
+    for d in docs:
+        if d["body"] is None:
+            after.elements.get(d["kind"], {}).pop(d["id"], None)
+        else:
+            after.put(d["kind"], d["id"], d["body"])
+    touched = {f"{d['kind']}:{d['id']}" for d in docs}
+    issues = [{**i, "line": _name_line(body.text, refs.parse(i["element"])[1])}
+              for i in validate_structure(after, physical=False)
+              if i["element"].split("/")[0] in touched]
+    return {"ok": not any(i["level"] == "error" for i in issues), "errors": [],
+            "changes": [{k: c[k] for k in ("kind", "id", "action")} | {"count": len(c["changes"])} for c in changes],
+            "issues": issues}
+
+
+class RenderIn(BaseModel):
+    kind: str
+    body: dict
+    format: Literal["yaml", "json"] = "yaml"
+
+
+@app.post("/api/yaml/render")
+def render_yaml(body: RenderIn):
+    """The canonical text `catalog export` writes for an object body."""
+    from pydantic import ValidationError
+    try:
+        normal = normalize(body.kind, body.body)
+    except KeyError:
+        raise HTTPException(422, f"Unknown kind {body.kind}")
+    except ValidationError as e:
+        raise ParseIssue([{"path": ".".join(map(str, err["loc"])), "message": f"{'.'.join(map(str, err['loc']))}: {err['msg']}"}
+                          for err in e.errors()])
+    return {"text": to_json(body.kind, normal) if body.format == "json" else to_yaml(body.kind, normal)}
+
+
+# ---------------------------------------------------------------- diagram layout
+
+class LayoutIn(BaseModel):
+    positions: dict[str, dict[str, float]]
+
+
+@app.get("/api/layout/{domain}")
+def get_layout(domain: str):
+    return store.get_layout(domain)
+
+
+@app.put("/api/layout/{domain}")
+def put_layout(domain: str, body: LayoutIn, user=Depends(editor)):
+    positions = {k: {"x": round(v.get("x", 0), 1), "y": round(v.get("y", 0), 1)} for k, v in body.positions.items()}
+    return store.put_layout(domain, positions, user["name"])
 
 
 @app.get("/api/export.zip")

@@ -111,10 +111,13 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    `store: false`. It uses function `call_id` values to connect calls and
    results. The UI supplies text history when starting another HTTP request.
 4. UI edits, YAML imports, SQL extraction and assistant proposals meet in
-   `store.add_proposal`. Validation checks schema and references. A reviewer
+   `store.add_proposal`. The UI's YAML and JSON views first dry-run each edit
+   through `POST /api/yaml/validate`, which reports parse errors and model
+   issues by line without proposing anything. Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
    version and updates certification and decision history.
-5. For a business question, `planner.py` builds a typed plan, `compiler.py`
+5. For a business question, `planner.py` proposes a typed `SemanticQuery`
+   (rows, metric or verified query; see `semantic_query.py`), `compiler.py`
    resolves catalog references into SQL and `runtime.py` executes the query
    through the chosen source. The API returns both the results and their trace.
 

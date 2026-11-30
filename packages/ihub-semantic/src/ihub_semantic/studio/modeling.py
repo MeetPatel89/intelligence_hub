@@ -40,7 +40,10 @@ def parts(node):
 
 
 def slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", text.lower())[:48].strip("_") or "item"
+    words = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    if len(words) > 48:  # cut at a word boundary, not mid-word
+        words = words[:49].rsplit("_", 1)[0] if "_" in words[:49] else words[:48]
+    return words.strip("_") or "item"
 
 
 def scalar(text: str, is_string: bool):
@@ -294,7 +297,9 @@ class Lowering:
                 table.set("catalog", None)
                 table.set("this", exp.to_identifier(ds["source"].split(".")[-1]))
         sql = rows.sql(dialect=dialect, pretty=True)
-        distinct = "Distinct " + ", ".join(v.lower() for v in labels)
+        shown = [v.lower() for v in labels]
+        # The full list stays in the base query's row meaning; the label names the first few.
+        distinct = "Distinct " + (", ".join(shown) if len(shown) <= 3 else f"{', '.join(shown[:2])} and {len(shown) - 2} more")
         base = self.c.base_query(distinct, sql, dialect, [{k: v for k, v in f.items() if v is not None} for f in fields],
                                  "One distinct combination of " + ", ".join(labels))
         metric = self.c.metric("Count of " + distinct[0].lower() + distinct[1:], base.split(":", 1)[1],

@@ -339,7 +339,8 @@ def upgrade_studio(model_bodies: dict[str, dict[str, dict]], studio: dict[str, d
                            "expression": column_expression(name), "datatype": bound.get("datatype"),
                            "value_mapping": bound.get("value_mapping")}.items() if v is not None})
         label = rules[rid]["label"]
-        distinct = "Distinct " + ", ".join(f["label"].lower() for f in fields)
+        shown = [f["label"].lower() for f in fields]
+        distinct = "Distinct " + (", ".join(shown) if len(shown) <= 3 else f"{', '.join(shown[:2])} and {len(shown) - 2} more")
         base = put("base_query", {"name": unique("base_query", _studio_slug(distinct)), "domain": query["domain"],
                                   "label": distinct, "connection": query["definition"]["connection"],
                                   "source": rows.sql(dialect=query["dialect"], pretty=True), "dialect": query["dialect"],

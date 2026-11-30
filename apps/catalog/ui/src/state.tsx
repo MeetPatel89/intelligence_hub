@@ -215,15 +215,12 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       const t = tab || (section === "fields" ? "Fields" : "Overview");
       return `datasets/${id}?tab=${t}`;
     }
-    if (kind === "relationship") {
-      const rel = model?.elements?.relationship?.[id];
-      return rel ? `datasets/${rel.from}?tab=Relationships` : "model";
-    }
-    if (kind === "value_mapping") return "domain";
+    if (kind === "relationship") return `relationships/${id}`;
+    if (kind === "metric") return `metrics/${id}`;
+    if (kind === "value_mapping") return `values/${id}`;
+    if (kind === "verified_query") return `queries/${id}`;
     if (kind === "test") return "verify";
-    if (kind === "concept" || kind === "metric" || kind === "verified_query") {
-      return "studio/library/" + encodeURIComponent(ref);
-    }
+    if (kind === "concept") return "studio/library/" + encodeURIComponent(ref);
     return "domain";
   };
 
