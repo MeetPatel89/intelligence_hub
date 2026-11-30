@@ -56,10 +56,10 @@ def test_published_answers_and_history_survive(migrated):
     for domain, question, dataset, columns, count, digest in CASES:
         result = ask(question, model, domain)
         if "erminated" in question and domain == "producer_licensing":
-            # Near misses of the published recipe "How many terminated licenses" ask for clarification,
-            # before and after the migration.
-            assert "outside the approved reporting question" in result["error"], question
-            continue
+            # Near misses of the published recipe "How many terminated licenses" offer it as a suggestion,
+            # and answer from the catalog when the person declines it.
+            assert [x["name"] for x in result["suggestions"]] == ["query_a898f789e47d86b037bec649"], question
+            result = ask(question, model, domain, route="catalog")
         assert [c["key"] for c in result["columns"]] == columns, question
         assert (result["row_count"], rows_digest(result["rows"])) == (count, digest), question
     assert all(r["passed"] for r in run_examples(model))

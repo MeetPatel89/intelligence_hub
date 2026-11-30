@@ -514,7 +514,7 @@ def validate_session(sid, token, actor):
         report["holdouts"] = []
         for case in item["holdouts"] or []:
             route = select_recipe(case["question"], model, s["domain"])
-            outcome = "clarify" if route.clarification else "select" if route.query and route.query["name"] == q["name"] else "other"
+            outcome = "clarify" if route.clarification or route.suggestions else "select" if route.query and route.query["name"] == q["name"] else "other"
             report["holdouts"].append({**case, "outcome": outcome, "passed": case["expect"] == outcome})
         report["schema_hash"] = schema_signature(meta)
         reports.append(report)

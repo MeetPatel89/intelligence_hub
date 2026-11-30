@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import re
+
+from ihub_retrieval import terms
 
 from ..compiler import PlanError, bind_parameters, compile_metric, literal_sql
 from ..retrieval import search
@@ -11,11 +12,24 @@ from ..sources import active_source
 from .analysis import inspect_query, parsed, physical_tables
 from .provenance import receipt, schema_signature
 
-STOP = {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
+STOP = {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show", "which", "me", "list", "get", "give",
+        "fetch", "find", "do", "does", "all", "for", "in", "with"}
+# A verified query is suggested when its wording shares at least MIN_SHARED content terms with the question
+# and covers most of its own terms (MIN_COVERAGE) or most of both (MIN_OVERLAP), or when it is close in
+# meaning (MIN_VECTOR, cosine similarity of the embeddings). At most MAX_SUGGESTIONS are offered.
+MIN_SHARED = 2
+MIN_COVERAGE = 0.6
+MIN_OVERLAP = 0.75
+MIN_VECTOR = 0.5
+MAX_SUGGESTIONS = 3
 
 
 def normalized(question):
     return " ".join(question.casefold().strip().rstrip("?").split())
+
+
+def content_terms(text):
+    return terms(text) - STOP
 
 
 @dataclass
@@ -24,37 +38,77 @@ class Selection:
     clarification: str | None = None
     dimension: str | None = None
     dimensions: dict[str, str] = field(default_factory=dict)
+    suggestions: list[dict] = field(default_factory=list)
+    confirmed: bool = False
 
 
 def wordings(q):
     return [q["question"], *q["questions"]]
 
 
-def select_recipe(question, model, domain, dimension=None) -> Selection:
+def closeness(question: str, q: dict, vector: float) -> dict | None:
+    """Why a verified query is close to a question, or None when it is not."""
+    words = content_terms(question)
+    best = None
+    for v in wordings(q):
+        known = content_terms(v)
+        shared = known & words
+        if not known:
+            continue
+        coverage, overlap = len(shared) / len(known), len(shared) / len(known | words)
+        if len(shared) >= MIN_SHARED and (coverage >= MIN_COVERAGE or overlap >= MIN_OVERLAP):
+            candidate = {"wording": v, "shared": sorted(shared), "coverage": round(coverage, 3),
+                         "overlap": round(overlap, 3),
+                         "why": f"Shares {len(shared)} of its {len(known)} key terms"}
+            if not best or (coverage, overlap) > (best["coverage"], best["overlap"]):
+                best = candidate
+    if best:
+        return {**best, "vector": round(vector, 3)}
+    if vector >= MIN_VECTOR:
+        return {"wording": q["question"], "shared": [], "coverage": 0.0, "overlap": 0.0, "vector": round(vector, 3),
+                "why": "Close in meaning"}
+    return None
+
+
+def select_recipe(question, model, domain, dimension=None, *, chosen: str | None = None, dense: bool = True,
+                  candidates: list | None = None) -> Selection:
+    """The verified query for a question: an exact approved wording, or the one the person confirmed.
+    Otherwise up to three close verified queries are offered as suggestions. `candidates`, when given,
+    collects the retrieval hits considered, for the developer trace."""
     # A draft has not been reviewed yet, so the question is planned from the catalog as usual.
     queries = [q for q in model.all("verified_query") if (not domain or q["domain"] == domain) and q["status"] != "draft"]
     if not queries:
         return Selection()
     text = normalized(question)
-    exact = [q for q in queries if text in {normalized(v) for v in wordings(q)}]
+    if chosen:
+        exact = [q for q in queries if q["name"] == chosen]
+        if not exact:
+            return Selection(clarification="The selected verified query is not available in this catalog.")
+    else:
+        exact = [q for q in queries if text in {normalized(v) for v in wordings(q)}]
     base, separator, grouping = text.rpartition(" by ")
     if not exact and separator:
         grouped = [q for q in queries if base.rstrip("?") in {normalized(v) for v in wordings(q)}]
         if len(grouped) == 1:
             exact = grouped
             dimension = grouping
-    ranked = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[])["hits"]
     if not exact:
-        visible = {h["ref"] for h in ranked}
-        words = set(re.findall(r"\w+", text)) - STOP
-        for q in queries:
-            if "verified_query:" + q["name"] not in visible:
-                continue
-            for v in wordings(q):
-                known = set(re.findall(r"\w+", normalized(v))) - STOP
-                if len(known) >= 2 and known <= words:
-                    return Selection(clarification="This variation is outside the approved reporting question. Clarify the requested scope.")
-        return Selection()
+        ranked = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[],
+                        dense=dense)["hits"]
+        by_ref = {"verified_query:" + q["name"]: q for q in queries}
+        suggestions = []
+        for hit in ranked:
+            q = by_ref.get(hit["ref"])
+            close = closeness(question, q, hit["vector_score"]) if q and q["status"] == "verified" else None
+            if candidates is not None:
+                candidates.append({"ref": hit["ref"], "label": hit["label"], "score": hit["score"],
+                                   "lexical": hit["lexical_score"], "vector": hit["vector_score"],
+                                   "close": bool(close), "why": close["why"] if close else None})
+            if close and len(suggestions) < MAX_SUGGESTIONS:
+                suggestions.append({"name": q["name"], "ref": hit["ref"], "question": q["question"],
+                                    "label": q.get("label") or "", "inputs": [p["name"] for p in q["parameters"]],
+                                    **close})
+        return Selection(suggestions=suggestions)
     if len(exact) != 1:
         return Selection(clarification="Several query definitions match. Select a domain or clarify the reporting question.")
     q = exact[0]
@@ -73,17 +127,25 @@ def select_recipe(question, model, domain, dimension=None) -> Selection:
         if len(matches) != 1:
             return Selection(q, "This grouping is outside the approved reporting grain. Clarify the desired attribution.")
         dimension = matches[0]
-    return Selection(q, dimension=dimension, dimensions=dimensions)
+    return Selection(q, dimension=dimension, dimensions=dimensions, confirmed=bool(chosen))
 
 
 def grouped_query(q, dimension: str) -> MetricQuery:
     return MetricQuery.model_validate({**q["semantic_query"], "dimensions": [{"field": dimension}], "limit": 50_000})
 
 
-def answer(question, model, domain, parameters, overrides, dimension=None):
-    selection = select_recipe(question, model, domain, dimension)
+SUGGEST = "Did you mean one of these approved questions? Choose one to run it, or answer from the catalog instead."
+
+
+def answer(question, model, domain, parameters, overrides, dimension=None, *, chosen=None, dense=True, candidates=None):
+    selection = select_recipe(question, model, domain, dimension, chosen=chosen, dense=dense, candidates=candidates)
     if selection.clarification:
         return {"question": question, "error": selection.clarification}
+    if selection.suggestions:
+        # The error key keeps callers that only know answers and errors from treating this as an answer.
+        return {"question": question, "error": SUGGEST, "suggestions": selection.suggestions,
+                "routing": {"decision": "suggestions", "chosen": None,
+                            "reason": f"{len(selection.suggestions)} approved question(s) are close to this one."}}
     if not selection.query:
         return None
     q = selection.query
@@ -134,7 +196,8 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
     if (q.get("semantic_query") or {}).get("type") == "metric":
         grain = "One reporting count" if not dimension else f"One row per {selection.dimensions[dimension]}"
     routing = {"decision": "verified_query", "chosen": ref,
-               "reason": "The question matches an approved wording of this verified query."}
+               "reason": "You chose this verified query." if selection.confirmed else
+               "The question matches an approved wording of this verified query."}
     return {**result, "question": question, "plan": {"query": q["name"]}, "planner": "published_recipe", "routing": routing,
             "grain": grain, "row_count": len(result["rows"]), "overrides": [],
             "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version,

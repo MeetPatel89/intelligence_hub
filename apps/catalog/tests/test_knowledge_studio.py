@@ -460,3 +460,22 @@ def test_receipts_signed_with_guidance_are_accepted_once_and_re_signed():
     assert georgia()["planner"] == "published_recipe"
     with catalog_conn() as c:
         assert {r[0] for r in c.execute("SELECT signature FROM studio_releases WHERE query_id=?", (q["name"],))} == {current}
+
+
+def test_close_wordings_are_suggested_and_run_after_confirmation():
+    q = published_georgia_query()
+    ask = {"domain": "producer_licensing", "question": "Show the license numbers in Georgia"}
+    offered = post("/api/ask", ask)
+    assert offered["routing"]["decision"] == "suggestions" and "Did you mean" in offered["error"]
+    [suggestion] = offered["suggestions"]
+    assert suggestion["name"] == q["name"] and suggestion["inputs"] == ["state"]
+    assert {"license", "georgia"} <= set(suggestion["shared"])
+    # Confirming runs the reviewed SQL under its receipt; declining answers from the datasets.
+    confirmed = post("/api/ask", {**ask, "verified_query": q["name"], "parameters": {"state": "GA"}})
+    assert confirmed["planner"] == "published_recipe" and confirmed["routing"]["reason"] == "You chose this verified query."
+    declined = post("/api/ask", {**ask, "route": "catalog"})
+    assert declined["planner"] == "rules" and declined["routing"]["chosen"] == "dataset:licenses"
+    # An unrelated question is not held back by suggestions.
+    other = post("/api/ask", {"domain": "producer_licensing", "question": "How many producers by home state"})
+    assert other["planner"] == "rules" and "suggestions" not in other
+    assert "not available" in post("/api/ask", {**ask, "verified_query": "missing"})["error"]

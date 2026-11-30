@@ -1003,6 +1003,9 @@ class AskIn(BaseModel):
     overrides: list[dict] = []
     dimension: str | None = Field(default=None, max_length=180)
     parameters: dict[str, str | int] = Field(default_factory=dict)
+    verified_query: str | None = Field(default=None, max_length=200,
+                                       description="A suggested verified query the person confirmed.")
+    route: Literal["auto", "catalog"] = Field(default="auto", description="catalog answers from datasets only.")
 
 
 @app.post("/api/ask")
@@ -1016,7 +1019,8 @@ def run_ask(body: AskIn, user=Depends(current_user)):
         return ask_query(body.query, model, body.question, overrides=body.overrides)
     with accounting.run("planner", author=user["name"], domain=body.domain):
         return ask(body.question, model, body.domain, prefer_llm=body.use_llm,
-                   overrides=body.overrides, parameters=body.parameters, dimension=body.dimension)
+                   overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
+                   verified_query=body.verified_query, route=body.route)
 
 
 @app.get("/api/examples/run")

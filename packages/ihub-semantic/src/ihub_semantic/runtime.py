@@ -74,10 +74,18 @@ def apply_overrides(query, model: Model, overrides: list[dict]) -> list[str]:
 
 
 def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False,
-        overrides: list[dict] | None = None, parameters: dict | None = None, dimension: str | None = None) -> dict:
+        overrides: list[dict] | None = None, parameters: dict | None = None, dimension: str | None = None, *,
+        verified_query: str | None = None, route: str = "auto") -> dict:
+    """Answer a question. An exact approved wording, or a `verified_query` the person confirmed, runs that
+    verified query; close ones come back as suggestions. `route="catalog"` skips verified queries (the
+    person declined the suggestions) and plans from the datasets."""
     from .studio.consumption import answer
+    if route not in ("auto", "catalog"):
+        raise ValueError("route is auto or catalog")
     try:
-        recipe = answer(question, model, domain_id, parameters or {}, overrides, dimension)
+        recipe = None
+        if route == "auto" or verified_query:
+            recipe = answer(question, model, domain_id, parameters or {}, overrides, dimension, chosen=verified_query)
         if recipe is not None:
             return recipe
         if parameters or dimension:
