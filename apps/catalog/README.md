@@ -83,20 +83,29 @@ since `GET /api/changesets/{id}` returns `before` and `after` with each
 
 A dataset page has one meta line (row meaning, source, domain) and the tabs
 **Overview**, **Fields**, **Relationships**, **Values**, **Checks** and **Code**.
-**Overview** shows a readiness line, the meaning and grain, the key fields with a
-uniqueness check against the unsaved draft, the answer columns and the source.
+**Overview** shows a readiness line, the meaning, the **Grain**, the rows included,
+the answer columns and the source. **Grain** is what one row is plus the key fields,
+checked against the unsaved draft as they are picked. When key values repeat it shows
+the most repeated ones and the fix that fits: identical copies can be counted once in
+place, while rows that differ need a key field that tells them apart or a dataset
+with one row per combination.
 `POST /api/technical/key_check {dataset | body+kind, fields, cs_id}` returns the
-dataset's rows, the number of distinct key values and how many repeat. **Fields** is a
-searchable list beside the selected field: its definition, its values in the data
-(`POST /api/technical/profile` takes `top` up to 200 and an unsaved `body`), and its
-value mapping. **Create from this field's values** makes a value mapping whose codes
+dataset's `rows` and `source_rows` (before de-duplication), the distinct key values and
+how many repeat, `identical` (distinct rows across every field) and `examples`. **Fields** is a
+searchable list beside the selected field: its definition, its values in the data as a
+ranked list with each value's share of rows (`POST /api/technical/profile` takes `top`
+up to 200 and an unsaved `body`), and its value mapping. A field without a data type
+shows its source column's type and is saved with it;
+`GET /api/technical/tables/{name}/columns` returns a table's columns with `type` and
+`datatype` from metadata alone, without counting rows. **Create from this field's values** makes a value mapping whose codes
 are the field's values, keeps their types, and attaches it in the draft. **Values**
 shows every mapped field with rows per code and the codes the mapping misses.
 
-When the source repeats rows and the business counts each combination once, set
-**Rows** to **Distinct combinations of the fields** (`distinct: true`), or choose
-**New dataset of distinct rows** on a dataset page to create a second dataset over the
-same table from picked fields, without writing SQL.
+When the source repeats rows and the business counts each combination once, the
+grain check offers **Count identical rows once** (`distinct: true`) or **New dataset,
+one row per combination…**. **New dataset of distinct rows** in the page header opens
+the same form to create a second dataset over the same table from picked fields,
+without writing SQL.
 
 To create a base query, choose **+ Base query** on the Datasets page or
 **Base query** in Knowledge Studio's **Create object**. **Save as base query**

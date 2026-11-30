@@ -9,7 +9,7 @@ async function json(response: APIResponse) {
 }
 
 async function shot(page: Page, name: string) {
-  if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+  if (shots) await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true, style: ".toasts { display: none }" });
 }
 
 test("author a dataset: one draft across tabs, live key check, value mapping from data, distinct rows", async ({ page, request }) => {
@@ -21,6 +21,9 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
     data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
   const model = async () => (await json(await request.get("/api/model", { params: { cs } }))).elements;
   const fields = (await model()).dataset[id].fields;
+  // A dataset from before types were recorded: its fields read their types from the source columns.
+  await json(await request.post("/api/edit", { headers: developer, data: { kind: "dataset", cs_id: cs, element_id: id,
+    after: { ...(await model()).dataset[id], fields: fields.map(({ datatype: _t, dimension: _d, ...f }: any) => f) } } }));
   const label = (column: string) => fields.find((f: any) => f.expression.sql === column).label;
   const name = (column: string) => fields.find((f: any) => f.expression.sql === column).name;
   await page.addInitScript(({ cs, domain }) => {
@@ -36,25 +39,34 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await page.getByLabel("One row is…").fill("One license status period of a producer in a state");
   await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Fields/ }).click();
   await expect(page.getByText("Unsaved edits to")).toBeVisible();
+  await page.getByRole("group", { name: "Field details" }).getByRole("button", { name: "Technical" }).click();
+  await expect(page.getByRole("list", { name: "Fields" })).toContainText(`${name("AUDIT")} · String · AUDIT`);
+  await expect(page.getByRole("list", { name: "Fields" })).not.toContainText("type not set");
+  await page.getByRole("group", { name: "Field details" }).getByRole("button", { name: "Business" }).click();
   await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Overview/ }).click();
   await expect(page.getByLabel("One row is…")).toHaveValue("One license status period of a producer in a state");
 
   // The key is checked against the draft as it is picked.
   const keyFields = page.getByRole("group", { name: "Key fields" });
+  const verdict = page.getByRole("status", { name: "Key check" });
   await keyFields.getByRole("combobox").selectOption(name("PRODUCER_USERID_C"));
-  await expect(page.getByText(/appears? on more than one of 6 rows/)).toBeVisible();
+  await expect(verdict).toContainText(`2 values of ${label("PRODUCER_USERID_C")} appear on more than one row`);
+  await expect(verdict).toContainText("Those rows differ in other fields.");
+  await expect(verdict.getByRole("table", { name: "Most repeated key values" })).toContainText("A3225170");
   await keyFields.getByRole("combobox").selectOption(name("AUDIT"));
-  await expect(page.getByText(/1 key value appears on more than one of 6 rows/)).toBeVisible();
+  await expect(verdict).toContainText("1 combination of these 2 fields appears on more than one row");
   await keyFields.getByRole("combobox").selectOption(name("AGENT_AGENCY_LIC_ID_C"));
-  await expect(page.getByText("Unique across 6 rows")).toBeVisible();
-  await keyFields.getByRole("button", { name: `Remove ${label("AGENT_AGENCY_LIC_ID_C")}` }).click();
-  await keyFields.getByRole("button", { name: `Remove ${label("AUDIT")}` }).click();
-  await keyFields.getByRole("button", { name: `Remove ${label("PRODUCER_USERID_C")}` }).click();
-  await expect(page.getByText("No key: answers cannot promise one row per record.")).toBeVisible();
+  await expect(verdict).toContainText("Each of the 6 rows has its own combination of these 3 fields. One row per key.");
   await shot(page, "overview");
+  for (const column of ["AGENT_AGENCY_LIC_ID_C", "AUDIT", "PRODUCER_USERID_C"])
+    await keyFields.getByRole("button", { name: `Remove ${label(column)}` }).click();
+  await expect(verdict).toContainText("No key yet.");
   await page.getByRole("button", { name: "Save to change set" }).click();
   await expect(page.getByText("Unsaved edits to")).toBeHidden();
-  expect((await model()).dataset[id].row_meaning).toBe("One license status period of a producer in a state");
+  const saved = (await model()).dataset[id];
+  expect(saved.row_meaning).toBe("One license status period of a producer in a state");
+  // Saving records the types the page showed as read from the source.
+  expect(saved.fields.map((f: any) => f.datatype)).toEqual(fields.map(() => "String"));
 
   // A value mapping is created from the codes the field holds, then labelled and attached.
   await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Fields/ }).click();
@@ -70,6 +82,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await expect(panel.getByRole("button", { name: "Save mapping" })).toBeHidden();
   await page.getByRole("button", { name: "Save to change set" }).click();
   await expect(page.getByText("Unsaved edits to")).toBeHidden();
+  if (shots) await panel.getByRole("list", { name: `Most common values of ${status}` }).locator("..").screenshot({ path: `${shots}/in-the-data.png`, style: ".toasts { display: none }" });
   let elements = await model();
   const mapping = elements.dataset[id].fields.find((f: any) => f.name === name("LIC_STATUS_C")).value_mapping;
   expect(elements.value_mapping[mapping].values.map((v: any) => v.value).sort()).toEqual(["7010", "7011", "7013"]);
@@ -86,19 +99,41 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await shot(page, "values");
   await page.getByRole("button", { name: "Discard" }).click();
 
-  // A second dataset whose rows are distinct combinations of six fields: the business grain, without SQL.
-  await page.getByRole("button", { name: "New dataset of distinct rows" }).click();
+  // Six fields name the business grain, but the source repeats them. With the other fields gone, the repeats are
+  // identical copies and can be counted once in place.
+  const grain = ["PRODUCER_USERID_C", "LIC_JURIS_ID_C", "LIC_STATUS_C", "LIC_TERM_DATE_D", "RENEWAL_DATE_D", "TRAN_EFT_DATE_D"];
+  await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Fields/ }).click();
+  for (const column of ["AGENT_AGENCY_LIC_ID_C", "AUDIT"]) {
+    await page.getByRole("list", { name: "Fields" }).getByRole("button", { name: new RegExp(`^${label(column)}`) }).click();
+    await page.getByRole("button", { name: "Remove field" }).click();
+  }
+  await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Overview/ }).click();
+  for (const column of grain) await keyFields.getByRole("combobox").selectOption(name(column));
+  await expect(verdict).toContainText("Those rows are identical copies of each other.");
+  await shot(page, "grain-copies");
+  await verdict.getByRole("button", { name: "Count identical rows once" }).click();
+  await expect(verdict).toContainText("Each of the 3 rows has its own combination of these 6 fields.");
+  await expect(page.getByText("6 source rows → 3 rows")).toBeVisible();
+  await page.getByRole("button", { name: "Count every source row" }).click();
+  await expect(verdict).toContainText("Those rows are identical copies of each other.");
+  await page.getByRole("button", { name: "Discard" }).click();
+
+  // With every field kept, the rows sharing those six values differ elsewhere: the fix is a second dataset with one row
+  // per combination, the business grain, without SQL.
+  for (const column of grain) await keyFields.getByRole("combobox").selectOption(name(column));
+  await expect(verdict).toContainText("Those rows differ in other fields.");
+  await shot(page, "grain-differ");
+  await verdict.getByRole("button", { name: "New dataset, one row per combination…" }).click();
   const dialog = page.getByRole("dialog", { name: "New dataset of distinct rows" });
+  await expect(dialog.getByRole("group", { name: "Grain fields" }).getByRole("listitem")).toHaveCount(grain.length);
   await dialog.getByLabel("Name", { exact: true }).fill("License status periods");
   await dialog.getByLabel("One row is…").fill("One status period of a producer's license in a state");
-  const grain = ["PRODUCER_USERID_C", "LIC_JURIS_ID_C", "LIC_STATUS_C", "LIC_TERM_DATE_D", "RENEWAL_DATE_D", "TRAN_EFT_DATE_D"];
-  for (const column of grain) await dialog.getByRole("combobox", { name: "Add to grain fields" }).selectOption(name(column));
   await expect(dialog.getByRole("status")).toHaveText("6 source rows → 3 rows");
   await shot(page, "distinct");
   await dialog.getByRole("button", { name: "Create dataset" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "License status periods" })).toBeVisible();
   await expect(page.getByText("Distinct rows", { exact: true })).toBeVisible();
-  await expect(page.getByText("Unique across 3 rows")).toBeVisible();
+  await expect(page.getByRole("status", { name: "Key check" })).toContainText("Each of the 3 rows has its own combination of these 6 fields.");
   elements = await model();
   expect(elements.dataset.license_status_periods).toMatchObject({ distinct: true, primary_key: grain.map(name), source: "PRODUCER_LICENSES" });
   const answer = await json(await request.post("/api/ask", { headers: developer, data: { cs_id: cs,

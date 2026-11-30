@@ -1,21 +1,21 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { Button, EmptyState, Field, Link, LoadState, Tabs } from "../../ui";
 import { Tokens } from "../../ui/Tokens";
 import { CodeEditor } from "../../ui/CodeEditor";
 import { useDialogs } from "../../ui/Dialog";
-import { api, qs } from "../../api";
-import { useApp, useLoad } from "../../state";
+import { api } from "../../api";
+import { useApp } from "../../state";
 import { CertBadges } from "../../components";
 import { columnExpression, DATATYPES, expressionText, fieldColumn, freeName, mappingGroups, slug, synonymsOf, TIME_TYPES, withSynonyms } from "../../model";
 import { CreateMappingButton, MappedValues, useCreateMapping, useProfile } from "./mappings";
-import { count, type TabProps } from "./shared";
+import { columnOf, count, typeOf, type TabProps } from "./shared";
+import type { Profile } from "../../valueMappings";
 
 const VIEW_KEY = "dataset.fieldsView";
 const readView = () => { try { return localStorage.getItem(VIEW_KEY) === "Technical" ? "Technical" : "Business"; } catch { return "Business"; } };
 
 /** Fields as a calm list; the selected field's definition, data and value mapping beside it. */
-export function Fields({ ds, d, setD, kind, dirty, focus }: TabProps & { focus?: string }) {
-  const { csId } = useApp();
+export function Fields({ ds, d, setD, kind, dirty, focus, columns }: TabProps & { focus?: string }) {
   const [view, setViewState] = useState<string>(readView);
   const setView = (v: string) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* per-viewer convenience only */ } };
   const focused = focus?.startsWith("fields/") ? focus.slice(7) : undefined;
@@ -28,11 +28,9 @@ export function Fields({ ds, d, setD, kind, dirty, focus }: TabProps & { focus?:
   const needle = find.trim().toLowerCase();
   const shown = d.fields.filter((f: any) => !needle || [f.label, f.name, f.description].some(t => t?.toLowerCase().includes(needle)));
 
-  const [tables] = useLoad(() => kind === "dataset" ? api.get(`/api/technical/tables${qs({ cs: csId })}`) : Promise.resolve([]), [csId, kind]);
   const tableName = kind === "dataset" ? ds.source.split(".").pop() : null;
-  const table = (tables || []).find((t: any) => t.name === tableName);
-  const used = new Set(d.fields.map((f: any) => fieldColumn(f)));
-  const unused = (table?.columns || []).filter((c: any) => !used.has(c.name));
+  const used = new Set(d.fields.map((f: any) => fieldColumn(f)?.toLowerCase()));
+  const unused = Object.values(columns || {}).filter(c => !used.has(c.name.toLowerCase()));
   const taken = (name: string) => d.fields.some((f: any) => f.name === name);
 
   const setField = (name: string, patch: any) =>
@@ -40,9 +38,10 @@ export function Fields({ ds, d, setD, kind, dirty, focus }: TabProps & { focus?:
   const addField = (f: any) => { setD((cur: any) => ({ ...cur, fields: [...cur.fields, f] })); setSelected(f.name); };
   const addColumn = (col: string) => {
     if (!col) return;
-    const dt = table?.columns.find((c: any) => c.name === col)?.datatype;
+    const dt = columns?.[col.toLowerCase()]?.datatype;
     addField({ name: freeName(slug(col), taken), label: col.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()),
-      description: "", expression: columnExpression(col), ...(dt && { datatype: dt }) });
+      description: "", expression: columnExpression(col),
+      ...(dt && { datatype: dt, ...(TIME_TYPES.includes(dt) && { dimension: { is_time: true } }) }) });
   };
   const remove = (name: string) => {
     const next = d.fields.filter((f: any) => f.name !== name);
@@ -72,6 +71,7 @@ export function Fields({ ds, d, setD, kind, dirty, focus }: TabProps & { focus?:
           <ul className="field-list" aria-label="Fields" ref={list} onKeyDown={onListKey}>
             {shown.map((f: any) => {
               const calculated = fieldColumn(f) === null;
+              const type = typeOf(columns, f);
               return <li key={f.name}>
                 <button type="button" id={"catalog-fields/" + f.name} className="field-row" aria-current={f.name === field?.name ? "true" : undefined}
                   onClick={() => setSelected(f.name)}>
@@ -85,7 +85,8 @@ export function Fields({ ds, d, setD, kind, dirty, focus }: TabProps & { focus?:
                     </span>
                   </span>
                   {view === "Technical"
-                    ? <span className="field-row-sub mono">{f.name} · {f.datatype || "no type"} · {calculated ? "expression" : fieldColumn(f)}</span>
+                    ? <span className="field-row-sub mono">{f.name} · <span title={type.detected && type.datatype ? "Read from the source column type" : undefined}>
+                      {type.datatype || "type not set"}</span> · {calculated ? "expression" : fieldColumn(f)}</span>
                     : <span className={f.description ? "field-row-sub" : "field-row-sub empty"}>{f.description || "No description yet"}</span>}
                 </button>
               </li>;
@@ -95,20 +96,20 @@ export function Fields({ ds, d, setD, kind, dirty, focus }: TabProps & { focus?:
         <div className="row gap wrap field-add">
           {tableName && unused.length > 0 && <select aria-label="Add a source column" value="" onChange={(e) => addColumn(e.target.value)}>
             <option value="">+ Field from {tableName}…</option>
-            {unused.map((c: any) => <option key={c.name} value={c.name}>{c.name} ({c.type})</option>)}
+            {unused.map(c => <option key={c.name} value={c.name}>{c.name} ({c.datatype || c.type})</option>)}
           </select>}
           <Button variant="text" onClick={() => addField({ name: freeName("calculated", taken), label: "New calculated field", description: "",
             expression: { sql: "CASE WHEN COL = 'x' THEN 'X' END" } })}>+ Calculated field</Button>
         </div>
       </div>
-      {field ? <FieldPanel key={field.name} ds={ds} d={d} setD={setD} kind={kind} field={field} dirty={dirty}
+      {field ? <FieldPanel key={field.name} ds={ds} d={d} setD={setD} kind={kind} field={field} dirty={dirty} columns={columns}
         setField={patch => setField(field.name, patch)} remove={() => remove(field.name)} />
         : <EmptyState className="field-panel">Select a field to see its definition and values.</EmptyState>}
     </div>
   );
 }
 
-function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove }: Omit<TabProps, "set" | "issues"> & {
+function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove, columns }: Omit<TabProps, "set" | "issues" | "openDistinct"> & {
   field: any; setField: (patch: any) => void; remove: () => void;
 }) {
   const { model, csId, setCsId, toast, refreshAll, proposed, routePath } = useApp();
@@ -116,6 +117,7 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove }: Omit<
   const { profile, error } = useProfile(kind, d, field);
   const { create, busy } = useCreateMapping(kind, d, setD);
   const calculated = fieldColumn(field) === null;
+  const source = columnOf(columns, field);
   const saved = ds.fields.some((f: any) => f.name === field.name);
   const mapping = model.elements.value_mapping?.[field.value_mapping];
   const mappings = Object.values<any>(model.elements.value_mapping || {});
@@ -185,17 +187,8 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove }: Omit<
 
       <div className="panel-section">
         <h3>In the data</h3>
-        {profile ? <>
-          <p className="small muted">{count(profile.rows, "row")} · {count(profile.distinct, "distinct value")} · {count(profile.nulls, "empty", "empty")}</p>
-          <ul className="value-list" aria-label={`Most common values of ${field.label}`}>
-            {profile.top_values.slice(0, 12).map(v => <li key={String(v.value)}>
-              <span className={v.value === null ? "muted" : "mono"}>{v.value === null ? "empty" : String(v.value)}</span>
-              {labelOf(v.value) && <span className="value-label">{labelOf(v.value)}</span>}
-              <span className="muted">{v.count.toLocaleString()}</span>
-            </li>)}
-          </ul>
-          {profile.distinct > 12 && <small className="muted">and {count(profile.distinct - 12, "more value")}</small>}
-        </> : error ? <p className="small muted">Values could not be read: {error}</p> : <LoadState label="Reading values…" />}
+        {profile ? <ValueProfile field={field} profile={profile} labelOf={labelOf} />
+          : error ? <p className="small muted">Values could not be read: {error}</p>: <LoadState label="Reading values…" />}
       </div>
 
       <div className="panel-section">
@@ -205,12 +198,14 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove }: Omit<
             const datatype = e.target.value || null;
             setField({ datatype, ...(TIME_TYPES.includes(datatype || "") && !field.dimension && { dimension: { is_time: true } }) });
           }}>
-            <option value="">—</option>
+            <option value="">{source?.datatype ? `${source.datatype}, from the source` : "Not set"}</option>
             {DATATYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </select></Field>
           <label className="check"><input type="checkbox" checked={!!field.dimension?.is_time}
             onChange={e => setField({ dimension: e.target.checked ? { ...(field.dimension || {}), is_time: true } : null })} /> Time dimension</label>
         </div>
+        {source && <small className="muted">Source column {source.name} is <span className="mono">{source.type}</span>
+          {source.datatype && !field.datatype ? `; the field reads it as ${source.datatype} and is saved with that type.` : "."}</small>}
         {calculated
           ? <><CodeEditor label="Expression" language="sql" minLines={4} value={expressionText(field.expression)} onChange={setExpression} />
             <small className="muted">{field.expression.sql !== undefined ? "Apache Ossie SQL over source columns." : `${field.expression.dialects?.[0]?.dialect} expression, used as written.`}</small></>
@@ -226,4 +221,54 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove }: Omit<
       </footer>
     </section>
   );
+}
+
+const SHOWN = 8, MOST = 50;
+
+/** What a field holds: a one-line summary, then its most common values as a ranked list with each one's share of rows.
+ *  A field whose every value is different has no useful ranking, so it shows a few examples instead. */
+function ValueProfile({ field, profile, labelOf }: { field: any; profile: Profile; labelOf: (value: any) => string | undefined }) {
+  const [all, setAll] = useState(false);
+  const filled = profile.rows - profile.nulls;
+  const unique = filled > 0 && profile.distinct === filled;
+  const summary = [count(profile.rows, "row"), unique ? "every value different" : count(profile.distinct, "distinct value"),
+    profile.nulls ? `${count(profile.nulls, "empty", "empty")} (${share(profile.nulls, profile.rows)})` : "none empty"];
+  if (unique) {
+    const examples = profile.top_values.filter(v => v.value !== null).slice(0, 5).map(v => String(v.value));
+    return <>
+      <p className="small muted">{summary.join(" · ")}</p>
+      <p className="small">Each row holds a different value{profile.rows > 1 ? ", so this field alone could identify a row" : ""}.
+        {examples.length > 0 && <> For example <span className="mono">{examples.join(", ")}</span>.</>}</p>
+    </>;
+  }
+  const values = profile.top_values.slice(0, all ? MOST : SHOWN);
+  const top = Math.max(1, ...profile.top_values.map(v => v.count));
+  return <>
+    <p className="small muted">{summary.join(" · ")}</p>
+    <ol className="value-bars" aria-label={`Most common values of ${field.label}`}>
+      {values.map(v => {
+        const label = labelOf(v.value);
+        return <li key={String(v.value)} style={{ "--share": `${(100 * v.count) / top}%` } as CSSProperties}>
+          <span className="vb-value">
+            {v.value === null ? <i className="muted">empty</i> : <span className="mono">{String(v.value)}</span>}
+            {label && label !== String(v.value) && <span className="vb-label">{label}</span>}
+          </span>
+          <span className="vb-bar" aria-hidden="true" />
+          <span className="vb-count">{v.count.toLocaleString()}</span>
+          <span className="vb-share muted">{share(v.count, profile.rows)}</span>
+        </li>;
+      })}
+    </ol>
+    <div className="row gap wrap small">
+      {profile.top_values.length > SHOWN && <Button variant="text" size="small" onClick={() => setAll(!all)}>
+        {all ? "Show fewer" : `Show ${Math.min(MOST, profile.top_values.length)}`}</Button>}
+      {profile.distinct > values.length && <span className="muted">and {count(profile.distinct - values.length, "more value")}</span>}
+    </div>
+  </>;
+}
+
+function share(n: number, total: number): string {
+  if (!total) return "";
+  const p = (100 * n) / total;
+  return p >= 10 || p === 0 ? `${Math.round(p)}%` : p >= 1 ? `${p.toFixed(1)}%` : "<1%";
 }

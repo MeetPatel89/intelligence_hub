@@ -8,7 +8,7 @@ import { Overview } from "./dataset/Overview";
 import { Fields } from "./dataset/Fields";
 import { Checks, Code, DraftCode, Relationships, Values } from "./dataset/Tabs";
 import { DistinctDialog } from "./dataset/DistinctDialog";
-import type { TabProps } from "./dataset/shared";
+import { useSourceColumns, withSourceTypes, type TabProps } from "./dataset/shared";
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
@@ -18,7 +18,8 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
   const ds = datasetOf(model, id);
   const kind = kindOf(model, id);
   const [edited, setDraft] = useState<any>(ds);
-  const [distinctOpen, setDistinctOpen] = useState(false);
+  const [distinctFields, setDistinctFields] = useState<string[] | null>(null);
+  const columns = useSourceColumns(kind, ds);
   useEffect(() => { setDraft(ds); }, [JSON.stringify(ds)]);
   // A draft of another dataset (just navigated away from) never shows on this one.
   const d = edited?.name === ds?.name ? edited : ds;
@@ -51,7 +52,8 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
     Fields: d.fields.length, Relationships: relationshipsOf(model, id).length,
     Values: d.fields.filter((f: any) => f.value_mapping).length, Checks: open.length,
   };
-  const props: TabProps = { ds, d, kind, dirty, issues, setD: setDraft, set: (patch: any) => setDraft((cur: any) => ({ ...cur, ...patch })) };
+  const props: TabProps = { ds, d, kind, dirty, issues, columns, openDistinct: setDistinctFields, setD: setDraft,
+    set: (patch: any) => setDraft((cur: any) => ({ ...cur, ...patch })) };
   const meta = <>
     <span>{d.row_meaning || <i>Row meaning not set</i>}</span>
     <span className="mono">{kind === "dataset" ? ds.source : "reviewed SQL"}</span>
@@ -64,7 +66,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
         {d.distinct && <Badge title="One row per distinct combination of the fields">Distinct rows</Badge>}
         <CertBadges refKey={ref} />
         {kind === "dataset" && !scoped && user.role !== "viewer" &&
-          <Button size="small" onClick={() => setDistinctOpen(true)}>New dataset of distinct rows</Button>}
+          <Button size="small" onClick={() => setDistinctFields([])}>New dataset of distinct rows</Button>}
       </>} />
       <TabNav aria-label="Dataset tabs">{TABS.map(name => <Link key={name} className="tab"
         path={routePath(`datasets/${id}?tab=${name}`)} aria-current={tab === name ? "page" : undefined}>
@@ -77,9 +79,10 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
       {tab === "Code" && (scoped ? <DraftCode key={JSON.stringify(ds)} {...props} /> : <Code {...props} />)}
       {(dirty || proposed) && tab !== "Code" && <SaveBar message={dirty ? "Unsaved edits to " + ds.label : "Proposed dataset"}>
         <Button size="small" disabled={!dirty} onClick={() => setDraft(ds)}>Discard</Button>
-        <Button variant="primary" size="small" onClick={() => edit(kind, ds.name, d)}>{proposed || "Save to change set"}</Button>
+        {/* Fields without a type are saved with their source column's type, the default the page already shows. */}
+        <Button variant="primary" size="small" onClick={() => edit(kind, ds.name, withSourceTypes(d, columns))}>{proposed || "Save to change set"}</Button>
       </SaveBar>}
-      {distinctOpen && <DistinctDialog ds={d} onClose={() => setDistinctOpen(false)} />}
+      {distinctFields && <DistinctDialog ds={withSourceTypes(d, columns)} initial={distinctFields} onClose={() => setDistinctFields(null)} />}
     </Page>
   );
 }

@@ -8,11 +8,11 @@ import { count, useKeyCheck } from "./shared";
 
 /** A second dataset over the same source whose rows are the distinct combinations of chosen fields: the business grain
  *  when the source repeats rows, as in SELECT COUNT(*) FROM (SELECT DISTINCT a, b, c FROM t). No SQL is written. */
-export function DistinctDialog({ ds, onClose }: { ds: any; onClose: () => void }) {
+export function DistinctDialog({ ds, initial = [], onClose }: { ds: any; initial?: string[]; onClose: () => void }) {
   const { model, edit, go } = useApp();
   const [label, setLabel] = useState(`${ds.label} (distinct)`);
   const [rowMeaning, setRowMeaning] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(initial);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const name = slug(label);
   const taken = !!datasetOf(model, name);
@@ -37,8 +37,9 @@ export function DistinctDialog({ ds, onClose }: { ds: any; onClose: () => void }
   };
   return <Dialog title="New dataset of distinct rows" onClose={onClose} wide>
     <form className="stack" onSubmit={submit}>
-      <p className="small muted">Reads {ds.source} like {ds.label}{ds.filter ? ", with the same row filter" : ""}, keeping one row per
-        distinct combination of the fields you pick. Use it when the business counts each combination once.</p>
+      <p className="small muted">Use this when the business counts each combination of some fields once, however many times
+        the source repeats it. The new dataset reads {ds.source} like {ds.label}{ds.filter ? ", with the same row filter" : ""},
+        keeps only the fields you pick, and has one row per combination of them.</p>
       <Field>Name<input data-dialog-focus required value={label} onChange={e => setLabel(e.target.value)} aria-invalid={taken} /></Field>
       {taken && <small className="err-text">A dataset called {name} already exists.</small>}
       <Field label="One row is…" hint="e.g. one status period of a producer's license in a state">
@@ -54,6 +55,7 @@ export function DistinctDialog({ ds, onClose }: { ds: any; onClose: () => void }
             : counts.error ? <span className="err-text">{counts.error}</span>
             : counts.result && <>{count(counts.result.rows, "source row")} → <b>{count(counts.result.keys ?? 0, "row")}</b></>}
         </p>
+        {picked.length > 0 && <code className="sql-preview">SELECT DISTINCT {fields.map((f: any) => f.expression?.sql ?? f.name).join(", ")} FROM {ds.source}</code>}
         <small className="muted">The fields keep their labels, types and value mappings. Together they identify a row.</small>
       </div>
       {error && <Alert tone="danger">{error}</Alert>}
