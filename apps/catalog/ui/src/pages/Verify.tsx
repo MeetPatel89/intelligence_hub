@@ -5,6 +5,10 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
 import { ResultTable, USE_LABEL, USE_TECH, refLabel } from "../components";
+import { TracePanel } from "../trace";
+
+const stored = (key: string, fallback: string) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
+const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Kept for this page only. */ } };
 
 const OTHER_USES: Record<string, [string, string][]> = {
   qualify: [["exclude", "Keep rows with no match instead"], ["expand", "Show the related rows instead"]],
@@ -40,7 +44,10 @@ export function Verify() {
   }, [domainId]);
   const [wanted, setTarget] = useState<"draft" | "published">(csId ? "draft" : "published");
   const target = wanted === "draft" && csId ? "draft" : "published"; // never claim "draft" without an active change set
-  const [useLlm, setUseLlm] = useState(false);
+  // Developers and reviewers choose the planner and can see the trace; everyone else gets the default.
+  const developer = ["developer", "reviewer"].includes(user.role);
+  const [planner, setPlanner] = useState<"auto" | "rules">(() => stored("verify.planner", "auto") === "rules" ? "rules" : "auto");
+  const [tracing, setTracing] = useState(() => stored("verify.trace", "0") === "1");
   const [res, setRes] = useState<any>(null);
   const [report, setReport] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -67,7 +74,8 @@ export function Verify() {
     setBusy(true);
     try {
       setRes(await api.post("/api/ask", {
-        question: q, cs_id: target === "draft" ? csId : null, use_llm: useLlm, domain: domainId,
+        question: q, cs_id: target === "draft" ? csId : null, domain: domainId,
+        ...(developer ? { planner, trace: tracing } : {}),
         parameters, dimension, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })), ...choice,
       }));
     } catch (e: any) {
@@ -133,9 +141,15 @@ export function Verify() {
           <option value="published">Published v{model.published_version}</option>
           <option value="draft" disabled={!csId}>Draft {csId || "(no change set)"}</option>
         </select>
-        {status?.llm?.json_output && (
-          <label className="check"><input type="checkbox" checked={useLlm} onChange={(e) => setUseLlm(e.target.checked)} /> LLM planner</label>
-        )}
+        {developer && <>
+          <select aria-label="Planner" value={planner} title="Auto plans with the configured chat model when there is one"
+            onChange={e => { const v = e.target.value as "auto" | "rules"; setPlanner(v); store("verify.planner", v); }}>
+            <option value="auto">Planner: {status?.llm?.json_output ? "Auto (model)" : "Auto"}</option>
+            <option value="rules">Planner: Rules</option>
+          </select>
+          <label className="check"><input type="checkbox" checked={tracing}
+            onChange={e => { setTracing(e.target.checked); store("verify.trace", e.target.checked ? "1" : "0"); }} /> Trace</label>
+        </>}
         <Button type="submit" variant="primary" disabled={busy}>{busy ? "…" : "Ask"}</Button>
       </form>
       <div className="chips">
@@ -156,6 +170,7 @@ export function Verify() {
         <Button variant="text" disabled={busy} onClick={() => choose({ route: "catalog" })}>None of these, answer from the catalog</Button>
       </Card>}
       {res?.error && !res.suggestions?.length && <Alert tone="danger">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</Alert>}
+      {res?.error && res.trace && <Card><TracePanel trace={res.trace} /></Card>}
       {!!res?.inputs?.length && <form className="card row gap wrap" onSubmit={e => {e.preventDefault();run();}}>
         {res.inputs.map(p => <Field key={p.name}>{p.label} <input required type={p.type === "integer" ? "number" : "text"}
           value={parameters[p.name] ?? ""} onChange={e => setParameters({...parameters,[p.name]:p.type === "integer" ? Number(e.target.value) : e.target.value})}/></Field>)}
@@ -164,8 +179,8 @@ export function Verify() {
         <>
           {res.approved === false && <Alert tone="warning" role="status"><b>Unapproved draft.</b> This verified query has no release approval
             for its current definition. Use the answer to test the draft only.</Alert>}
-          <Card>
-            <h3>Interpretation <span className="muted small">({res.planner} planner, {target === "draft" ? `draft ${csId}` : `v${res.model_version}`})</span></h3>
+          <Card className="answer-card">
+            <h2>Interpretation <span className="muted small">({res.planner} planner, {target === "draft" ? `draft ${csId}` : `v${res.model_version}`})</span></h2>
             <ol className="steps">
               {res.steps.map((s: any, i: number) => (
                 <li key={i}>
@@ -225,15 +240,16 @@ export function Verify() {
               <div className="mono tiny">params: {JSON.stringify(res.params)}</div>
             </Disclosure>
           </Card>
-          <Card>
+          <Card className="answer-card">
             <div className="row between">
-              <h3>Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h3>
+              <h2>Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h2>
               <span className="row gap">
                 {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button variant="primary" size="small" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as a test</Button>}
                 <Button size="small" onClick={() => setReport({ step: null })}>Something is wrong — report</Button>
               </span>
             </div>
             <ResultTable columns={res.columns} rows={res.rows} />
+            {res.trace && <TracePanel trace={res.trace} />}
           </Card>
         </>
       )}

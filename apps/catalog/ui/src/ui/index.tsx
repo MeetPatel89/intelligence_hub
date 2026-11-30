@@ -1,7 +1,7 @@
 import {
   useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode,
 } from "react";
-import { ArrowLeft, ChevronDown, ChevronRight } from "./icons";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, Copy } from "./icons";
 
 type DivProps = ComponentPropsWithoutRef<"div">;
 type SectionProps = ComponentPropsWithoutRef<"section">;
@@ -113,17 +113,29 @@ export function DataTable({ dense, editable, tall, className, children, ...props
   </div>;
 }
 
-export function Disclosure({ title, children, open = false, keepMounted = false, className }: {
+export function Disclosure({ title, children, open = false, keepMounted = false, className, onToggle }: {
   title: ReactNode; children: ReactNode; open?: boolean; keepMounted?: boolean; className?: string;
+  onToggle?: (open: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(open);
   const id = useId();
   const Icon = expanded ? ChevronDown : ChevronRight;
   return <div className={classes("disclosure", className)}>
     <Button variant="text" className="disclosure-toggle" aria-expanded={expanded} aria-controls={id}
-      onClick={() => setExpanded(!expanded)}><Icon aria-hidden="true" />{title}</Button>
+      onClick={() => { setExpanded(!expanded); onToggle?.(!expanded); }}><Icon aria-hidden="true" />{title}</Button>
     <div id={id} className="disclosure-body" hidden={!expanded}>{(expanded || keepMounted) && children}</div>
   </div>;
+}
+
+/** Copies text to the clipboard and confirms for a moment. */
+export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); }
+    catch { setDone(false); }
+  };
+  return <Button variant="text" size="small" className="copy-button" onClick={copy} aria-label={done ? "Copied" : label}>
+    {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{done ? "Copied" : "Copy"}</Button>;
 }
 
 export function Field({ label, hint, children, className, ...props }:

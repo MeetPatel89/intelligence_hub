@@ -391,6 +391,27 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .suggestion-list { display: grid; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .suggestion-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) 0; border-top: var(--line) solid var(--border); }
 .suggestion-list li:last-child { border-bottom: var(--line) solid var(--border); }
-.suggestions h2 { font-size: var(--text-lg); }
+.suggestions h2, .answer-card h2 { font-size: var(--text-lg); }
 .suggestion-question { font-weight: var(--weight-semibold); }
 .routing-line { margin: var(--space-2) 0 var(--space-1); overflow-wrap: anywhere; }
+
+/* Developer trace under an answer: one summary line that expands into timings, retrieval and model context. */
+.trace { margin-top: var(--space-3); padding-top: var(--space-2); border-top: var(--line) solid var(--border); }
+.trace-summary { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); font-variant-numeric: tabular-nums; text-align: left; }
+.trace-summary span { color: var(--text-muted); font-weight: var(--weight-regular); }
+.trace-body { display: grid; gap: var(--space-3); min-width: 0; padding-top: var(--space-2); }
+.trace-metrics .metric strong { font-size: var(--text-lg); }
+.trace :is(td, th).num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trace .data-table td.trace-step { padding-inline-start: calc(var(--space-2) + var(--depth, 0) * var(--space-4)); }
+.trace-step small { display: block; overflow-wrap: anywhere; }
+.trace-timeline, .trace-timeline-head { width: 40%; min-width: var(--size-110); }
+.trace-bar { display: block; position: relative; height: var(--space-2); border-radius: var(--radius-sm); background: var(--surface-subtle); }
+.trace-bar::after { content: ""; position: absolute; inset: 0 auto 0 var(--offset); width: var(--share); border-radius: inherit; background: var(--accent); opacity: .7; }
+.trace tr.error .trace-bar::after { background: var(--danger-fg); }
+.trace-text pre { max-height: var(--size-320); white-space: pre-wrap; overflow-wrap: anywhere; }
+.copy-button svg { width: var(--text-sm); height: var(--text-sm); }
+@media (max-width: 43.75em) {
+  .trace-timeline, .trace-timeline-head { display: none; }
+  .trace-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+  .trace-metrics .metric { border-left: 0; padding: 0; }
+}
