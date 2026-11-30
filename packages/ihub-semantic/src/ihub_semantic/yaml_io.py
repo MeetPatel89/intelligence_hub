@@ -68,14 +68,17 @@ def _sql_slots(kind: str, doc: dict) -> list[tuple[dict, str, str]]:
     if kind == "base_query" and isinstance(doc.get("source"), str):
         slots.append((doc, "source", name))
     if kind in ("dataset", "base_query"):
-        for f in doc.get("fields") or []:
-            expression = f.get("expression") if isinstance(f, dict) else None
+        holders = [(f.get("expression") if isinstance(f, dict) else None, f"{name}.{f.get('name', '') if isinstance(f, dict) else ''}")
+                   for f in doc.get("fields") or []]
+        if kind == "dataset":
+            holders.append((doc.get("filter"), f"{name}.filter"))
+        for expression, stem in holders:
             if not isinstance(expression, dict):
                 continue
-            slots.append((expression, "sql", f"{name}.{f.get('name', '')}"))
+            slots.append((expression, "sql", stem))
             for v in expression.get("dialects") or []:
                 if isinstance(v, dict):
-                    slots.append((v, "expression", f"{name}.{f.get('name', '')}.{str(v.get('dialect', '')).lower()}"))
+                    slots.append((v, "expression", f"{stem}.{str(v.get('dialect', '')).lower()}"))
     elif kind == "verified_query":
         slots.append((doc, "sql", name))
     return slots

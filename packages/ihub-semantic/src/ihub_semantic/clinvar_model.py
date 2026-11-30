@@ -9,11 +9,10 @@ QUESTION = "Which variants have conflicting classifications for cystic fibrosis?
 P_LP = ["Pathogenic", "Likely pathogenic", "Pathogenic/Likely pathogenic"]
 ONE_STAR = ["criteria provided, single submitter", "criteria provided, conflicting classifications"]
 
-MEMBERS_SQL = """SELECT i.variation_id, i.rcv_accession, m.condition_id,
-       c.preferred_name AS condition_name, i.classification, i.review_status
-FROM interpretations AS i
-JOIN interpretation_conditions AS m ON m.rcv_accession = i.rcv_accession
-JOIN conditions AS c ON c.condition_id = m.condition_id"""
+# A membership row looks up its interpretation and condition by primary key.
+def lookup(table, key, column):
+    return {"dialects": [{"dialect": "ANSI_SQL",
+                          "expression": f"(SELECT x.{column} FROM {table} AS x WHERE x.{key} = t.{key})"}]}
 
 
 def value(key, label, literals, *aliases):
@@ -66,12 +65,10 @@ def relationship(name, label, frm, to, column, *, join_type="left_outer"):
                              "join_type": join_type})
 
 
-def dataset(key, label, meaning, identity, fields, defaults, sql=None):
-    body = {"name": key, "label": label, "row_meaning": meaning, "primary_key": identity, "domain": DOMAIN,
-            "connection": DOMAIN, "fields": fields, "settings": {"default_columns": defaults}}
-    if sql:
-        return ("base_query", {**body, "source": sql, "dialect": "sqlite"})
-    return ("dataset", {**body, "source": key})
+def dataset(key, label, meaning, identity, fields, defaults, source=None):
+    return ("dataset", {"name": key, "label": label, "row_meaning": meaning, "primary_key": identity, "domain": DOMAIN,
+                        "connection": DOMAIN, "fields": fields, "settings": {"default_columns": defaults},
+                        "source": source or key})
 
 
 def example(key, question, ds, operations, count, keys=None):
@@ -111,16 +108,20 @@ def seed_elements():
                   [cid, field("preferred_name")], ["condition_id", "preferred_name"])
     yield dataset("interpretations", "Interpretations", "One aggregate ClinVar condition record (RCV)", ["rcv_accession"],
                   [rcv, field("rcv_version"), vid, *agg], ["rcv_accession", "variation_id", "classification", "review_status"])
-    yield dataset("interpretation_conditions", "Condition memberships", "One condition listed on one RCV",
-                  ["rcv_accession", "condition_id"], [rcv, cid], ["rcv_accession", "condition_id"])
     yield dataset("submissions", "Submissions", "One submitted germline assertion (SCV)", ["scv_accession"],
                   [field("scv_accession", "SCV accession"), field("scv_version"), rcv, field("submitter"),
                    field("classification", vocab="scv_class"), field("review_status", vocab="scv_review")],
                   ["scv_accession", "rcv_accession", "submitter", "classification", "review_status"])
+    looked_up = [{**field(name, label, vocab), "expression": lookup(table, key, column)}
+                 for name, label, vocab, table, key, column in [
+                     ("variation_id", "Variation ID", None, "interpretations", "rcv_accession", "variation_id"),
+                     ("condition_name", None, None, "conditions", "condition_id", "preferred_name"),
+                     ("classification", None, "rcv_class", "interpretations", "rcv_accession", "classification"),
+                     ("review_status", None, "rcv_review", "interpretations", "rcv_accession", "review_status")]]
     yield dataset("interpretation_members", "Interpretations by condition",
                   "One aggregate interpretation and one member of its reported condition set",
-                  ["rcv_accession", "condition_id"], [rcv, cid, vid, field("condition_name"), *agg],
-                  ["rcv_accession", "condition_id", "condition_name", "classification"], MEMBERS_SQL)
+                  ["rcv_accession", "condition_id"], [rcv, cid, *looked_up],
+                  ["rcv_accession", "condition_id", "condition_name", "classification"], "interpretation_conditions")
     # One relationship per join; queries use it from either side.
     yield relationship("has_interpretation", "Interpretation for a listed condition", "interpretation_members",
                        "variants", "variation_id", join_type="inner")
@@ -131,9 +132,6 @@ def seed_elements():
     yield relationship("variant", "Classified variant", "interpretations", "variants", "variation_id")
     yield relationship("submissions", "Linked germline submissions", "submissions", "interpretations", "rcv_accession",
                        join_type="inner")
-    yield relationship("members", "Conditions listed together", "interpretation_conditions", "interpretations",
-                       "rcv_accession", join_type="inner")
-    yield relationship("condition", "Listed condition", "interpretation_conditions", "conditions", "condition_id")
 
     yield example("ex_cf_conflict", QUESTION, "variants", [{"related": {"relationship": "has_interpretation",
         "exists": True, "where": [

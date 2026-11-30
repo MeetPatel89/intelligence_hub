@@ -19,7 +19,7 @@ from .config import CONNECTION
 from .sources import active_source, read_tree
 from .db import QueryRejected, catalog_transaction, run_source_query, source_schema
 from .diff import diff, item_key
-from .model import Model, field_column, value_groups
+from .model import Model, field_column, is_raw, value_groups
 from .studio.analysis import fingerprint
 from .technical import dataset_match_stats, datatype
 from .upgrade import column_expression
@@ -338,7 +338,7 @@ class Extractor:
                 continue
             alias = src.alias_or_name
             ds = next((d for d in self.model.tables(self.domain) if d["connection"] == CONNECTION and
-                       d["source"].split(".")[-1].casefold() == src.name.casefold()), None)
+                       d["source"].split(".")[-1].casefold() == src.name.casefold() and is_raw(d)), None)
             if src.name.lower() in self.cte_names:
                 ds = self.model.dataset(slug(src.name))  # a CTE published as a base query earlier
             self.aliases[alias] = {"table": src.name, "dataset": ds["name"] if ds else None}

@@ -125,7 +125,7 @@ def check_api():
         assert not run_example(saved, model)["passed"]
 
         from ihub_semantic.rename import references, rewrite
-        ref = "base_query:interpretation_members/fields/condition_id"
+        ref = "dataset:interpretation_members/fields/condition_id"
         assert any(samples[0]["question"] in desc for desc in references(model, ref))
         renamed = rewrite(model, ref, "condition_key")
         assert run_example(renamed.get("test", "ex_cf_conflict"), renamed)["passed"]

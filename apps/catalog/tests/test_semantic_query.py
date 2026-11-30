@@ -12,6 +12,7 @@ from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import element_doc
 from ihub_semantic.runtime import execute_query
 from ihub_semantic.semantic_query import RowsQuery
+from ihub_semantic.sources import active_source
 
 
 def run(**query):
@@ -78,11 +79,27 @@ def test_count_group_order_and_limit():
         compile_query(RowsQuery(dataset="licenses", order_by=[{"by": "nope"}]), store.published_model())
 
 
-def test_base_query_is_queried_like_a_dataset():
+def test_dataset_with_looked_up_field_and_filter():
     ah = run(dataset="license_product_lines", filters=[{"field": "product_line", "values": ["AH"]}],
              columns=["license_id"], limit=1000)
     assert "L-100231" in keys(ah) and "L-100554" not in keys(ah)
-    assert ah["steps"][0]["element"] == "base_query:license_product_lines"
+    assert ah["steps"][0]["element"] == "dataset:license_product_lines"
+
+
+def test_license_product_lines_matches_the_codebook_join():
+    """The dataset over PRODUCER_LOA yields the rows of the three-table join it replaced."""
+    joined = active_source().query("""SELECT DISTINCT l.AGENT_AGENCY_LIC_ID_C, m.ProductLine
+FROM PRODUCER_LICENSES l
+JOIN PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
+JOIN RegEd_LOA_Codes_Licenses m ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.State = l.LIC_JURIS_ID_C
+ AND m.Producer_Type = CASE
+   WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY pk WHERE pk.PRODUCER_USERID_C = l.PRODUCER_USERID_C
+                AND pk.PRODUCER_IND_ID = '1001') THEN 'Agent'
+   WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY pk WHERE pk.PRODUCER_USERID_C = l.PRODUCER_USERID_C
+                AND pk.PRODUCER_IND_ID = '1002') THEN 'Agency' END""", max_rows=50_000)["rows"]
+    rows = run(dataset="license_product_lines", limit=50_000)
+    assert sorted(map(tuple, rows["rows"])) == sorted(map(tuple, joined))
+    assert store.published_model().dataset_for_table("PRODUCER_LOA", raw=True) is None
 
 
 def test_tsql_rendering_translates_portable_expressions_and_boolean_fields():

@@ -95,7 +95,8 @@ def problems(node: exp.Expression, portable: bool = True) -> list[str]:
     found = []
     if isinstance(node, STATEMENTS) or node.find(*STATEMENTS):
         return ["Only read-only expressions are allowed"]
-    if isinstance(node, (exp.Query, exp.Alias)):
+    # A parenthesised scalar subquery is one expression; a bare SELECT is a query.
+    if isinstance(node, exp.Alias) or (isinstance(node, exp.Query) and not isinstance(node, exp.Subquery)):
         return ["Write a single expression, not a query or an alias"]
     for n in node.walk():
         if isinstance(n, exp.In) and not n.expressions and not n.args.get("query"):

@@ -191,11 +191,12 @@ def test_export_puts_sql_in_files_and_import_reads_them_back():
     model = store.published_model()
     data = export_zip(model)
     names = zipfile.ZipFile(io.BytesIO(data)).namelist()
-    assert "catalog/producer_licensing/sql/license_product_lines.sql" in names
+    assert "catalog/producer_licensing/sql/license_product_lines.product_line.ansi_sql.sql" in names
+    assert "catalog/producer_licensing/sql/license_product_lines.filter.ansi_sql.sql" in names
     assert "catalog/producer_licensing/sql/licenses.holder_type.ansi_sql.sql" in names
     ds_yaml = zipfile.ZipFile(io.BytesIO(data)).read(
-        "catalog/producer_licensing/base_queries/license_product_lines.yaml").decode()
-    assert "source: ../sql/license_product_lines.sql" in ds_yaml and "SELECT" not in ds_yaml
+        "catalog/producer_licensing/datasets/license_product_lines.yaml").decode()
+    assert "expression: ../sql/license_product_lines.product_line.ansi_sql.sql" in ds_yaml and "SELECT" not in ds_yaml
 
     files, sql_files = read_upload("catalog.zip", data)
     for name, text in files:
@@ -335,7 +336,7 @@ def test_compare_finds_the_cases_where_variants_disagree_and_makes_tests():
         assert rows["Classification rule"]["differs"]
         assert "Holder producer type" in rows["Classification rule"]["published"]
         assert rows["Match · PRODUCER_LOA"]["differs"] is False
-        assert "License product lines" in rows["Match · PRODUCER_LOA"]["published"]
+        assert "License covers product line" in rows["Match · PRODUCER_LOA"]["published"]
         assert rows["Join type · PRODUCER_KEY"]["cells"] == ["—", "INNER JOIN"]
 
         inst = {i["id"]: i for i in out["instances"]}

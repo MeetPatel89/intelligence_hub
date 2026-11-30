@@ -38,6 +38,11 @@ def value_groups(mapping: dict | None) -> dict[str, list]:
     return out
 
 
+def is_raw(ds: dict) -> bool:
+    """True when the dataset reads every row of its table as is (no filter, no distinct rows)."""
+    return not ds.get("filter") and not ds.get("distinct")
+
+
 class Model:
     def __init__(self, elements: dict[str, dict[str, dict]] | None = None, version: int | None = None):
         self.elements = {k: {} for k in KIND_MODELS}
@@ -89,11 +94,16 @@ class Model:
             return None
         return next((f for f in ds["fields"] if f["name"] == field_name), None)
 
-    def dataset_for_table(self, table: str, domain: str | None = None) -> dict | None:
+    def dataset_for_table(self, table: str, domain: str | None = None, *, raw: bool = False) -> dict | None:
         """The dataset bound to a source table. Bindings are domain-scoped, so pass the domain
-        to ignore datasets that other domains publish over the same table."""
-        t = table.lower()
-        return next((d for d in self.tables(domain) if d["source"].lower().split(".")[-1] == t.split(".")[-1]), None)
+        to ignore datasets that other domains publish over the same table.
+
+        A raw binding reads every row of the table: no dataset filter and no distinct rows. It is
+        preferred; `raw=True` returns only a raw binding."""
+        t = table.lower().split(".")[-1]
+        bound = [d for d in self.tables(domain) if d["source"].lower().split(".")[-1] == t]
+        plain = [d for d in bound if is_raw(d)]
+        return next(iter(plain if raw else plain + bound), None)
 
     # ------------------------------------------------------------ value mappings
 

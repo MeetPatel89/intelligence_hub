@@ -19,7 +19,7 @@ from sqlglot import exp
 
 from .. import config
 from ..extract import _conjuncts, discovered_dataset
-from ..model import Model, field_column
+from ..model import Model, field_column, is_raw
 from ..models import element_id, normalize
 from ..upgrade import column_expression
 from .analysis import Analysis, parsed
@@ -120,15 +120,18 @@ class Candidates:
         return name
 
     def dataset(self, table: dict) -> dict:
-        matches = [ds for ds in self.model.tables(self.domain)
-                   if ds["connection"] == config.CONNECTION and
-                   ds["source"].split(".")[-1].casefold() == table["name"].casefold()]
+        # Only a raw binding stands for the table: a filtered or distinct dataset reads a subset of its rows.
+        bound = [ds for ds in self.model.tables(self.domain)
+                 if ds["connection"] == config.CONNECTION and
+                 ds["source"].split(".")[-1].casefold() == table["name"].casefold()]
+        matches = [ds for ds in bound if is_raw(ds)]
         if len(matches) > 1:
             raise Unsupported(f"Multiple datasets bind {table['name']}. Select an unambiguous binding.")
         if matches:
             ds = matches[0]
-            if ds.get("filter"):
-                raise Unsupported(f"{ds['label']} has an approved dataset filter. Its raw rows require review.")
+        elif any(ds.get("filter") and not ds.get("distinct") for ds in bound):
+            ds = next(ds for ds in bound if ds.get("filter"))
+            raise Unsupported(f"{ds['label']} has an approved dataset filter. Its raw rows require review.")
         else:
             ds = discovered_dataset(table, self.domain, self.model)
             if self.model.dataset(ds["name"]):

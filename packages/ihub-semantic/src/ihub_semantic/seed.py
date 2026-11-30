@@ -126,18 +126,20 @@ HOLDER_TYPE_SQL = """CASE
     THEN 'Agency'
 END"""
 
-LICENSE_PRODUCT_LINES_SQL = """SELECT DISTINCT l.AGENT_AGENCY_LIC_ID_C AS license_id, m.ProductLine AS product_line
-FROM PRODUCER_LICENSES l
-JOIN PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
-JOIN RegEd_LOA_Codes_Licenses m
-  ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE
- AND m.State = l.LIC_JURIS_ID_C
- AND m.Producer_Type = CASE
-       WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY pk
-                    WHERE pk.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND pk.PRODUCER_IND_ID = '1001') THEN 'Agent'
-       WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY pk
-                    WHERE pk.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND pk.PRODUCER_IND_ID = '1002') THEN 'Agency'
-     END"""
+# The codebook rows matching one LOA: its code, the license's state and the holder's producer type.
+# (code, state, producer type) is unique in the codebook, so the match yields at most one product line.
+PRODUCT_LINE_MATCH = """FROM RegEd_LOA_Codes_Licenses m
+JOIN PRODUCER_LICENSES l ON l.AGENT_AGENCY_LIC_ID_C = t.AGENT_AGENCY_LIC_ID_C
+WHERE m.RegEd_LOA_Codes = t.PROMPT_BUS_CODE
+  AND m.State = l.LIC_JURIS_ID_C
+  AND m.Producer_Type = CASE
+        WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY pk
+                     WHERE pk.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND pk.PRODUCER_IND_ID = '1001') THEN 'Agent'
+        WHEN EXISTS (SELECT 1 FROM PRODUCER_KEY pk
+                     WHERE pk.PRODUCER_USERID_C = l.PRODUCER_USERID_C AND pk.PRODUCER_IND_ID = '1002') THEN 'Agency'
+      END"""
+PRODUCT_LINE_SQL = f"(SELECT m.ProductLine {PRODUCT_LINE_MATCH})"
+PRODUCT_LINE_FILTER = f"EXISTS (SELECT 1 {PRODUCT_LINE_MATCH})"
 
 
 def _column(name: str) -> dict:
@@ -211,16 +213,22 @@ def seed_elements() -> list[tuple[str, dict]]:
             ],
             "settings": {"default_columns": ["license_id", "license_number", "state", "status", "holder_key"]},
         }),
-        ("base_query", {
+        ("dataset", {
             "name": "license_product_lines", "label": "License product lines", "domain": dom,
             "description": "Which product lines each license covers, derived from its LOAs through the RegEd codebook.",
-            "source": LICENSE_PRODUCT_LINES_SQL, "dialect": "sqlite",
+            "source": "PRODUCER_LOA",
+            # LOAs that map to no product line are left out; several LOAs of one license can map to the
+            # same line, so identical rows are counted once.
+            "filter": {"dialects": [{"dialect": "ANSI_SQL", "expression": PRODUCT_LINE_FILTER}]},
+            "distinct": True,
             "row_meaning": "One license and one product line it covers",
             "primary_key": ["license_id", "product_line"],
             "fields": [
-                {"name": "license_id", "label": "License ID", "expression": _column("license_id"), "datatype": "String"},
-                {"name": "product_line", "label": "Product line", "expression": _column("product_line"),
-                 "datatype": "String", "value_mapping": "product_line"},
+                {"name": "license_id", "label": "License ID", "expression": _column("AGENT_AGENCY_LIC_ID_C"),
+                 "datatype": "String"},
+                {"name": "product_line", "label": "Product line", "datatype": "String", "value_mapping": "product_line",
+                 "description": "Product line of the LOA's code for the license's state and the holder's producer type.",
+                 "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": PRODUCT_LINE_SQL}]}},
             ],
             "settings": {"default_columns": ["license_id", "product_line"]},
         }),
