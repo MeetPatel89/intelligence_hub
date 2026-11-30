@@ -233,6 +233,7 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .catalog-detail-header h2 { margin: 0; font-size: var(--text-xl); overflow-wrap: anywhere; }
 .catalog-published { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); }
 .catalog-published svg { width: var(--text-sm); height: var(--text-sm); color: var(--success-fg); }
+.catalog-published .dot, .catalog-item .dot { flex: none; margin-left: 0; }
 .catalog-key { margin-left: var(--space-2); vertical-align: middle; }
 .catalog-columns td { vertical-align: middle; }
 .catalog-columns td.catalog-profile-action { width: 1%; white-space: nowrap; text-align: end; }

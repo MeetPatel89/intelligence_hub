@@ -599,7 +599,12 @@ async def import_files(file: UploadFile = File(...), base_version: int | None = 
 
 @app.get("/api/technical/tables")
 def tables(cs: str | None = None, domain: str | None = None):
-    return technical.tables(store.get_model(cs), domain)
+    rows = technical.tables(store.get_model(cs), domain)
+    # A dataset that exists only in the change set is a draft until the change set merges.
+    published = store.published_model() if cs else None
+    for t in rows:
+        t["draft"] = bool(published and t.get("dataset") and not published.dataset(t["dataset"]))
+    return rows
 
 
 @app.get("/api/technical/tables/{name}/sample")

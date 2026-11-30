@@ -21,7 +21,8 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
   const all: any[] = tables || [];
   const t = all.find(x => x.name === sel);
   const shown = useMemo(() => all.filter(x => x.name.toLowerCase().includes(filter.trim().toLowerCase())), [all, filter]);
-  const published = all.filter(x => x.dataset).length;
+  const published = all.filter(x => x.dataset && !x.draft).length;
+  const drafts = all.filter(x => x.draft).length;
   const sample = sel ? samples[sel] : null;
 
   // Keep a table selected so the detail pane is never blank.
@@ -92,14 +93,15 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
               <input type="search" aria-label="Filter tables" placeholder="Filter tables…" value={filter}
                 onChange={e => setFilter(e.target.value)} />
             </label>
-            <div className="muted tiny">{all.length} tables · {published} published in this domain</div>
+            <div className="muted tiny">{all.length} tables · {published} published{drafts > 0 && ` · ${drafts} in draft`}</div>
             <ul>
               {shown.map(x => (
                 <li key={x.name}>
                   <button type="button" className="catalog-item" aria-current={x.name === sel || undefined}
                     onClick={() => setSel(x.name)}>
                     <span className="mono catalog-item-name" title={x.name}>{x.name}</span>
-                    {x.dataset && <Check className="catalog-item-published" role="img" aria-label={`Published as ${x.dataset}`} />}
+                    {x.draft ? <span className="dot" role="img" aria-label={`Draft dataset ${x.dataset}`} title="Draft dataset, not yet published" />
+                      : x.dataset && <Check className="catalog-item-published" role="img" aria-label={`Published as ${x.dataset}`} />}
                     <span className="catalog-item-count" aria-label={`${count(x.row_count)} rows`}>{count(x.row_count)}</span>
                   </button>
                 </li>
@@ -115,7 +117,9 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
                   <h2 className="mono">{t.name}</h2>
                   <div className="muted small">{count(t.row_count)} rows · {t.columns.length} columns</div>
                 </div>
-                {t.dataset
+                {t.draft
+                  ? <span className="small catalog-published"><span className="dot" aria-hidden="true" />Draft dataset <Link path={`datasets/${t.dataset}`}>{t.dataset}</Link> in {csId}</span>
+                  : t.dataset
                   ? <span className="small catalog-published"><Check aria-hidden="true" />Published as <Link path={`datasets/${t.dataset}`}>{t.dataset}</Link></span>
                   : <Button variant="primary" disabled={!domain} onClick={publish}>Publish as dataset</Button>}
               </header>

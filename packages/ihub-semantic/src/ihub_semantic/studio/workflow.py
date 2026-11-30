@@ -152,15 +152,30 @@ def required_decisions(s):
     return s["decisions"]
 
 
-def overview(domain=None):
+COUNTED = {"dataset": "dataset", "concept": "concept", "metric": "rule", "query": "reference_query"}
+METRIC_KINDS = ("count_non_null", "count_distinct_tuples")
+
+
+def _counted(model, domain):
+    """Element ids behind each overview headline, limited to `domain` when given."""
+    return {key: {i for i, d in model.elements.get(kind, {}).items() if (not domain or d.get("domain") == domain)
+                  and (key != "metric" or d.get("contract", {}).get("kind") in METRIC_KINDS)}
+            for key, kind in COUNTED.items()}
+
+
+def overview(domain=None, cs_id=None):
+    """Sessions plus published counts. With `cs_id`, `pending` counts objects the change set adds before merge."""
     with catalog_conn() as c:
         rows = c.execute("SELECT * FROM studio_sessions WHERE (? IS NULL OR domain=?) ORDER BY updated_at DESC,rowid DESC",
                          (domain, domain)).fetchall()
     model = store.published_model()
-    return {"sessions": [summary(db.record(r)) for r in rows], "connection": config.CONNECTION,
-            "version": model.version, "counts": {k: sum((not domain or d.get("domain") == domain) and
-            (k != "metric" or d["contract"]["kind"] in ("count_non_null", "count_distinct_tuples")) for d in model.all(kind))
-            for k, kind in [("dataset", "dataset"), ("concept", "concept"), ("metric", "rule"), ("query", "reference_query")]}}
+    published = _counted(model, domain)
+    out = {"sessions": [summary(db.record(r)) for r in rows], "connection": config.CONNECTION,
+           "version": model.version, "counts": {k: len(ids) for k, ids in published.items()}}
+    if cs_id:
+        draft = _counted(store.get_model(cs_id), domain)
+        out["pending"] = {k: len(draft[k] - published[k]) for k in COUNTED}
+    return out
 
 
 def details(sid):

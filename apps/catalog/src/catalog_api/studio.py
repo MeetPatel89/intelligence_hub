@@ -17,8 +17,8 @@ router = APIRouter(prefix="/api/studio", tags=["Knowledge Studio"], dependencies
 
 
 @router.get("")
-def overview(domain: str | None = None):
-    return workflow.overview(domain)
+def overview(domain: str | None = None, cs_id: str | None = None):
+    return workflow.overview(domain, cs_id)
 
 
 @router.post("/preview")

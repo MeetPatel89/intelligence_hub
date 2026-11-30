@@ -45,12 +45,15 @@ function Inbox() {
       <Pager offset={offset} total={data.total} set={setOffset}/></>}</Page>;
 }
 function Landing() {
-  const { user, domain, model } = useApp();
-  const [data, reload, , error] = useLoad<Overview>(() => api.get("/api/studio"+qs({domain})), [domain]);
+  const { user, domain, model, csId } = useApp();
+  const [data, reload, , error] = useLoad<Overview>(() => api.get("/api/studio"+qs({domain, cs_id: csId})), [domain, csId]);
   const [offset,setOffset] = useState(0), [filter,setFilter] = useState("active");
   if (error || !data) return <Page className="studio"><LoadState error={error} retry={reload}/></Page>;
   const sessions = data.sessions.filter(s => filter === "all" || (filter === "attention" ? s.open || s.state === "failed" || s.state === "repair_required" :
     !["published","cancelled"].includes(s.state)));
+  const LABELS = {dataset:["dataset","datasets"],concept:["business concept","business concepts"],metric:["metric","metrics"],query:["query","queries"]};
+  const pending = Object.entries(data.pending || {}).filter(([,n]) => n > 0)
+    .map(([k,n]) => `${n} ${LABELS[k as keyof typeof LABELS][n === 1 ? 0 : 1]}`);
   const outstanding = data.sessions.filter(s => !["cancelled","published"].includes(s.state) && (s.open || s.error || s.state === "ready"));
   return <Page className="studio"><PageHeader title="Knowledge Studio"
     meta={model.elements.domain[domain]?.label}
@@ -61,7 +64,9 @@ function Landing() {
     </>} />
     <Card><div className="section-heading"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
       <div className="metrics">{Object.entries({dataset:"Datasets",concept:"Business concepts",metric:"Metrics",query:"Queries"}).map(([k,l]) =>
-        <Metric key={k} label={l}>{data.counts[k]}</Metric>)}</div></Card>
+        <Metric key={k} label={l}>{data.counts[k]}</Metric>)}</div>
+      {pending.length > 0 && <p className="muted small">{csId} adds {pending.join(", ")} that will count once it is merged.{" "}
+        <Link path={`changesets/${csId}`}>Review change set</Link></p>}</Card>
     <section><div className="section-heading"><h2>Modeling sessions</h2><select aria-label="Filter sessions" value={filter} onChange={e => {setFilter(e.target.value);setOffset(0);}}>
       <option value="active">In progress</option><option value="attention">Needs attention</option><option value="all">All sessions</option></select></div>
       {sessions.length ? <Card as="div" className="flush">{sessions.slice(offset,offset+30).map(s => <ListRow key={s.id}>

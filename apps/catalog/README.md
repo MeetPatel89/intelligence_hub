@@ -40,7 +40,14 @@ read its **Columns** (profile a column inline) or **Sample data** on the right.
 Sample rows are queried only when that tab is opened. Publication status and the
 publish action are scoped to the selected domain: a table that another domain
 publishes shows as not published here and can be published again as this
-domain's own dataset (`GET /api/technical/tables?domain=`).
+domain's own dataset (`GET /api/technical/tables?domain=`). With a change set
+selected, each row's `draft` flag marks a dataset that exists only in that
+change set; the page shows it as a draft until the change set merges.
+
+Knowledge Studio's **Published knowledge** counts come from the published
+catalog only. With a change set selected, `GET /api/studio?cs_id=` also returns
+`pending`, the objects the change set adds in the domain, and the page notes
+them below the counts.
 
 Use the semantic tokens in `ui/src/styles/tokens.css` for colors, font sizes,
 font weights, spacing and radii. Put common component styles in `components.css`, workspace

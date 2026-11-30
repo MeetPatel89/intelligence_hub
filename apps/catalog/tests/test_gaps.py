@@ -367,6 +367,14 @@ def test_technical_catalog_reports_publication_per_domain():
         cs_id, ds_id = r["change_set_id"], r["dataset_id"]
         assert ds_id != "licenses" and ds_id.startswith("producer_licenses")
         assert (published(home, cs_id), published("contracting", cs_id)) == ("licenses", ds_id)
+        rows = client.get("/api/technical/tables", params={"cs": cs_id, "domain": "contracting"}, headers=DEV).json()
+        assert next(t for t in rows if t["name"] == "PRODUCER_LICENSES")["draft"]  # not published until merged
+        home_rows = client.get("/api/technical/tables", params={"cs": cs_id, "domain": home}, headers=DEV).json()
+        assert not next(t for t in home_rows if t["name"] == "PRODUCER_LICENSES")["draft"]
+        overview = client.get("/api/studio", params={"domain": "contracting", "cs_id": cs_id}, headers=DEV).json()
+        assert overview["pending"]["dataset"] == 1
+        assert client.get("/api/studio", params={"domain": "contracting"}, headers=DEV).json()["counts"] == {
+            k: overview["counts"][k] for k in overview["counts"]}
 
 
 # ---------------------------------------------------------------- memory and review

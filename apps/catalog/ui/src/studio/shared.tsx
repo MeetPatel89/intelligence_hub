@@ -21,7 +21,7 @@ export type Workspace = Session & { context: {staging?: string}; selected?: stri
   current_version: number; approval: { by: string; at: string; digest: string } | null;
   report: { at: string; passed: boolean; queries: Report[]; structural: Issue[]; profiling: Issue[]; profiles?: {ref:string; kind:string; max_matches?:number; keys_seen?:number; rows?:number; unmapped_non_null?:number; limitation:string}[]; regression_failures: string[] } | null;
   change_set: { published_version: number | null } | null };
-export type Overview = { connection: string; counts: Record<string, number>; sessions: Session[]; version: number };
+export type Overview = { connection: string; counts: Record<string, number>; pending?: Record<string, number>; sessions: Session[]; version: number };
 export const pretty = (s: string) => (s || "").replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
 export const date = (s: string) => new Date(s).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 export function Status({ value }: { value: string }) {
