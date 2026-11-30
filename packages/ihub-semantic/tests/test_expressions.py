@@ -107,3 +107,9 @@ def test_rename_reference_rewrites_only_that_name():
 def test_dialect_tokens_round_trip():
     assert ex.token("tsql") == "TSQL" and ex.sqlglot_dialect("TSQL") == "tsql"
     assert ex.sqlglot_dialect(ex.OSSIE) == ex.READ and ex.sqlglot_dialect(ex.ANSI) is None
+
+
+def test_distinct_over_several_fields_is_rejected_with_the_alternative():
+    assert ex.problems(ex.parse("COUNT(DISTINCT customer_id)")) == []
+    issues = ex.problems(ex.parse("COUNT(DISTINCT a, b)"))
+    assert len(issues) == 1 and "distinct combinations" in issues[0]

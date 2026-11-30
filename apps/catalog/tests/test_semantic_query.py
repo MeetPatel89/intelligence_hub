@@ -4,8 +4,12 @@ from fastapi.testclient import TestClient
 import pytest
 
 from catalog_api.app import app
-from ihub_semantic import store
+from ihub_semantic import ossie, store
 from ihub_semantic.compiler import PlanError, compile_query
+from ihub_semantic.db import run_source_query
+from ihub_semantic.models import normalize
+from ihub_semantic.validation import validate
+from ihub_semantic.yaml_io import element_doc
 from ihub_semantic.runtime import execute_query
 from ihub_semantic.semantic_query import RowsQuery
 
@@ -109,3 +113,63 @@ def test_ask_accepts_a_typed_query_and_rejects_unknown_names():
         assert "does not connect Contracts" in bad["error"] and bad["element"] == "relationship:covers_product_line"
         invalid = client.post("/api/ask", json={"query": {"dataset": "contracts", "sql": "SELECT 1"}}).json()
         assert invalid["error"].startswith("Invalid semantic query")
+
+
+def _status_periods(model):
+    """A dataset whose rows are the distinct (state, status) pairs of the license table."""
+    licenses = model.dataset("licenses")
+    body = {**{k: licenses[k] for k in ("domain", "connection", "source")}, "name": "state_statuses",
+            "label": "State statuses", "row_meaning": "One status seen in a state", "distinct": True,
+            "primary_key": ["state", "status"], "unique_keys": [], "description": "", "ai_context": None,
+            "settings": {"default_columns": []}, "filter": None,
+            "fields": [f for f in licenses["fields"] if f["name"] in ("state", "status")]}
+    model.put("dataset", "state_statuses", normalize("dataset", body))
+    return model
+
+
+def test_a_distinct_dataset_has_one_row_per_combination_of_its_fields():
+    model = _status_periods(store.published_model().copy())
+    direct = run_source_query("SELECT COUNT(*) FROM (SELECT DISTINCT LIC_JURIS_ID_C, LIC_STATUS FROM PRODUCER_LICENSES) AS d")
+    total = run_source_query("SELECT COUNT(*) FROM PRODUCER_LICENSES")["rows"][0][0]
+    count = execute_query(RowsQuery(dataset="state_statuses", count={}), model)
+    assert count["rows"][0][0] == direct["rows"][0][0] < total
+    assert "duplicate source rows counted once" in count["steps"][0]["text"]
+    listed = execute_query(RowsQuery(dataset="state_statuses", limit=5000), model)
+    assert listed["row_count"] == direct["rows"][0][0] and len(set(map(tuple, listed["rows"]))) == listed["row_count"]
+    by_state = execute_query(RowsQuery(dataset="state_statuses", count={"group_by": ["state"]}), model)
+    assert sum(row[-1] for row in by_state["rows"]) == direct["rows"][0][0]
+    tsql = compile_query(RowsQuery(dataset="state_statuses", count={}), model, "tsql")["sql"]
+    assert "SELECT DISTINCT t.[LIC_JURIS_ID_C] AS [state], t.[LIC_STATUS] AS [status] FROM PRODUCER_LICENSES AS t)" in tsql
+    # The primary key over both fields holds on the distinct dataset and not on the source rows.
+    issues = validate(model)
+    assert not [i for i in issues if i["element"] == "dataset:state_statuses" and i["check"] == "identity"]
+    plain = model.copy()
+    plain.put("dataset", "state_statuses", normalize("dataset", {**model.dataset("state_statuses"), "distinct": False}))
+    assert [i for i in validate(plain) if i["element"] == "dataset:state_statuses" and i["check"] == "identity"]
+
+
+def test_distinct_rows_query_lists_and_counts_combinations():
+    model = store.published_model()
+    pairs = run_source_query("SELECT COUNT(*) FROM (SELECT DISTINCT LIC_JURIS_ID_C, LIC_STATUS FROM PRODUCER_LICENSES) AS d")
+    listed = execute_query(RowsQuery(dataset="licenses", columns=["state", "status"], distinct=True, limit=5000), model)
+    assert listed["row_count"] == pairs["rows"][0][0]
+    counted = execute_query(RowsQuery(dataset="licenses", columns=["state", "status"], distinct=True, count={}), model)
+    assert counted["rows"][0][0] == pairs["rows"][0][0]
+    assert counted["steps"][-1]["text"].startswith("Count distinct combinations of License state, Status")
+    grouped = execute_query(RowsQuery(dataset="licenses", columns=["status"], distinct=True,
+                                      count={"group_by": ["state"]}), model)
+    assert sum(row[-1] for row in grouped["rows"]) == pairs["rows"][0][0]
+    tsql = compile_query(RowsQuery(dataset="licenses", columns=["state", "status"], distinct=True), model, "tsql")["sql"]
+    assert "SELECT DISTINCT TOP 200" in tsql and "ORDER BY 1" in tsql
+
+
+def test_distinct_survives_files_and_strict_ossie():
+    model = _status_periods(store.published_model().copy())
+    body = model.dataset("state_statuses")
+    assert element_doc("dataset", body)["distinct"] is True
+    assert "distinct" not in element_doc("dataset", model.dataset("licenses"))
+    assert "distinct" not in normalize("dataset", model.dataset("licenses"))
+    doc, _ = ossie.export_domain(model, body["domain"])
+    imported = {(d["kind"], d["id"]): d["body"] for d in ossie.import_document(ossie.read(ossie.dump(doc)))[0]}
+    assert imported[("dataset", "state_statuses")]["distinct"] is True
+    assert "distinct" not in imported[("dataset", "licenses")]

@@ -92,6 +92,8 @@ class _Tabular(Strict):
 class Dataset(_Tabular):
     source: str = PField(description="Physical table or view, optionally schema-qualified.")
     filter: Expression | None = PField(default=None, description="Predicate over source columns applied to every row.")
+    distinct: bool = PField(default=False, description="One row per distinct combination of the fields: duplicate "
+                            "source rows collapse after the filter, before any query.")
 
 
 class BaseQuery(_Tabular):
@@ -303,7 +305,10 @@ def element_id(body: dict) -> str:
 
 def normalize(kind: str, body: dict) -> dict:
     """Validate and return the canonical JSON form stored in the catalog."""
-    return KIND_MODELS[kind].model_validate(body).model_dump(mode="json", by_alias=True)
+    out = KIND_MODELS[kind].model_validate(body).model_dump(mode="json", by_alias=True)
+    if kind == "dataset" and not out.get("distinct"):
+        out.pop("distinct", None)  # most datasets keep one row per source row; stored bodies stay as they were
+    return out
 
 
 def json_schema() -> dict:

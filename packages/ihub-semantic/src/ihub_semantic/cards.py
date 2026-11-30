@@ -51,6 +51,9 @@ def relationship_text(model: Model, rel: dict) -> str:
     return f"{flabel} → {tlabel} when {pairs} ({how})"
 
 
+DISTINCT_NOTE = "Rows are distinct combinations of the fields: duplicate source rows are counted once"
+
+
 def card(model: Model, kind: str, body: dict) -> str:
     if kind in ("dataset", "base_query"):
         what = "Base query" if kind == "base_query" else "Dataset"
@@ -59,6 +62,8 @@ def card(model: Model, kind: str, body: dict) -> str:
             lines.append(body["description"])
         if body.get("row_meaning"):
             lines.append(f"One row: {body['row_meaning']}")
+        if body.get("distinct"):
+            lines.append(DISTINCT_NOTE)
         lines += _ai(body)
         if body["fields"]:
             lines.append("Fields: " + "; ".join(
@@ -135,7 +140,8 @@ def catalog_brief(model: Model, domain: str | None) -> str:
         lines.append("Instructions: " + dom["ai_context"]["instructions"])
     names = {d["name"] for d in model.datasets(domain)}
     for ds in model.datasets(domain):
-        lines.append(f"DATASET {ds['name']} ({ds['label']}): {ds['row_meaning']}")
+        lines.append(f"DATASET {ds['name']} ({ds['label']}): {ds['row_meaning']}"
+                     + (f" ({DISTINCT_NOTE[0].lower()}{DISTINCT_NOTE[1:]})" if ds.get("distinct") else ""))
         for f in ds["fields"]:
             mapping = model.value_mapping(f.get("value_mapping"))
             vals = ""

@@ -102,7 +102,15 @@ def source_tree(ds: dict, dialect: str | None) -> exp.Select:
         if token == ex.OSSIE:
             node = ex.resolve(node, lambda _qualifier, name: exp.column(_ident(name), table="t"))
         select = select.where(node)
+    if ds.get("distinct"):
+        select = select.distinct()  # one row per distinct combination of the fields, after the dataset filter
     return select
+
+
+def _start(ds: dict, ref: str) -> dict:
+    collapse = " (duplicate source rows counted once)" if ds.get("distinct") else ""
+    return {"kind": "dataset", "text": f"Start from {ds['label']} — one row = "
+                                       f"{ds['row_meaning'] or '(row meaning not defined)'}{collapse}", "element": ref}
 
 
 def dataset_select(ds: dict, dialect: str | None = "sqlite") -> str:
@@ -226,8 +234,7 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
     ds_ref = model.ref(ds["name"])
     params = _Params()
     ctes: dict[str, exp.Select] = {ds["name"]: source_tree(ds, dialect)}
-    steps = [{"kind": "dataset", "text": f"Start from {ds['label']} — one row = "
-                                         f"{ds['row_meaning'] or '(row meaning not defined)'}", "element": ds_ref}]
+    steps = [_start(ds, ds_ref)]
     where: list[exp.Expression] = []
     joins: list[tuple[exp.Expression, str, exp.Expression]] = []
     out_cols: list[tuple[exp.Expression, str, str]] = []  # (sql expr, key, label)
@@ -285,9 +292,7 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
                           "text": f"Show each row with its matching {other['label'].lower()}{cond}{keep} "
                                   f"(one row per match) — {via}", "element": el})
 
-    tree = exp.select(distinct=query.distinct).from_(exp.table_(_ident("ds_" + ds["name"])).as_("b"))
-    for name, select in ctes.items():
-        tree = tree.with_(_ident("ds_" + name), as_=select)
+    tree = exp.select().from_(exp.table_(_ident("ds_" + ds["name"])).as_("b"))
     for table, side, cond in joins:
         tree = tree.join(table, on=cond, join_type=side or None)
     if where:
@@ -295,13 +300,22 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
 
     if query.count:
         groups = [(_col("b", g), g, _check_field(model, ds, g, "Group by")["label"]) for g in query.count.group_by]
+        counted = "rows"
+        if query.distinct:
+            # Count distinct combinations: de-duplicate the chosen columns first, then count what is left.
+            keep = list(dict.fromkeys([*(query.columns or [f["name"] for f in ds["fields"]]), *query.count.group_by]))
+            labels = [_check_field(model, ds, c, "Column")["label"] for c in keep]
+            inner = tree.select(*[_col("b", c).as_(_ident(c)) for c in keep]).distinct()
+            tree = exp.select().from_(inner.subquery("d"))
+            groups = [(exp.column(_ident(k), table="d"), k, lbl) for _, k, lbl in groups]
+            counted = "distinct combinations of " + ", ".join(lbl for c, lbl in zip(keep, labels) if c not in query.count.group_by)
         tree = tree.select(*[e.as_(_ident(k)) for e, k, _ in groups], exp.Count(this=exp.Star()).as_(_ident("count")))
         if groups:
             tree = tree.group_by(*[e for e, _, _ in groups])
             tree = tree.order_by(exp.Ordered(this=exp.column(_ident("count")), desc=True))
         columns = [{"key": k, "label": lbl} for _, k, lbl in groups] + [{"key": "count", "label": "Count"}]
         by = ", ".join(lbl for _, _, lbl in groups)
-        steps.append({"kind": "aggregate", "text": f"Count rows ({grain})" + (f" by {by}" if by else ""),
+        steps.append({"kind": "aggregate", "text": f"Count {counted} ({grain})" + (f" by {by}" if by else ""),
                       "element": ds_ref})
         grain = f"one row per {by}" if by else "a single count"
     else:
@@ -309,7 +323,12 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
         base_cols = [(_col("b", c), c, _check_field(model, ds, c, "Column")["label"]) for c in cols]
         all_cols = base_cols + out_cols
         tree = tree.select(*[e.as_(_ident(k)) for e, k, _ in all_cols])
-        order = [_col("b", i) for i in ds["primary_key"] if model.field(ds["name"], i)]
+        if query.distinct:
+            tree = tree.distinct()
+            # With DISTINCT, the order may only use output columns.
+            order = [exp.column(_ident(i)) for i in ds["primary_key"] if i in cols]
+        else:
+            order = [_col("b", i) for i in ds["primary_key"] if model.field(ds["name"], i)]
         if not query.order_by:
             tree = tree.order_by(*(order or [exp.Literal.number(1)]))
         columns = [{"key": k, "label": lbl} for _, k, lbl in all_cols]
@@ -324,6 +343,8 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
             raise PlanError(f"Order by '{o.by}' is not an output column")
         tree = tree.order_by(exp.Ordered(this=exp.column(_ident(o.by)), desc=o.desc))
     tree = tree.limit(int(query.limit))
+    for name, select in ctes.items():
+        tree = tree.with_(_ident("ds_" + name), as_=select)
     sql, ordered = _render(tree, params, dialect)
     return {"sql": sql, "params": ordered, "steps": steps, "columns": columns, "grain": grain, "dialect": dialect}
 
@@ -367,8 +388,7 @@ def compile_metric(query: MetricQuery, model: Model, dialect: str | None = None)
     ds_ref = model.ref(ds["name"])
     params = _Params()
     ctes: dict[str, exp.Select] = {ds["name"]: source_tree(ds, dialect)}
-    steps = [{"kind": "dataset", "text": f"Start from {ds['label']} — one row = "
-                                         f"{ds['row_meaning'] or '(row meaning not defined)'}", "element": ds_ref}]
+    steps = [_start(ds, ds_ref)]
     where: list[exp.Expression] = []
     for flt in query.filters:
         _check_field(model, ds, flt.field, "Filter")

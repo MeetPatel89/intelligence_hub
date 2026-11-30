@@ -102,6 +102,9 @@ def problems(node: exp.Expression, portable: bool = True) -> list[str]:
             found.append("IN needs at least one value")
         elif isinstance(n, exp.Distinct) and not n.expressions:
             found.append("DISTINCT needs an argument")
+        elif isinstance(n, exp.Distinct) and len(n.expressions) > 1 and isinstance(n.parent, exp.AggFunc):
+            found.append("DISTINCT over several fields does not run on SQL Server or SQLite: count the rows of a "
+                         "dataset whose rows are distinct combinations of those fields")
         elif isinstance(n, exp.Star) and not isinstance(n.parent, exp.Count):
             found.append("* is only allowed in COUNT(*)")
         elif portable and not (isinstance(n, exp.Where) and isinstance(n.parent, exp.Filter)):

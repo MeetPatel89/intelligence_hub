@@ -167,7 +167,7 @@ class _Export:
                        "nonportable_extensions": _ext(self.extra(f, ("label", "value_mapping")))})
 
     def dataset(self, kind: str, b: dict) -> dict:
-        keys = ("label", "row_meaning", "connection", "settings") + (("filter",) if kind == "dataset" else ("dialect",))
+        keys = ("label", "row_meaning", "connection", "settings") + (("filter", "distinct") if kind == "dataset" else ("dialect",))
         data = self.extra(b, keys)
         if kind == "base_query":
             data["kind"] = "base_query"
@@ -312,8 +312,11 @@ def import_document(raw: dict, *, connection: str = "demo", dialect: str = "sqli
                 "settings": data.get("settings") or {}, "ai_context": _ai(ds.ai_context)}
         if kind == "base_query":
             body["dialect"] = data.get("dialect") or dialect
-        elif data.get("filter"):
-            body["filter"] = data["filter"]
+        else:
+            if data.get("filter"):
+                body["filter"] = data["filter"]
+            if data.get("distinct"):
+                body["distinct"] = True
         out.append((kind, body))
         for m in ds.metrics or []:
             out.append(("metric", _metric(m, domain, report, ds.name, {f.name for f in ds.fields or []})))
