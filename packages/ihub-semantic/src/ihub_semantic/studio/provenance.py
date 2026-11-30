@@ -55,20 +55,24 @@ def signature(model, query, *, legacy=False):
     return fingerprint(seen)
 
 
-def receipt(model, query):
-    """The newest release receipt that still covers this query, up to the model's version.
+def receipt(model, query, version=None):
+    """The newest release receipt that still covers this query, up to `version` (the model's by default;
+    a draft passes the published version it builds on).
 
     A receipt signed before guidance was left out is accepted once and re-signed."""
+    bound = model.version if version is None else version
+    if bound is None:
+        return None
     sql = """SELECT * FROM studio_releases WHERE query_id=? AND signature=? AND version<=?
              ORDER BY version DESC LIMIT 1"""
     current = signature(model, query)
     with catalog_conn() as c:
-        row = c.execute(sql, (query["name"], current, model.version)).fetchone()
+        row = c.execute(sql, (query["name"], current, bound)).fetchone()
         if row:
             return row
-        row = c.execute(sql, (query["name"], signature(model, query, legacy=True), model.version)).fetchone()
+        row = c.execute(sql, (query["name"], signature(model, query, legacy=True), bound)).fetchone()
         if row:
             c.execute("UPDATE studio_releases SET signature=? WHERE version=? AND query_id=? AND signature=?",
                       (current, row["version"], row["query_id"], row["signature"]))
-            row = c.execute(sql, (query["name"], current, model.version)).fetchone()
+            row = c.execute(sql, (query["name"], current, bound)).fetchone()
         return row

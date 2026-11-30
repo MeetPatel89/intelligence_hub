@@ -75,17 +75,19 @@ def apply_overrides(query, model: Model, overrides: list[dict]) -> list[str]:
 
 def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False,
         overrides: list[dict] | None = None, parameters: dict | None = None, dimension: str | None = None, *,
-        verified_query: str | None = None, route: str = "auto") -> dict:
+        verified_query: str | None = None, route: str = "auto", drafts: bool = False) -> dict:
     """Answer a question. An exact approved wording, or a `verified_query` the person confirmed, runs that
     verified query; close ones come back as suggestions. `route="catalog"` skips verified queries (the
-    person declined the suggestions) and plans from the datasets."""
+    person declined the suggestions) and plans from the datasets. `drafts` lets developers and reviewers
+    run draft verified queries in a change set, marked unapproved."""
     from .studio.consumption import answer
     if route not in ("auto", "catalog"):
         raise ValueError("route is auto or catalog")
     try:
         recipe = None
         if route == "auto" or verified_query:
-            recipe = answer(question, model, domain_id, parameters or {}, overrides, dimension, chosen=verified_query)
+            recipe = answer(question, model, domain_id, parameters or {}, overrides, dimension, chosen=verified_query,
+                            drafts=drafts)
         if recipe is not None:
             return recipe
         if parameters or dimension:
@@ -107,19 +109,32 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
     }
 
 
-def ask_query(query: dict, model: Model, question: str = "", overrides: list[dict] | None = None) -> dict:
-    """Run a typed semantic query as given (no planner). The compiler still checks every name."""
+def ask_query(query: dict, model: Model, question: str = "", overrides: list[dict] | None = None, *,
+              drafts: bool = False) -> dict:
+    """Run a typed semantic query as given (no planner). The compiler still checks every name, and a
+    verified query call passes the same approval gate as a question that selects it."""
     from pydantic import ValidationError
+    from .studio.consumption import UNAPPROVED, gate
     try:
         typed = parse_query(query)
-        notes = apply_overrides(typed, model, overrides or [])
+        override_notes = apply_overrides(typed, model, overrides or [])
+        notes = list(override_notes)
+        extra = {}
+        if isinstance(typed, VerifiedCall) and (vq := model.get("verified_query", typed.query)):
+            release, reason = gate(vq, model, drafts=drafts and model.version is None)
+            if reason:
+                return {"question": question, "error": reason, "element": f"verified_query:{vq['name']}"}
+            extra = {"approved": release is not None}
+            if release is None:
+                notes.append(UNAPPROVED)
         result = execute_query(typed, model)
     except ValidationError as e:
         return {"question": question, "error": f"Invalid semantic query: {e.errors()[0]['msg']}", "element": None}
     except (PlanError, ValueError) as e:
         return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
     return {"question": question, "query": typed.model_dump(), "notes": notes, "planner": "typed",
-            "overrides": list(overrides or []) if notes else [], "model_version": model.version, **result}
+            "overrides": list(overrides or []) if override_notes else [], "model_version": model.version,
+            **extra, **result}
 
 
 def expected_operations(query) -> list[dict]:

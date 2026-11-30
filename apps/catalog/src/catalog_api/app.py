@@ -1015,12 +1015,14 @@ def run_ask(body: AskIn, user=Depends(current_user)):
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     model = store.get_model(body.cs_id)
+    # Developers and reviewers testing a change set can run its draft verified queries, marked unapproved.
+    drafts = bool(body.cs_id) and user["role"] in ("developer", "reviewer")
     if body.query is not None:
-        return ask_query(body.query, model, body.question, overrides=body.overrides)
+        return ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
     with accounting.run("planner", author=user["name"], domain=body.domain):
         return ask(body.question, model, body.domain, prefer_llm=body.use_llm,
                    overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
-                   verified_query=body.verified_query, route=body.route)
+                   verified_query=body.verified_query, route=body.route, drafts=drafts)
 
 
 @app.get("/api/examples/run")

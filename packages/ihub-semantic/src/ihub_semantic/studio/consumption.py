@@ -71,12 +71,14 @@ def closeness(question: str, q: dict, vector: float) -> dict | None:
 
 
 def select_recipe(question, model, domain, dimension=None, *, chosen: str | None = None, dense: bool = True,
-                  candidates: list | None = None) -> Selection:
+                  candidates: list | None = None, drafts: bool = False) -> Selection:
     """The verified query for a question: an exact approved wording, or the one the person confirmed.
     Otherwise up to three close verified queries are offered as suggestions. `candidates`, when given,
-    collects the retrieval hits considered, for the developer trace."""
-    # A draft has not been reviewed yet, so the question is planned from the catalog as usual.
-    queries = [q for q in model.all("verified_query") if (not domain or q["domain"] == domain) and q["status"] != "draft"]
+    collects the retrieval hits considered, for the developer trace. `drafts` includes draft verified
+    queries, for developers and reviewers testing a change set."""
+    # Otherwise a draft has not been reviewed yet, so the question is planned from the catalog as usual.
+    queries = [q for q in model.all("verified_query") if (not domain or q["domain"] == domain)
+               and (drafts or q["status"] != "draft")]
     if not queries:
         return Selection()
     text = normalized(question)
@@ -99,7 +101,8 @@ def select_recipe(question, model, domain, dimension=None, *, chosen: str | None
         suggestions = []
         for hit in ranked:
             q = by_ref.get(hit["ref"])
-            close = closeness(question, q, hit["vector_score"]) if q and q["status"] == "verified" else None
+            runnable = q and (q["status"] == "verified" or (drafts and q["status"] == "draft"))
+            close = closeness(question, q, hit["vector_score"]) if runnable else None
             if candidates is not None:
                 candidates.append({"ref": hit["ref"], "label": hit["label"], "score": hit["score"],
                                    "lexical": hit["lexical_score"], "vector": hit["vector_score"],
@@ -137,8 +140,32 @@ def grouped_query(q, dimension: str) -> MetricQuery:
 SUGGEST = "Did you mean one of these approved questions? Choose one to run it, or answer from the catalog instead."
 
 
-def answer(question, model, domain, parameters, overrides, dimension=None, *, chosen=None, dense=True, candidates=None):
-    selection = select_recipe(question, model, domain, dimension, chosen=chosen, dense=dense, candidates=candidates)
+NOT_PUBLISHED = "This question requires an approved published implementation within its reviewed scope."
+NOT_APPROVED = "This definition or its dependencies need validation and approval in Knowledge Studio."
+UNAPPROVED = "Unapproved draft: this verified query has no release approval for its current definition."
+
+
+def gate(q: dict, model, *, drafts: bool = False):
+    """Whether a verified query may run: (release, None) with its receipt, (None, None) for an unapproved
+    draft run, or (None, reason) when it may not run. Drafts run only for developers and reviewers testing
+    a change set, and an unchanged query keeps the approval of the published version the draft builds on."""
+    from ..store import published_version
+    if q["status"] in ("evidence", "retired"):
+        return None, f"This query is kept as {q['status']} and cannot be run."
+    in_draft = model.version is None
+    if in_draft and not drafts:
+        return None, NOT_PUBLISHED
+    release = receipt(model, q, published_version() if in_draft else None)
+    if release:
+        return release, None
+    return (None, None) if in_draft else (None, NOT_APPROVED)
+
+
+def answer(question, model, domain, parameters, overrides, dimension=None, *, chosen=None, dense=True, candidates=None,
+           drafts=False):
+    drafts = drafts and model.version is None
+    selection = select_recipe(question, model, domain, dimension, chosen=chosen, dense=dense, candidates=candidates,
+                              drafts=drafts)
     if selection.clarification:
         return {"question": question, "error": selection.clarification}
     if selection.suggestions:
@@ -154,11 +181,11 @@ def answer(question, model, domain, parameters, overrides, dimension=None, *, ch
 
     def blocked(reason, **detail):
         return {"question": question, "error": reason, "element": ref, **detail}
-    if model.version is None or overrides:
-        return blocked("This question requires an approved published implementation within its reviewed scope.")
-    release = receipt(model, q)
-    if not release:
-        return blocked("This definition or its dependencies need validation and approval in Knowledge Studio.")
+    if overrides:
+        return blocked(NOT_PUBLISHED)
+    release, reason = gate(q, model, drafts=drafts)
+    if reason:
+        return blocked(reason)
     declared = {p["name"]: p for p in q["parameters"]}
     if set(parameters) != set(declared):
         inputs = []
@@ -175,7 +202,7 @@ def answer(question, model, domain, parameters, overrides, dimension=None, *, ch
     source = active_source()
     reviewed = literal_sql(q)
     meta = source.metadata({t.name for t in physical_tables(parsed(reviewed, q["dialect"]))})
-    if schema_signature(meta) != release["schema_hash"]:
+    if release and schema_signature(meta) != release["schema_hash"]:
         return blocked("The source schema has changed. Revalidate this recipe in Knowledge Studio.")
     evidence = inspect_query(reviewed, q["dialect"], source, meta)
     if evidence.errors or evidence.restrictions:
@@ -186,19 +213,22 @@ def answer(question, model, domain, parameters, overrides, dimension=None, *, ch
         except PlanError as e:
             return blocked(str(e))
         result = source.query(compiled["sql"], compiled["params"], dialect=compiled["dialect"], trace=True)
-        steps = [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"},
-                 *compiled["steps"]]
     else:
         sql, args = bind_parameters(q["sql"], q["dialect"], parameters)
         result = source.query(sql, tuple(args), dialect=q["dialect"], trace=True, preserve_native=True)
-        steps = [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"}]
+    use = (f"Use the approved query from catalog v{release['version']}" if release else
+           "Run the draft verified query as written; it has no release approval yet")
+    steps = [{"kind": "recipe", "element": ref, "text": use}, *(compiled["steps"] if dimension else [])]
     grain = "Rows of the approved query"
     if (q.get("semantic_query") or {}).get("type") == "metric":
         grain = "One reporting count" if not dimension else f"One row per {selection.dimensions[dimension]}"
     routing = {"decision": "verified_query", "chosen": ref,
                "reason": "You chose this verified query." if selection.confirmed else
                "The question matches an approved wording of this verified query."}
-    return {**result, "question": question, "plan": {"query": q["name"]}, "planner": "published_recipe", "routing": routing,
+    approved = release is not None
+    return {**result, "question": question, "plan": {"query": q["name"]}, "routing": routing, "approved": approved,
+            "planner": "published_recipe" if approved else "draft_recipe",
             "grain": grain, "row_count": len(result["rows"]), "overrides": [],
             "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version,
-            "notes": [q["scope"]], "columns": [{"key": col, "label": col} for col in result["columns"]], "steps": steps}
+            "notes": [q["scope"], *([] if approved else [UNAPPROVED])],
+            "columns": [{"key": col, "label": col} for col in result["columns"]], "steps": steps}

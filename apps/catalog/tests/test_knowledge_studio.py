@@ -428,10 +428,14 @@ def test_guidance_is_outside_the_approval():
     publish_edit("dataset", "licenses", lambda b: (b.update(ai_context={"instructions": "One row per license"}),
                                                    b["fields"][0].update(ai_context={"instructions": "Key"})))
     answer = georgia()
-    assert answer["planner"] == "published_recipe", answer
+    assert answer["planner"] == "published_recipe" and answer["approved"], answer
+    typed = {"query": {"type": "verified", "query": q["name"], "parameters": {"state": "GA"}}}
+    assert post("/api/ask", typed)["approved"] is True
     # What a dependency means is inside it: its description changes the approved answer's meaning.
     publish_edit("dataset", "licenses", lambda b: b.update(description=b["description"] + " (restated)"))
     assert "approval" in georgia()["error"]
+    # A typed call to the same verified query passes the same gate.
+    assert "approval" in post("/api/ask", typed)["error"]
 
 
 def test_scope_and_wordings_are_inside_the_approval():
@@ -479,3 +483,25 @@ def test_close_wordings_are_suggested_and_run_after_confirmation():
     other = post("/api/ask", {"domain": "producer_licensing", "question": "How many producers by home state"})
     assert other["planner"] == "rules" and "suggestions" not in other
     assert "not available" in post("/api/ask", {**ask, "verified_query": "missing"})["error"]
+
+
+def test_draft_verified_queries_run_unapproved_for_developers_and_reviewers():
+    from ihub_semantic.models import normalize
+    from ihub_semantic.studio.consumption import UNAPPROVED
+    developer = {"X-User": "j.doe", "X-Role": "developer"}
+    cs = store.create_change_set("Draft query", "j.doe")["id"]
+    body = normalize("verified_query", {"name": "georgia_draft", "domain": "producer_licensing", "connection": "demo",
+                                        "question": "Georgia license numbers please", "sql": Q["sql"], "dialect": "tsql"})
+    store.add_proposal(cs, "verified_query", "georgia_draft", after=body, author="j.doe")
+    ask = {"domain": "producer_licensing", "question": body["question"], "cs_id": cs}
+    for headers in (developer, REVIEWER):
+        run = post("/api/ask", ask, headers)
+        assert run["planner"] == "draft_recipe" and run["approved"] is False and UNAPPROVED in run["notes"]
+        assert run["columns"] and "no release approval" in run["steps"][0]["text"]
+    # Everyone else asks the draft as before: a draft query is not an answer yet.
+    assert post("/api/ask", ask, OWNER)["planner"] == "rules"
+    assert post("/api/ask", {**ask, "cs_id": None})["planner"] == "rules"
+    typed = {"cs_id": cs, "query": {"type": "verified", "query": "georgia_draft"}}
+    assert post("/api/ask", typed, developer)["approved"] is False
+    assert "approved published implementation" in post("/api/ask", typed, OWNER)["error"]
+
