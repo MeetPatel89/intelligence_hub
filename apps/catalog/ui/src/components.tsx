@@ -309,7 +309,7 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
   };
   // Design 7.5: a rejected proposal that would have changed an answer becomes a test with one click.
   const guard = async () => {
-    const examples: string[] = model?.elements?.domain?.[domain]?.example_questions || [];
+    const examples: string[] = model?.elements?.domain?.[domain]?.ai_context?.examples || [];
     const question = await prompt({ title: "Add counterexample", label: "Which question would this rejected change have answered differently?",
       message: "It becomes a verified example that fails if the change ever comes back.", initial: examples[0], action: "Add counterexample" });
     if (!question) return;

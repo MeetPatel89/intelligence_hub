@@ -24,15 +24,19 @@ const CATEGORIES = [
 export function Verify() {
   const { model, csId, setCsId, status, toast, refreshAll, setSelection, user, setRightTab, domain: domainId, failing } = useApp();
   const domain: any = model.elements.domain[domainId];
+  const examples: string[] = domain?.ai_context?.examples || [];
   const [parameters, setParameters] = useState<Record<string,string | number>>({});
-  const [question, setQuestion] = useState(domain?.example_questions?.[0] || "");
+  const [question, setQuestion] = useState(examples[0] || "");
+  // A suggested verified query the person chose, or "catalog" when they declined the suggestions.
+  const [pick, setPick] = useState<{ verified_query?: string; route?: "catalog" }>({});
   // Session overrides (design 7.1): how this conversation uses a relationship, within what it allows. Never saved.
   const [overrides, setOverrides] = useState<Record<string, { use?: string; keep_unmatched?: boolean }>>({});
   useEffect(() => {
-    setQuestion(domain?.example_questions?.[0] || "");
+    setQuestion(examples[0] || "");
     setRes(null);
     setOverrides({});
     setParameters({});
+    setPick({});
   }, [domainId]);
   const [wanted, setTarget] = useState<"draft" | "published">(csId ? "draft" : "published");
   const target = wanted === "draft" && csId ? "draft" : "published"; // never claim "draft" without an active change set
@@ -59,12 +63,12 @@ export function Verify() {
     return m ? model.elements.relationship?.[m[1]] || null : null;
   };
 
-  const run = async (q = question, ov = overrides, dimension?: string) => {
+  const run = async (q = question, ov = overrides, dimension?: string, choice = pick) => {
     setBusy(true);
     try {
       setRes(await api.post("/api/ask", {
         question: q, cs_id: target === "draft" ? csId : null, use_llm: useLlm, domain: domainId,
-        parameters, dimension, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })),
+        parameters, dimension, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })), ...choice,
       }));
     } catch (e: any) {
       toast(e.message, "err");
@@ -72,6 +76,13 @@ export function Verify() {
       setBusy(false);
     }
   };
+  const choose = (choice: { verified_query?: string; route?: "catalog" }) => {
+    setPick(choice);
+    setParameters({});
+    run(res?.question || question, overrides, undefined, choice);
+  };
+  const chosen = res?.routing?.chosen;
+  const routedTo = chosen ? refLabel(model, chosen) : null;
   const override = (element: string, patch: any) => {
     const next = { ...overrides };
     if (patch === null) delete next[element];
@@ -117,7 +128,7 @@ export function Verify() {
         report a problem on the step that is wrong.
       </div>
       <form className="card question-bar" onSubmit={(e) => { e.preventDefault(); run(); }}>
-        <input className="grow" aria-label="Business question" value={question} onChange={(e) => {setQuestion(e.target.value); setParameters({});}} />
+        <input className="grow" aria-label="Business question" value={question} onChange={(e) => {setQuestion(e.target.value); setParameters({}); setPick({});}} />
         <select aria-label="Model to verify" value={target} onChange={(e) => { setTarget(e.target.value as any); setRes(null); }} title="Which model answers the question">
           <option value="published">Published v{model.published_version}</option>
           <option value="draft" disabled={!csId}>Draft {csId || "(no change set)"}</option>
@@ -128,17 +139,31 @@ export function Verify() {
         <Button type="submit" variant="primary" disabled={busy}>{busy ? "…" : "Ask"}</Button>
       </form>
       <div className="chips">
-        {(domain?.example_questions || []).map((q: string) => (
-          <Button key={q} className="chip" onClick={() => { setQuestion(q); setOverrides({}); run(q, {}); }}>{q}</Button>
+        {examples.map((q: string) => (
+          <Button key={q} className="chip" onClick={() => { setQuestion(q); setOverrides({}); setPick({}); run(q, {}, undefined, {}); }}>{q}</Button>
         ))}
       </div>
-      {res?.error && <Alert tone="danger">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</Alert>}
+      {res?.suggestions?.length > 0 && <Card className="suggestions" aria-labelledby="suggestions-title">
+        <h2 id="suggestions-title">Did you mean…</h2>
+        <p className="muted small">These approved questions are close to yours. Choose one to run its reviewed SQL.</p>
+        <ul className="suggestion-list">{res.suggestions.map((s: any) => <li key={s.name}>
+          <div className="grow">
+            <div className="suggestion-question">{s.question}</div>
+            <div className="muted small">{[s.label, s.why, s.inputs?.length ? `asks for ${s.inputs.join(", ")}` : ""].filter(Boolean).join(" · ")}</div>
+          </div>
+          <Button size="small" disabled={busy} onClick={() => choose({ verified_query: s.name })}>Run this query</Button>
+        </li>)}</ul>
+        <Button variant="text" disabled={busy} onClick={() => choose({ route: "catalog" })}>None of these, answer from the catalog</Button>
+      </Card>}
+      {res?.error && !res.suggestions?.length && <Alert tone="danger">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</Alert>}
       {!!res?.inputs?.length && <form className="card row gap wrap" onSubmit={e => {e.preventDefault();run();}}>
         {res.inputs.map(p => <Field key={p.name}>{p.label} <input required type={p.type === "integer" ? "number" : "text"}
           value={parameters[p.name] ?? ""} onChange={e => setParameters({...parameters,[p.name]:p.type === "integer" ? Number(e.target.value) : e.target.value})}/></Field>)}
-        <Button type="submit" variant="primary" disabled={busy}>Run approved query</Button></form>}
+        <Button type="submit" variant="primary" disabled={busy}>Run {pick.verified_query ? "this" : "approved"} query</Button></form>}
       {res && !res.error && (
         <>
+          {res.approved === false && <Alert tone="warning" role="status"><b>Unapproved draft.</b> This verified query has no release approval
+            for its current definition. Use the answer to test the draft only.</Alert>}
           <Card>
             <h3>Interpretation <span className="muted small">({res.planner} planner, {target === "draft" ? `draft ${csId}` : `v${res.model_version}`})</span></h3>
             <ol className="steps">
@@ -170,6 +195,8 @@ export function Verify() {
                 </li>
               ))}
             </ol>
+            {res.routing && <div className="routing-line small"><span className="muted">Routed to</span> {routedTo ?? "the catalog"}
+              <span className="muted"> · {res.routing.reason}</span></div>}
             {res.notes.map((n: string, i: number) => <div key={i} className="muted small"><Info className="inline-icon" aria-hidden="true" /> {n}</div>)}
             {Object.keys(overrides).length > 0 && (
               <div className="override-bar small">
@@ -202,7 +229,7 @@ export function Verify() {
             <div className="row between">
               <h3>Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h3>
               <span className="row gap">
-                {user.role !== "viewer" && res.planner !== "published_recipe" && <Button variant="primary" size="small" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as a test</Button>}
+                {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button variant="primary" size="small" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as a test</Button>}
                 <Button size="small" onClick={() => setReport({ step: null })}>Something is wrong — report</Button>
               </span>
             </div>

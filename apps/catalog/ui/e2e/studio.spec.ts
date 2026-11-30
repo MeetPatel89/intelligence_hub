@@ -100,6 +100,22 @@ test("review both imported queries, restore the session, publish and answer", as
   await question.getByRole("button").click();
   await expect(page.locator("main")).toContainText("published_recipe");
   await expect(page.locator("main tbody td").last()).toHaveText("2");
+  await expect(page.locator(".routing-line")).toContainText("matches an approved wording");
+  // Another wording offers the approved question first; it runs once chosen.
+  await question.locator("input").fill("Count the active agent licenses");
+  await question.getByRole("button").click();
+  const offer = page.getByRole("region", {name: "Did you mean…"});
+  await expect(offer).toContainText("How many active agent licenses are there?");
+  expect((await new AxeBuilder({page}).include("main").analyze()).violations).toEqual([]);
+  await offer.getByRole("button", {name: "Run this query"}).first().click();
+  await expect(page.locator(".routing-line")).toContainText("You chose this verified query");
+  await expect(page.locator("main tbody td").last()).toHaveText("2");
+  // A new wording forgets the choice and offers the approved question again; declining answers from datasets.
+  await question.locator("input").fill("Count active agent licenses");
+  await question.getByRole("button").click();
+  await page.getByRole("button", {name: "None of these, answer from the catalog"}).click();
+  await expect(offer).toBeHidden();
+  await expect(page.locator("main")).not.toContainText("published_recipe");
   await page.setViewportSize({width:390,height:844});
   await page.goto("/#/studio");
   await expect(page.getByRole("heading",{name:"Knowledge Studio"})).toBeVisible();
