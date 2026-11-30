@@ -8,9 +8,9 @@ export const OBJECT_PAGES = {
   relationships: { kind: "relationship", title: "Relationships", empty: "No relationships yet. Drag between fields in the Model view to relate two datasets.",
     create: { path: "model", label: "Relate in Model view" } },
   metrics: { kind: "metric", title: "Metrics", empty: "No metrics yet. Create one, or let Knowledge Studio propose them from reviewed SQL.",
-    create: { path: "studio/create", label: "+ Metric" } },
+    create: { path: "studio/create?type=metric", label: "+ Metric" } },
   values: { kind: "value_mapping", title: "Value mappings", empty: "No value mappings yet. They translate stored codes into business labels.",
-    create: { path: "domain", label: "Edit on the domain page" } },
+    create: { path: "studio/create?type=value_mapping", label: "+ Value mapping" } },
   queries: { kind: "verified_query", title: "Verified queries", empty: "No verified queries yet. Add reviewed SQL in Knowledge Studio.",
     create: { path: "studio/import", label: "+ Add queries" } },
 } as const;
