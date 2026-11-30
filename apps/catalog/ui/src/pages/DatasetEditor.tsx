@@ -82,7 +82,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
         {/* Fields without a type are saved with their source column's type, the default the page already shows. */}
         <Button variant="primary" size="small" onClick={() => edit(kind, ds.name, withSourceTypes(d, columns))}>{proposed || "Save to change set"}</Button>
       </SaveBar>}
-      {distinctFields && <DistinctDialog ds={withSourceTypes(d, columns)} initial={distinctFields} onClose={() => setDistinctFields(null)} />}
+      {distinctFields && <DistinctDialog ds={withSourceTypes(d, columns)} initial={distinctFields} dirty={dirty} onClose={() => setDistinctFields(null)} />}
     </Page>
   );
 }

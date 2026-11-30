@@ -20,6 +20,8 @@ export type KeyCheck = {
   rows: number; source_rows: number; fields: string[]; keys: number | null; repeated: number | null; unique: boolean | null;
   /** Distinct rows across every field, when key values repeat: equal to `keys` when each repeat is an identical copy. */
   identical: number | null; examples: { values: any[]; rows: number }[];
+  /** Fields outside the key that tell repeated rows apart; `completes` when adding the field makes the key unique. */
+  differences: { field: string; groups: number; completes: boolean }[];
 };
 
 /** The source table's columns, from metadata alone (no rows are counted), read again when the table changes. */
@@ -69,3 +71,9 @@ export function useKeyCheck(kind: string, body: any, fields: string[], enabled =
 }
 
 export const count = (n: number, one: string, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** "A", "A and B", "A, B and C"; past four items, the first three and how many more. */
+export function listOf(items: string[], noun = "more field") {
+  if (items.length > 4) return `${items.slice(0, 3).join(", ")} and ${count(items.length - 3, noun)}`;
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}

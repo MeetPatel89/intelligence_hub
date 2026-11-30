@@ -4,7 +4,7 @@ import { Tokens } from "../../ui/Tokens";
 import { CodeEditor } from "../../ui/CodeEditor";
 import { useApp } from "../../state";
 import { expressionText } from "../../model";
-import { count, useKeyCheck, type KeyCheck, type TabProps } from "./shared";
+import { count, listOf, useKeyCheck, type KeyCheck, type TabProps } from "./shared";
 
 /** What the dataset is: its meaning, its grain (what one row is and which fields tell rows apart) and what an answer shows. */
 export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabProps) {
@@ -60,7 +60,8 @@ export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabPr
             onChange={primary_key => set({ primary_key })} />
         </div>
         <GrainVerdict d={d} kind={kind} state={key} fields={d.fields}
-          countOnce={() => setD({ ...d, distinct: true })} openDistinct={() => openDistinct(d.primary_key)} />
+          countOnce={() => setD({ ...d, distinct: true })} openDistinct={() => openDistinct(d.primary_key)}
+          addToKey={field => set({ primary_key: [...d.primary_key, field] })} />
         {d.distinct && <p className="small grain-note">
           <span>Identical source rows are counted once (the dataset reads <code>SELECT DISTINCT</code> over its fields)
             {key.result && <>: {count(key.result.source_rows, "source row")} → {count(key.result.rows, "row")}</>}.</span>
@@ -100,9 +101,9 @@ export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabPr
 }
 
 /** Whether the key fields pick out one row, checked against the data; when they do not, the fix that fits the data. */
-function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct }: {
+function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct, addToKey }: {
   d: any; kind: string; state: { result?: KeyCheck; error?: string; loading: boolean }; fields: any[];
-  countOnce: () => void; openDistinct: () => void;
+  countOnce: () => void; openDistinct: () => void; addToKey: (field: string) => void;
 }) {
   const r = state.result;
   const label = (name: string) => fields.find(f => f.name === name)?.label ?? name;
@@ -122,10 +123,14 @@ function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct }: {
       <p>Each of the {count(r.rows, "row")} has its own {n === 1 ? "value of" : "combination of"} {these}. One row per key.</p></div>;
   } else {
     const copies = r.identical === r.keys;
+    const differ = r.differences ?? [];
+    const completing = differ.find(x => x.completes);
     body = <div className={copies ? "verdict warn" : "verdict bad"}><CircleAlert aria-hidden="true" /><div className="verdict-body">
       <p><b>{count(r.repeated ?? 0, n === 1 ? "value" : "combination")} of {these} {r.repeated === 1 ? "appears" : "appear"} on more than one row</b>
         {" "}({count(r.rows, "row")}, but only {count(r.keys ?? 0, "distinct key")}).
-        {copies ? " Those rows are identical copies of each other." : " Those rows differ in other fields."}</p>
+        {copies ? " Those rows are identical copies of each other."
+          : differ.length ? ` Those rows differ in ${listOf(differ.map(x => label(x.field)))}.`
+          : " Those rows differ in other fields."}</p>
       {r.examples.length > 0 && <div className="mini-table-wrap"><table className="mini-table" aria-label="Most repeated key values">
         <thead><tr>{d.primary_key.map((k: string) => <th key={k} scope="col">{label(k)}</th>)}<th scope="col" className="numeric">Rows</th></tr></thead>
         <tbody>{r.examples.map((e, i) => <tr key={i}>
@@ -138,7 +143,10 @@ function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct }: {
       </> : <>
         <p>Either:</p>
         <ul className="fix-list">
-          <li><b>Add the field that tells those rows apart</b> to the key, when each of them is a real, separate record.</li>
+          <li><b>Add the field that tells those rows apart</b> to the key, when each of them is a real, separate record.
+            {completing ? <> {label(completing.field)} does: every repeated row has its own value of it.
+              <div><Button size="small" onClick={() => addToKey(completing.field)}>Add {label(completing.field)} to the key</Button></div></>
+              : differ.length > 0 && " No single field does that on its own; it may take several."}</li>
           {kind === "dataset" && <li><b>Count each combination once.</b> When the business counts {these} once however often the source repeats
             them (<code>SELECT COUNT(*) FROM (SELECT DISTINCT …)</code>), make a dataset of just these fields with one row per combination.
             <div><Button size="small" onClick={openDistinct}>New dataset, one row per combination…</Button></div></li>}
@@ -148,3 +156,4 @@ function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct }: {
   }
   return <div role="status" aria-live="polite" aria-label="Key check">{body}</div>;
 }
+

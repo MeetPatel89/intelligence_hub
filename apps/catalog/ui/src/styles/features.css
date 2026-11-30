@@ -375,6 +375,10 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .mini-table .numeric { text-align: right; }
 .grain-note { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: baseline; margin: 0; color: var(--text-muted); }
 .sql-preview { display: block; padding: var(--space-2); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: var(--text-xs); white-space: pre-wrap; word-break: break-word; }
+.parent-update { display: grid; gap: var(--space-3); border-top: var(--line) solid var(--border); padding-top: var(--space-4); }
+.parent-update legend { float: left; width: 100%; padding: 0; }
+.parent-update legend + * { clear: both; }
+.parent-update p { margin: 0; }
 .value-label { color: var(--text); }
 .values-block { display: flex; flex-direction: column; gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: var(--line) solid var(--border); }
 .values-block h3 { margin: 0; font-size: var(--text-md); }

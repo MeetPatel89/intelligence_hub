@@ -88,10 +88,12 @@ the answer columns and the source. **Grain** is what one row is plus the key fie
 checked against the unsaved draft as they are picked. When key values repeat it shows
 the most repeated ones and the fix that fits: identical copies can be counted once in
 place, while rows that differ need a key field that tells them apart or a dataset
-with one row per combination.
+with one row per combination. The verdict names the fields the repeated rows differ in,
+and offers to add the one that completes the key.
 `POST /api/technical/key_check {dataset | body+kind, fields, cs_id}` returns the
 dataset's `rows` and `source_rows` (before de-duplication), the distinct key values and
-how many repeat, `identical` (distinct rows across every field) and `examples`. **Fields** is a
+how many repeat, `identical` (distinct rows across every field), `examples` and
+`differences` (`{field, groups, completes}` for each other field the repeated rows differ in). **Fields** is a
 searchable list beside the selected field: its definition, its values in the data as a
 ranked list with each value's share of rows (`POST /api/technical/profile` takes `top`
 up to 200 and an unsaved `body`), and its value mapping. A field without a data type
@@ -105,7 +107,13 @@ When the source repeats rows and the business counts each combination once, the
 grain check offers **Count identical rows once** (`distinct: true`) or **New dataset,
 one row per combination…**. **New dataset of distinct rows** in the page header opens
 the same form to create a second dataset over the same table from picked fields,
-without writing SQL.
+without writing SQL. When the picked fields repeat in the original dataset, the form
+also updates that dataset, which otherwise keeps claiming the same grain: it suggests a
+new name ("… (records)"), what one of its rows is, a key that is unique for those rows
+(the picked fields plus the field that completes them) and a line in its description
+pointing to the new dataset for counting. It also adds a many-to-one relationship
+from the original to the new dataset on the picked fields. The new dataset, the update
+and the relationship land in the same change set; the update can be switched off.
 
 To create a base query, choose **+ Base query** on the Datasets page or
 **Base query** in Knowledge Studio's **Create object**. **Save as base query**

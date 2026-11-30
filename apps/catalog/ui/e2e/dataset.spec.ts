@@ -51,7 +51,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   const verdict = page.getByRole("status", { name: "Key check" });
   await keyFields.getByRole("combobox").selectOption(name("PRODUCER_USERID_C"));
   await expect(verdict).toContainText(`2 values of ${label("PRODUCER_USERID_C")} appear on more than one row`);
-  await expect(verdict).toContainText("Those rows differ in other fields.");
+  await expect(verdict).toContainText("Those rows differ in ");
   await expect(verdict.getByRole("table", { name: "Most repeated key values" })).toContainText("A3225170");
   await keyFields.getByRole("combobox").selectOption(name("AUDIT"));
   await expect(verdict).toContainText("1 combination of these 2 fields appears on more than one row");
@@ -121,16 +121,23 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   // With every field kept, the rows sharing those six values differ elsewhere: the fix is a second dataset with one row
   // per combination, the business grain, without SQL.
   for (const column of grain) await keyFields.getByRole("combobox").selectOption(name(column));
-  await expect(verdict).toContainText("Those rows differ in other fields.");
+  await expect(verdict).toContainText(`Those rows differ in ${label("AUDIT")} and ${label("AGENT_AGENCY_LIC_ID_C")}.`);
   await shot(page, "grain-differ");
   await verdict.getByRole("button", { name: "New dataset, one row per combination…" }).click();
   const dialog = page.getByRole("dialog", { name: "New dataset of distinct rows" });
   await expect(dialog.getByRole("group", { name: "Grain fields" }).getByRole("listitem")).toHaveCount(grain.length);
   await dialog.getByLabel("Name", { exact: true }).fill("License status periods");
   await dialog.getByLabel("One row is…").fill("One status period of a producer's license in a state");
-  await expect(dialog.getByRole("status")).toHaveText("6 source rows → 3 rows");
+  await expect(dialog.getByRole("status", { name: "Rows" })).toHaveText("6 source rows → 3 rows");
+  // The dataset it came from is described as the records behind the new grain, keyed by the field that tells the
+  // repeats apart, and linked to the new dataset.
+  const parent = dialog.getByRole("group", { name: "Also update Producer Licenses" });
+  await expect(parent).toContainText(`differ in ${label("AUDIT")} and ${label("AGENT_AGENCY_LIC_ID_C")}`);
+  await expect(parent.getByLabel("New name")).toHaveValue("Producer Licenses (records)");
+  await expect(parent.getByRole("group", { name: "Key fields of the records" }).getByRole("listitem")).toHaveCount(grain.length + 1);
+  await expect(parent.getByRole("status", { name: "Records key check" })).toHaveText("One row per key.");
   await shot(page, "distinct");
-  await dialog.getByRole("button", { name: "Create dataset" }).click();
+  await dialog.getByRole("button", { name: "Create and update" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "License status periods" })).toBeVisible();
   await expect(page.getByText("Distinct rows", { exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Key check" })).toContainText("Each of the 3 rows has its own combination of these 6 fields.");
@@ -139,6 +146,12 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   const answer = await json(await request.post("/api/ask", { headers: developer, data: { cs_id: cs,
     query: { type: "rows", dataset: "license_status_periods", count: {} } } }));
   expect(answer.rows).toEqual([[3]]);
+  const records = elements.dataset[id];
+  expect(records.label).toBe("Producer Licenses (records)");
+  expect(records.primary_key.slice(0, grain.length)).toEqual(grain.map(name));
+  expect(records.description).toContain("To count each status period of a producer's license in a state once, use License status periods.");
+  expect(elements.relationship[`${id}_to_license_status_periods`]).toMatchObject({ from: id, to: "license_status_periods",
+    from_columns: grain.map(name), to_columns: grain.map(name), cardinality: "many_to_one" });
 
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto(`/#/datasets/${id}?tab=Fields`);
