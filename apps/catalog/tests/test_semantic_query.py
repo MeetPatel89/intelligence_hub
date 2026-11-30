@@ -190,3 +190,70 @@ def test_distinct_survives_files_and_strict_ossie():
     imported = {(d["kind"], d["id"]): d["body"] for d in ossie.import_document(ossie.read(ossie.dump(doc)))[0]}
     assert imported[("dataset", "state_statuses")]["distinct"] is True
     assert "distinct" not in imported[("dataset", "licenses")]
+
+
+def termination_dates(**filt):
+    result = run(dataset="licenses", filters=[{"field": "termination_date", **filt}], columns=["termination_date"],
+                 limit=5000)
+    return [row[0] for row in result["rows"]], result
+
+
+def test_date_filters_bind_iso_dates_and_compare_by_day():
+    dates, _ = termination_dates(op="not_null")
+    known = sorted(dates)
+    distinct = sorted(set(known))
+    low, high = distinct[len(distinct) // 4], distinct[3 * len(distinct) // 4]
+    inside, result = termination_dates(op="between", values=[low, high])
+    assert inside and all(low <= d <= high for d in inside) and result["params"] == [low, high]
+    assert sorted(inside) == [d for d in known if low <= d <= high]
+    # Reversed bounds are put in order and the interpretation says so.
+    swapped, result = termination_dates(op="between", values=[high, low])
+    assert sorted(swapped) == sorted(inside) and "reverse order" in result["steps"][1]["text"]
+    for op, keep in (("gt", lambda d: d > low), ("gte", lambda d: d >= low), ("lt", lambda d: d < low),
+                     ("lte", lambda d: d <= low)):
+        assert sorted(termination_dates(op=op, values=[low])[0]) == [d for d in known if keep(d)], op
+    with pytest.raises(PlanError, match=r"Termination date: expected a date as YYYY-MM-DD, got '1st September 2025'"):
+        termination_dates(op="gte", values=["1st September 2025"])
+    with pytest.raises(PlanError, match="expected a date"):
+        termination_dates(op="eq", values=["2025-02-30"])
+
+
+def date_time_model():
+    model = store.published_model().copy()
+    ds = model.dataset("licenses")
+    for f in ds["fields"]:
+        if f["name"] == "termination_date":
+            f["datatype"] = "DateTime"
+    ds["fields"].append({"name": "row_count", "label": "Row count", "expression": {"sql": "1"}, "datatype": "Integer"})
+    return model
+
+
+def test_a_date_on_a_date_time_field_covers_the_whole_day():
+    model = date_time_model()
+    sql = compile_query(RowsQuery(dataset="licenses", filters=[
+        {"field": "termination_date", "op": "between", "values": ["2025-09-01", "2025-12-31"]}]), model, "sqlite")
+    assert sql["params"] == ["2025-09-01", "2026-01-01"] and ">= ?" in sql["sql"] and "< ?" in sql["sql"]
+    on = compile_query(RowsQuery(dataset="licenses", filters=[
+        {"field": "termination_date", "op": "eq", "values": ["2025-09-01"]}]), model, "sqlite")
+    assert on["params"] == ["2025-09-01", "2025-09-02"]
+    upto = compile_query(RowsQuery(dataset="licenses", filters=[
+        {"field": "termination_date", "op": "lte", "values": ["2025-09-01"]}]), model, "sqlite")
+    assert upto["params"] == ["2025-09-02"] and "< ?" in upto["sql"]
+    exact = compile_query(RowsQuery(dataset="licenses", filters=[
+        {"field": "termination_date", "op": "gte", "values": ["2025-09-01T08:30:00"]}]), model, "sqlite")
+    assert exact["params"] == ["2025-09-01 08:30:00"]
+    # SQL Server compares typed parameters with the column.
+    tsql = compile_query(RowsQuery(dataset="licenses", filters=[
+        {"field": "termination_date", "op": "between", "values": ["2025-09-01", "2025-12-31"]}]), model, "tsql")
+    assert "CAST(? AS DATETIME2)" in tsql["sql"]
+
+
+def test_numbers_and_booleans_are_checked_against_the_field_type():
+    model = date_time_model()
+    sql = compile_query(RowsQuery(dataset="licenses", filters=[{"field": "row_count", "op": "gt", "values": ["3"]}]),
+                        model, "tsql")
+    assert sql["params"] == [3] and "CAST(? AS BIGINT)" in sql["sql"]
+    with pytest.raises(PlanError, match="Row count: expected a whole number, got 2.5"):
+        compile_query(RowsQuery(dataset="licenses", filters=[{"field": "row_count", "op": "eq", "values": [2.5]}]), model)
+    with pytest.raises(PlanError, match="expected a number, got 'many'"):
+        compile_query(RowsQuery(dataset="licenses", filters=[{"field": "row_count", "op": "lt", "values": ["many"]}]), model)

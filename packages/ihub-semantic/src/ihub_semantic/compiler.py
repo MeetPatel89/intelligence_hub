@@ -118,15 +118,87 @@ def value_label(model: Model, ds: dict, field_name: str, literal) -> str:
 
 
 class _Params:
-    def __init__(self):
+    def __init__(self, dialect: str | None = None):
         self.values: list = []
+        self.dialect = dialect
+        self.remarks: dict[int, str] = {}
 
-    def mark(self, value) -> exp.Placeholder:
+    def mark(self, value, cast: str | None = None) -> exp.Expression:
         self.values.append(value)
-        return exp.Placeholder(this=f"{MARK}{len(self.values) - 1}")
+        node = exp.Placeholder(this=f"{MARK}{len(self.values) - 1}")
+        if cast and self.dialect == "tsql":
+            # SQL Server compares a typed parameter, not text, with a date or number column.
+            return exp.Cast(this=node, to=exp.DataType.build(cast, dialect="tsql"))
+        return node
+
+    def remark(self, flt: Filter) -> str:
+        return self.remarks.get(id(flt), "")
 
 
-def _filter_tree(alias: str, flt: Filter, params: _Params) -> exp.Expression:
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DATETIME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?$")
+NUMERIC = {"Integer": "BIGINT", "Decimal": "DECIMAL(38, 10)", "Float": "FLOAT"}
+DAY_TYPES = {"Date": "DATE", "DateTime": "DATETIME2", "DateTimeTz": "DATETIMEOFFSET"}
+RANGE_OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "between")
+
+
+def _typed(f: dict, flt: Filter, value):
+    """A filter value as the field's data type needs it, or a PlanError that names the expected form."""
+    datatype = (f or {}).get("datatype")
+    label = (f or {}).get("label") or flt.field
+    if datatype in ("Integer", "Decimal", "Float"):
+        if isinstance(value, bool):
+            raise PlanError(f"Filter on {label}: expected a number, got {value!r}")
+        try:
+            number = float(value) if not isinstance(value, (int, float)) else value
+        except (TypeError, ValueError):
+            raise PlanError(f"Filter on {label}: expected a number, got {value!r}") from None
+        if datatype == "Integer":
+            if float(number) != int(float(number)):
+                raise PlanError(f"Filter on {label}: expected a whole number, got {value!r}")
+            return int(float(number))
+        return number
+    if datatype == "Boolean":
+        text = str(value).strip().casefold()
+        if text in ("true", "1", "yes"):
+            return True
+        if text in ("false", "0", "no"):
+            return False
+        raise PlanError(f"Filter on {label}: expected true or false, got {value!r}")
+    if datatype in DAY_TYPES:
+        text = str(value).strip()
+        if DATE_RE.match(text) and _valid_date(text):
+            return text
+        m = DATETIME_RE.match(text)
+        if m and datatype != "Date" and _valid_date(m[1]):
+            return f"{m[1]} {m[2]}" + (m[3] or "")
+        form = "YYYY-MM-DD" if datatype == "Date" else "YYYY-MM-DD or YYYY-MM-DD HH:MM:SS"
+        raise PlanError(f"Filter on {label}: expected a date as {form}, got {value!r}")
+    return value
+
+
+def _reversed(low, high) -> bool:
+    try:
+        return low > high
+    except TypeError:
+        return False
+
+
+def _valid_date(text: str) -> bool:
+    from datetime import date
+    try:
+        date.fromisoformat(text)
+        return True
+    except ValueError:
+        return False
+
+
+def _next_day(text: str) -> str:
+    from datetime import date, timedelta
+    return (date.fromisoformat(text) + timedelta(days=1)).isoformat()
+
+
+def _filter_tree(alias: str, flt: Filter, params: _Params, f: dict | None = None) -> exp.Expression:
     col = _col(alias, flt.field)
     if flt.op == "is_null":
         return exp.Is(this=col, expression=exp.Null())
@@ -134,17 +206,53 @@ def _filter_tree(alias: str, flt: Filter, params: _Params) -> exp.Expression:
         return exp.not_(exp.Is(this=col, expression=exp.Null()))
     if not flt.values:
         raise PlanError(f"Filter on {flt.field} needs at least one value")
+    if flt.op == "between" and len(flt.values) != 2:
+        raise PlanError(f"Filter on {flt.field}: between needs two values")
+    if flt.op not in ("in", "not_in", "between", "like") and len(flt.values) != 1:
+        raise PlanError(f"Filter on {flt.field}: {flt.op} takes one value")
+    datatype = (f or {}).get("datatype")
+    if flt.op != "like":
+        values = [_typed(f, flt, v) for v in flt.values]
+        if flt.op == "between" and _reversed(*values):
+            values.reverse()
+            params.remarks[id(flt)] = " (the bounds were given in reverse order)"
+        flt.values = values
+    cast = NUMERIC.get(datatype) or DAY_TYPES.get(datatype)
+    day = datatype in ("DateTime", "DateTimeTz")
+
+    def whole_day(v) -> bool:
+        return day and isinstance(v, str) and bool(DATE_RE.match(v))
+
+    def mark(v):
+        return params.mark(v, cast)
+
+    def on_day(v) -> exp.Expression:
+        # A date alone on a date-time field means the whole day: from its midnight up to the next one.
+        return exp.and_(exp.GTE(this=col.copy(), expression=mark(v)), exp.LT(this=col.copy(), expression=mark(_next_day(v))))
     if flt.op in ("in", "not_in"):
-        node = col.isin(*(params.mark(v) for v in flt.values))
+        if any(whole_day(v) for v in flt.values):
+            node = exp.or_(*(on_day(v) if whole_day(v) else exp.EQ(this=col.copy(), expression=mark(v)) for v in flt.values))
+            node = exp.paren(node)
+        else:
+            node = col.isin(*(mark(v) for v in flt.values))
         return exp.not_(node) if flt.op == "not_in" else node
     if flt.op == "between":
-        if len(flt.values) != 2:
-            raise PlanError(f"Filter on {flt.field}: between needs two values")
-        return exp.Between(this=col, low=params.mark(flt.values[0]), high=params.mark(flt.values[1]))
-    if len(flt.values) != 1:
-        raise PlanError(f"Filter on {flt.field}: {flt.op} takes one value")
+        low, high = flt.values
+        upper = (exp.LT(this=col.copy(), expression=mark(_next_day(high))) if whole_day(high)
+                 else exp.LTE(this=col.copy(), expression=mark(high)))
+        if whole_day(low) or whole_day(high):
+            return exp.paren(exp.and_(exp.GTE(this=col.copy(), expression=mark(low)), upper))
+        return exp.Between(this=col, low=mark(low), high=mark(high))
+    v = flt.values[0]
+    if whole_day(v):
+        if flt.op in ("eq", "ne"):
+            node = exp.paren(on_day(v))
+            return exp.not_(node) if flt.op == "ne" else node
+        if flt.op in ("gt", "lte"):
+            # After a day starts the next day; up to and including a day ends before the next one.
+            return (exp.GTE if flt.op == "gt" else exp.LT)(this=col, expression=mark(_next_day(v)))
     ops = {"eq": exp.EQ, "ne": exp.NEQ, "gt": exp.GT, "gte": exp.GTE, "lt": exp.LT, "lte": exp.LTE, "like": exp.Like}
-    return ops[flt.op](this=col, expression=params.mark(flt.values[0]))
+    return ops[flt.op](this=col, expression=params.mark(v) if flt.op == "like" else mark(v))
 
 
 OP_TEXT = {"in": "is", "not_in": "is not", "eq": "is", "ne": "is not", "gt": "is after", "gte": "is at least",
@@ -205,8 +313,8 @@ def _exists(model: Model, ds: dict, step: Related, alias: str, across, params: "
     rel, other, pairs, el = across(step.relationship)
     conds: list[exp.Expression] = [_col(alias, theirs).eq(_col("b", mine)) for mine, theirs in pairs]
     for flt in step.where:
-        _check_field(model, other, flt.field, "Related filter")
-        conds.append(_filter_tree(alias, flt, params))
+        f = _check_field(model, other, flt.field, "Related filter")
+        conds.append(_filter_tree(alias, flt, params, f))
     sub = exp.select(exp.Literal.number(1)).from_(exp.table_(_ident("ds_" + other["name"])).as_(alias))
     node = exp.Exists(this=sub.where(exp.and_(*conds)))
     ftext = " and ".join(_filter_text(model, other, f) for f in step.where)
@@ -223,7 +331,7 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
     if not ds:
         raise PlanError(f"Unknown dataset '{query.dataset}'")
     ds_ref = model.ref(ds["name"])
-    params = _Params()
+    params = _Params(dialect)
     ctes: dict[str, exp.Select] = {ds["name"]: source_tree(ds, dialect)}
     steps = [_start(ds, ds_ref)]
     where: list[exp.Expression] = []
@@ -232,10 +340,10 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
     grain = ds["row_meaning"] or ds["label"]
 
     for flt in query.filters:
-        _check_field(model, ds, flt.field, "Filter")
-        where.append(_filter_tree("b", flt, params))
+        f = _check_field(model, ds, flt.field, "Filter")
+        where.append(_filter_tree("b", flt, params, f))
         note = f" ({flt.resolved_from})" if flt.resolved_from else ""
-        steps.append({"kind": "filter", "text": f"Where {_filter_text(model, ds, flt)}{note}",
+        steps.append({"kind": "filter", "text": f"Where {_filter_text(model, ds, flt)}{params.remark(flt)}{note}",
                       "element": model.field_ref(ds["name"], flt.field)})
 
     across = _across(model, ds, ctes, dialect)
@@ -256,8 +364,8 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
         on: list[exp.Expression] = [_col(alias, theirs).eq(_col("b", mine)) for mine, theirs in pairs]
         tconds = []
         for flt in step.where:
-            _check_field(model, other, flt.field, "Related filter")
-            tconds.append(_filter_tree(alias, flt, params))
+            f = _check_field(model, other, flt.field, "Related filter")
+            tconds.append(_filter_tree(alias, flt, params, f))
         if keeps_grain:
             where.extend(tconds)
         else:
@@ -377,14 +485,14 @@ def compile_metric(query: MetricQuery, model: Model, dialect: str | None = None)
     if not ds:
         raise PlanError(f"Metric {metrics[0][1]['label']} refers to a missing dataset", f"metric:{metrics[0][1]['name']}")
     ds_ref = model.ref(ds["name"])
-    params = _Params()
+    params = _Params(dialect)
     ctes: dict[str, exp.Select] = {ds["name"]: source_tree(ds, dialect)}
     steps = [_start(ds, ds_ref)]
     where: list[exp.Expression] = []
     for flt in query.filters:
-        _check_field(model, ds, flt.field, "Filter")
-        where.append(_filter_tree("b", flt, params))
-        steps.append({"kind": "filter", "text": f"Where {_filter_text(model, ds, flt)}",
+        f = _check_field(model, ds, flt.field, "Filter")
+        where.append(_filter_tree("b", flt, params, f))
+        steps.append({"kind": "filter", "text": f"Where {_filter_text(model, ds, flt)}{params.remark(flt)}",
                       "element": model.field_ref(ds["name"], flt.field)})
     across = _across(model, ds, ctes, dialect)
     n = 0

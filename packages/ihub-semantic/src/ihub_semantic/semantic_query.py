@@ -127,6 +127,10 @@ def parse_query(data: dict) -> RowsQuery | MetricQuery | VerifiedCall:
 
 FILTER_TEXT = ('{"field": str, "op": "in"|"not_in"|"eq"|"ne"|"gt"|"gte"|"lt"|"lte"|"between"|"like"|"is_null"|'
                '"not_null", "values": [str|number]}')
+VALUE_RULES = ("Filter values follow the field type: stored codes for coded text, numbers for numeric fields, "
+               "true or false for booleans, and ISO dates (YYYY-MM-DD, or YYYY-MM-DD HH:MM:SS) for date fields. "
+               "A date on a date-time field means that whole day. between takes [low, high], both included. "
+               "gt means after and lt means before.")
 
 
 def schema_text(metrics: bool = True) -> str:
@@ -136,7 +140,7 @@ def schema_text(metrics: bool = True) -> str:
             '"include": [{"relationship": str, "columns": [str], "where": [filter]}], '
             '"count": null | {"group_by": [str]}, "order_by": [{"by": str, "desc": bool}], "limit": int}')
     if not metrics:
-        return rows
+        return f"{rows}. {VALUE_RULES}"
     metric = ('{"type": "metric", "metrics": [str], "dimensions": [str | {"field": str, "grain": "day"|"week"|'
               '"month"|"quarter"|"year"}], "filters": [filter], "related": [...], "order_by": [...], "limit": int}')
-    return f"{rows} or {metric}"
+    return f"{rows} or {metric}. {VALUE_RULES}"
