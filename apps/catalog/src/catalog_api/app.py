@@ -632,6 +632,18 @@ def put_layout(domain: str, body: LayoutIn, user=Depends(editor)):
     return store.put_layout(domain, positions, user["name"])
 
 
+@app.get("/api/ossie/{domain}")
+def ossie_export(domain: str, cs: str | None = None):
+    """The domain as a strict Apache Ossie document; our extra keys travel in `nonportable_extensions`."""
+    from ihub_semantic import ossie
+    try:
+        doc, _ = ossie.export_domain(store.get_model(cs), domain)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    return Response(ossie.dump(doc), media_type="application/yaml",
+                    headers={"Content-Disposition": f'attachment; filename="{domain}.ossie.yaml"'})
+
+
 @app.get("/api/export.zip")
 def export(cs: str | None = None):
     return Response(export_zip(store.get_model(cs)), media_type="application/zip",

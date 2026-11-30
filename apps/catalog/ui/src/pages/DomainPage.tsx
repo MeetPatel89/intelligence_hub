@@ -86,6 +86,9 @@ export function DomainPage() {
       <h3>Model as code</h3>
       <Toolbar>
         <Link variant="default" href={`/api/export.zip${qs({ cs: csId })}`}>Download catalog (YAML zip)</Link>
+        {Object.values<any>(model.elements.dataset || {}).concat(Object.values<any>(model.elements.base_query || {})).some(ds => ds.domain === domainId) &&
+          <Link variant="default" href={`/api/ossie/${encodeURIComponent(domainId)}${qs({ cs: csId })}`}
+            title="One strict Apache Ossie semantic model; catalog-only keys travel in nonportable_extensions">Download as Apache Ossie</Link>}
         <Button onClick={() => uploadInput.current?.click()}>Upload YAML / JSON / zip</Button>
         <input ref={uploadInput} type="file" hidden accept=".yaml,.yml,.json,.zip"
           onChange={e => e.target.files?.[0] && upload(e.target.files[0])} />

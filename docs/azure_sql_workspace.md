@@ -122,7 +122,7 @@ The persona selector controls the prototype's authoring roles. The Azure SQL con
 2. In **Knowledge Studio → Create object**, choose **Domain**, or use **Create domain** in the **Technical catalog** notice. You can also use **Domain → + New domain…** in the header.
 3. Enter a business-area name, such as `Producer licensing`. The app derives its ID from the name.
 4. The app selects the proposed domain and opens a change set if needed. Creating it from the notice keeps you on the same page with your SQL or table selection. Keep that change set active while building the domain.
-5. Open **Domain & values**, enter its purpose and save with **Save to change set**. You can add example questions as you decide which questions your model should support.
+5. Open **Domain & concepts**, enter its purpose and save with **Save to change set**. You can add example questions as you decide which questions your model should support.
 
 The active change set gives you a draft view of proposed definitions. The header's published option lets you view the last published version. You can build and inspect the draft before accepting its proposals.
 
@@ -167,9 +167,9 @@ The **Publish as draft dataset** action creates a local semantic definition. The
 
 For the supplied schema, `PRODUCER_KEY` has one row per user ID, while `PRODUCER_LICENSES` has one row per producer and license-line ID. `PRODUCER_LOA` contains association history, including removal dates. Check the full key and intended population before treating multiple association rows as multiple license lines. [Fixture table meanings](../data_reference_artefacts/producer_synthetic_data_reference_pack/01_data_dictionary.md)
 
-Open a dataset's **Relationships** tab to inspect or create relationships manually. The dialog lets you select the target dataset, all matching field pairs, additional conditions, cardinality and allowed uses. Run its data check to inspect uniqueness and matches. **Qualify** keeps records with a match, **Enrich** adds one matching record's details, and **Expand** returns related detail rows. These choices determine the result grain.
+Open a dataset's **Relationships** tab to inspect or create relationships manually. The dialog lets you select the target dataset, all matching field pairs, the cardinality and whether unmatched rows are kept. Run its data check to inspect uniqueness and matches. In Apache Ossie the `from` dataset is the many side. A question can keep the rows that have a match, keep those that have none, or add columns across the relationship. Cardinality decides whether adding columns keeps the result grain. The **Model view** draws the same relationships with crow's-foot ends.
 
-For conditions involving several tables together, review the extractor's query-backed dataset option. **Keep this query → Promote to a query-backed dataset** creates a semantic dataset backed by the reviewed SELECT. Give its outputs unique names and then set its row meaning and identity. Promotion can expose question filters as columns when the extractor recognizes them. Inspect the proposed SQL in the dataset's **Overview → Source (developer)** or **Code** tab before accepting it.
+For conditions involving several tables together, review the extractor's base query option. **Keep this query → Promote to a base query** creates a base query: an Ossie dataset whose source is the reviewed SELECT. Give its outputs unique names and then set its row meaning and identity. Promotion can expose question filters as columns when the extractor recognizes them. Inspect the proposed SQL in the dataset's **Overview → Source (developer)** or **Code** tab before accepting it.
 
 ## Create canonical value mappings
 
@@ -188,7 +188,7 @@ Inspect the **Value mappings** finding and choose its value-set action. Then ope
 
 Use the same flow with your trusted status queries. For this fixture, license status `7011` means Terminated and `7013` means Active. Individual contract status `'93874864'` means Terminated and `'9992143'` means Completed in the baseline encoding. Each field needs the mapping for its own domain. The reference pack provides the full lists and their provenance. [Canonical values and literal mappings](../data_reference_artefacts/producer_synthetic_data_reference_pack/02_value_mappings.md)
 
-Under **Keep this query**, **Save as reference query (evidence)** proposes the SQL, dialect and question in the active change set. Use the query picker's **Saved queries** group to reopen a reference query from the active domain, including one staged in the current draft. **Promote to a query-backed dataset** additionally makes the result usable as a dataset.
+Under **Keep this query**, **Save as a draft verified query** proposes the SQL, dialect and question in the active change set. A draft is not used to answer questions until Knowledge Studio validates it. Use the query picker's **Saved queries** group to reopen a verified query from the active domain, including one staged in the current draft. **Promote to a base query** additionally makes the result queryable with any filters.
 
 ## Discuss a workbench finding
 
@@ -205,7 +205,7 @@ To stage a change, send a new message naming the option, for example, “Propose
 5. Fix validation errors and conflicts, and decide all pending proposals. Inspect any failing verified examples.
 6. As reviewer, click **Publish**. The first publication produces version 1, and the header returns to the published model.
 
-The dataset editor's **Code** tab offers YAML editing through the UI. Saving creates proposals. You can also download the catalog from **Domain & values → Download catalog (YAML zip)** to inspect or back up the definitions and SQL.
+Every object offers YAML and JSON views (the dataset editor's **Code** tab, and the panel beside the Model view and list pages), checked against the server as you type. Saving creates proposals. You can also download the catalog from **Domain & concepts → Download catalog (YAML zip)** to inspect or back up the definitions and SQL, or **Download as Apache Ossie** for one strict Ossie document per domain.
 
 ## Check natural-language answers after modeling
 

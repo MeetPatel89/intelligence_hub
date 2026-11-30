@@ -7,9 +7,81 @@ selects that extra as a required dependency because its default source is
 Azure SQL. Other library consumers can use SQLite with the base installation.
 
 A `Model` represents one published version or draft. Editors submit proposals to
-`store.py`. Validation and review precede publication. The planner produces a
-typed plan and the compiler resolves its dataset, field and relationship references.
+`store.py`. Validation and review precede publication. The planner proposes a
+typed `SemanticQuery` and the compiler resolves its references against the catalog.
 `runtime.py` executes that SQL through the selected source and records a trace.
+
+## Object model
+
+Objects follow [Apache Ossie](https://github.com/apache/ossie) (core-spec
+`0.3.0.dev0`) wherever Ossie defines the concept. Ossie keys are used verbatim:
+`name`, `source`, `primary_key`, `unique_keys`, `fields` with
+`expression: {sql, dialects}`, `datatype`, `dimension.is_time`, `ai_context`, and
+relationships with `from` (the many side), `to`, `from_columns` and `to_columns`.
+Keys Ossie does not define are plain extra keys. Documents carry
+`apiVersion: catalog/v2`. `models.py` holds the pydantic models and
+`json_schema()` exports them.
+
+| Layer | Kind | Notes |
+|---|---|---|
+| Business | `Domain`, `Concept` | A concept binds business meaning to catalog objects. |
+| Logical | `Dataset` | Fields over one physical table. |
+| Logical | `BaseQuery` | An Ossie dataset whose `source` is a reviewed SELECT. Its output columns are its fields, so it can be filtered, related and measured like a dataset. |
+| Logical | `Relationship` | `cardinality` (`many_to_one`, `one_to_one`, `many_to_many`) and `join_type` (`left_outer`, `inner`) are extra keys. Grain behaviour follows from them. |
+| Logical | `Metric` | An Ossie expression such as `COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A')`. `dataset` names its home dataset or base query. |
+| Logical | `ValueMapping` | Business labels for stored codes. A field links to it by `value_mapping`. |
+| Logical | `VerifiedQuery` | A vetted question and SQL that runs as written, in the shape of Snowflake's `verified_queries`. `parameters` declare `:name` placeholders with a reviewed default. An optional `semantic_query` is the typed equivalent, which validation compiles and compares but never executes. `status` is `draft`, `evidence`, `verified` or `retired`. |
+| Logical | `Test` | A question with the answer the catalog must keep giving. |
+
+`ai_context` holds `synonyms`, `instructions` and `examples`. Label and
+description stay the primary display and agent text, and `cards.py` builds the
+text retrieval and the planner see from both. `expressions.py` parses Ossie
+expressions with sqlglot, checks them against the portable subset (validated
+against Ossie's conformance fixtures) and renders them for the source dialect.
+
+Authored YAML refers to objects by bare name and to fields as `dataset.field`.
+System addresses such as certifications and decisions use `refs.py`
+(`dataset:licenses/fields/status`). `deps.py` is the single dependency walker
+used by validation, rename, cards, Studio drafts and release receipts.
+
+`files.py` writes and reads the catalog as one file per object
+(`<domain>/<folder>/<name>.yaml`). The app's `catalog export|validate|diff|apply`
+commands use it so a catalog can live in git and CI. SQLite change sets remain
+the system of record. `upgrade.py` converts `catalog/v1` bundles, and
+`migrate.py` upgrades a stored catalog in place after making a backup.
+`store.require_current()` refuses to start on an older format.
+
+### Apache Ossie export and import
+
+`ossie.py` writes one strict Ossie document per domain (`export_domain`) and
+reads one back (`import_document`) as objects ready for `files.propose`. Our
+extra keys travel in `nonportable_extensions` under the `INTELLIGENCE_HUB`
+vendor. Value mappings, verified queries, concepts and tests ride whole in the
+model's extension, so a round trip changes nothing. A document from another
+tool imports with the defaults the module docstring lists. The export report
+counts what moved, and the import report lists the defaults applied and other
+vendors' extensions it dropped. Ossie's field `label` is a categorization tag:
+import keeps it as `ai_context.category` and export restores it. The pydantic
+models mirror the vendored `ossie-schema.json`, and `test_ossie.py` compares
+them.
+
+## Typed contract
+
+`semantic_query.py` defines what an agent may ask for. Its `SemanticQuery` is
+a union discriminated by `type`:
+
+- `rows`: a dataset or base query with columns, filters, `related` (EXISTS or
+  NOT EXISTS across a relationship), `include` (columns across a
+  relationship), `count`, `distinct`, `order_by` and `limit`.
+- `metric`: metrics from one home dataset, with dimensions (home fields, or
+  `other.field` along a many-to-one path) and an optional time `grain`.
+- `verified`: a verified query by name, with parameter values.
+
+Filters are an AND-list of `{field, op, values}`. The engine resolves
+value-mapping labels to codes. `compiler.compile_semantic` builds one sqlglot
+tree and renders it for the source dialect with bound parameters. The model
+never writes executed SQL: the planner, the assistant's `run_query` tool and
+`POST /api/ask` all go through this contract.
 
 The public ClinVar snapshot and the modeling evaluation cases ship inside the wheel.
 The source databases, catalog history and credentials belong to the deployment.
@@ -77,7 +149,7 @@ Use `with ai.use(ai.Services(chat=model, embedder=encoder, store=vectors)):`
 around a request or test to supply implementations. Nested contexts restore
 the previous services on exit. The assistant enters its native tool loop when
 the model supports tools. The planner requests a JSON object, validates it
-against the typed plan, then checks it with the catalog compiler. Provider
+against `SemanticQuery`, then checks it with the catalog compiler. Provider
 errors give the assistant a categorized reply and the planner a rule-based
 fallback. The backend logs the exception. Human review and the proposal
 pipeline apply to every model.
@@ -103,18 +175,23 @@ from the domain wheel and lets the application own live provider selection.
 ## Query-first builder
 
 `ihub_semantic.studio` supports individual queries and durable batch sessions over the existing
-proposal store. Its version-one query definition extends `reference_query`.
-Rules and business concepts share normal catalog history and YAML export.
-Selective staging uses an ordinary change set and records the generated bodies and
-proposal IDs owned by each session. Only selected objects and their dependencies
-are merged into the current draft. `count_non_null` binds the counted column and
-its metric-specific population filters. The standalone analyzer retains scoped SQLGlot evidence. The compiler binds
-approved fields, vocabularies, predicates, matching rules and metric grain.
+proposal store. Each reviewed query becomes a `VerifiedQuery`, and lowering
+(`studio/modeling.py`) turns what it can express into catalog objects:
+relationships for joins, metrics for counts (a column count becomes
+`COUNT(x) FILTER (WHERE ...)`, a distinct-tuple count a base query plus a
+`COUNT(*)` metric) and a `semantic_query` for the verified query. Approved
+literal inputs become `:name` parameters whose reviewed value is the default.
+Generated names describe what an object contains. Selective staging uses an
+ordinary change set and records the generated bodies and proposal IDs owned by
+each session. Only selected objects and their dependencies are merged into the
+current draft. The standalone analyzer retains scoped SQLGlot evidence.
 Checkpoints and immutable artifacts live in additional SQLite tables created
 by `store.init()`. Published recipe execution requires an exact approval
 receipt and current source bindings. The source adapter's `metadata(names)`
 operation discovers specified tables and views without sampling their rows.
 Studio uses `render_reviewed` for reference comparisons and approved execution.
+Validation compares the reference result with the parameterized SQL and with the
+compiled `semantic_query`, by typed values and column position.
 On SQL Server it binds physical names while preserving the submitted T-SQL
 expressions. Comparison reports record the input dialect and execution engine.
 The [Studio guide](../../docs/knowledge_studio.md) includes the supported SQL

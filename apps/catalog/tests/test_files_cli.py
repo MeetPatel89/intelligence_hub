@@ -95,3 +95,35 @@ def test_catalog_v1_files_are_upgraded_on_import():
     assert by_kind["test"] == set(published.elements["test"])
     relationship = next(d["body"] for d in parsed if d["id"] == "covers_product_line")
     assert relationship == published.relationship("covers_product_line")
+
+
+def test_ossie_export_and_import_through_the_cli(tmp_path):
+    import json
+
+    def cli(*args):
+        return subprocess.run([sys.executable, "-m", "catalog_api.cli", "ossie", *args], capture_output=True, text=True)
+
+    path = tmp_path / "licensing.ossie.yaml"
+    run = cli("export", "--domain", "producer_licensing", "--out", str(path))
+    assert run.returncode == 0, run.stderr
+    assert path.read_text().startswith("version: 0.3.0.dev0\nname: producer_licensing\n")
+    assert json.loads(run.stderr.splitlines()[-1])["domain"] == "producer_licensing"
+
+    run = cli("import", str(path), "--dry-run")
+    assert run.returncode == 0 and run.stdout == "", run.stdout + run.stderr  # a round trip changes nothing
+
+    path.write_text(path.read_text().replace("label: License ID", "label: License identifier", 1))
+    run = cli("import", str(path), "--dry-run")
+    assert run.stdout.split() == ["update", "dataset:licenses"], run.stdout + run.stderr
+    run = cli("import", str(path), "--title", "Ossie edit")
+    assert run.returncode == 0, run.stderr
+    cs = json.loads(run.stdout)["change_set_id"]
+    assert store.get_model(cs).field("licenses", "license_id")["label"] == "License identifier"
+    assert store.published_model().field("licenses", "license_id")["label"] == "License ID"
+
+    every = cli("export", "--out", str(tmp_path / "all"))
+    assert every.returncode == 0 and (tmp_path / "all/producer_licensing.ossie.yaml").exists(), every.stderr
+
+    path.write_text("version: '0.1'\nname: x\ndatasets: []\n")
+    bad = cli("import", str(path))
+    assert bad.returncode == 1 and "version" in bad.stderr

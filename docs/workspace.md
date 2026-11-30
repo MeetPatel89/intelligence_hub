@@ -126,7 +126,7 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
 `CatalogProvider` owns the editor and its last extraction. The per-profile
 `<profile>.workbench` browser storage entry holds only SQL, dialect and question.
 The SQL evidence panel keeps quick decisions in memory. Studio sessions persist their findings and decisions on the server. The query picker's saved entries come from
-`model.elements.reference_query` in the selected domain and change set.
+`model.elements.verified_query` in the selected domain and change set.
 
 `GET /api/model` includes `cs_id` and a `draft_revision` fingerprint of the
 model elements. Returning to SQL evidence checks the current revision. The
@@ -303,6 +303,58 @@ The modeling evaluator launches a fresh process and temporary database. Its
 default checks are deterministic. Add `--output report.json` to save its
 assertions and fingerprints. Use `--llm` for an explicitly configured live
 tool-capable model.
+
+## Catalog as code
+
+SQLite change sets are the system of record, and the catalog also reads and
+writes a directory with one YAML file per object, so it can live in git and CI.
+Every document carries `apiVersion: catalog/v2` and a `kind`. Long SQL moves to
+a sibling `.sql` file.
+
+```text
+catalog/
+  producer_licensing/
+    domain.yaml
+    datasets/licenses.yaml
+    base_queries/...
+    relationships/license_held_by_producer.yaml
+    metrics/active_licenses.yaml
+    value_mappings/license_status.yaml
+    verified_queries/...
+```
+
+```bash
+uv run catalog export ./catalog              # the published model, or --cs CS-ID for a draft
+uv run catalog validate ./catalog            # offline; add --physical to check the source
+uv run catalog diff ./catalog --exit-code    # what the files would change (1 when they differ)
+uv run catalog apply ./catalog --title "..." # proposals in a new or --cs change set; nothing publishes
+```
+
+Export is deterministic, so exporting twice writes identical files, and
+applying an unchanged export proposes nothing. `apply` adds deletions only with
+`--prune`. Review and publication stay in the app.
+
+`uv run catalog migrate` upgrades a catalog database written in an older object
+format, after copying it to `catalog.db.format<N>-<time>.bak`. It rebuilds
+history, proposals, certifications, decisions and Studio release receipts under
+the new names. The app refuses to start on an older format and names this
+command. Uploaded `catalog/v1` YAML is upgraded on import.
+
+To move a domain to or from another Apache Ossie tool:
+
+```bash
+uv run catalog ossie export --domain producer_licensing --out licensing.ossie.yaml
+uv run catalog ossie export --out ./ossie        # every domain with datasets
+uv run catalog ossie import model.ossie.yaml --dry-run
+uv run catalog ossie import model.ossie.yaml --title "Import from Ossie"
+```
+
+Export writes strict Ossie `0.3.0.dev0` and reports which catalog keys moved to
+`nonportable_extensions`. Import lists the defaults it applied (labels from
+names, `many_to_one` and `left_outer` relationships) and any other vendor's
+extensions it dropped. The domain page offers the same export as
+**Download as Apache Ossie** (`GET /api/ossie/{domain}`). See the
+[package guide](../packages/ihub-semantic/README.md#apache-ossie-export-and-import).
 
 ## Build and deploy
 

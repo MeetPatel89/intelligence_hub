@@ -7,6 +7,12 @@ Catalog directories hold one YAML file per semantic object, so a catalog can liv
     catalog diff ./catalog              show what the files would change
     catalog apply ./catalog             turn the files into proposals in a change set for review
 
+Apache Ossie documents (one semantic model per domain) move a domain to and from other Ossie tools:
+
+    catalog ossie export --domain D     print the domain as a strict Ossie document (or --out FILE)
+    catalog ossie export --out DIR      write every domain as DIR/<domain>.ossie.yaml
+    catalog ossie import FILE           turn an Ossie document into proposals in a change set
+
 `catalog migrate` upgrades a catalog database written in an older object format (it copies the file first).
 """
 
@@ -53,7 +59,71 @@ def _parser():
     apply.add_argument("--title", help="Title of the new change set")
     apply.add_argument("--author", default="cli", help="Author recorded on the proposals")
     apply.add_argument("--prune", action="store_true", help="Propose deleting objects missing from the files")
+    ossie = sub.add_parser("ossie", help="Export or import Apache Ossie semantic models").add_subparsers(
+        dest="ossie_command", metavar="action", required=True)
+    oexport = ossie.add_parser("export", help="Write domains as strict Apache Ossie documents")
+    oexport.add_argument("--domain", help="Export one domain (default: every domain)")
+    oexport.add_argument("--out", help="File for one domain, or directory for all; one domain prints to stdout")
+    oexport.add_argument("--cs", help="Export the draft of this change set instead of the published model")
+    oimport = ossie.add_parser("import", help="Turn an Apache Ossie document into proposals in a change set")
+    oimport.add_argument("file")
+    oimport.add_argument("--cs", help="Add the proposals to this open change set")
+    oimport.add_argument("--title", help="Title of the new change set")
+    oimport.add_argument("--author", default="cli", help="Author recorded on the proposals")
+    oimport.add_argument("--dry-run", action="store_true", help="Show what would change without proposing")
     return parser
+
+
+def _ossie_command(args, parser):
+    from pathlib import Path
+    from ihub_semantic import config, files, ossie, seed, store
+    from ihub_semantic.yaml_io import ParseIssue
+
+    seed.ensure_seeded()
+    if args.ossie_command == "export":
+        model = store.get_model(args.cs)
+        domains = [args.domain] if args.domain else sorted(model.elements["domain"])
+        out = Path(args.out) if args.out else None
+        if out and not args.domain:
+            out.mkdir(parents=True, exist_ok=True)
+        for name in domains:
+            try:
+                doc, report = ossie.export_domain(model, name)
+            except ValueError as e:
+                if args.domain:
+                    parser.exit(1, f"{e}\n")
+                print(f"skipped {name}: {e}", file=sys.stderr)
+                continue
+            text = ossie.dump(doc)
+            if out is None:
+                sys.stdout.write(text)
+            else:
+                (out / f"{name}.ossie.yaml" if not args.domain else out).write_text(text)
+            print(json.dumps({"domain": name, **report}), file=sys.stderr)
+        return
+    path = Path(args.file)
+    try:
+        dialect = "sqlite"
+        try:
+            from ihub_semantic.sources import active_source
+            dialect = active_source().dialect
+        except Exception:  # no configured source: base queries default to SQLite
+            pass
+        docs, report = ossie.import_document(ossie.read(path.read_text(), path.name), connection=config.CONNECTION,
+                                             dialect=dialect, filename=path.name)
+    except ParseIssue as e:
+        _print_issues(e.errors)
+        parser.exit(1)
+    planned = files.plan_apply(docs, store.get_model(args.cs))
+    for line in report["defaults"] + report["dropped"]:
+        print(line, file=sys.stderr)
+    if args.dry_run or not planned:
+        for p in planned:
+            print(f"{p['action']:<7} {p['kind']}:{p['id']}")
+        return
+    cs_id = args.cs or store.create_change_set(args.title or f"Import {path.name} (Apache Ossie)", args.author)["id"]
+    created, conflicts = files.propose(docs, cs_id, args.author, "files")
+    print(json.dumps({"change_set_id": cs_id, "proposals": len(created), "conflicts": len(conflicts)}))
 
 
 def _print_issues(errors):
@@ -110,6 +180,8 @@ def main():
     command = args.command or "serve"
     if command in ("export", "validate", "diff", "apply"):
         return _files_command(args, parser)
+    if command == "ossie":
+        return _ossie_command(args, parser)
     from ihub_semantic import config, seed
 
     if command == "migrate":

@@ -6,6 +6,8 @@
 
 **Status:** This document describes the target authoring experience. Section 6.1.1 records the implemented model-provider contract. The developer guide describes current package boundaries and workflows, and the root README maps the prototype to the design. Names of proposed screens, objects, and tools are working names. [Developer guide](workspace.md) · [Implementation map](../README.md#conformance-to-the-design-doc)
 
+**Object format update (catalog/v2):** objects now follow Apache Ossie where Ossie defines the concept. Sections 4 and 5 describe the current format. Elsewhere, read *relationship uses* (Qualify, Exclude, Enrich, Expand) as behaviour that follows from relationship cardinality and the typed query (`related` keeps or drops rows with a match, `include` adds columns). Read *reference query* as **verified query** (or **base query** when promoted), *vocabulary* or *value set* as **value mapping**, and *rule* as **metric**, **relationship** or a field's value mapping. [Object model](../packages/ihub-semantic/README.md#object-model)
+
 ## 0. The one idea everything else hangs on
 
 There are four ways to change the logical layer, and they all produce the same thing: **proposals inside a draft change set**.
@@ -284,81 +286,82 @@ Goal: the app is fully usable without ever opening a file, but a developer who p
 
 - The **relational catalog remains canonical**. YAML is a deterministic projection of the published model (or of a change set's draft state), and an input channel that produces proposals. It is not a second source of truth.
 - **Deterministic output:** fixed key order, stable sort of collections (fields in default/declared order, others by ID), no timestamps, so exporting twice yields identical files and diffs are meaningful.
-- **Stable IDs:** every element has a human-readable `id` slug (e.g., `licenses`, `licenses.status`, `covers_product_line`) that is immutable once published. Labels are freely editable. Renaming an ID is an explicit "rename" operation in the UI that updates references; in files, changing an ID looks like delete + add and is flagged by validation.
+- **Stable names:** every object has a human-readable `name` (Ossie's identifier, e.g., `licenses`, field `licenses.status`, `covers_product_line`) that is immutable once published. Labels are freely editable. Renaming an ID is an explicit "rename" operation in the UI that updates references; in files, changing an ID looks like delete + add and is flagged by validation.
 - **What is excluded:** generated and derived data — internal surrogate keys, revision numbers, timestamps, derived capabilities, embeddings, profiling results, certification records. An export may include a read-only `_meta` block for information; it is ignored on import.
 - **SQL lives in `.sql` files**, referenced by relative path, so developers get syntax highlighting, linting, and normal diffs. Short single-expression SQL may be inlined.
 
 ### 4.2 File layout
 
+One file per object, grouped by domain (`catalog export` writes it; see the developer guide's *Catalog as code*):
+
 ```text
 catalog/
-  catalog.yaml                      # apiVersion, catalog name, default settings
-  domains/
-    producer_licensing.yaml         # purpose, owners, identifier defaults, examples
-  datasets/
-    licenses.yaml
-    license_product_lines.yaml
-  vocab/
-    license_status.yaml             # shared value set, when reused across datasets
-  queries/
-    lic_ah_variant_1.yaml           # reference query metadata (Section 5)
-  sql/
-    license_product_lines.sql
-    holder_type.sql
-  tests/
-    licensing_examples.yaml         # verified examples (Section 7.3)
+  producer_licensing/
+    domain.yaml                     # purpose, owners, identifier default, ai_context
+    datasets/licenses.yaml
+    base_queries/license_product_lines.yaml   # long SQL in license_product_lines.sql beside it
+    relationships/covers_product_line.yaml
+    metrics/active_licenses.yaml
+    value_mappings/license_status.yaml
+    verified_queries/lic_ah_variant_1.yaml    # Section 5
+    tests/ohio_ah_licenses.yaml               # Section 7.3
 ```
 
 ### 4.3 Example dataset file
 
-Close to the conceptual shape in handoff Section 4, with only the fields an author actually decides. Illustrative — physical names follow the handoff's licensing slice and are not verified.
+Apache Ossie keys where Ossie has the concept, plus plain extra keys for what it lacks. Physical names follow the licensing fixture.
 
 ```yaml
-apiVersion: catalog/v1
+apiVersion: catalog/v2
 kind: Dataset
-id: licenses
-label: Licenses
+name: licenses
 domain: producer_licensing
+label: Licenses
 description: Licenses held by producers, one per published license record.
-source:
-  table: azure_sql_main.dbo.PRODUCER_LICENSES
+source: dbo.PRODUCER_LICENSES
 row_meaning: One published license record
-identity: [license_id]                 # checked: see Checks tab
+primary_key: [license_id]              # checked: see Checks tab
 fields:
-  - id: license_id
+  - name: license_id
     label: License ID
-    source: AGENT_AGENCY_LIC_ID_C
-  - id: state
+    expression: {sql: AGENT_AGENCY_LIC_ID_C}
+    datatype: String
+  - name: state
     label: License state
     description: Jurisdiction of the license
-    source: LIC_JURIS_ID_C
-    values: us_state_codes             # shared vocab reference
-  - id: status
+    expression: {sql: LIC_JURIS_ID_C}
+    value_mapping: us_states
+  - name: status
     label: Status
-    source: LIC_STATUS                 # illustrative column name
-    values: license_status             # vocab/license_status.yaml
-  - id: holder_key
+    expression: {sql: LIC_STATUS_C}
+    value_mapping: license_status
+  - name: holder_key
     label: Holder profile key
-    source: PRODUCER_USERID_C
-  - id: holder_type
-    label: Holder producer type
-    description: Individual if a 1001 key exists, else Agency if 1002, else empty.
-    calculated:
-      sql: ../sql/holder_type.sql
-      output: [Individual, Agency]
-relationships:
-  - id: covers_product_line
-    label: License covers product line
-    to: license_product_lines
-    match:
-      - [license_id, license_id]
-    uses: [qualify, expand]
-    cardinality: one_to_many
-    description: >
-      A license qualifies when an LOA on that same license maps to the requested
-      product line for the license's state and holder type.
+    expression: {sql: PRODUCER_USERID_C}
+    ai_context: {synonyms: [producer id]}
 settings:
   default_columns: [license_id, state, status]
+---
+apiVersion: catalog/v2
+kind: Relationship
+name: covers_product_line
+domain: producer_licensing
+label: License covers product line
+from: license_product_lines            # Ossie: `from` is the many side
+to: licenses
+from_columns: [license_id]
+to_columns: [license_id]
+cardinality: many_to_one
+join_type: left_outer
+---
+apiVersion: catalog/v2
+kind: Metric
+name: active_licenses
+domain: producer_licensing
+label: Active licenses
+dataset: licenses
+expression: {sql: "COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A')"}
+datatype: Integer
 ```
 
 The JSON form is the same document in JSON. The app shows whichever the user prefers.
@@ -391,29 +394,28 @@ Conflict rules:
 
 ### 4.6 JSON Schema instead of a DSL
 
-- Publish a versioned JSON Schema (`catalog/v1`) for every `kind` (Catalog, Domain, Dataset, Vocabulary, ReferenceQuery, VerifiedExamples). Developers get autocompletion, hover docs, and validation in VS Code/Cursor via the standard YAML language server, with no plugin to maintain.
-- Schema validation checks shape. A second, server-side **semantic validation** checks what JSON Schema cannot: references resolve, source columns exist in the technical catalog, SQL parses for its dialect, identity fields exist, use/cardinality combinations are coherent (e.g., Enrich requires at most one match or a declared scalar selection).
+- Publish a versioned JSON Schema (`catalog/v2`) for every `kind` (Domain, Concept, Dataset, BaseQuery, Relationship, Metric, ValueMapping, VerifiedQuery, Test). Developers get autocompletion, hover docs, and validation in VS Code/Cursor via the standard YAML language server, with no plugin to maintain.
+- Schema validation checks shape. A second, server-side **semantic validation** checks what JSON Schema cannot: references resolve, source columns exist in the technical catalog, SQL parses for its dialect, identity fields exist, expressions use the portable Ossie subset, and metric and verified-query definitions compile.
 - The schema is intentionally small and mirrors the UI one to one. If a concept needs a new YAML key, it also needs a UI control, and vice versa. Anything that would require nested expression trees is expressed as a reference to SQL instead.
 
-### 4.7 Apache Ossie adapter
+### 4.7 Apache Ossie
 
-Apache Ossie is an open YAML format for exchanging semantic models; NVIDIA Auto Ontology imports and exports it. Support it as an **import/export adapter**, not as the native format.
+The native format is an Ossie superset, and `catalog ossie export|import` (or **Download as Apache Ossie**) converts a domain to and from one strict Ossie semantic model.
 
-- **Import** produces a change set of proposals like any upload, so Ossie models (from Auto Ontology or other tools) are reviewed, not trusted.
-- **Export** gives other tools a portable view of the published model.
-- Broadly mappable (verify against the Ossie spec version in use before implementing): datasets/tables, fields with descriptions and synonyms, join relationships with keys, metrics with SQL, and lineage to source columns.
-- Likely not mappable, or only via extension properties if the spec allows them: relationship **uses** (Qualify / Exclude / Enrich / Expand), grain and identity contracts, scoped value mappings, identifier defaults, per-aspect certification, verified examples with expected result signatures. The exporter writes a report listing what was dropped; the importer marks these as unset so they show up as "needs input".
+- **Import** produces a change set of proposals like any upload, so Ossie models from other tools are reviewed, not trusted. The import report lists the defaults it applied (labels from names; `many_to_one`, `left_outer` relationships, since Ossie leaves join type to the tool) and other vendors' extensions it could not keep.
+- **Export** writes strict Ossie (`0.3.0.dev0`). Catalog-only keys (labels, row meaning, cardinality, join type, value-mapping links) move into `nonportable_extensions`. Value mappings, verified queries, concepts and tests have no Ossie counterpart and travel in the model's extension, so exporting and importing again changes nothing. The report counts what moved.
+- Ossie's field `label` is a categorization tag, not display text. Import keeps it as `ai_context.category`. Per-aspect certification and decision history stay in the catalog.
 
-## 5. Reference Query: queries as a logical-layer object
+## 5. Verified queries: queries as a logical-layer object
 
 ### 5.1 Recommendation
 
-Add one object type, **Reference Query**: a SQL statement (in the source's dialect) plus an optional natural-language question it answers, owned by a domain. Teams already have working SQL; letting them paste it is the lowest-friction way to populate the logical layer.
+Add one object type, **Verified Query** (originally called Reference Query): a SQL statement (in the source's dialect) plus the natural-language question it answers, owned by a domain. It follows the shape of Snowflake semantic views' `verified_queries`, with declared parameters in the manner of LookML. Teams already have working SQL; letting them paste it is the lowest-friction way to populate the logical layer.
 
 A reference query has two possible roles, and the design keeps them distinct:
 
 1. **Evidence and authoring input (default).** The query is parsed into proposals (relationships, mappings, calculated fields, filters, default columns, measures). After the proposals are decided, the query stays attached as provenance ("this relationship was derived from these 3 queries") and, if it has a question and expected result, becomes a **verified example** (regression test).
-2. **Promoted implementation (when decomposition is the wrong answer).** Some logic is clearer and safer as one reviewed SQL unit than as many small model elements — the three-way A/B/C match, the license-product-line mapping, a survivor rule. The query is then promoted to the implementation of a **query-backed dataset** or of a **relationship**, with a declared output contract (columns, row meaning, identity).
+2. **Promoted implementation (when decomposition is the wrong answer).** Some logic is clearer and safer as one reviewed SQL unit than as many small model elements — the three-way A/B/C match, the license-product-line mapping, a survivor rule. The query is then promoted to a **base query** (an Ossie dataset whose source is the SELECT) with a declared output contract (columns, row meaning, identity), which can be filtered, related and measured like any dataset. A **verified** query also answers its own question directly: its SQL runs as written with declared `:name` parameters, and its optional `semantic_query` is the typed equivalent that validation compares with it.
 
 What it deliberately is **not**: a free-floating runtime artifact the agent can pick and execute, or a second place where the same rule lives. Once a rule has been extracted into the model, the model is authoritative; the query is evidence. If a promoted query and a decomposed definition would both exist for the same rule, validation flags it.
 
@@ -422,32 +424,37 @@ Why not just store "approved queries" and let the agent pick one? Because the ag
 ### 5.2 Object shape
 
 ```yaml
-apiVersion: catalog/v1
-kind: ReferenceQuery
-id: lic_ah_variant_1
+apiVersion: catalog/v2
+kind: VerifiedQuery
+name: lic_ah_variant_1
 domain: producer_licensing
 question: Get licenses for producer A9906586 in Ohio for accident and health
+questions: [Ohio accident and health licenses for a producer]
 dialect: tsql
 connection: azure_sql_main
-sql: ../sql/lic_ah_variant_1.sql
-parameters:                     # literals the author marked as question inputs
-  - { literal: "'A9906586'", as: holder_key }
-  - { literal: "'OH'",       as: state }
-  - { literal: "'AH'",       as: product_line }
-role: evidence                  # evidence | implementation_of: <dataset or relationship id>
-status: reconciled              # draft | extracted | reconciled | verified | promoted | retired
+sql: lic_ah_variant_1.sql       # runs as written; :holder_key, :state and :product_line are bound
+parameters:
+  - {name: holder_key, datatype: String, default: A9906586, field: licenses.holder_key}
+  - {name: state, datatype: String, default: OH, field: licenses.state}
+  - {name: product_line, datatype: String, default: AH, field: license_product_lines.product_line}
+semantic_query:                  # typed equivalent, compiled and compared during validation
+  type: rows
+  dataset: licenses
+  filters: [{field: holder_key, op: eq, values: [A9906586]}, {field: state, op: eq, values: [OH]}]
+  related: [{relationship: covers_product_line, exists: true, where: [{field: product_line, op: eq, values: [AH]}]}]
+status: verified                 # draft | evidence | verified | retired
+verified_by: r.kim
 ```
 
 Lifecycle:
 
 ```mermaid
 flowchart LR
-    draftQ[Draft: SQL pasted] --> extracted[Extracted: proposals generated]
-    extracted --> reconciled[Reconciled: every proposal accepted, edited, or rejected]
-    reconciled --> verified[Verified example: expected result saved]
-    reconciled --> promoted[Promoted: implements a dataset or relationship]
-    verified --> retired[Retired]
-    promoted --> retired
+    draftQ["draft: SQL pasted, findings reviewed"] --> verified["verified: validated against its reference result"]
+    draftQ --> evidence["evidence: kept as provenance, never executed"]
+    draftQ --> promoted["promoted: becomes a base query"]
+    verified --> retired[retired]
+    evidence --> retired
 ```
 
 ### 5.3 What gets extracted

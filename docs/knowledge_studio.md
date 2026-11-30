@@ -88,7 +88,7 @@ counting-grain decision and select a counting field before validation.
 | License and LOA details | Both implementations return the complete **15-row multiset**. The fixture includes two qualifying Agent keys, duplicate matching classifications, an Agency match and an unmapped kind. The lookup uses LOA code, jurisdiction and the ordered CASE mapping. The product-line condition remains in WHERE. |
 
 The SQLite tests also exercise different jurisdictions, missing matches,
-different participating dates, an empty population, unapproved dimensions,
+different participating dates, an empty result, unapproved dimensions,
 row limits and schema drift. Outcomes on this synthetic source establish the
 specified edge behavior. Business-owner review and source-specific validation
 remain separate evidence.
@@ -107,8 +107,8 @@ commit results.
 
 SQLGlot retains the original statement tree, source offsets, parser version,
 scope parentage, resolved names and output projections. Qualified copies
-serve name resolution. Pattern recognition builds typed contracts on a
-separate draft. Unsupported lowering discards its partial rules. Query modes
+serve name resolution. Lowering (`studio/modeling.py`) builds catalog objects
+on a separate draft. Unsupported lowering discards its partial objects. Query modes
 are fully modeled, verified SQL-backed, and evidence only. Source grants and
 the execution admission policy apply to both executable modes.
 
@@ -129,14 +129,20 @@ observations, schema checks, profiling, inference, review, result comparison
 and conflicts have independent evidence fields. Review can assign or defer
 a decision. Either keeps atomic publication pending.
 
-The current catalog still owns authoritative definitions:
+Studio writes ordinary catalog objects (see the
+[package guide](../packages/ihub-semantic/README.md#object-model)):
 
-| Contract | Storage and use |
+| Object | What Studio produces |
 | --- | --- |
-| Dataset, field, vocabulary | Existing objects and identifiers. Physical fields use introspection. CASE mappings use the existing vocabulary contract. |
-| Rule | A versioned executable value filter, relationship, related-record predicate or metric counting distinct tuples or non-null column values. Relationship uses preserve operand order and contextual prerequisites. |
+| Dataset, field, value mapping | Existing objects and identifiers. Physical fields use introspection. A CASE mapping becomes a value mapping. |
+| Relationship | One per join or EXISTS, keyed by its column pairs and reused across queries. Studio creates it as `many_to_many` until profiling or review confirms the cardinality. |
+| Metric | `COUNT(column)` becomes `COUNT(dataset.field) FILTER (WHERE ...)` over its dataset. `COUNT(*)` over a `SELECT DISTINCT` becomes a base query of the distinct tuples plus a `COUNT(*)` metric. Names describe what is counted. |
 | Concept | A reviewed business concept or property with explicit bindings. |
-| ReferenceQuery | Existing shape plus an optional version-one definition. It records the immutable artifact, source, implementation, questions, inputs, dependencies, reporting scope, owner and result columns. Historical queries continue to round-trip through Studio and YAML. |
+| VerifiedQuery | One per reviewed query. The submitted SQL runs as written, apart from approved literal inputs, which become `:name` parameters with the reviewed value as default. When lowering succeeds, `semantic_query` holds the typed equivalent. Validation checks it against the reference result, and consumption uses it for approved grouping. `artifact`, `sql`, `dialect`, `connection` and `parameters` cannot be edited in the object editor. Evidence-only queries keep `status: evidence` and never execute. |
+
+Catalog migration converts sessions published before this format. Rules become
+metrics, relationships or field references, reference queries become verified
+queries, and release receipts that matched before are signed again.
 
 Startup applies idempotent `CREATE TABLE IF NOT EXISTS` migrations in
 `store.init`. New tables are `studio_sessions`, `studio_artifacts`,

@@ -277,8 +277,8 @@ certifications; substantive edits still invalidate their affected aspects, and a
 
 1. **Find the mistake.** As `m.chen`, open *Verify / ask* and run the first example question. Five licenses come back; three
    have no product line. Click *Report…* on step 4 and choose "Wrong rows included".
-2. **Triage.** As `r.kim`, open *Issues* → *Draft fix with assistant*. It proposes adding Qualify to the relationship plus a
-   regression example.
+2. **Triage.** As `r.kim`, open *Issues* → *Draft fix with assistant*. It proposes a domain instruction to keep rows that have a match
+   through the relationship (`related` with `exists: true`) plus a regression test.
 3. **Review and publish.** Open the change set: business-language diff, YAML diff, impact (5 rows → 2). Accept and publish.
    The same question now returns 2 rows and the issue is resolved. As `m.chen`, Home says the report was fixed and in
    which version.
@@ -311,10 +311,14 @@ vector storage, telemetry and retrieval. [Package map and request walkthrough](d
 What is worth carrying into the main project:
 
 - **One edit pipeline.** `store.add_proposal` is the only way anything changes; UI, YAML, extraction and assistant all call it.
-- **Diff keyed by `id`** (`diff.py`) gives atomic, conflict-detectable changes and a three-way merge for uploads.
+- **Apache Ossie objects** (`models.py`): datasets, fields, relationships and metrics use Ossie keys; catalog-only
+  keys are plain extras, exported to strict Ossie as `nonportable_extensions` (`ossie.py`).
+- **A typed contract, compiled deterministically** (`semantic_query.py`, `compiler.py`): the agent asks for rows,
+  metrics or a verified query; the engine writes the SQL. Each step carries its text and the object that produced it.
+- **Diff keyed by `name`** (`diff.py`) gives atomic, conflict-detectable changes and a three-way merge for uploads.
 - **Business sentences from changes** (`describe.py`) so owners review developers' YAML without reading YAML.
-- **Relationship uses compiled differently** (`compiler.py`): Qualify/Exclude → `EXISTS`, Enrich → guarded `LEFT JOIN`,
-  Expand → detail rows; each plan step carries its text and the element that produced it.
+- **Grain from cardinality** (`compiler.py`): a related-record filter becomes `EXISTS`, columns across a many-to-one
+  relationship a `LEFT JOIN` that keeps the grain, and a fan-out across a one-to-many path is stated in the trace.
 - **Corrections fix the model and add a test** (`assistant.draft_fix`, `runtime.impact`), never a prompt memory.
 - **Extraction findings as options with evidence** (`extract.py`), including conflict detection against the published model.
 - **Comparing by behaviour, not text** (`compare.py`): question inputs become columns, every variant runs for every input
@@ -326,11 +330,11 @@ What is worth carrying into the main project:
 
 | Design section | In the prototype | Not implemented |
 |---|---|---|
-| 0 Single pipeline | Every channel (UI, YAML/upload, reference query, assistant, answers, renames) → proposals → change set → validate → review → publish | — |
+| 0 Single pipeline | Every channel (UI, YAML/upload, SQL evidence and Studio, assistant, answers, renames) → proposals → change set → validate → review → publish | — |
 | 1 Principles | Consequence-first wording with mechanism alongside; technical detail behind toggles; issues and YAML errors link to the place they are fixed (line number + tab) | — |
 | 2 Roles, certification, questions | Role guard (viewer read-only); certification per dataset, field, relationship and value set, per aspect; states Draft / Uncertified / Certified / Stale (a dependency changed) / Failing (check or verified example fails); role inbox; answers become proposals; confirmed published renames carry certifications and decisions while preserving staleness | — |
 | 3 Screens | All nine screens, right panel (Assistant / Inspector with dependents), header search, change set selector, domain selector with a second seeded domain; review with approve / request changes; conflicts shown base / proposed / current with one-click resolution | — |
-| 4 Model as code | Code tab round-trip (YAML/JSON), zip export/import with base version and three-way merge, tombstones, unknown-key rejection, JSON Schema, long SQL in `sql/*.sql` files, rename detection with reference updates | Git sync; Ossie adapter |
+| 4 Model as code | YAML/JSON views for every object with live server checks, side-by-side review diffs, one-file-per-object tree with `catalog export/validate/diff/apply`, zip export/import with base version and three-way merge, tombstones, unknown-key rejection, JSON Schema, long SQL in `.sql` files, rename detection with reference updates, strict Apache Ossie export/import | Git as the system of record (commit the exported tree yourself) |
 | 5 Reference query | SQL preview, linked spans and draft-aware findings, bulk safe options, COUNT evidence, saved queries per domain, CTE/UNION/window analysis, promotion to datasets or relationships, comparison with counterexample tests | Batch mode (many files / query history) |
 | 6 Assistant | Required workbench and selection context, lexical and optional embedding retrieval, source discovery, extraction and proposal tools, read-only explanations, owner questions, review metrics, model-aware token accounting, synthetic evaluations | Production-derived evaluation cases |
 | 7 Memory | Published model, verified examples as publish gates, decision log incl. rejections with "element changed since recorded" flags, conventions, correction loop with reporter notification, session overrides (never saved), one-click counterexample from a rejection | — |
