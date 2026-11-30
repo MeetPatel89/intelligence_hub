@@ -39,7 +39,8 @@ listing, and with `count` it counts distinct combinations of the chosen columns.
 aggregate over several distinct fields, such as `COUNT(DISTINCT a, b)`, is rejected
 because SQL Server and SQLite cannot run it. `technical.key_check(dataset, fields)`
 counts a dataset's rows and repeated key values, says whether the repeats are identical
-copies and returns the most repeated values. `technical.datatype(sql_type)` maps a
+copies and returns the most repeated values. When the repeats differ, `differences`
+names the other fields that tell them apart, and whether one alone completes the key. `technical.datatype(sql_type)` maps a
 source column type to an Ossie datatype. `technical.tables()` and
 `technical.columns(table)` attach it to each column; `columns` reads metadata only.
 

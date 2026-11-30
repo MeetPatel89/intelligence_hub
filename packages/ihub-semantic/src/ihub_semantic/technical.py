@@ -87,6 +87,9 @@ def key_check(dataset: dict, fields: list[str], examples: int = 3) -> dict:
     Counts follow the dataset as defined (its filter, and its de-duplication when rows are distinct combinations).
     `source_rows` counts rows before de-duplication. When values repeat, `identical` counts the distinct rows across
     all fields (equal to `keys` when every repeat is an identical copy) and `examples` shows the most repeated values.
+    When the repeated rows are not identical copies, `differences` names the other fields that tell them apart:
+    `groups` counts the repeated key values whose rows hold more than one value of the field, and `completes` says
+    the field alone gives each of those rows its own value, so adding it to `fields` makes them a key.
     NULLs compare equal, as in the validation check of the primary key."""
     for f in fields:
         _check_column(f, None, dataset)
@@ -97,7 +100,7 @@ def key_check(dataset: dict, fields: list[str], examples: int = 3) -> dict:
         every = {k: v for k, v in dataset.items() if k != "distinct"}
         source_rows = run_source_query(f"SELECT COUNT(*) FROM {_from_for(dataset=every)} AS s")["rows"][0][0]
     out = {"rows": total, "source_rows": source_rows, "fields": fields, "keys": None, "repeated": None, "unique": None,
-           "identical": None, "examples": []}
+           "identical": None, "examples": [], "differences": []}
     if not fields:
         return out
     cols = ", ".join(q(f) for f in fields)
@@ -112,7 +115,26 @@ def key_check(dataset: dict, fields: list[str], examples: int = 3) -> dict:
         top = run_source_query(f"SELECT {cols}, COUNT(*) AS n FROM {src} AS s GROUP BY {cols} HAVING COUNT(*) > 1 "
                                f"ORDER BY n DESC LIMIT {max(1, min(int(examples), 20))}")["rows"]
         out["examples"] = [{"values": list(r[:-1]), "rows": r[-1]} for r in top]
+        if out["identical"] != keys:
+            out["differences"] = _differences(src, dataset, fields, cols, repeated)
     return out
+
+
+def _differences(src: str, dataset: dict, fields: list[str], cols: str, repeated: int) -> list[dict]:
+    """For each field outside `fields`, how many repeated key values have rows that differ in it, in one scan."""
+    others = [f["name"] for f in dataset["fields"] if f["name"] not in fields]
+    if not others:
+        return []
+    # Distinct values per key, a NULL counting as one more value, as GROUP BY and DISTINCT count it.
+    per_key = ", ".join(f"COUNT(DISTINCT {q(f)}) + MAX(CASE WHEN {q(f)} IS NULL THEN 1 ELSE 0 END) AS v{i}"
+                        for i, f in enumerate(others))
+    totals = ", ".join(f"SUM(CASE WHEN v{i} > 1 THEN 1 ELSE 0 END), SUM(CASE WHEN v{i} = n THEN 1 ELSE 0 END)"
+                       for i in range(len(others)))
+    row = run_source_query(f"SELECT {totals} FROM (SELECT COUNT(*) AS n, {per_key} FROM {src} AS s "
+                           f"GROUP BY {cols} HAVING COUNT(*) > 1) AS g")["rows"][0]
+    found = [{"field": f, "groups": row[2 * i] or 0, "completes": (row[2 * i + 1] or 0) == repeated}
+             for i, f in enumerate(others)]
+    return sorted((d for d in found if d["groups"]), key=lambda d: (not d["completes"], -d["groups"]))
 
 
 def _check_column(column: str, table: str | None, dataset: dict | None):

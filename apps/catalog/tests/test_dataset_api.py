@@ -18,7 +18,7 @@ def test_key_check_counts_repeats_of_the_chosen_fields():
         total = run_source_query("SELECT COUNT(*) FROM PRODUCER_LICENSES")["rows"][0][0]
         ok = post(client, "/api/technical/key_check", dataset="licenses", fields=["license_id"])
         assert ok == {"rows": total, "source_rows": total, "fields": ["license_id"], "keys": total, "repeated": 0,
-                      "unique": True, "identical": None, "examples": []}
+                      "unique": True, "identical": None, "examples": [], "differences": []}
         pairs = run_source_query("SELECT COUNT(*) FROM (SELECT DISTINCT LIC_JURIS_ID_C, LIC_STATUS FROM PRODUCER_LICENSES) d")
         repeats = post(client, "/api/technical/key_check", dataset="licenses", fields=["state", "status"])
         assert repeats["keys"] == pairs["rows"][0][0] and repeats["repeated"] > 0 and repeats["unique"] is False
@@ -28,6 +28,11 @@ def test_key_check_counts_repeats_of_the_chosen_fields():
                                "GROUP BY LIC_JURIS_ID_C, LIC_STATUS ORDER BY 3 DESC LIMIT 1")["rows"][0]
         assert len(repeats["examples"]) == min(3, repeats["repeated"])
         assert repeats["examples"][0] == {"values": list(top[:2]), "rows": top[2]}
+        # The license id tells every repeated row apart; other fields differ for some repeats only.
+        differ = {d["field"]: d for d in repeats["differences"]}
+        assert differ["license_id"] == {"field": "license_id", "groups": repeats["repeated"], "completes": True}
+        assert "state" not in differ and "status" not in differ
+        assert repeats["differences"][0]["completes"]
         assert post(client, "/api/technical/key_check", dataset="licenses")["unique"] is None
 
 
@@ -43,6 +48,7 @@ def test_key_check_follows_an_unsaved_draft_and_its_distinct_rows():
         # Without de-duplication the same draft repeats, and every repeat is an identical copy of its two fields.
         plain = post(client, "/api/technical/key_check", body={**draft, "distinct": False}, fields=["state", "status"])
         assert plain["unique"] is False and plain["identical"] == plain["keys"] == result["rows"]
+        assert plain["differences"] == []
         bad = client.post("/api/technical/key_check", json={"body": {**draft, "fields": "nope"}})
         assert bad.status_code == 400
         assert client.post("/api/technical/key_check", json={"dataset": "missing"}).status_code == 404
