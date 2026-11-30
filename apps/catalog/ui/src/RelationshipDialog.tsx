@@ -5,6 +5,7 @@ import { useState } from "react";
 import { api } from "./api";
 import { useApp } from "./state";
 import { datasetOf, datasetsOf, slug } from "./model";
+import { DeleteButton } from "./DeleteObject";
 
 /** A relationship in plain words: how rows of the two datasets match and what the cardinality means. */
 export function relationshipSentence(model: any, r: any): string {
@@ -87,10 +88,6 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
     await edit("relationship", name, body, undefined, { needs_confirmation_by: "reviewer" });
     onDone();
   };
-  const remove = async () => {
-    await edit("relationship", existing.name, null);
-    onDone();
-  };
   const complete = !!other && pairs.length > 0 && pairs.every(p => p[0] && p[1]);
 
   return (
@@ -167,7 +164,7 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
         </Field>
         <Toolbar>
           <Button variant="primary" onClick={save} disabled={!complete}>{proposed || (existing ? "Save to change set" : "Add to change set")}</Button>
-          {existing && <Button onClick={remove}>Remove relationship</Button>}
+          {existing && <DeleteButton kind="relationship" id={existing.name} label={existing.label || existing.name} onDeleted={() => onDone()} />}
           {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         </Toolbar>
       </div>

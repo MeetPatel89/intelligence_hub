@@ -8,24 +8,41 @@ import { api, ApiError } from "../api";
 import { useApp, useLoad } from "../state";
 import { ConflictView, Issues, ProposalCard, ROLE_LABEL, refLabel } from "../components";
 
+/** Change sets set aside (abandoned here, or superseded and cancelled by Knowledge Studio) are kept, but listed only on
+ *  request. */
+export const SET_ASIDE = ["abandoned", "superseded", "cancelled"];
+
 export function ChangeSets() {
-  const { go, setCsId, toast } = useApp();
+  const { go, setCsId, toast, csId, user } = useApp();
   const [list] = useLoad(() => api.get("/api/changesets"), []);
   const [versions] = useLoad(() => api.get("/api/versions"), []);
+  const [deleted] = useLoad(() => api.get("/api/deleted"), []);
+  const [showAside, setShowAside] = useState(false);
+  const aside = (list || []).filter((c: any) => SET_ASIDE.includes(c.status));
+  const shown = (list || []).filter((c: any) => showAside || !SET_ASIDE.includes(c.status));
   const revert = async (v: number) => {
     const cs = await api.post(`/api/versions/${v}/revert`);
     setCsId(cs.id);
     toast(`Created ${cs.id} to restore v${v}`);
     go(`changesets/${cs.id}`);
   };
+  const restore = async (d: any) => {
+    try {
+      const res = await api.post("/api/restore", { cs_id: csId, kind: d.kind, element_id: d.id });
+      setCsId(res.change_set_id);
+      toast(`Added to ${res.change_set_id}: restore ${d.label}${res.proposals.length > 1 ? ` and ${res.proposals.length - 1} more` : ""}`);
+      go(`changesets/${res.change_set_id}`);
+    } catch (e: any) { toast(e.message, "err"); }
+  };
   return (
     <Page>
-      <PageHeader title="Change sets" />
+      <PageHeader title="Change sets" actions={aside.length > 0 && <label className="check small">
+        <input type="checkbox" checked={showAside} onChange={e => setShowAside(e.target.checked)} /> Show abandoned ({aside.length})</label>} />
       <div className="muted small">Every edit — UI, YAML, extracted SQL, assistant — lands in a change set as proposals. Only reviewed change sets are published.</div>
       <DataTable dense tall>
         <thead><tr><th>Id</th><th>Title</th><th>Status</th><th>Proposals</th><th>By</th><th>Created</th></tr></thead>
         <tbody>
-          {(list || []).map((c: any) => (
+          {shown.map((c: any) => (
             <tr key={c.id}>
               <td><Link path={`changesets/${c.id}`}>{c.id}</Link></td>
               <td>{c.title}</td>
@@ -53,13 +70,33 @@ export function ChangeSets() {
           ))}
         </tbody>
       </DataTable>
+      {(deleted || []).length > 0 && <>
+        <h3>Deleted</h3>
+        <div className="muted small">Published deletions. Restoring proposes the object as it was just before, with what was deleted
+          with it (a domain's objects, a dataset's relationships), in a change set for review.</div>
+        <DataTable dense tall aria-label="Deleted objects">
+          <thead><tr><th>Object</th><th>Domain</th><th>Deleted in</th><th>By</th><th>At</th><th /></tr></thead>
+          <tbody>
+            {deleted.map((d: any) => (
+              <tr key={`${d.kind}:${d.id}`}>
+                <td>{d.label} <span className="muted small">{d.kind.replace("_", " ")}</span></td>
+                <td>{d.kind === "domain" ? "" : d.domain}</td>
+                <td><Link path={`changesets/${d.change_set_id}`}>v{d.version}</Link></td>
+                <td>{d.deleted_by}</td>
+                <td className="small">{d.deleted_at.slice(0, 16)}</td>
+                <td>{user.role !== "viewer" && <Button size="small" onClick={() => restore(d)}>Restore</Button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
+      </>}
     </Page>
   );
 }
 
 export function ChangeSetReview({ id }: { id: string }) {
   const { prompt } = useDialogs();
-  const { user, toast, refreshAll, csId, setCsId, model: draftModel } = useApp();
+  const { user, toast, refreshAll, csId, setCsId, go, model: draftModel } = useApp();
   const [data, reload, loading] = useLoad(() => api.get(`/api/changesets/${id}`), [id]);
   const [tab, setTab] = useState("Business view");
   const [publishErr, setPublishErr] = useState<any>(null);
@@ -67,7 +104,9 @@ export function ChangeSetReview({ id }: { id: string }) {
   const cs = data.change_set;
   const pending = data.proposals.filter((p: any) => p.status === "pending").length;
   const unresolved = data.proposals.filter((p: any) => p.status === "conflict").length + (data.conflicts || []).length;
-  const reviews: any[] = cs.reviews || [];
+  const log: any[] = cs.reviews || [];
+  const reviews = log.filter((r: any) => r.decision === "approve" || r.decision === "request_changes");
+  const abandoned = cs.status === "abandoned" ? [...log].reverse().find((r: any) => r.decision === "abandon") : null;
   const renames: any[] = (data.renames || []).filter((r: any) => !r.decided);
   const errors = (data.validation || []).filter((v: any) => v.level === "error");
   const changed = (data.impact || []).filter((r: any) => r.changed);
@@ -84,6 +123,24 @@ export function ChangeSetReview({ id }: { id: string }) {
   const updateMeta = async (patch: any) => {
     await api.patch(`/api/changesets/${id}`, patch);
     reload();
+  };
+  const abandon = async () => {
+    const reason = await prompt({ title: `Abandon ${id}?`, label: "Why (optional)", multiline: true, action: "Abandon",
+      message: "Its proposals are kept and stay readable here. It drops out of the change set lists and can be reopened." });
+    if (reason === null) return;
+    try {
+      await api.post(`/api/changesets/${id}/abandon`, { reason });
+      if (csId === id) setCsId(null);
+      toast(`Abandoned ${id}`);
+      go("changesets");
+    } catch (e: any) { toast(e.message, "err"); }
+  };
+  const reopen = async () => {
+    try {
+      await api.post(`/api/changesets/${id}/reopen`);
+      toast(`Reopened ${id}`);
+      reload();
+    } catch (e: any) { toast(e.message, "err"); }
   };
   const review = async (decision: string) => {
     const note = decision === "request_changes" ? await prompt({ title: "Request changes", label: "What needs to change before this can be published?", multiline: true, action: "Request changes" }) : "";
@@ -165,9 +222,13 @@ export function ChangeSetReview({ id }: { id: string }) {
             onClick={() => publish()}>
             Publish
           </Button>
-          <Button size="small" onClick={() => updateMeta({ status: "abandoned" }).then(() => setCsId(null))}>Abandon</Button>
+          {user.role !== "viewer" && <Button size="small" variant="text" className="danger-text" onClick={abandon}>Abandon…</Button>}
         </Toolbar>
       </Card>}
+      {abandoned && <Alert>
+        <div>Abandoned by {abandoned.by} on {abandoned.at.slice(0, 10)}{abandoned.note ? `: ${abandoned.note}` : "."}</div>
+        {user.role !== "viewer" && <div><Button size="small" onClick={reopen}>Reopen</Button></div>}
+      </Alert>}
       {publishErr && (
         <Alert tone="danger">
           <b>{publishErr.detail}</b>

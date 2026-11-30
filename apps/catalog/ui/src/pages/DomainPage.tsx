@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp } from "../state";
 import { CertBadges } from "../components";
+import { DeleteButton } from "../DeleteObject";
 import { datasetsOf } from "../model";
 
 export function DomainPage() {
-  const { model, edit, csId, setCsId, toast, refreshAll, domain: domainId } = useApp();
+  const { model, edit, csId, setCsId, toast, refreshAll, domain: domainId, go } = useApp();
   const domain: any = model.elements.domain[domainId];
   const uploadInput = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState<any>(null);
@@ -54,7 +55,10 @@ export function DomainPage() {
   if (!domain || !d) return <Page><EmptyState>No domain.</EmptyState></Page>;
   return (
     <Page>
-      <PageHeader title={domain.label} actions={<CertBadges refKey={`domain:${domain.name}`} />} />
+      <PageHeader title={domain.label} actions={<>
+        <CertBadges refKey={`domain:${domain.name}`} />
+        <DeleteButton kind="domain" id={domain.name} label={domain.label} onDeleted={cs => go(`changesets/${cs}`)} />
+      </>} />
       <div className="stack narrow">
         <Field>Purpose<textarea rows={2} value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} /></Field>
         <div className="small">

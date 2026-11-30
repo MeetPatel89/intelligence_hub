@@ -13,11 +13,15 @@ import { expressionText, synonymsOf } from "./model";
 import { pretty, useAnalyzeQuery } from "./studio/shared";
 import { DefinitionForm } from "./studio/DefinitionForm";
 import { RelationshipForm } from "./RelationshipDialog";
+import { DeleteButton } from "./DeleteObject";
 
 export const KIND_TITLES: Record<string, string> = {
   domain: "Domain", concept: "Concept", dataset: "Dataset", base_query: "Base query", relationship: "Relationship",
   metric: "Metric", value_mapping: "Value mapping", verified_query: "Verified query", test: "Test",
 };
+
+/** Datasets and domains are deleted from their own pages, relationships from their form. */
+const DELETABLE = ["metric", "value_mapping", "verified_query", "concept"];
 
 type Check = { ok: boolean; errors: any[]; changes: { kind: string; id: string; action: string; count: number }[]; issues: any[] };
 
@@ -172,7 +176,10 @@ export function ObjectPanel({ kind, id, properties, heading: Heading = "h2", dra
   return <section className="object-panel stack" aria-label={`${title} ${b?.label || id}`}>
     <div className="row between wrap">
       <Heading className="object-panel-title">{b?.label || b?.question || id} <span className="muted small">{draft ? `New ${title.toLowerCase()}` : title} · <span className="mono">{id}</span></span></Heading>
-      {!draft && <Tabs label="Object view" tabs={["Properties", "YAML", "JSON"]} active={tab} onChange={setTab} />}
+      {!draft && <div className="cluster">
+        <Tabs label="Object view" tabs={["Properties", "YAML", "JSON"]} active={tab} onChange={setTab} />
+        {b && DELETABLE.includes(kind) && <DeleteButton kind={kind} id={id} label={b.label || b.question || id} />}
+      </div>}
     </div>
     {tab === "Properties" || draft ? properties ?? <ObjectProperties kind={kind} id={id} />
       : <ObjectCode key={tab} kind={kind} id={id} format={tab === "YAML" ? "yaml" : "json"} />}

@@ -8,13 +8,14 @@ import { Overview } from "./dataset/Overview";
 import { Fields } from "./dataset/Fields";
 import { Checks, Code, DraftCode, Relationships, Values } from "./dataset/Tabs";
 import { DistinctDialog } from "./dataset/DistinctDialog";
+import { DeleteButton } from "../DeleteObject";
 import { useSourceColumns, withSourceTypes, type TabProps } from "./dataset/shared";
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
 /** One page per dataset or base query. The page keeps a single draft, so switching tabs never loses an edit. */
 export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: string; focus?: string; scoped?: boolean }) {
-  const { model, selection, setSelection, routePath, domain: currentDomain, setDomain, csId, edit, proposed, user } = useApp();
+  const { model, selection, setSelection, routePath, domain: currentDomain, setDomain, csId, edit, proposed, user, go } = useApp();
   const ds = datasetOf(model, id);
   const kind = kindOf(model, id);
   const [edited, setDraft] = useState<any>(ds);
@@ -67,6 +68,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
         <CertBadges refKey={ref} />
         {kind === "dataset" && !scoped && user.role !== "viewer" &&
           <Button size="small" onClick={() => setDistinctFields([])}>New dataset of distinct rows</Button>}
+        {!scoped && !proposed && <DeleteButton kind={kind} id={ds.name} label={ds.label} onDeleted={() => go("datasets")} />}
       </>} />
       <TabNav aria-label="Dataset tabs">{TABS.map(name => <Link key={name} className="tab"
         path={routePath(`datasets/${id}?tab=${name}`)} aria-current={tab === name ? "page" : undefined}>

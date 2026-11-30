@@ -4,6 +4,7 @@ import { useDialogs } from "../ui/Dialog";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { AnswerForm, Issues, ROLE_LABEL, refLabel } from "../components";
+import { SET_ASIDE } from "./ChangeSets";
 
 import { DomainUsage } from "../usage";
 
@@ -98,7 +99,7 @@ export function Home() {
         <div className="stack">
         <Card>
           <h3>Change sets</h3>
-          {(changeSets || []).slice(0, 8).map((c: any) => (
+          {(changeSets || []).filter((c: any) => !SET_ASIDE.includes(c.status)).slice(0, 8).map((c: any) => (
             <ListRow key={c.id}>
               <Link path={`changesets/${c.id}`}>
                 {c.id}: {c.title}
