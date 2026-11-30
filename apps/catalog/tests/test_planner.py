@@ -1,0 +1,91 @@
+"""Planning filters on any field: explicit dates offline, and the model planner's context and repair."""
+import json
+
+from fastapi.testclient import TestClient
+
+from catalog_api.app import app
+from ihub_core import ChatResponse, Message
+from ihub_core.testing import FakeChatModel
+from ihub_semantic import ai, store
+from ihub_semantic.planner import plan_question, plan_rule_based
+from ihub_semantic.runtime import ask
+
+DOMAIN = "producer_licensing"
+DATE_QUESTION = "licenses with a termination date between 1st September 2025 and 31st December 2025"
+
+
+def reply(body):
+    return ChatResponse(Message.from_text("assistant", json.dumps(body)))
+
+
+def test_an_explicit_date_range_filters_the_named_date_field():
+    answer = ask(DATE_QUESTION, store.published_model(), DOMAIN)
+    assert answer["routing"]["chosen"] == "dataset:licenses"
+    assert answer["query"]["filters"] == [{"field": "termination_date", "op": "between",
+                                           "values": ["2025-09-01", "2025-12-31"],
+                                           "resolved_from": '"between 1st September 2025 and 31st December 2025" → Termination date'}]
+    i = [c["key"] for c in answer["columns"]].index("termination_date") if any(
+        c["key"] == "termination_date" for c in answer["columns"]) else None
+    if i is not None:
+        assert all("2025-09-01" <= row[i] <= "2025-12-31" for row in answer["rows"])
+    assert any("Termination date is between 2025-09-01 and 2025-12-31" in s["text"] for s in answer["steps"])
+    year = plan_rule_based("Licenses with a termination date in 2025", store.published_model(), DOMAIN)
+    assert year["query"].filters[0].values == ["2025-01-01", "2025-12-31"]
+
+
+def test_conditions_the_rules_cannot_apply_are_reported():
+    model = store.published_model().copy()
+    model.dataset("licenses")["fields"].append({"name": "issue_date", "label": "Issue date", "datatype": "Date",
+                                                "expression": {"sql": "TERMINATION_DATE"}})
+    several = plan_rule_based("licenses between 2025-01-01 and 2025-02-01", model, DOMAIN)
+    assert not several["query"].filters and "several date fields (Termination date, Issue date)" in several["notes"][0]
+    named = plan_rule_based("licenses with an issue date after 2025-01-01", model, DOMAIN)
+    assert [(f.field, f.op, f.values) for f in named["query"].filters] == [("issue_date", "gt", ["2025-01-01"])]
+    vague = plan_rule_based("licenses terminated last month with more than 3 lines", store.published_model(), DOMAIN)
+    assert any('"last month" was not applied' in n for n in vague["notes"])
+    assert any('"more than 3" was not applied' in n for n in vague["notes"])
+
+
+def test_the_model_planner_sees_ranked_fields_with_types_and_today():
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "filters": [
+        {"field": "termination_date", "op": "between", "values": ["2025-09-01", "2025-12-31"]}]})])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question(DATE_QUESTION, store.published_model(), DOMAIN, prefer_llm=True)
+    assert planned["planner"] == "llm" and planned["routing"]["chosen"] == "dataset:licenses"
+    context = fake.requests[0].messages[-1].text
+    assert "Today is " in context and "field termination_date (Termination date; Date, time)" in context
+    assert context.index("DATASET licenses") < context.index("DATASET license_product_lines")
+    assert planned["llm"]["datasets"][0] == "licenses" and len(planned["llm"]["attempts"]) == 1
+
+
+def test_a_failed_plan_is_repaired_once_then_falls_back_to_rules():
+    wrong = reply({"type": "rows", "dataset": "licenses", "filters": [
+        {"field": "terminated_on", "op": "gte", "values": ["2025-09-01"]}]})
+    right = reply({"type": "rows", "dataset": "licenses", "filters": [
+        {"field": "termination_date", "op": "gte", "values": ["2025-09-01"]}]})
+    fake = FakeChatModel([wrong, right])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question("licenses terminated since 1 September 2025", store.published_model(), DOMAIN,
+                                prefer_llm=True)
+    assert planned["planner"] == "llm" and "terminated_on" in planned["notes"][1]
+    assert "That plan failed" in fake.requests[1].messages[-1].text and len(fake.requests[1].messages) == 4
+    assert [a["error"] is None for a in planned["llm"]["attempts"]] == [False, True]
+    fake = FakeChatModel([wrong, wrong])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question("licenses terminated since 1 September 2025", store.published_model(), DOMAIN,
+                                prefer_llm=True)
+    assert planned["planner"] == "rules" and "failed twice" in planned["notes"][0]
+    assert len(planned["llm"]["attempts"]) == 2
+    assert ("termination_date", "gte", ["2025-09-01"]) in [(f.field, f.op, f.values) for f in planned["query"].filters]
+
+
+def test_developers_and_reviewers_can_choose_the_rules_planner():
+    http = TestClient(app)
+    body = {"domain": DOMAIN, "question": "How many licenses"}
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "count": {}})] * 2)
+    with ai.use(ai.Services(chat=fake)):
+        assert http.post("/api/ask", json=body).json()["planner"] == "llm"  # auto, with a JSON chat model
+        rules = http.post("/api/ask", json={**body, "planner": "rules"}, headers={"X-Role": "reviewer"}).json()
+        assert rules["planner"] == "rules"
+        owner = http.post("/api/ask", json={**body, "planner": "rules"}, headers={"X-Role": "business_owner"}).json()
+        assert owner["planner"] == "llm" and len(fake.requests) == 2

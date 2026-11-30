@@ -998,7 +998,10 @@ class AskIn(BaseModel):
     question: str = ""
     query: dict | None = Field(default=None, description="A typed semantic query; skips the planner.")
     cs_id: str | None = None
-    use_llm: bool = False
+    use_llm: bool = Field(default=False, description="Deprecated: the same as planner=llm.")
+    planner: Literal["auto", "llm", "rules"] = Field(
+        default="auto", description="auto plans with the chat model when one with JSON output is configured. "
+                                    "Developers and reviewers can choose rules.")
     domain: str | None = None
     overrides: list[dict] = []
     dimension: str | None = Field(default=None, max_length=180)
@@ -1019,8 +1022,9 @@ def run_ask(body: AskIn, user=Depends(current_user)):
     drafts = bool(body.cs_id) and user["role"] in ("developer", "reviewer")
     if body.query is not None:
         return ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
+    chosen = "llm" if body.use_llm else body.planner if user["role"] in ("developer", "reviewer") else "auto"
     with accounting.run("planner", author=user["name"], domain=body.domain):
-        return ask(body.question, model, body.domain, prefer_llm=body.use_llm,
+        return ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
                    overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
                    verified_query=body.verified_query, route=body.route, drafts=drafts)
 

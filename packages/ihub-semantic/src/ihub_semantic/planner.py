@@ -13,13 +13,17 @@ import re
 
 from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
-from . import accounting, ai
+from . import accounting, ai, refs
 from .budgets import BudgetStop
 from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
+from .dates import find_dates
 from .routing import rank_datasets
 from .semantic_query import Filter, MetricQuery, Related, RowCount, RowsQuery, parse_query, schema_text
 
+COMPARISON = re.compile(r"\b(?:more than|less than|greater than|fewer than|over|under|at least|at most|above|below|"
+                        r"exceeding)\s+\$?\d[\d,.]*", re.I)
+DATE_TYPES = ("Date", "DateTime", "DateTimeTz")
 NEGATION = re.compile(r"\b(without|no|not|excluding|except)\b[\w\s]{0,20}$", re.I)
 COUNT = re.compile(r"\b(how many|count|number of)\b", re.I)
 
@@ -128,16 +132,42 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None, *
                 else:
                     notes.append(f'Could not apply identifier default to "{tok}" from {base["label"]}.')
 
-    # 2. vocabulary values and aliases
+    # 2. explicit dates, on the one date field the question names or the dataset has
+    date_filters: list[Filter] = []
+    conditions, unapplied = find_dates(question, consumed)
+    date_fields = [f for f in base["fields"] if f.get("datatype") in DATE_TYPES]
+    if conditions:
+        ql = question.lower()
+        named = [f for f in date_fields if f["label"].lower() in ql or f["name"].replace("_", " ") in ql]
+        target = named[0] if len(named) == 1 else date_fields[0] if len(date_fields) == 1 and not named else None
+        for c in conditions:
+            consumed.append(c.span)
+            if target:
+                date_filters.append(Filter(field=target["name"], op=c.op, values=c.values,
+                                           resolved_from=f'"{c.text}" → {target["label"]}'))
+            elif date_fields:
+                notes.append(f'The condition "{c.text}" was not applied: {base["label"]} has several date fields '
+                             f'({", ".join(f["label"] for f in date_fields)}). Name the one you mean.')
+            else:
+                notes.append(f'The condition "{c.text}" was not applied: {base["label"]} has no date field.')
+    for text in unapplied:
+        notes.append(f'The condition "{text}" was not applied. Write dates out, such as 2025-09-01 or '
+                     f'1st September 2025, or use the LLM planner.')
+    for m in COMPARISON.finditer(question):
+        if not any(m.start() < end and m.end() > start for start, end in consumed):
+            notes.append(f'The condition "{m[0]}" was not applied: the rule-based planner applies stored values, '
+                         f'identifiers and dates. Use the LLM planner for comparisons.')
+
+    # 3. vocabulary values and aliases
     for scope, field_id, literals, _, negated, how in _vocabulary_matches(question, model, base, consumed):
         for literal in literals:
             add_filter(scope, field_id, literal, negated, how)
 
-    # 3. conditions on related datasets keep (or, when negated, drop) rows that have a match
+    # 4. conditions on related datasets keep (or, when negated, drop) rows that have a match
     relations = [Related(relationship=rel_name, exists=not negated, where=filters)
                  for (rel_name, negated), filters in rel_filters.items()]
 
-    # 4. aggregation
+    # 5. aggregation
     aggregate = None
     if COUNT.search(question):
         group_by = []
@@ -153,35 +183,30 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None, *
                 notes.append(f'Could not find a field for "by {phrase}".')
         aggregate = RowCount(group_by=group_by)
 
-    query = RowsQuery(dataset=base["name"], filters=list(base_filters.values()), related=relations, count=aggregate)
+    query = RowsQuery(dataset=base["name"], filters=[*base_filters.values(), *date_filters], related=relations,
+                      count=aggregate)
     return {"query": query, "notes": notes, "planner": "rules", "routing": routing_of(ranking)}
 
 
-def _catalog_brief(model: Model, domain_id: str | None) -> str:
-    from .cards import catalog_brief
-    return catalog_brief(model, domain_id)
+class PlannerFailed(ValueError):
+    """The model's plan failed twice; carries what it was shown and what it returned."""
+    def __init__(self, message: str, trace: dict):
+        super().__init__(message)
+        self.trace = trace
 
 
-def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[dict]) -> dict:
-    system = (
-        "You convert business questions into a typed semantic query over a catalog. Never write SQL. "
-        "Use only the dataset, field, relationship and metric names and the stored codes listed. Use `related` "
-        "to keep rows that have (exists: true) or have no (exists: false) a match across a relationship, and "
-        "`include` only to show the related rows' columns. Filters on a related dataset go in that step's "
-        "`where`. Use a metric query when a listed metric measures what is asked. "
-        f"Schema: {schema_text(metrics=bool(model.all('metric')))}. Respond with the JSON object only."
-    )
-    shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
-    user = f"Catalog:\n{_catalog_brief(model, domain_id)}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"
-    chat_model = ai.current().chat
-    if chat_model is None or not chat_model.capabilities.json_output:
-        raise InvalidRequestError("The planner requires a chat model with JSON output")
-    if chat_model.capabilities.system_prompt:
-        messages = (Message.from_text("system", system), Message.from_text("user", user))
-    else:
-        messages = (Message.from_text("user", system + "\n\n" + user),)
-    with accounting.run("planner", domain=domain_id) as meter:
-        text = meter.complete(ChatRequest(messages, json_output=True)).message.text
+SYSTEM = (
+    "You convert business questions into a typed semantic query over a catalog. Never write SQL. "
+    "Use only the dataset, field, relationship and metric names and the stored codes listed. Use `related` "
+    "to keep rows that have (exists: true) or have no (exists: false) a match across a relationship, and "
+    "`include` only to show the related rows' columns. Filters on a related dataset go in that step's "
+    "`where`. Use a metric query when a listed metric measures what is asked. Any field can be filtered: "
+    "use gt, gte, lt, lte or between for numbers and dates, and resolve written or relative dates against "
+    "today's date. Schema: {schema}. Respond with the JSON object only."
+)
+
+
+def _validated(question: str, model: Model, text: str):
     query = parse_query(json.loads(text))
     if not isinstance(query, (RowsQuery, MetricQuery)):
         raise ValueError("The planner proposes rows or metric queries")
@@ -210,7 +235,54 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
                     codes = [v for literals, _ in replacements for v in literals]
                     f.values = list(dict.fromkeys(codes + [v for v in values if v not in covered]))
     compile_semantic(query, model)
-    return {"query": query, "notes": ["Planned by LLM; validated by the compiler."], "planner": "llm"}
+    return query
+
+
+def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[dict], *,
+             ranking: dict | None = None, today: str | None = None) -> dict:
+    """Ask the chat model for a typed query. The context leads with the datasets retrieval ranked best for
+    the question. A plan that fails to parse or compile is sent back once with the error."""
+    from datetime import date
+    from .cards import planner_context
+    if ranking is None:
+        ranking = rank_datasets(question, model, domain_id)
+    ranked = [refs.parse(c["ref"])[1] for c in ranking["candidates"]]
+    catalog, full = planner_context(model, domain_id, ranked, today or date.today().isoformat())
+    system = SYSTEM.format(schema=schema_text(metrics=bool(model.all("metric"))))
+    shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
+    user = f"Catalog:\n{catalog}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"
+    chat_model = ai.current().chat
+    if chat_model is None or not chat_model.capabilities.json_output:
+        raise InvalidRequestError("The planner requires a chat model with JSON output")
+    caps = chat_model.capabilities
+    if caps.system_prompt:
+        messages = [Message.from_text("system", system), Message.from_text("user", user)]
+    else:
+        messages = [Message.from_text("user", system + "\n\n" + user)]
+    trace = {"system": system, "context": user, "datasets": full, "attempts": []}
+    with accounting.run("planner", domain=domain_id) as meter:
+        for attempt in range(2):
+            text = meter.complete(ChatRequest(tuple(messages), json_output=True)).message.text
+            try:
+                query = _validated(question, model, text)
+            except (ValueError, TypeError, KeyError, PlanError) as exc:
+                error = str(exc).splitlines()[0][:500] or type(exc).__name__
+                trace["attempts"].append({"output": text, "error": error})
+                if attempt:
+                    raise PlannerFailed(error, trace) from exc
+                repair = (f"That plan failed: {error}. Return a corrected JSON object only, using only the "
+                          f"names and codes listed.")
+                if caps.multi_turn:
+                    messages += [Message.from_text("assistant", text), Message.from_text("user", repair)]
+                else:
+                    messages = [Message.from_text("user", messages[-1].text + f"\n\nYour answer: {text}\n\n{repair}")]
+                continue
+            trace["attempts"].append({"output": text, "error": None})
+            notes = ["Planned by LLM; validated by the compiler."]
+            if attempt:
+                notes.append(f"The first plan was corrected after this error: {trace['attempts'][0]['error']}")
+            return {"query": query, "notes": notes, "planner": "llm", "llm": trace}
+    raise AssertionError("unreachable")
 
 
 def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False, *,
@@ -221,11 +293,16 @@ def plan_question(question: str, model: Model, domain_id: str | None = None, pre
     if prefer_llm and chat_model and chat_model.capabilities.json_output:
         try:
             examples = [e for e in model.all("test") if not domain_id or e["domain"] == domain_id]
-            planned = plan_llm(question, model, domain_id, examples)
+            planned = plan_llm(question, model, domain_id, examples, ranking=ranking)
             query = planned["query"]
             chosen = model.ref(query.dataset) if isinstance(query, RowsQuery) else None
             planned["routing"] = routing_of(ranking, chosen, "The model chose from the ranked datasets.")
             return planned
+        except PlannerFailed as exc:
+            res = plan_rule_based(question, model, domain_id, ranking=ranking)
+            res["notes"].insert(0, f"The model's plan failed twice ({exc}). Used the rule-based planner.")
+            res["llm"] = exc.trace
+            return res
         except BudgetStop as exc:
             res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, f"{exc} Used the rule-based planner.")

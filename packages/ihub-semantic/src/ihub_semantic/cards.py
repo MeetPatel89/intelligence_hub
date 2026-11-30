@@ -128,33 +128,76 @@ def card(model: Model, kind: str, body: dict) -> str:
     return "\n".join(lines + _ai(body))
 
 
-def catalog_brief(model: Model, domain: str | None) -> str:
-    """Compact catalog for the query planner: names it may use and the codes behind labels."""
-    lines = []
+FULL_DATASETS = 4
+PLANNER_CONTEXT_TOKENS = 6000  # about four characters a token
+
+
+def _dataset_brief(model: Model, ds: dict) -> list[str]:
+    head = f"DATASET {ds['name']} ({ds['label']}): {ds['row_meaning'] or 'row meaning not defined'}"
+    if ds.get("distinct"):
+        head += f" ({DISTINCT_NOTE[0].lower()}{DISTINCT_NOTE[1:]})"
+    lines = [head]
+    if ds.get("description"):
+        lines.append("  " + ds["description"])
+    lines += ["  " + line for line in _ai(ds)]
+    for f in ds["fields"]:
+        kind = f.get("datatype") or "type not recorded"
+        if (f.get("dimension") or {}).get("is_time"):
+            kind += ", time"
+        text = f"  field {f['name']} ({f['label']}; {kind})"
+        if f.get("description"):
+            text += f": {f['description']}"
+        mapping = model.value_mapping(f.get("value_mapping"))
+        if mapping:
+            text += " values: " + "; ".join(f"{label}={list(map(str, codes))}"
+                                            for label, codes in value_groups(mapping).items())
+        instructions = (f.get("ai_context") or {}).get("instructions")
+        if instructions:
+            text += f" Instructions: {instructions}"
+        lines.append(text)
+    return lines
+
+
+def planner_context(model: Model, domain: str | None, ranked: list[str], today: str,
+                    max_tokens: int = PLANNER_CONTEXT_TOKENS) -> tuple[str, list[str]]:
+    """Catalog context for the LLM planner, best datasets first.
+
+    The top FULL_DATASETS datasets of `ranked` (names, best first) are described in full: description, AI
+    context, and every field's name, label, data type, time flag, description, stored codes and
+    instructions. Other datasets get one line. Relationships that touch a described dataset and the
+    domain's metrics follow. Fewer datasets are described in full when the text would pass max_tokens.
+    Returns the text and the datasets described in full."""
     dom = model.get("domain", domain) if domain else None
+    head = [f"Today is {today}."]
     if dom and dom.get("identifier_default"):
-        lines.append(f"Bare identifiers matching /{dom['identifier_default']['pattern']}/ mean "
-                     f"{dom['identifier_default']['field']}.")
+        head.append(f"Bare identifiers matching /{dom['identifier_default']['pattern']}/ mean "
+                    f"{dom['identifier_default']['field']}.")
     if dom and (dom.get("ai_context") or {}).get("instructions"):
-        lines.append("Instructions: " + dom["ai_context"]["instructions"])
-    names = {d["name"] for d in model.datasets(domain)}
-    for ds in model.datasets(domain):
-        lines.append(f"DATASET {ds['name']} ({ds['label']}): {ds['row_meaning']}"
-                     + (f" ({DISTINCT_NOTE[0].lower()}{DISTINCT_NOTE[1:]})" if ds.get("distinct") else ""))
-        for f in ds["fields"]:
-            mapping = model.value_mapping(f.get("value_mapping"))
-            vals = ""
-            if mapping:
-                vals = " values: " + "; ".join(f"{label}={list(map(str, codes))}"
-                                               for label, codes in value_groups(mapping).items())
-            lines.append(f"  field {f['name']} ({f['label']}){vals}")
-    for rel in model.all("relationship"):
-        if rel["from"] in names or rel["to"] in names:
-            pairs = ", ".join(f"{rel['from']}.{a} = {rel['to']}.{b}"
-                              for a, b in zip(rel["from_columns"], rel["to_columns"]))
-            lines.append(f"RELATIONSHIP {rel['name']}: {pairs} ({rel['cardinality']})")
-    for m in model.all("metric"):
-        if not domain or m["domain"] == domain:
-            text = m["expression"].get("sql") or m["expression"]["dialects"][0]["expression"]
-            lines.append(f"METRIC {m['name']} ({m['label']}): {text}" + (f" over {m['dataset']}" if m.get("dataset") else ""))
-    return "\n".join(lines)
+        head.append("Instructions: " + dom["ai_context"]["instructions"])
+    datasets = {d["name"]: d for d in model.datasets(domain)}
+    order = [n for n in ranked if n in datasets] + [n for n in datasets if n not in ranked]
+
+    def render(full: list[str]) -> str:
+        lines = list(head)
+        for name in full:
+            lines += _dataset_brief(model, datasets[name])
+        rest = [n for n in order if n not in full]
+        if rest:
+            lines.append("OTHER DATASETS: " + "; ".join(
+                f"{n} ({datasets[n]['label']}): {datasets[n]['row_meaning']}" for n in rest))
+        for rel in model.all("relationship"):
+            if rel["from"] in full or rel["to"] in full:
+                pairs = ", ".join(f"{rel['from']}.{a} = {rel['to']}.{b}"
+                                  for a, b in zip(rel["from_columns"], rel["to_columns"]))
+                lines.append(f"RELATIONSHIP {rel['name']} ({rel['label']}): {pairs} ({rel['cardinality']})")
+        for m in model.all("metric"):
+            if not domain or m["domain"] == domain:
+                text = m["expression"].get("sql") or m["expression"]["dialects"][0]["expression"]
+                lines.append(f"METRIC {m['name']} ({m['label']}): {text}" + (f" over {m['dataset']}" if m.get("dataset") else ""))
+        return "\n".join(lines)
+    full = order[:FULL_DATASETS]
+    text = render(full)
+    while len(full) > 1 and len(text) > max_tokens * 4:
+        full = full[:-1]
+        text = render(full)
+    return text[:max_tokens * 4], full

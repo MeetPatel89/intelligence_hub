@@ -5,7 +5,7 @@ import json
 from fastapi.testclient import TestClient
 
 from ihub_semantic import store
-from ihub_semantic.cards import catalog_brief
+from ihub_semantic.cards import planner_context
 from ihub_semantic.db import catalog_conn
 from catalog_api.app import app
 
@@ -63,7 +63,7 @@ def test_a_domain_goes_with_everything_in_it_and_comes_back_from_history():
     after = store.published_model()
     assert not [1 for k, i in owned if after.get(k, i)]
     assert "producer_licensing" not in json.dumps(c.get("/api/model").json()["elements"])
-    assert "licenses" not in catalog_brief(after, "contracting").lower()
+    assert "licenses" not in planner_context(after, "contracting", [], "2026-01-01")[0].lower()
     assert "producer_licensing" not in c.get("/api/export.zip").content.decode("latin-1")
     with catalog_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM element_history WHERE version = ? AND body IS NULL",
