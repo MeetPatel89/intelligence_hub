@@ -3,7 +3,7 @@ import { RefLink } from "../components";
 import { useApp } from "../state";
 import { Badge } from "../ui";
 import { Search as SearchIcon } from "../ui/icons";
-import { datasetsOf, fieldColumn, kindOf, mappingGroups, synonymsOf } from "../model";
+import { datasetsOf, fieldColumn, mappingGroups, synonymsOf } from "../model";
 
 /** Business-language search over the model: labels, aliases, value names, and (for developers) source names. */
 export function Search() {
@@ -15,12 +15,11 @@ export function Search() {
     const out: { ref: string; label: string; kind: string; tab?: string }[] = [];
     const has = (...xs: any[]) => xs.flat().some((x) => typeof x === "string" && x.toLowerCase().includes(needle));
     for (const ds of datasetsOf(model)) {
-      const kind = kindOf(model, ds.name);
-      if (has(ds.label, ds.description, ds.row_meaning, kind === "dataset" ? ds.source : "", synonymsOf(ds)))
-        out.push({ ref: `${kind}:${ds.name}`, label: ds.label, kind: kind === "base_query" ? "base query" : "dataset" });
+      if (has(ds.label, ds.description, ds.row_meaning, ds.source, synonymsOf(ds)))
+        out.push({ ref: `dataset:${ds.name}`, label: ds.label, kind: "dataset" });
       for (const f of ds.fields)
         if (has(f.label, f.description, synonymsOf(f), fieldColumn(f) || ""))
-          out.push({ ref: `${kind}:${ds.name}/fields/${f.name}`, label: `${ds.label} › ${f.label}`, kind: "field" });
+          out.push({ ref: `dataset:${ds.name}/fields/${f.name}`, label: `${ds.label} › ${f.label}`, kind: "field" });
     }
     for (const r of Object.values<any>(model.elements.relationship || {}))
       if (has(r.label, r.description, synonymsOf(r))) out.push({ ref: `relationship:${r.name}`, label: r.label, kind: "relationship" });

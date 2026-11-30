@@ -17,7 +17,7 @@ def dependencies(model: Model, kind: str, body: dict) -> list[str]:
     if kind == "domain" and (ident := body.get("identifier_default")):
         ds, _, field = ident["field"].partition(".")
         out += [model.ref(ds), model.field_ref(ds, field)]
-    elif kind in ("dataset", "base_query"):
+    elif kind == "dataset":
         out += [f"value_mapping:{f['value_mapping']}" for f in body.get("fields", []) if f.get("value_mapping")]
     elif kind == "relationship":
         out += [model.ref(body["from"]), model.ref(body["to"])]
@@ -87,7 +87,7 @@ def query_refs(model: Model, query: dict) -> list[str]:
                 out += _metric_refs(model, metric)
         home = None
         for ref in out:
-            if ref.startswith(("dataset:", "base_query:")) and "/" not in ref:
+            if ref.startswith("dataset:") and "/" not in ref:
                 home = ref.split(":", 1)[1]
                 break
     else:

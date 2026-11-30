@@ -456,7 +456,7 @@ def validate_session(sid, token, actor):
         db.update(sid, "validation_started", actor, cs_id=cs, findings=findings)
     source = active_source()
     scoped = {f["ref"][8:] for f in findings if f["type"] == "dataset"}
-    physical_names = {ds["source"].split(".")[-1] for ds in model.tables()}
+    physical_names = {ds["source"].split(".")[-1] for ds in model.datasets()}
     structural = validate_structure(model, source.metadata(physical_names))
     profiling = validate_data(model, None if shared else scoped)
     try:

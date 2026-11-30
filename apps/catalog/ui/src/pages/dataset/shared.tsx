@@ -5,9 +5,9 @@ import { fieldColumn, TIME_TYPES } from "../../model";
 
 /** What every dataset tab receives: the saved object, the one page-wide draft, and the page's validation issues. */
 export type TabProps = {
-  ds: any; d: any; kind: "dataset" | "base_query"; dirty: boolean;
+  ds: any; d: any; kind: "dataset"; dirty: boolean;
   set: (patch: any) => void; setD: (draft: any) => void; issues: any[] | null;
-  /** Columns of the source table by name, with the type each one reads as. Null for base queries or while loading. */
+  /** Columns of the source table by name, with the type each one reads as. Null while loading. */
   columns: SourceColumns | null;
   /** Open "New dataset of distinct rows" with these fields picked. */
   openDistinct: (fields: string[]) => void;

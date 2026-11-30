@@ -8,7 +8,6 @@ from ihub_retrieval import Document, search as search_documents, terms
 from . import accounting, ai, cards, refs
 from .db import source_schema
 from .model import Model
-from .models import TABULAR
 
 
 def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
@@ -23,12 +22,12 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
             domains = {body["domain"]} if body.get("domain") else {eid} if kind == "domain" else set()
             label = body.get("label") or body.get("question") or eid
             add(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label)
-            if kind in TABULAR:
+            if kind == "dataset":
                 for f in body["fields"]:
                     add(refs.make(kind, eid, "fields", f["name"]), "field", cards.field_card(model, body, f),
                         domains, f"{body['label']} › {f['label']}")
     for table in source_schema() if tables is None else tables:
-        domains = {ds["domain"] for ds in model.tables() if ds["source"].split(".")[-1] == table["name"]}
+        domains = {ds["domain"] for ds in model.datasets() if ds["source"].split(".")[-1] == table["name"]}
         text = json.dumps(table, ensure_ascii=False, sort_keys=True)
         add(f"technical:{table['name']}", "technical", text, domains, table["name"])
     return docs

@@ -1,6 +1,6 @@
 import { CertBadges, DomainNotice } from "../components";
 import { useApp, useDomainDatasets } from "../state";
-import { Badge, Card, EmptyState, Link, ListRow, Page, PageHeader } from "../ui";
+import { Card, EmptyState, Link, ListRow, Page, PageHeader } from "../ui";
 import { refOf } from "../model";
 
 export function Datasets() {
@@ -16,7 +16,6 @@ export function Datasets() {
             <ListRow key={dataset.name}>
               <div>
                 <Link path={`datasets/${dataset.name}`}>{dataset.label}</Link>
-                {model.elements.base_query?.[dataset.name] && <> <Badge title="A reviewed SELECT queried like a dataset">base query</Badge></>}
                 {dataset.row_meaning && <small>{dataset.row_meaning}</small>}
               </div>
               <CertBadges refKey={refOf(model, dataset.name)} allowCertify={false} compact />

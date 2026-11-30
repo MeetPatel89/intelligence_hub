@@ -322,7 +322,7 @@ class Extractor:
                          detail="Subqueries in FROM/JOIN are not decomposed; the query stays reviewed SQL.")
                 continue
             alias = src.alias_or_name
-            ds = next((d for d in self.model.tables(self.domain) if d["connection"] == CONNECTION and
+            ds = next((d for d in self.model.datasets(self.domain) if d["connection"] == CONNECTION and
                        d["source"].split(".")[-1].casefold() == src.name.casefold() and is_raw(d)), None)
             self.aliases[alias] = {"table": src.name, "dataset": ds["name"] if ds else None}
             if n == 0:
@@ -500,7 +500,7 @@ class Extractor:
         after = {**draft, "fields": draft["fields"] + [field]}
         self.add("field", f"Column {column} is not a field of {ds['label']}", severity="warning",
                  options=[{"label": f"Add field “{humanize(column)}”", "needs_confirmation_by": None,
-                           "proposals": [{"kind": self.model.kind_of(ds["name"]) or "dataset",
+                           "proposals": [{"kind": "dataset",
                                           "element_id": ds["name"], "base": draft, "after": after}]}])
 
     # ------------------------------------------------------------ WHERE -> parameters, population, values
@@ -549,7 +549,7 @@ class Extractor:
             column_sql = column_expression(col)["sql"]
             pred = (f"{column_sql} = {_sql_literal(literals[0])}" if len(literals) == 1 else
                     f"{column_sql} IN ({', '.join(_sql_literal(x) for x in literals)})")
-            options = [] if self.model.kind_of(ds["name"]) != "dataset" else [
+            options = [
                 {"label": "Always apply as the dataset's filter", "needs_confirmation_by": "business_owner",
                  "proposals": [{"kind": "dataset", "element_id": ds["name"], "base": draft,
                                 "after": {**draft, "filter": {"sql": pred}}}]}]
@@ -578,8 +578,6 @@ class Extractor:
                 self.value_set_option(ds, f, col, c)
 
     def value_set_option(self, ds: dict, f: dict, col: str, node) -> None:
-        if self.model.kind_of(ds["name"]) != "dataset":
-            return
         try:
             rows = run_source_query(f"SELECT {q(col)}, COUNT(*) FROM {q(ds['source'])} "
                                     f"WHERE {q(col)} IS NOT NULL GROUP BY {q(col)} ORDER BY 2 DESC LIMIT 25")["rows"]
@@ -642,7 +640,7 @@ class Extractor:
                  options=[{"label": "Create a value mapping and attach it to the field",
                            "needs_confirmation_by": "business_owner",
                            "proposals": [{"kind": "value_mapping", "element_id": vid, "base": None, "after": body},
-                                         {"kind": self.model.kind_of(ds["name"]) or "dataset",
+                                         {"kind": "dataset",
                                           "element_id": ds["name"], "base": draft,
                                           "after": {**draft, "fields": fields}}]}])
 
@@ -654,9 +652,9 @@ class Extractor:
             return
         alias = owners.pop()
         ds = self.ds_for(alias)
-        if not ds or self.model.kind_of(ds["name"]) != "dataset":
+        if not ds:
             self.add("calculated", "Calculated expression found", node=case, severity="warning",
-                     detail="Its table is not a published table-backed dataset.")
+                     detail="Its table is not a published dataset.")
             return
         expr = case.copy()
         for c in expr.find_all(exp.Column):
@@ -733,7 +731,7 @@ class Extractor:
             self.add("columns", f"Selected {ds['label']} columns differ from the defaults",
                      detail=f"Query: {', '.join(cols)}. Defaults: {', '.join(ds['settings']['default_columns'])}.",
                      options=[{"label": "Use the query's columns as defaults", "needs_confirmation_by": "business_owner",
-                               "proposals": [{"kind": self.model.kind_of(ds["name"]) or "dataset",
+                               "proposals": [{"kind": "dataset",
                                               "element_id": ds["name"], "base": draft,
                                               "after": {**draft, "settings": {"default_columns": cols}}}]}])
 
@@ -755,8 +753,8 @@ class Extractor:
         column = argument.name if isinstance(argument, exp.Column) else None
         alias = self.col(argument)[0] if column else self.base_alias
         ds = self.ds_for(alias)
-        if not ds or self.model.kind_of(ds["name"]) != "dataset":
-            return "Identify the table-backed dataset being counted to verify this row count.", []
+        if not ds:
+            return "Identify the dataset being counted to verify this row count.", []
         table = ds["source"].split(".")[-1]
         schema = self.schema.get(table.lower())
         if schema is None:

@@ -9,7 +9,6 @@ from .accounting import TokenAccountant
 
 from . import refs, retrieval, store
 from .model import Model
-from .models import TABULAR
 
 
 def _selection_ref(selection: dict | None) -> str | None:
@@ -43,7 +42,7 @@ def _dependencies(model: Model, ref: str) -> list[tuple[str, dict]]:
     body = refs.body_of(model, ref)
     if not body:
         return []
-    if kind in TABULAR:
+    if kind == "dataset":
         parent = model.dataset(eid)
         if sub:
             needed = set(parent["primary_key"])

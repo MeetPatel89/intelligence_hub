@@ -36,6 +36,7 @@ def _parser():
     sub.add_parser("check-source", help="Check the Azure SQL connection")
     migrate = sub.add_parser("migrate", help="Upgrade a catalog database stored in an older object format")
     migrate.add_argument("--no-backup", action="store_true", help="Do not copy the database file first")
+    migrate.add_argument("--dry-run", action="store_true", help="Print the report without changing the database")
 
     export = sub.add_parser("export", help="Write the catalog as one YAML file per object")
     export.add_argument("directory")
@@ -107,7 +108,7 @@ def _ossie_command(args, parser):
         try:
             from ihub_semantic.sources import active_source
             dialect = active_source().dialect
-        except Exception:  # no configured source: base queries default to SQLite
+        except Exception:  # no configured source: SQL in an imported dataset source is read as SQLite
             pass
         docs, report = ossie.import_document(ossie.read(path.read_text(), path.name), connection=config.CONNECTION,
                                              dialect=dialect, filename=path.name)
@@ -189,7 +190,7 @@ def main():
         from ihub_semantic.db import CATALOG_DB
         if not CATALOG_DB.exists():
             parser.exit(1, f"No catalog database at {CATALOG_DB}\n")
-        print(json.dumps(migrate(backup=not args.no_backup), indent=2))
+        print(json.dumps(migrate(backup=not args.no_backup, dry_run=args.dry_run), indent=2))
         return
 
     if command in ("login", "check-source"):

@@ -120,7 +120,7 @@ class Candidates:
 
     def dataset(self, table: dict) -> dict:
         # Only a raw binding stands for the table: a filtered or distinct dataset reads a subset of its rows.
-        bound = [ds for ds in self.model.tables(self.domain)
+        bound = [ds for ds in self.model.datasets(self.domain)
                  if ds["connection"] == config.CONNECTION and
                  ds["source"].split(".")[-1].casefold() == table["name"].casefold()]
         matches = [ds for ds in bound if is_raw(ds)]
@@ -169,7 +169,7 @@ class Candidates:
         expected = {"source": source["source"], "connection": source["connection"], "distinct": True,
                     "filter": {"sql": where, "dialects": []} if where else None,
                     "fields": [f["expression"] for f in fields]}
-        for ds in self.model.tables(self.domain):
+        for ds in self.model.datasets(self.domain):
             if ({"source": ds["source"], "connection": ds["connection"], "distinct": bool(ds.get("distinct")),
                  "filter": ds.get("filter"), "fields": [f["expression"] for f in ds["fields"]]} == expected):
                 return self.use(f"dataset:{ds['name']}")
@@ -423,7 +423,7 @@ def recipe_inputs(candidates: Candidates, sql: str, dialect: str, analysis: Anal
     for node in [tree.args["from_"].this, *(j.this for j in tree.args.get("joins", []))]:
         if not isinstance(node, exp.Table) or not isinstance(bound_sources.get(node.alias_or_name.casefold()), str):
             return []
-        ds = next((d for d in candidates.model.tables(candidates.domain)
+        ds = next((d for d in candidates.model.datasets(candidates.domain)
                    if d["source"].split(".")[-1].casefold() == node.name.casefold()), None)
         if not ds:
             return []

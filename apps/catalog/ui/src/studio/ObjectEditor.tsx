@@ -167,7 +167,6 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
         {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
-         kind==="base_query" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
          kind==="value_mapping" ? <VocabEditor vocabId={id} standalone/> :
          <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}
            save={body=>save(kind,id,body)} analyze={body=>analyzeQuery(body,targetCs)}/>}

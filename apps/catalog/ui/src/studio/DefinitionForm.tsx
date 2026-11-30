@@ -7,13 +7,13 @@ import { Tokens } from "../ui/Tokens";
 
 const lines = (text: string) => text.split("\n").map(x => x.trim()).filter(Boolean);
 
-/** An Ossie metric: an aggregate expression over the fields of one dataset or base query. */
+/** An Ossie metric: an aggregate expression over the fields of one dataset. */
 function MetricFields({ d, patch }: { d: any; patch: (v: any) => void }) {
   const { model } = useApp();
   const homes = datasetsOf(model, d.domain);
   const expression = d.expression?.sql ?? d.expression?.dialects?.[0]?.expression ?? "";
   return <>
-    <Field label="Measured over" hint="The dataset or base query whose rows the metric aggregates.">
+    <Field label="Measured over" hint="The dataset whose rows the metric aggregates.">
       {hintId => <select aria-label="Measured over" aria-describedby={hintId} value={d.dataset || ""} onChange={e => patch({ dataset: e.target.value || null })}>
         <option value="">(name it in the expression as dataset.field)</option>
         {homes.map(ds => <option key={ds.name} value={ds.name}>{ds.label}</option>)}

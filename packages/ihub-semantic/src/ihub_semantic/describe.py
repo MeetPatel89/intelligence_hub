@@ -59,7 +59,6 @@ KIND_LABELS = {
     "domain": "Domain",
     "concept": "Business concept",
     "dataset": "Dataset",
-    "base_query": "Base query",
     "relationship": "Relationship",
     "metric": "Metric",
     "value_mapping": "Value mapping",

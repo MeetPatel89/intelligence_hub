@@ -11,10 +11,9 @@ import re
 
 from . import refs
 from .model import Model
-from .models import TABULAR
 from . import expressions as ex
 
-RENAMEABLE = (*TABULAR, "value_mapping", "relationship", "metric", "verified_query")
+RENAMEABLE = ("dataset", "value_mapping", "relationship", "metric", "verified_query")
 
 
 def renamed_ref(ref: str, old_ref: str, new_ref: str) -> str:
@@ -44,7 +43,7 @@ def _sig(kind: str, body: dict) -> str:
         return refs.digest(body.get("expression"))
     if kind == "relationship":
         return refs.digest([body["from"], body["to"], body["from_columns"], body["to_columns"]])
-    if kind in TABULAR:
+    if kind == "dataset":
         return refs.digest(body["source"])
     if kind == "metric":
         return refs.digest([body.get("dataset"), body["expression"]])
@@ -80,7 +79,7 @@ def _rewrite_query(query: dict | None, model: Model, kind: str, eid: str, sub: s
             if step["relationship"] == eid:
                 step["relationship"] = new_id
         return q
-    if kind not in TABULAR:
+    if kind != "dataset":
         return q
     home = q.get("dataset")
     if qtype == "metric" and q.get("metrics"):
@@ -146,7 +145,7 @@ def references(model: Model, ref: str) -> list[str]:
     """Places in the model that point at `ref` by name (readable descriptions)."""
     kind, eid, sub, sub_id = refs.parse(ref)
     out = []
-    if kind in TABULAR and sub == "fields":
+    if kind == "dataset" and sub == "fields":
         ds = model.dataset(eid)
         if ds:
             if sub_id in ds["primary_key"]:
@@ -158,19 +157,19 @@ def references(model: Model, ref: str) -> list[str]:
         for r in model.all("relationship"):
             if (r["from"] == eid and sub_id in r["from_columns"]) or (r["to"] == eid and sub_id in r["to_columns"]):
                 out.append(f"relationship “{r['label']}”")
-    elif kind in TABULAR:
+    elif kind == "dataset":
         out += [f"relationship “{r['label']}”" for r in model.all("relationship") if eid in (r["from"], r["to"])]
     elif kind == "value_mapping":
         out += [f"field {ds['label']} › {f['label']}" for ds in model.datasets() for f in ds["fields"]
                 if f.get("value_mapping") == eid]
     for dom in model.all("domain"):
         field = (dom.get("identifier_default") or {}).get("field", "")
-        if kind in TABULAR and (field == f"{eid}.{sub_id}" if sub == "fields" else
+        if kind == "dataset" and (field == f"{eid}.{sub_id}" if sub == "fields" else
                                 not sub and field.startswith(eid + ".")):
             out.append(f"identifier default of {dom['label']}")
     for t in model.all("test"):
         expects = t["expects"]
-        if (kind in TABULAR and not sub and expects["dataset"] == eid) or any(
+        if (kind == "dataset" and not sub and expects["dataset"] == eid) or any(
                 d == ref for d, _ in model.expected_refs(expects)):
             out.append(f"test “{t['question']}”")
     out += _semantic_refs(model, ref)
@@ -190,15 +189,14 @@ def detect(published: Model, draft: Model) -> list[dict]:
                               "label": old.get("label", old["name"]), "container": container,
                               "dangling": references(draft, ref)})
 
-    for kind in TABULAR:
-        for ds in published.all(kind):
-            new = draft.get(kind, ds["name"])
-            if not new:
-                continue
-            old_ids, new_ids = {x["name"] for x in ds["fields"]}, {x["name"] for x in new["fields"]}
-            pair("field", [x for x in ds["fields"] if x["name"] not in new_ids],
-                 [x for x in new["fields"] if x["name"] not in old_ids],
-                 lambda i, ds=ds, kind=kind: refs.make(kind, ds["name"], "fields", i), ds["label"])
+    for ds in published.all("dataset"):
+        new = draft.get("dataset", ds["name"])
+        if not new:
+            continue
+        old_ids, new_ids = {x["name"] for x in ds["fields"]}, {x["name"] for x in new["fields"]}
+        pair("field", [x for x in ds["fields"] if x["name"] not in new_ids],
+             [x for x in new["fields"] if x["name"] not in old_ids],
+             lambda i, ds=ds: refs.make("dataset", ds["name"], "fields", i), ds["label"])
     for kind in RENAMEABLE:
         old_ids, new_ids = set(published.elements[kind]), set(draft.elements[kind])
         pair(kind, [published.get(kind, i) for i in sorted(old_ids - new_ids)],
@@ -221,8 +219,8 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
     m = Model(copy.deepcopy(model.elements), model.version)
     if not re.fullmatch(r"[a-z][a-z0-9_]*", new_id):
         raise ValueError("A name is lowercase letters, digits and underscores, starting with a letter")
-    if kind not in RENAMEABLE or (sub and kind not in TABULAR):
-        raise ValueError("Only datasets, base queries, fields, relationships and value mappings can be renamed")
+    if kind not in RENAMEABLE or (sub and kind != "dataset"):
+        raise ValueError("Only datasets, fields, relationships, metrics, verified queries and value mappings can be renamed")
     new_ref = destination(ref, new_id)
     if refs.body_of(m, ref) is None and refs.body_of(m, new_ref) is None:
         raise ValueError(f"Unknown element {ref}")
@@ -230,13 +228,13 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
         return m
     for body_id, body in list(m.elements["concept"].items()):
         m.put("concept", body_id, _rewrite_refs(body, ref, new_ref))
-    if kind in TABULAR:
+    if kind == "dataset":
         for body_id, body in list(m.elements["metric"].items()):
             m.put("metric", body_id, _rewrite_metric(body, model, eid, sub, old, new_id))
     for body_id, body in list(m.elements["verified_query"].items()):
         body = {**body, "semantic_query": _rewrite_query(body.get("semantic_query"), model, kind, eid, sub, old, new_id)}
         for p in body["parameters"]:
-            if kind in TABULAR and p.get("field"):
+            if kind == "dataset" and p.get("field"):
                 ds, _, fid = p["field"].partition(".")
                 if ds == eid and (not sub or fid == old):
                     p["field"] = f"{new_id if not sub else eid}.{new_id if sub else fid}"
@@ -281,7 +279,7 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
 
     body = m.get(kind, eid)
     if body is not None:
-        if m.get(kind, new_id) is not None or (kind in TABULAR and m.dataset(new_id)):
+        if m.get(kind, new_id) is not None :
             raise ValueError(f"{kind} {new_id} already exists")
         m.put(kind, eid, None)
         m.put(kind, new_id, {**body, "name": new_id})

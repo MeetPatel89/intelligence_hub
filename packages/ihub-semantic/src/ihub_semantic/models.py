@@ -8,9 +8,9 @@ export moves them into `nonportable_extensions` (see ossie.py).
 
 Field `label` is display text here. In Ossie it is a categorization tag; ossie.py translates.
 
-Two kinds have no Ossie counterpart and follow the nearest established convention instead: a verified
-query is a vetted question with SQL that runs as written (Snowflake semantic views' `verified_queries`),
-with declared parameters (LookML `parameter`); a base query is an Ossie dataset whose source is a query.
+A verified query has no Ossie counterpart and follows the nearest established convention instead: a vetted
+question with SQL that runs as written (Snowflake semantic views' `verified_queries`), with declared
+parameters (LookML `parameter`). It is the only object that holds a query; a dataset reads one table or view.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ class Field(Strict):
     name: str
     label: str
     description: str = ""
-    expression: Expression = PField(description="Over source columns of the dataset (or base query outputs).")
+    expression: Expression = PField(description="Over source columns of the dataset.")
     datatype: DataType | None = None
     dimension: Dimension | None = None
     value_mapping: str | None = PField(default=None, description="Value mapping that labels this field's codes.")
@@ -75,7 +75,7 @@ class DatasetSettings(Strict):
     default_columns: list[str] = PField(default_factory=list)
 
 
-class _Tabular(Strict):
+class Dataset(Strict):
     name: str
     domain: str
     label: str
@@ -87,21 +87,10 @@ class _Tabular(Strict):
     fields: list[Field] = PField(default_factory=list)
     settings: DatasetSettings = PField(default_factory=DatasetSettings)
     ai_context: AIContext | None = None
-
-
-class Dataset(_Tabular):
     source: str = PField(description="Physical table or view, optionally schema-qualified.")
     filter: Expression | None = PField(default=None, description="Predicate over source columns applied to every row.")
     distinct: bool = PField(default=False, description="One row per distinct combination of the fields: duplicate "
                             "source rows collapse after the filter, before any query.")
-
-
-class BaseQuery(_Tabular):
-    """A reviewed SELECT that the agent may query with any filters over its output columns.
-
-    In Ossie terms it is a dataset whose `source` is a query; `dialect` says how to read that query."""
-    source: str = PField(description="One read-only SELECT over physical tables.")
-    dialect: str = "sqlite"
 
 
 class Relationship(Strict):
@@ -166,7 +155,7 @@ class Domain(Strict):
 class Metric(Strict):
     """Ossie metric: an aggregate expression over fields, e.g. COUNT(licenses.license_id) FILTER (WHERE ...).
 
-    `dataset` names the home dataset or base query (Ossie's dataset-scoped metric). Without it, the home
+    `dataset` names the home dataset (Ossie's dataset-scoped metric). Without it, the home
     is the one dataset the expression's qualified names refer to."""
     name: str
     domain: str
@@ -261,7 +250,6 @@ KIND_MODELS: dict[str, type[BaseModel]] = {
     "domain": Domain,
     "concept": Concept,
     "dataset": Dataset,
-    "base_query": BaseQuery,
     "relationship": Relationship,
     "metric": Metric,
     "value_mapping": ValueMapping,
@@ -273,7 +261,6 @@ KIND_YAML_NAMES = {
     "domain": "Domain",
     "concept": "Concept",
     "dataset": "Dataset",
-    "base_query": "BaseQuery",
     "relationship": "Relationship",
     "metric": "Metric",
     "value_mapping": "ValueMapping",
@@ -286,7 +273,6 @@ KIND_FOLDERS = {
     "domain": "domains",
     "concept": "concepts",
     "dataset": "datasets",
-    "base_query": "base_queries",
     "relationship": "relationships",
     "metric": "metrics",
     "value_mapping": "value_mappings",
@@ -294,7 +280,6 @@ KIND_FOLDERS = {
     "test": "tests",
 }
 LAYERS = {"domain": "business", "concept": "business"}  # every other kind is in the logical layer
-TABULAR = ("dataset", "base_query")
 API_VERSION = "catalog/v2"
 
 

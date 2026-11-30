@@ -201,7 +201,7 @@ def library(q: str = "", domain: str | None = None, kind: str | None = None, mod
             offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100)):
     model = store.get_model(cs_id)
     rows = []
-    for k in ("verified_query", "metric", "concept", "dataset", "base_query", "relationship", "value_mapping"):
+    for k in ("verified_query", "metric", "concept", "dataset", "relationship", "value_mapping"):
         if kind and k != kind:
             continue
         for body in model.all(k):

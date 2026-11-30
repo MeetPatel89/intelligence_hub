@@ -211,7 +211,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   const refPath = (ref: string, tab?: string) => {
     const [kind, rest = ""] = ref.split(":");
     const [id, section] = rest.split("/");
-    if (kind === "dataset" || kind === "base_query") {
+    if (kind === "dataset") {
       const t = tab || (section === "fields" ? "Fields" : "Overview");
       return `datasets/${id}?tab=${t}`;
     }
@@ -229,7 +229,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     const [id, section, subId] = rest.split("/");
     const owner = kind === "domain" ? id : model?.elements?.[kind]?.[id]?.domain;
     if (owner && owner !== domain && model?.elements?.domain?.[owner]) setDomain(owner);
-    if (kind === "dataset" || kind === "base_query" || kind === "relationship") {
+    if (kind === "dataset" || kind === "relationship") {
       setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
     }
     go(refPath(ref, tab));

@@ -12,10 +12,9 @@ import json
 from .db import catalog_conn
 from .deps import dependents
 from .model import Model
-from .models import TABULAR
 
 # A domain's objects, removed in this order (users first), then the domain itself.
-DOMAIN_ORDER = ("test", "verified_query", "concept", "metric", "relationship", "base_query", "dataset", "value_mapping")
+DOMAIN_ORDER = ("test", "verified_query", "concept", "metric", "relationship", "dataset", "value_mapping")
 
 
 def label(body: dict | None, ref: str) -> str:
@@ -26,13 +25,13 @@ def label(body: dict | None, ref: str) -> str:
 def plan(model: Model, kind: str, eid: str) -> dict:
     """{"remove": refs deleted together, "used_by": refs left behind that point at one of them}.
 
-    A domain goes with everything in it. A dataset or base query goes with the relationships that join it, which
+    A domain goes with everything in it. A dataset goes with the relationships that join it, which
     mean nothing without it. Anything else goes alone."""
     if not model.get(kind, eid):
         raise KeyError(f"{kind} {eid} does not exist")
     if kind == "domain":
         remove = [f"{k}:{b['name']}" for k in DOMAIN_ORDER for b in model.all(k) if b.get("domain") == eid]
-    elif kind in TABULAR:
+    elif kind == "dataset":
         remove = [f"relationship:{r['name']}" for r in model.all("relationship") if eid in (r["from"], r["to"])]
     else:
         remove = []
@@ -62,7 +61,7 @@ def _went_with(row: dict, gone: dict[tuple[str, str], int], body: dict | None) -
     """Deleted in the same version as the domain or dataset it belongs to: it comes back with that one."""
     owners = [("domain", (body or {}).get("domain", ""))]
     if row["kind"] == "relationship" and body:
-        owners += [(k, body[end]) for end in ("from", "to") for k in TABULAR]
+        owners += [("dataset", body[end]) for end in ("from", "to")]
     return any(gone.get(o) == row["version"] for o in owners if o != (row["kind"], row["id"]))
 
 
@@ -97,7 +96,7 @@ def restore(published: Model, kind: str, eid: str) -> list[tuple[str, str, dict]
     out = [(kind, eid, body)]
     if kind == "domain":
         companions = [(k, b) for k in reversed(DOMAIN_ORDER) for b in before.all(k) if b.get("domain") == eid]
-    elif kind in TABULAR:
+    elif kind == "dataset":
         companions = [("relationship", r) for r in before.all("relationship") if eid in (r["from"], r["to"])]
     else:
         companions = []

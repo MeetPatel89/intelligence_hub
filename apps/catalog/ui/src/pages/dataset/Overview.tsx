@@ -1,7 +1,6 @@
 import { Check, CircleAlert } from "../../ui/icons";
 import { Button, Disclosure, Field, Link } from "../../ui";
 import { Tokens } from "../../ui/Tokens";
-import { CodeEditor } from "../../ui/CodeEditor";
 import { useApp } from "../../state";
 import { expressionText } from "../../model";
 import { count, listOf, useKeyCheck, type KeyCheck, type TabProps } from "./shared";
@@ -69,7 +68,7 @@ export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabPr
         </p>}
       </section>
 
-      {kind === "dataset" && <section className="ov-section" aria-labelledby="rows-heading">
+      {<section className="ov-section" aria-labelledby="rows-heading">
         <h3 id="rows-heading">Rows included</h3>
         <Field label="Only rows where" hint={`${d.filter ? "Rows failing this are never used." : "Every source row belongs."} An expression over source columns.`}>
           {hintId => <input aria-describedby={hintId} className="mono" value={expressionText(d.filter)}
@@ -84,17 +83,8 @@ export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabPr
         <small className="muted">What a normal answer shows, in this order. Drag to reorder, or focus a column and press Alt+←/→. None chosen means every field.</small>
       </section>
 
-      <Disclosure title="Source" open={kind === "base_query"}>
-        {kind === "dataset" ? (
-          <Field>Table or view<input className="mono" value={d.source} onChange={(e) => set({ source: e.target.value })} /></Field>
-        ) : (
-          <div className="stack">
-            <Field>Dialect<select value={d.dialect} onChange={(e) => set({ dialect: e.target.value })}>
-              <option value="tsql">T-SQL</option><option value="sqlite">SQLite</option></select></Field>
-            <CodeEditor label="Base query SQL" language="sql" minLines={8} value={d.source} onChange={source => set({ source })} />
-            <small className="muted">One read-only SELECT. Its output columns are what the fields read.</small>
-          </div>
-        )}
+      <Disclosure title="Source">
+        <Field>Table or view<input className="mono" value={d.source} onChange={(e) => set({ source: e.target.value })} /></Field>
       </Disclosure>
     </div>
   );
@@ -137,7 +127,7 @@ function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct, addToKe
           {e.values.map((v, j) => <td key={j} className={v === null ? "muted" : "mono"}>{v === null ? "empty" : String(v)}</td>)}
           <td className="numeric">{e.rows.toLocaleString()}</td></tr>)}</tbody>
       </table></div>}
-      {copies && kind === "dataset" ? <>
+      {copies ? <>
         <p>If the business counts each of them once, collapse the copies: {count(r.rows, "row")} become {count(r.keys ?? 0, "row")}.</p>
         <div><Button size="small" variant="primary" onClick={countOnce}>Count identical rows once</Button></div>
       </> : <>
@@ -147,7 +137,7 @@ function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct, addToKe
             {completing ? <> {label(completing.field)} does: every repeated row has its own value of it.
               <div><Button size="small" onClick={() => addToKey(completing.field)}>Add {label(completing.field)} to the key</Button></div></>
               : differ.length > 0 && " No single field does that on its own; it may take several."}</li>
-          {kind === "dataset" && <li><b>Count each combination once.</b> When the business counts {these} once however often the source repeats
+          {<li><b>Count each combination once.</b> When the business counts {these} once however often the source repeats
             them (<code>SELECT COUNT(*) FROM (SELECT DISTINCT …)</code>), make a dataset of just these fields with one row per combination.
             <div><Button size="small" onClick={openDistinct}>New dataset, one row per combination…</Button></div></li>}
         </ul>

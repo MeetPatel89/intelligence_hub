@@ -1,6 +1,6 @@
 """Compile a typed semantic query into SQL for the source dialect, with a business-language trace.
 
-Every name in the query is checked against the catalog first. Each dataset or base query becomes a CTE
+Every name in the query is checked against the catalog first. Each dataset becomes a CTE
 that projects its fields by name; the outer query filters, joins and aggregates those CTEs. The SQL is
 built as a sqlglot tree and rendered once, for the source's dialect, so portable Ossie expressions are
 translated directly (for example FILTER becomes IIF on SQL Server).
@@ -81,19 +81,10 @@ def _tsql_values(node: exp.Expression) -> exp.Expression:
 
 
 def source_tree(ds: dict, dialect: str | None) -> exp.Select:
-    """SELECT <fields> FROM <table or base query> AS t [WHERE <dataset filter>]."""
+    """SELECT <fields> FROM <table> AS t [WHERE <dataset filter>]."""
     if ds.get("connection", "demo") != config.CONNECTION:
         raise PlanError(f"Unknown source connection {ds.get('connection')!r}", f"dataset:{ds['name']}")
-    if "dialect" in ds:
-        try:
-            inner = sqlglot.parse_one(ds["source"], read=ds["dialect"])
-        except sqlglot.errors.SqlglotError as e:
-            raise PlanError(f"Base query {ds['label']} does not parse: {e}", f"base_query:{ds['name']}") from e
-        if not isinstance(inner, exp.Query):
-            raise PlanError(f"Base query {ds['label']} must be one SELECT", f"base_query:{ds['name']}")
-        source: exp.Expression = exp.Subquery(this=inner, alias=exp.TableAlias(this=exp.to_identifier("t")))
-    else:
-        source = exp.to_table(ds["source"]).as_("t")
+    source = exp.to_table(ds["source"]).as_("t")
     cols = [field_tree(ds, f, dialect).as_(_ident(f["name"])) for f in ds["fields"]] or [exp.Null().as_("empty")]
     select = exp.select(*cols).from_(source)
     if ds.get("filter"):
@@ -355,7 +346,7 @@ GRAINS = {"day": "DAY", "week": "WEEK", "month": "MONTH", "quarter": "QUARTER", 
 
 
 def metric_home(model: Model, metric: dict) -> str:
-    """The dataset or base query a metric aggregates."""
+    """The dataset a metric aggregates."""
     if metric.get("dataset"):
         return metric["dataset"]
     expression = metric["expression"]

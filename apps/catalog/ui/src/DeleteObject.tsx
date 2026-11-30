@@ -7,7 +7,7 @@ import { RefLink } from "./components";
 
 const NOUNS: Record<string, [string, string]> = {
   domain: ["domain", "domains"], concept: ["concept", "concepts"], dataset: ["dataset", "datasets"],
-  base_query: ["base query", "base queries"], relationship: ["relationship", "relationships"], metric: ["metric", "metrics"],
+  relationship: ["relationship", "relationships"], metric: ["metric", "metrics"],
   value_mapping: ["value mapping", "value mappings"], verified_query: ["verified query", "verified queries"],
   test: ["verified example", "verified examples"],
 };

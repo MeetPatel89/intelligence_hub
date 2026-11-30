@@ -84,13 +84,17 @@ def test_catalog_v1_files_are_upgraded_on_import():
     rows = json.loads((Path(__file__).parent / "fixtures" / "catalog_v1.json").read_text())["tables"]["elements"]
     docs = [{"apiVersion": "catalog/v1", "kind": names[r["kind"]], **json.loads(r["body"])}
             for r in rows if r["kind"] in names]
-    parsed = parse_documents(yaml.safe_dump_all(docs), "catalog-v1.yaml")
+    # A v1 dataset whose source is a join cannot become a dataset: the upload says so instead of guessing.
+    with pytest.raises(ParseIssue, match="license_product_lines cannot become a dataset .*verified query"):
+        parse_documents(yaml.safe_dump_all(docs), "catalog-v1.yaml")
+    parsed = parse_documents(yaml.safe_dump_all([d for d in docs if d.get("id") != "license_product_lines"]),
+                             "catalog-v1.yaml")
     by_kind = {}
     for d in parsed:
         by_kind.setdefault(d["kind"], set()).add(d["id"])
     published = store.published_model()
+    assert by_kind["dataset"] == set(published.elements["dataset"]) - {"license_product_lines"}
     assert by_kind["relationship"] == set(published.elements["relationship"])
-    assert by_kind["base_query"] == {"license_product_lines"}
     assert by_kind["value_mapping"] == set(published.elements["value_mapping"])
     assert by_kind["test"] == set(published.elements["test"])
     relationship = next(d["body"] for d in parsed if d["id"] == "covers_product_line")

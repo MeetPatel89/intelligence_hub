@@ -1,26 +1,20 @@
 // Lookups over the catalog model returned by /api/model (Ossie-aligned catalog/v2 objects).
-// Datasets and base queries share one namespace; relationships are top-level with `from` as the many side.
+// A dataset is the only row source; relationships are top-level with `from` as the many side.
 
 export type Model = { version: number; elements: Record<string, Record<string, any>>; drafted?: string[] };
 
-export const TABULAR = ["dataset", "base_query"] as const;
-
 export function datasetsOf(model: Model | null | undefined, domain?: string | null): any[] {
   if (!model) return [];
-  return TABULAR.flatMap((k) => Object.values<any>(model.elements[k] || {})).filter((d) => !domain || d.domain === domain);
+  return Object.values<any>(model.elements.dataset || {}).filter((d) => !domain || d.domain === domain);
 }
 
 export function datasetOf(model: Model | null | undefined, name: string | null | undefined): any | null {
   if (!model || !name) return null;
-  return model.elements.dataset?.[name] || model.elements.base_query?.[name] || null;
+  return model.elements.dataset?.[name] || null;
 }
 
-export function kindOf(model: Model | null | undefined, name: string): "dataset" | "base_query" {
-  return model?.elements.base_query?.[name] ? "base_query" : "dataset";
-}
-
-export function refOf(model: Model | null | undefined, name: string, field?: string): string {
-  return `${kindOf(model, name)}:${name}` + (field ? `/fields/${field}` : "");
+export function refOf(_model: Model | null | undefined, name: string, field?: string): string {
+  return `dataset:${name}` + (field ? `/fields/${field}` : "");
 }
 
 export function relationshipsOf(model: Model | null | undefined, name: string): { rel: any; other: string; pairs: [string, string][] }[] {

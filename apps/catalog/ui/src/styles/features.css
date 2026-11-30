@@ -266,17 +266,14 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .object-list tr[aria-current="true"] td { background: var(--accent-soft); }
 .object-hint { align-self: stretch; }
 
-/* model view: selection panel beside the canvas, base queries drawn as views, crow's-foot ends */
+/* model view: selection panel beside the canvas, crow's-foot ends */
 .model-workspace { flex: 1; display: flex; min-height: var(--size-500); gap: var(--space-4); }
 .model-workspace > .flow { flex: 1; min-width: 0; }
 .model-panel { position: relative; width: var(--size-480); flex-shrink: 0; overflow: auto; border-left: var(--line) solid var(--border); padding: var(--space-3) var(--space-4); background: var(--surface); }
 .model-panel-close { position: absolute; top: var(--space-2); right: var(--space-2); }
 .model-panel .object-panel > .row { padding-right: var(--space-8); }
-.ds-node.view { border-style: dashed; }
-.ds-node.view .ds-node-head { background: var(--accent-soft); }
 .ds-node-metrics { border-top: var(--line) solid var(--border); padding: var(--space-1) 0; }
 .ds-node-metric { padding: var(--line-marker) var(--space-3); color: var(--accent); font-size: var(--text-xs); }
-.legend-view { border: var(--line) dashed var(--border-strong); background: var(--accent-soft); border-radius: var(--radius-sm); padding: 0 var(--space-2); }
 .model-markers { position: absolute; width: 0; height: 0; overflow: hidden; }
 .model-markers .marker-line { fill: none; stroke: var(--text-muted); stroke-width: 1.5; }
 .model-markers .marker-fill { fill: var(--surface); }

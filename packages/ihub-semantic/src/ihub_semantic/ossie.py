@@ -7,7 +7,8 @@ written by another tool imports with defaults for what Ossie does not say:
 - labels come from names (`order_id` → "Order id");
 - a relationship is `many_to_one`, since Ossie's `from` is the many side, and its `join_type` is `left_outer`,
   because Ossie leaves the join type to the tool;
-- a dataset whose `source` is a SELECT becomes a base query;
+- a dataset whose `source` is a SELECT over one table becomes a dataset over that table (anything else is
+  rejected: save that SQL as a verified query);
 - a dataset-scoped metric's single-part field names are qualified with its dataset.
 
 Deviations from Ossie are deliberate and limited to this module:
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field as PField, ValidationError
 
 from . import expressions as ex
 from .models import normalize
+from .upgrade import dataset_from_select
 from .yaml_io import Dumper, ParseIssue
 
 OSSIE_VERSION = "0.3.0.dev0"
@@ -166,11 +168,8 @@ class _Export:
                        "ai_context": self.ai(f),
                        "nonportable_extensions": _ext(self.extra(f, ("label", "value_mapping")))})
 
-    def dataset(self, kind: str, b: dict) -> dict:
-        keys = ("label", "row_meaning", "connection", "settings") + (("filter", "distinct") if kind == "dataset" else ("dialect",))
-        data = self.extra(b, keys)
-        if kind == "base_query":
-            data["kind"] = "base_query"
+    def dataset(self, b: dict) -> dict:
+        data = self.extra(b, ("label", "row_meaning", "connection", "settings", "filter", "distinct"))
         if b.get("settings") == {"default_columns": []}:
             data.pop("settings")
         return _clean({"name": b["name"], "source": b["source"], "primary_key": b.get("primary_key"),
@@ -195,10 +194,10 @@ def export_domain(model, domain: str) -> tuple[dict, dict]:
     if dom is None:
         raise ValueError(f"Unknown domain {domain}")
     e = _Export()
-    tabular = [(k, b) for k in ("dataset", "base_query") for b in model.all(k) if b["domain"] == domain]
+    tabular = [b for b in model.all("dataset") if b["domain"] == domain]
     if not tabular:
         raise ValueError(f"Domain {domain} has no datasets; an Ossie model needs at least one")
-    names = {b["name"] for _, b in tabular}
+    names = {b["name"] for b in tabular}
     relationships = []
     for r in model.all("relationship"):
         if r["domain"] != domain and not (r["from"] in names and r["to"] in names):
@@ -212,7 +211,7 @@ def export_domain(model, domain: str) -> tuple[dict, dict]:
     doc = _clean({
         "version": OSSIE_VERSION, "name": domain, "description": dom.get("description") or dom["label"],
         "ai_context": e.ai(dom),
-        "datasets": [e.dataset(k, b) for k, b in tabular],
+        "datasets": [e.dataset(b) for b in tabular],
         "relationships": relationships,
         "metrics": [e.metric(m) for m in model.all("metric") if m["domain"] == domain],
         "nonportable_extensions": _ext({"domain": e.extra(dom, ("label", "owners", "identifier_default")),
@@ -294,7 +293,7 @@ def import_document(raw: dict, *, connection: str = "demo", dialect: str = "sqli
         "ai_context": _ai(doc.ai_context)})]
     for ds in doc.datasets:
         data = _ours(ds.nonportable_extensions, f"dataset {ds.name}", report)
-        kind = "base_query" if data.get("kind") == "base_query" or (not data and _is_query(ds.source)) else "dataset"
+        query = data.get("kind") == "base_query" or _is_query(ds.source)
         if not data:
             report["defaults"].append(f"dataset {ds.name}: label, row meaning and connection set by default")
         fields = []
@@ -310,14 +309,22 @@ def import_document(raw: dict, *, connection: str = "demo", dialect: str = "sqli
                 "connection": data.get("connection") or connection, "source": ds.source,
                 "primary_key": ds.primary_key or [], "unique_keys": ds.unique_keys or [], "fields": fields,
                 "settings": data.get("settings") or {}, "ai_context": _ai(ds.ai_context)}
-        if kind == "base_query":
-            body["dialect"] = data.get("dialect") or dialect
+        if query:
+            # Our earlier exports carried base queries: a dataset whose source is a SELECT. One that reads a single
+            # table becomes a dataset over that table; anything else stays outside the semantic model.
+            converted, reason, _ = dataset_from_select({**body, "dialect": data.get("dialect") or dialect})
+            if converted is None:
+                raise ParseIssue([{"file": filename, "path": f"datasets.{ds.name}.source",
+                                   "message": f"Dataset {ds.name}: its source is a query that cannot become a dataset "
+                                              f"({reason}). A dataset reads one table or view; save that SQL as a "
+                                              "verified query."}])
+            body = converted
         else:
             if data.get("filter"):
                 body["filter"] = data["filter"]
             if data.get("distinct"):
                 body["distinct"] = True
-        out.append((kind, body))
+        out.append(("dataset", body))
         for m in ds.metrics or []:
             out.append(("metric", _metric(m, domain, report, ds.name, {f.name for f in ds.fields or []})))
     for r in doc.relationships or []:

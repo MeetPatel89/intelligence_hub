@@ -100,7 +100,7 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
     if physical:
         tables = source_schema() if physical_schema is None else physical_schema
         schema = {t["name"].casefold(): {c["name"].casefold() for c in t["columns"]} for t in tables}
-        missing = {ds["source"] for ds in model.tables() if ds["source"].split(".")[-1].casefold() not in schema}
+        missing = {ds["source"] for ds in model.datasets() if ds["source"].split(".")[-1].casefold() not in schema}
         if missing and physical_schema is None:
             schema.update({t["name"].casefold(): {c["name"].casefold() for c in t["columns"]}
                            for t in active_source().metadata({m.split(".")[-1] for m in missing})})
@@ -123,32 +123,15 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
     for query in model.all("verified_query"):
         issues += _verified_query_issues(model, query)
 
-    for name in set(model.elements["dataset"]) & set(model.elements["base_query"]):
-        issues.append(_issue("error", f"base_query:{name}", f"A dataset is also called {name}", "references"))
-
     for ds in model.datasets():
-        kind = model.kind_of(ds["name"])
-        ref = f"{kind}:{ds['name']}"
+        ref = f"dataset:{ds['name']}"
         if not model.get("domain", ds["domain"]):
             issues.append(_issue("error", ref, f"Unknown domain '{ds['domain']}'", "references"))
         if physical and ds.get("connection", "demo") != config.CONNECTION:
             issues.append(_issue("error", ref, f"Unknown source connection {ds.get('connection')!r}", "references"))
             continue
         cols: set[str] | None = None
-        if kind == "base_query":
-            try:
-                read_tree(ds["source"], ds["dialect"])
-            except QueryRejected as e:
-                issues.append(_issue("error", ref, f"Base query: {e}", "references"))
-            else:
-                if physical:
-                    try:
-                        sql = f"SELECT * FROM ({ds['source']}) AS source_rows LIMIT 0"
-                        res = run_source_query(sql, dialect="sqlite" if ds["dialect"] == "sqlite" else ds["dialect"])
-                        cols = {c.casefold() for c in res["columns"]}
-                    except QueryRejected as e:
-                        issues.append(_issue("error", ref, f"Base query fails: {e}", "references"))
-        elif physical:
+        if physical:
             table = ds["source"].split(".")[-1].casefold()
             if table not in schema:
                 issues.append(_issue("error", ref, f"Source table {ds['source']} does not exist", "references"))

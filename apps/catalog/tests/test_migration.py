@@ -44,7 +44,7 @@ def migrated():
     with pytest.raises(store.OutdatedCatalog, match="catalog migrate"):
         store.require_current()
     report = migrate()
-    assert report["migrated"] and store.schema_version() == 3
+    assert report["migrated"] and store.schema_version() == 4
     assert Path(report["backup"]).exists()
     yield report
     Path(report["backup"]).unlink()
@@ -84,10 +84,16 @@ def test_published_answers_and_history_survive(migrated):
 
 def test_objects_are_renamed_and_relationships_follow_ossie(migrated):
     model = store.published_model()
-    assert set(model.elements["relationship"]) == {"covers_product_line", "licenses_held_by", "contracts_held_by"}
-    covers = model.relationship("covers_product_line")
-    assert (covers["from"], covers["to"], covers["cardinality"]) == ("license_product_lines", "licenses", "many_to_one")
-    assert model.get("base_query", "license_product_lines")["source"].startswith("SELECT DISTINCT")
+    # The v1 SQL dataset joins three tables, so it became a draft verified query that keeps its SQL, and the
+    # relationship that used it as a row source is gone. The report says so.
+    assert set(model.elements["relationship"]) == {"licenses_held_by", "contracts_held_by"}
+    assert "base_query" not in model.elements and not model.dataset("license_product_lines")
+    kept = model.get("verified_query", "license_product_lines")
+    assert kept["sql"].startswith("SELECT DISTINCT") and kept["status"] == "draft"
+    assert kept["tags"] == ["converted_base_query"]
+    item = next(i for i in migrated["items"] if i["name"] == "license_product_lines")
+    assert item["outcome"] == "verified_query" and "relationship:covers_product_line" in item["removed"]
+    assert migrated["renamed"]["dataset:license_product_lines"] == "verified_query:license_product_lines"
     assert model.value_mapping("license_status")["domain"] == "producer_licensing"
     assert "Qualify" in model.get("domain", "producer_licensing")["ai_context"]["instructions"]
     assert {"dataset:licenses/relationships/held_by": "relationship:licenses_held_by",
@@ -115,7 +121,7 @@ def test_certifications_and_open_change_sets_carry_over(migrated):
     assert status["relationship:licenses_held_by"]["state"] == "certified"
     assert status["dataset:producers"]["state"] == "certified"
     assert status["value_mapping:license_status"]["state"] == "certified"
-    assert status["relationship:covers_product_line"]["state"] == "uncertified"
+    assert "relationship:covers_product_line" not in status
 
     open_cs = next(cs for cs in store.list_change_sets("open") if cs["title"].startswith("Edit licenses"))
     draft = store.get_model(open_cs["id"])

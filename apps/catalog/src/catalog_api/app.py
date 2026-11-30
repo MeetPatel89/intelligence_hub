@@ -798,15 +798,14 @@ def sample(name: str):
 
 
 class DraftDatasetIn(BaseModel):
-    """A dataset or base query from the catalog (`dataset`), or an unsaved draft of one (`body`, with `kind`)."""
+    """A dataset from the catalog (`dataset`), or an unsaved draft of one (`body`)."""
     dataset: str | None = None
     body: dict | None = None
-    kind: Literal["dataset", "base_query"] = "dataset"
     cs_id: str | None = None
 
     def resolve(self) -> dict | None:
         if self.body is not None:
-            return normalize(self.kind, self.body)
+            return normalize("dataset", self.body)
         if not self.dataset:
             return None
         ds = store.get_model(self.cs_id).dataset(self.dataset)

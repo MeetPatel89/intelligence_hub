@@ -2,7 +2,8 @@
 
 The upgrade works on a whole bundle because v1 and v2 objects do not map one to one:
 
-- a v1 dataset whose source is SQL becomes a base query;
+- a v1 dataset whose source is SQL becomes a dataset when the SQL reads one table, and otherwise a draft
+  verified query (see `retire_base_queries`);
 - relationships nested in a v1 dataset become top-level Relationship objects. Ossie fixes `from` as the
   many side, so a one-to-many relationship is flipped, and a name used by two datasets gets the owning
   dataset's name as a prefix;
@@ -12,6 +13,9 @@ The upgrade works on a whole bundle because v1 and v2 objects do not map one to 
 
 `upgrade` returns the new bundle, the reference renames ({old ref: new ref}) for everything that points
 at objects, and notes about anything that could not be carried over.
+
+Format 3 also had base queries: a reviewed SELECT queried like a dataset. `retire_base_queries` turns each one
+into a dataset when its SELECT reads one table, and otherwise into a draft verified query that keeps its SQL.
 """
 
 from __future__ import annotations
@@ -20,10 +24,14 @@ import copy
 import re
 from typing import Any
 
+import sqlglot
+from pydantic import ValidationError
 from sqlglot import exp
 
 from . import expressions as ex
 from .models import normalize
+
+LEGACY_QUERY_KIND = "base_query"  # format 3: a reviewed SELECT queried like a dataset
 
 SIMPLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 V1_KINDS = ("domain", "vocabulary", "dataset", "reference_query", "rule", "concept", "verified_example",
@@ -93,8 +101,11 @@ def relationship_names(bundles: list[dict[str, dict[str, dict]]]) -> dict[tuple[
     return {(ds_id, rid): (rid if len(dss) == 1 else f"{ds_id}_{rid}") for rid, dss in owners.items() for ds_id in dss}
 
 
-def upgrade(v1: dict[str, dict[str, dict]], rel_names: dict[tuple[str, str], str] | None = None
+def upgrade(v1: dict[str, dict[str, dict]], rel_names: dict[tuple[str, str], str] | None = None, *,
+            lossy: bool = False, retired: list[dict] | None = None
             ) -> tuple[dict[str, dict[str, dict]], dict[str, str], list[str]]:
+    """`lossy` lets a v1 SQL dataset that reads several tables become a draft verified query; otherwise it is
+    an error. `retired` collects the report items of `retire_base_queries`."""
     v1 = copy.deepcopy(v1)
     notes: list[str] = []
     refs: dict[str, str] = {}
@@ -104,7 +115,7 @@ def upgrade(v1: dict[str, dict[str, dict]], rel_names: dict[tuple[str, str], str
     default_domain = sorted(domains)[0] if domains else ""
 
     def put(kind, body):
-        out.setdefault(kind, {})[body["name"]] = normalize(kind, body)
+        out.setdefault(kind, {})[body["name"]] = body if kind == LEGACY_QUERY_KIND else normalize(kind, body)
 
     # Relationship names are global in v2; nested ids repeat across datasets.
     nested = [(ds_id, r) for ds_id, ds in sorted(datasets.items()) for r in ds.get("relationships", [])]
@@ -192,7 +203,7 @@ def upgrade(v1: dict[str, dict[str, dict]], rel_names: dict[tuple[str, str], str
             frm, to, fc, tc, card = ds_id, r["to"], here, there, r.get("cardinality", "many_to_many")
         if r.get("conditions"):
             notes.append(f"Relationship {name}: technical conditions {r['conditions']} cannot be expressed as an "
-                         f"equi-join and were dropped; model the match as a base query")
+                         f"equi-join and were dropped; keep the match in a verified query")
         if not r["match"]:
             notes.append(f"Relationship {name} had no match pairs and was dropped")
             continue
@@ -217,7 +228,10 @@ def upgrade(v1: dict[str, dict[str, dict]], rel_names: dict[tuple[str, str], str
         out.setdefault(kind, {}).update(items)
     refs.update(studio_refs)
     notes += studio_notes
-    return out, refs, notes
+    out, renames, retire_notes, items = retire_base_queries(out, lossy=lossy)
+    if retired is not None:
+        retired.extend(items)
+    return out, compose_refs(refs, renames), notes + retire_notes
 
 
 def _studio_slug(text: str) -> str:
@@ -238,7 +252,8 @@ def _value(member: dict):
 def upgrade_studio(model_bodies: dict[str, dict[str, dict]], studio: dict[str, dict[str, dict]]
                    ) -> tuple[dict[str, dict[str, dict]], dict[str, str], list[str]]:
     """Convert stored Knowledge Studio contracts (rules, reference queries, concepts with `id`) to metrics,
-    relationships, base queries, verified queries and concepts. `model_bodies` holds the already
+    relationships, distinct-row sources, verified queries and concepts. Distinct-row sources are written as
+    format 3 base queries; the caller retires them with `retire_base_queries`. `model_bodies` holds the already
     upgraded catalog the contracts refer to; it is extended in place with reused relationships."""
     from .model import Model
 
@@ -246,18 +261,19 @@ def upgrade_studio(model_bodies: dict[str, dict[str, dict]], studio: dict[str, d
     refs: dict[str, str] = {}
     notes: list[str] = []
     model = Model({k: dict(v) for k, v in model_bodies.items()})
+    model.elements.setdefault(LEGACY_QUERY_KIND, {})
     rules = studio.get("rule", {})
     queries = studio.get("reference_query", {})
 
     def put(kind, body):
-        body = normalize(kind, body)
+        body = body if kind == LEGACY_QUERY_KIND else normalize(kind, body)
         out.setdefault(kind, {})[body["name"]] = body
         model.put(kind, body["name"], body)
         return f"{kind}:{body['name']}"
 
     def unique(kind, base):
         name, n = base, 2
-        while model.get(kind, name) or (kind == "base_query" and model.dataset(name)):
+        while model.get(kind, name) or (kind == LEGACY_QUERY_KIND and model.dataset(name)):
             name, n = f"{base}_{n}", n + 1
         return name
 
@@ -479,3 +495,245 @@ def is_v1(kind: str, body: dict) -> bool:
 def replace_refs(value: Any, mapping: dict[str, str]) -> Any:
     """Rewrite every string that is exactly an old reference."""
     return _replace_refs(value, mapping)
+
+
+# ---------------------------------------------------------------- format 3 base queries
+
+def compose_refs(refs: dict[str, str], then: dict[str, str]) -> dict[str, str]:
+    """Reference renames followed by a second set of renames; identity entries are dropped."""
+    out = {k: _follow(v, then) for k, v in refs.items()}
+    out.update({k: v for k, v in then.items() if k not in out})
+    return {k: v for k, v in out.items() if k != v}
+
+
+def _follow(ref: str, mapping: dict[str, str]) -> str:
+    for old, new in mapping.items():
+        if ref == old or ref.startswith(old + "/"):
+            return new + ref[len(old):] if new.startswith("dataset:") or ref == old else ref
+    return ref
+
+
+def _alias_free(node: exp.Expression, alias: str) -> tuple[exp.Expression, list[str]]:
+    """The expression with columns of `alias` written bare; columns of any other table are reported."""
+    others = []
+
+    def bare(n):
+        if isinstance(n, exp.Column) and not isinstance(n.parent, exp.Dot) and not n.is_star:
+            if n.table and n.table.casefold() != alias.casefold():
+                others.append(n.sql())
+            return exp.column(n.this.copy())
+        return n
+    return node.copy().transform(bare), others
+
+
+def _portable(node: exp.Expression, what: str) -> str:
+    if ex.is_aggregate(node) or node.find(exp.Window):
+        raise ValueError(f"{what} aggregates rows")
+    text = node.sql(dialect=ex.READ)
+    try:
+        ex.validate(text)
+    except ex.ExpressionError as e:
+        raise ValueError(f"{what}: {e}") from e
+    return text
+
+
+def dataset_from_select(body: dict) -> tuple[dict | None, str, list[str]]:
+    """A format 3 base query as a dataset when its SELECT reads one table.
+
+    Returns (dataset, "", fields to review) or (None, reason, []). The dataset keeps the base query's name and
+    metadata; each field's expression is composed over the projection it read, the WHERE becomes the dataset
+    filter and DISTINCT becomes distinct rows, so the dataset has exactly the base query's rows. Fields over a
+    computed projection are listed for review, because the projection was rewritten in the portable language."""
+    try:
+        tree = sqlglot.parse_one(body.get("source") or "", read=body.get("dialect") or "sqlite")
+    except sqlglot.errors.SqlglotError as e:
+        return None, f"its SQL does not parse ({str(e).splitlines()[0]})", []
+    # Knowledge Studio wrote the counted rows of a distinct count as SELECT x.* FROM (SELECT DISTINCT ...) AS x.
+    if isinstance(tree, exp.Select) and tree.args.get("from_") is not None and \
+            isinstance(tree.args["from_"].this, exp.Subquery) and tree.expressions and \
+            all(e.is_star for e in tree.expressions) and \
+            not [k for k, v in tree.args.items() if v and k not in ("expressions", "from_")]:
+        tree = tree.args["from_"].this.this
+    if not isinstance(tree, exp.Select):
+        return None, "it is not a single SELECT", []
+    extra = [k for k, v in tree.args.items() if v and k not in ("expressions", "from_", "where", "distinct")]
+    if extra:
+        return None, f"its SELECT uses {', '.join(sorted(extra))}", []
+    table = tree.args["from_"].this if tree.args.get("from_") is not None else None
+    if not isinstance(table, exp.Table) or [k for k, v in table.args.items() if v and k not in ("this", "db", "catalog", "alias")]:
+        return None, "it does not read one table", []
+    distinct = tree.args.get("distinct")
+    if distinct is not None and (distinct.args.get("on") or distinct.expressions):
+        return None, "it uses DISTINCT ON", []
+    alias = table.alias_or_name
+    outputs: dict[str, exp.Expression] = {}
+    computed: set[str] = set()
+    try:
+        for e in tree.expressions:
+            if e.is_star:
+                return None, "it selects *", []
+            name = e.alias_or_name
+            if not name:
+                return None, "an output column has no name", []
+            node, others = _alias_free(e.unalias(), alias)
+            if others:
+                return None, f"it reads {others[0]} from another table", []
+            if not isinstance(node, exp.Column):
+                computed.add(name.casefold())
+            outputs[name.casefold()] = node
+        fields, review = [], []
+        for f in body.get("fields") or []:
+            expression = f.get("expression") or {}
+            if not expression.get("sql"):
+                return None, f"field {f['name']} has only a dialect-specific expression", []
+            node = ex.parse(expression["sql"])
+            names = ex.columns(node)
+            unknown = [n for q, n in names if q or n.casefold() not in outputs]
+            if unknown:
+                return None, f"field {f['name']} reads {unknown[0]}, which is not an output column", []
+            composed = ex.resolve(node, lambda _q, n: outputs[n.casefold()])
+            fields.append({**f, "expression": {"sql": _portable(composed, f"field {f['name']}")}})
+            if not isinstance(node, exp.Column) or any(n.casefold() in computed for _, n in names):
+                review.append(f["name"])
+        where = None
+        if tree.args.get("where") is not None:
+            node, others = _alias_free(tree.args["where"].this, alias)
+            if others:
+                return None, f"its WHERE reads {others[0]} from another table", []
+            where = {"sql": _portable(node, "its WHERE")}
+    except (ValueError, ex.ExpressionError) as e:
+        return None, str(e), []
+    dataset = {k: body[k] for k in ("name", "domain", "label", "description", "row_meaning", "connection",
+                                    "primary_key", "unique_keys", "settings", "ai_context") if k in body}
+    dataset.update(source=".".join(part.name for part in table.parts), fields=fields, filter=where,
+                   distinct=distinct is not None)
+    try:
+        return normalize("dataset", dataset), "", review
+    except ValidationError as e:
+        return None, f"the dataset is not valid ({e.errors()[0]['msg']})", []
+
+
+def _qualifiers(expression: dict) -> set[str]:
+    texts = [expression.get("sql") or ""] + [v["expression"] for v in expression.get("dialects") or []]
+    out = set()
+    for text in filter(None, texts):
+        try:
+            out |= {q for q, _ in ex.columns(ex.parse(text, ex.ANSI)) if q}
+        except ex.ExpressionError:
+            continue
+    return out
+
+
+def _query_hits(query: dict | None, names: set[str], relationships: set[str], metrics: set[str]) -> bool:
+    if not query:
+        return False
+    if query.get("dataset") in names:
+        return True
+    if any((m["metric"] if isinstance(m, dict) else m) in metrics for m in query.get("metrics", [])):
+        return True
+    if any(step["relationship"] in relationships for step in query.get("related", []) + query.get("include", [])):
+        return True
+    return any(str(d["field"] if isinstance(d, dict) else d).split(".")[0] in names for d in query.get("dimensions", []))
+
+
+def retire_base_queries(bundle: dict[str, dict[str, dict]], *, lossy: bool
+                        ) -> tuple[dict[str, dict[str, dict]], dict[str, str], list[str], list[dict]]:
+    """Replace format 3 base queries. Returns (bundle, reference renames, notes, one report item per query).
+
+    A base query whose SELECT reads one table becomes a dataset with the same name, so nothing that names it
+    changes. Any other one becomes a draft verified query that keeps its SQL (when `lossy`; otherwise it is a
+    ValueError). Then what needed it as a row source goes: relationships that join it, metrics measured over it,
+    tests that expect its rows or use a removed relationship. Verified queries keep their reviewed SQL but lose a
+    semantic query or parameter field that used it; concept bindings point at the new verified query."""
+    queries = bundle.get(LEGACY_QUERY_KIND) or {}
+    out = {k: dict(v) for k, v in bundle.items() if k != LEGACY_QUERY_KIND}
+    if not queries:
+        return out, {}, [], []
+    renames: dict[str, str] = {}
+    items: dict[str, dict] = {}
+    gone: dict[str, str] = {}
+    for name, body in sorted(queries.items()):
+        dataset, reason, review = dataset_from_select(body)
+        if dataset and name not in out.get("dataset", {}):
+            out.setdefault("dataset", {})[name] = dataset
+            renames[f"{LEGACY_QUERY_KIND}:{name}"] = f"dataset:{name}"
+            items[name] = {"name": name, "outcome": "dataset", "target": f"dataset:{name}", "reason": "",
+                           "review": review, "removed": [], "edited": []}
+            continue
+        reason = reason or f"a dataset is already called {name}"
+        if not lossy:
+            raise ValueError(f"The SQL of {name} cannot become a dataset ({reason}). A dataset reads one table or "
+                             f"view; save the SQL as a verified query.")
+        taken = out.setdefault("verified_query", {})
+        target, n = name, 1
+        while target in taken:
+            target, n = (f"{name}_rows" if n == 1 else f"{name}_rows_{n}"), n + 1
+        taken[target] = normalize("verified_query", {
+            "name": target, "domain": body["domain"], "label": body.get("label", ""),
+            "question": body.get("label") or name.replace("_", " "), "description": body.get("description", ""),
+            "connection": body.get("connection", "demo"), "dialect": body.get("dialect") or "sqlite",
+            "sql": body.get("source") or "", "status": "draft", "tags": ["converted_base_query"],
+            "ai_context": body.get("ai_context")})
+        gone[name] = target
+        renames[f"{LEGACY_QUERY_KIND}:{name}"] = f"verified_query:{target}"
+        items[name] = {"name": name, "outcome": "verified_query", "target": f"verified_query:{target}",
+                       "reason": reason, "review": [], "removed": [], "edited": []}
+
+    names = set(gone)
+    dead_relationships: set[str] = set()
+    for rid, r in sorted(out.get("relationship", {}).items()):
+        hit = next((n for n in (r["from"], r["to"]) if n in names), None)
+        if hit:
+            del out["relationship"][rid]
+            dead_relationships.add(rid)
+            items[hit]["removed"].append(f"relationship:{rid}")
+    dead_metrics: set[str] = set()
+    for mid, m in sorted(out.get("metric", {}).items()):
+        hit = m.get("dataset") if m.get("dataset") in names else next(iter(_qualifiers(m["expression"]) & names), None)
+        if hit:
+            del out["metric"][mid]
+            dead_metrics.add(mid)
+            items[hit]["removed"].append(f"metric:{mid}")
+    owner = min(names) if names else ""
+    for tid, t in sorted(out.get("test", {}).items()):
+        expects = t["expects"]
+        uses = {(spec or {}).get("relationship") for op in expects.get("operations", []) for spec in op.values()
+                if isinstance(spec, dict)}
+        if expects.get("dataset") in names or uses & dead_relationships:
+            del out["test"][tid]
+            items[expects["dataset"] if expects.get("dataset") in names else owner]["removed"].append(f"test:{tid}")
+    for qid, q in sorted(out.get("verified_query", {}).items()):
+        if qid in gone.values():
+            continue
+        changed = dict(q)
+        if _query_hits(q.get("semantic_query"), names, dead_relationships, dead_metrics):
+            changed.update(semantic_query=None, dimensions=[])
+        params = [{**p, "field": None} if str(p.get("field") or "").split(".")[0] in names else p
+                  for p in q.get("parameters", [])]
+        changed["parameters"] = params
+        if changed != q:
+            out["verified_query"][qid] = normalize("verified_query", changed)
+            items[owner]["edited"].append(f"verified_query:{qid}")
+    for did, d in sorted(out.get("domain", {}).items()):
+        ident = d.get("identifier_default") or {}
+        if ident.get("field", "").split(".")[0] in names:
+            out["domain"][did] = {**d, "identifier_default": None}
+            items[ident["field"].split(".")[0]]["edited"].append(f"domain:{did}")
+
+    def binding(ref: str) -> str | None:
+        kind, _, rest = ref.partition(":")
+        eid, _, sub = rest.partition("/")
+        if kind == "relationship" and eid in dead_relationships or kind == "metric" and eid in dead_metrics:
+            return None
+        if kind != LEGACY_QUERY_KIND:
+            return ref
+        if eid in gone:
+            return None if sub else f"verified_query:{gone[eid]}"
+        return f"dataset:{rest}"
+    for cid, concept in sorted(out.get("concept", {}).items()):
+        bindings = [b for b in (binding(r) for r in concept.get("bindings", [])) if b]
+        if bindings != concept.get("bindings", []):
+            out["concept"][cid] = {**concept, "bindings": list(dict.fromkeys(bindings))}
+    notes = [f"Base query {i['name']} became {i['target']}" + (f" ({i['reason']})" if i["reason"] else "")
+             for i in items.values()]
+    return out, renames, notes, list(items.values())

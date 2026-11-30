@@ -16,7 +16,7 @@ import { RelationshipForm } from "./RelationshipDialog";
 import { DeleteButton } from "./DeleteObject";
 
 export const KIND_TITLES: Record<string, string> = {
-  domain: "Domain", concept: "Concept", dataset: "Dataset", base_query: "Base query", relationship: "Relationship",
+  domain: "Domain", concept: "Concept", dataset: "Dataset", relationship: "Relationship",
   metric: "Metric", value_mapping: "Value mapping", verified_query: "Verified query", test: "Test",
 };
 
@@ -110,7 +110,7 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
   const { model } = useApp();
   const b = model.elements[kind]?.[id];
-  const label = (name: string) => model.elements.dataset?.[name]?.label || model.elements.base_query?.[name]?.label || name;
+  const label = (name: string) => model.elements.dataset?.[name]?.label || name;
   const common: [string, ReactNode][] = [["Description", b.description], ["Synonyms", synonymsOf(b).join(", ")],
     ["Agent instructions", b.ai_context?.instructions]];
   if (kind === "relationship") return <RelationshipFacts b={b} />;
@@ -131,7 +131,7 @@ function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
 
 function RelationshipFacts({ b }: { b: any }) {
   const { model } = useApp();
-  const label = (name: string) => model.elements.dataset?.[name]?.label || model.elements.base_query?.[name]?.label || name;
+  const label = (name: string) => model.elements.dataset?.[name]?.label || name;
   return <Facts rows={[["Joins", <>{label(b.from)} → {label(b.to)}</>],
     ["On", <span className="mono">{b.from_columns.map((c: string, i: number) => `${b.from}.${c} = ${b.to}.${b.to_columns[i]}`).join(" and ")}</span>],
     ["Cardinality", pretty(b.cardinality)], ["Unmatched rows", b.join_type === "left_outer" ? `Kept (${label(b.from)} rows without a match stay)` : "Dropped (inner join)"]]} />;
@@ -144,10 +144,9 @@ export function ObjectProperties({ kind, id, onEditRelationship }: { kind: strin
   const b = model.elements[kind]?.[id];
   if (!b) return <Alert>This object is not in the current catalog view.</Alert>;
   const studio = (ref: string) => <Link className="small" path={`studio/library/${encodeURIComponent(ref)}`}>Evidence and history in Knowledge Studio</Link>;
-  if (kind === "dataset" || kind === "base_query") return <div className="stack">
-    <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{kind === "base_query" ? "SELECT … (reviewed SQL)" : b.source}</span>],
+  if (kind === "dataset") return <div className="stack">
+    <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{b.source}</span>],
       ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(b.fields.length)], ["Description", b.description]]} />
-    {kind === "base_query" && <CodeEditor label={`SQL of ${id}`} language="sql" value={b.source} readOnly minLines={4} />}
     <div><Link variant="default" size="small" path={`datasets/${id}`}>Open {KIND_TITLES[kind].toLowerCase()}</Link></div>
   </div>;
   if (user.role === "viewer") return <ReadOnlyProperties kind={kind} id={id} />;

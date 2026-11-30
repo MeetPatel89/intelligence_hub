@@ -55,9 +55,8 @@ DISTINCT_NOTE = "Rows are distinct combinations of the fields: duplicate source 
 
 
 def card(model: Model, kind: str, body: dict) -> str:
-    if kind in ("dataset", "base_query"):
-        what = "Base query" if kind == "base_query" else "Dataset"
-        lines = [f"{what} {body['label']} ({body['name']})"]
+    if kind == "dataset":
+        lines = [f"Dataset {body['label']} ({body['name']})"]
         if body.get("description"):
             lines.append(body["description"])
         if body.get("row_meaning"):

@@ -74,10 +74,6 @@ def _published_cell(element: str, model: Model, base_ds: dict | None, ex: Extrac
                     return f"“{rel['label']}”: " + " and ".join(
                         f"{a} = {b}" for a, b in model.join_pairs(rel, base_ds["name"]))
                 return f"“{rel['label']}”: {rel['cardinality'].replace('_', ' ')}; {JOIN_PLAIN[rel['join_type']]}"
-        inside = [d["label"] for d in model.all("base_query")
-                  if re.search(rf"\b{re.escape(table)}\b", d["source"], re.I)]
-        if inside:
-            return f"Inside base query “{inside[0]}” (reviewed SQL)"
         return "Not modeled" if not ds else f"Dataset “{ds['label']}”, no relationship from {base_ds['label'] if base_ds else 'the base'}"
     if kind == "Classification rule":
         select = ex.tree if isinstance(ex.tree, exp.Select) else ex.tree.find(exp.Select)

@@ -6,19 +6,18 @@ import { api } from "../api";
 import { useApp, useLoad } from "../state";
 import { RelationshipDialog } from "../RelationshipDialog";
 import { ObjectPanel, ObjectProperties } from "../ObjectPanel";
-import { datasetsOf, expressionText, fieldColumn, kindOf } from "../model";
+import { datasetsOf, expressionText, fieldColumn } from "../model";
 
 function DatasetNode({ data }: NodeProps) {
   const d: any = (data as any).ds;
-  const { cert, drafted, failing, foreign, kind, metrics, selected } = data as any;
+  const { cert, drafted, failing, foreign, metrics, selected } = data as any;
   const parts = cert?.parts;
   const state = failing ? "failing" : cert?.state === "stale" || parts?.stale ? "stale" : cert?.state === "certified" && (!parts || parts.certified === parts.total) ? "certified" : "uncertified";
   return (
-    <div className={`ds-node ${kind === "base_query" ? "view" : ""} ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${state}`}>
+    <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${state}`}>
       <div className="ds-node-head" title={`${state}${parts ? ` · ${parts.certified}/${parts.total} fields certified` : ""}${foreign ? ` · belongs to domain ${foreign}` : ""}`}>
         <span>{d.label}</span>
         <NodeStatus state={state} />
-        {kind === "base_query" && <Badge title="A reviewed SELECT queried like a dataset">base query</Badge>}
         {foreign && <Badge>{foreign}</Badge>}
       </div>
       <div className="ds-node-meaning">{d.row_meaning || "row meaning not set"}</div>
@@ -83,7 +82,7 @@ export function ModelView() {
   useEffect(() => { setPositions(saved?.positions || {}); setLayoutKey(k => k + 1); }, [saved]);
   useEffect(() => setPicked(null), [domain]);
 
-  // This domain's datasets and base queries, plus those of other domains they relate to (shown dimmed).
+  // This domain's datasets, plus those of other domains they relate to (shown dimmed).
   const own = new Set(datasetsOf(model, domain).map((d) => d.name));
   const relationships: any[] = Object.values(model.elements.relationship || {}).filter((r: any) => own.has(r.from) || own.has(r.to));
   const linked = new Set(relationships.flatMap((r) => [r.from, r.to]));
@@ -110,13 +109,13 @@ export function ModelView() {
   const nodes: Node[] = useMemo(
     () =>
       datasets.map((d) => {
-        const ref = `${kindOf(model, d.name)}:${d.name}`;
+        const ref = `dataset:${d.name}`;
         return {
           id: d.name,
           type: "dataset",
           position: positions[d.name] || auto[d.name],
           data: {
-            ds: d, kind: kindOf(model, d.name), cert: model.certifications[ref],
+            ds: d, kind: "dataset", cert: model.certifications[ref],
             metrics: metrics.filter(m => m.dataset === d.name),
             selected: picked?.id === d.name,
             drafted: model.drafted.some((r: string) => r === ref || r.startsWith(`${ref}/`)),
@@ -170,7 +169,6 @@ export function ModelView() {
           <NodeStatus state="certified" /><NodeStatus state="uncertified" /><NodeStatus state="stale" /><NodeStatus state="failing" />
           <Badge tone="draft" className="legend-draft">Changed in change set</Badge>
           <Badge className="legend-shared">Shared from another domain</Badge>
-          <span className="legend-view">Base query</span>
           <span>Fork = many · bar = one · circle = unmatched rows kept</span>
         </div>
       </div>
@@ -184,7 +182,7 @@ export function ModelView() {
             nodeTypes={nodeTypes}
             onConnect={onConnect}
             onNodeDragStop={(_, n) => persist({ ...positions, [n.id]: n.position })}
-            onNodeClick={(_, n) => select({ kind: kindOf(model, n.id), id: n.id })}
+            onNodeClick={(_, n) => select({ kind: "dataset", id: n.id })}
             onNodeDoubleClick={(_, n) => go(`datasets/${n.id}`)}
             onEdgeClick={(_, e: any) => select({ kind: "relationship", id: e.data.rel })}
             onPaneClick={() => setPicked(null)}

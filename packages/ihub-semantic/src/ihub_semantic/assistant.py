@@ -481,7 +481,7 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
             lines.append("Recorded decisions:")
             lines += [f"- {d['text']}" for d in dec]
         return "\n".join(lines)
-    ds = model.dataset(selection["id"]) if selection and selection.get("kind") in ("dataset", "base_query") else None
+    ds = model.dataset(selection["id"]) if selection and selection.get("kind") == "dataset" else None
     if not ds:
         return HELP + "\n\nSelect a dataset (Datasets page or Model view) to work on it."
     if "interview" in t or "model this" in t or "onboard" in t:
@@ -506,7 +506,7 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
 
 def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
     lines = [f"Onboarding checklist for **{ds['label']}**:"]
-    kind = model.kind_of(ds["name"])
+    kind = "dataset"
     ref = model.ref(ds["name"])
     open_qs = {q["about"]: q for q in store.list_questions(status="open", about_prefix=ref)}
     # 1. row meaning
@@ -523,7 +523,7 @@ def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
     else:
         lines.append(f"1. Row meaning — ✓ {ds['row_meaning']}")
     # 2. primary key
-    if not ds["primary_key"] and kind == "dataset":
+    if not ds["primary_key"]:
         candidates = []
         for f in ds["fields"][:12]:
             p = _tool(ctx, "profile_column", {"dataset": ds["name"], "column": f["name"]})
@@ -599,7 +599,7 @@ def _describe_fields(ds: dict, ctx: Ctx) -> str:
         notes.append(f"- {f['label']}: {desc}")
     if not edits:
         return "Every field already has a description."
-    _tool(ctx, "propose_change", {"kind": ctx.model().kind_of(ds["name"]) or "dataset", "element_id": ds["name"],
+    _tool(ctx, "propose_change", {"kind": "dataset", "element_id": ds["name"],
                                   "edits": edits,
                                   "summary": f"Draft descriptions for {len(edits)} field(s) of {ds['label']}",
                                   "evidence": ["Column profiling"], "needs_confirmation_by": "business_owner"})

@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from .model import Model
 from .models import API_VERSION, KIND_MODELS, KIND_YAML_NAMES, YAML_NAME_KINDS, element_id, normalize
+from .upgrade import LEGACY_QUERY_KIND
 
 V1 = "catalog/v1"
 V1_KINDS = {"Domain": "domain", "Vocabulary": "vocabulary", "Dataset": "dataset", "ReferenceQuery": "reference_query",
@@ -65,9 +66,9 @@ def _sql_slots(kind: str, doc: dict) -> list[tuple[dict, str, str]]:
     """(container, key, suggested file stem) for every place a document can hold long SQL."""
     slots = []
     name = str(doc.get("name") or doc.get("id") or "")
-    if kind == "base_query" and isinstance(doc.get("source"), str):
+    if kind == LEGACY_QUERY_KIND and isinstance(doc.get("source"), str):
         slots.append((doc, "source", name))
-    if kind in ("dataset", "base_query"):
+    if kind in ("dataset", LEGACY_QUERY_KIND):
         holders = [(f.get("expression") if isinstance(f, dict) else None, f"{name}.{f.get('name', '') if isinstance(f, dict) else ''}")
                    for f in doc.get("fields") or []]
         if kind == "dataset":
@@ -201,6 +202,9 @@ def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str
             continue
         kind_name = d.pop("kind", None)
         kind = YAML_NAME_KINDS.get(kind_name)
+        if kind_name == "BaseQuery":
+            out += _base_query_document(d, filename, n, sql_files, errors)
+            continue
         if not kind:
             errors.append({"file": filename, "doc": n,
                            "message": f"Unknown or missing kind '{kind_name}' (expected one of {', '.join(YAML_NAME_KINDS)})"})
@@ -227,6 +231,26 @@ def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str
     if errors:
         raise ParseIssue(errors)
     return out
+
+
+def _base_query_document(d: dict, filename: str, n: int, sql_files, errors: list[dict]) -> list[dict]:
+    """A BaseQuery document written by an earlier version: a dataset when its SELECT reads one table."""
+    from .upgrade import dataset_from_select
+
+    if d.pop("deleted", False):
+        return [{"kind": "dataset", "id": d.get("name"), "body": None, "file": filename}]
+    d = copy.deepcopy(d)
+    missing = resolve_sql_files(LEGACY_QUERY_KIND, d, sql_files, filename)
+    if missing:
+        errors += [{**m, "doc": n} for m in missing]
+        return []
+    body, reason, _ = dataset_from_select(d)
+    if body is None:
+        errors.append({"file": filename, "doc": n, "message":
+                       f"Base query {d.get('name')} cannot become a dataset ({reason}). A dataset reads one table or "
+                       "view; save the SQL as a verified query."})
+        return []
+    return [{"kind": "dataset", "id": element_id(body), "body": body, "file": filename}]
 
 
 def _line_of(text: str, loc: tuple) -> int | None:

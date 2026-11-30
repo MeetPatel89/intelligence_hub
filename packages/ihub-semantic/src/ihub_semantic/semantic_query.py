@@ -1,12 +1,12 @@
 """The typed semantic query an agent proposes. A deterministic compiler turns it into SQL.
 
-Neither the agent nor the user writes SQL: they name catalog objects (datasets, base queries, fields,
+Neither the agent nor the user writes SQL: they name catalog objects (datasets, fields,
 relationships, metrics, verified queries) and the compiler checks every name against the catalog before
 it builds SQL for the source's dialect. The shape follows the common semantic-layer query models (dbt
 MetricFlow and its MCP `query_metrics`, Cube's query JSON, the Ossie wide-table query draft): named
 measures and fields, structured filters, order and limit.
 
-- `RowsQuery` returns rows of one dataset or base query. Filters are an AND-list. A related dataset can
+- `RowsQuery` returns rows of one dataset. Filters are an AND-list. A related dataset can
   restrict rows (`related`: EXISTS / NOT EXISTS) or contribute columns (`include`). Whether `include`
   keeps one row per base row follows from the relationship's direction and cardinality, and the answer's
   trace says so when it does not.
@@ -63,7 +63,7 @@ class OrderBy(Strict):
 
 class RowsQuery(Strict):
     type: Literal["rows"] = "rows"
-    dataset: str = PField(description="A dataset or base query.")
+    dataset: str = PField(description="A dataset.")
     columns: list[str] = PField(default_factory=list, description="Fields to show; empty means the defaults.")
     distinct: bool = False
     filters: list[Filter] = PField(default_factory=list)

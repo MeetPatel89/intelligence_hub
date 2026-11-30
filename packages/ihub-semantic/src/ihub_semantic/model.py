@@ -1,7 +1,7 @@
 """In-memory snapshot of a catalog (published or draft) with lookup helpers.
 
-Datasets and base queries share one namespace: both are row sources with fields, so the planner, the
-compiler and relationships treat them alike. `kind_of(name)` tells them apart where it matters.
+A dataset is the only row source: it reads one table or view, with fields, an optional filter and
+optionally distinct rows. Queries over several tables stay in verified queries.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from functools import lru_cache
 from sqlglot import exp
 
 from . import expressions as ex
-from .models import KIND_MODELS, TABULAR
+from .models import KIND_MODELS
 
 
 @lru_cache(maxsize=4096)
@@ -65,25 +65,17 @@ class Model:
     def all(self, kind: str) -> list[dict]:
         return list(self.elements.get(kind, {}).values())
 
-    # ------------------------------------------------------------ datasets and base queries
+    # ------------------------------------------------------------ datasets
 
     def datasets(self, domain: str | None = None) -> list[dict]:
-        """Every row source (datasets and base queries), optionally limited to one domain."""
-        return [d for kind in TABULAR for d in self.all(kind) if domain is None or d["domain"] == domain]
-
-    def tables(self, domain: str | None = None) -> list[dict]:
+        """Every dataset, optionally limited to one domain."""
         return [d for d in self.all("dataset") if domain is None or d["domain"] == domain]
 
     def dataset(self, name: str | None) -> dict | None:
-        if not name:
-            return None
-        return self.get("dataset", name) or self.get("base_query", name)
-
-    def kind_of(self, name: str) -> str | None:
-        return next((k for k in TABULAR if self.get(k, name)), None)
+        return self.get("dataset", name) if name else None
 
     def ref(self, name: str) -> str:
-        return f"{self.kind_of(name) or 'dataset'}:{name}"
+        return f"dataset:{name}"
 
     def field_ref(self, ds_name: str, field_name: str) -> str:
         return f"{self.ref(ds_name)}/fields/{field_name}"
@@ -101,7 +93,7 @@ class Model:
         A raw binding reads every row of the table: no dataset filter and no distinct rows. It is
         preferred; `raw=True` returns only a raw binding."""
         t = table.lower().split(".")[-1]
-        bound = [d for d in self.tables(domain) if d["source"].lower().split(".")[-1] == t]
+        bound = [d for d in self.datasets(domain) if d["source"].lower().split(".")[-1] == t]
         plain = [d for d in bound if is_raw(d)]
         return next(iter(plain if raw else plain + bound), None)
 

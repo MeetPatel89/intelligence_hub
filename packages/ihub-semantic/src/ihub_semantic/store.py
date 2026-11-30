@@ -13,7 +13,7 @@ from .studio import persistence as studio_store
 from .describe import describe_change
 from .diff import apply, diff, get_at, parse_dotted, set_at
 from .model import Model
-from .models import normalize
+from .models import KIND_MODELS, normalize
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS layouts (
 """
 
 ROLES = ("business_owner", "developer", "reviewer")
-SCHEMA_VERSION = 3  # format of the element bodies stored in this database; migrate.py upgrades older ones
+SCHEMA_VERSION = 4  # format of the element bodies stored in this database; migrate.py upgrades older ones
 
 
 class ConflictError(Exception):
@@ -377,6 +377,8 @@ def merge_proposal(
     Changes whose base value differs from the current draft are conflicts: each becomes its own proposal
     with status "conflict", kept out of the draft until someone chooses between theirs and current.
     Returns (proposal for the clean changes or None, conflict proposals)."""
+    if kind not in KIND_MODELS:
+        raise ValueError(f"Unknown object kind {kind!r}")
     studio_store.guard(cs_id)
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":

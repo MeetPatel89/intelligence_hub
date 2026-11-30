@@ -11,7 +11,6 @@ import json
 
 from .diff import ORDER, item_key
 from .model import Model
-from .models import TABULAR
 
 ALL = ("meaning", "contract", "implementation")
 SUB_KINDS = {"fields": "field"}
@@ -53,7 +52,7 @@ def aspects(ref: str) -> tuple[str, ...]:
         return ALL
     if kind in TWO_ASPECTS:
         return ("meaning", "implementation")
-    if kind not in TABULAR:
+    if kind != "dataset":
         return ("meaning",)
     if sub == "fields":
         return ("meaning", "implementation")
@@ -65,7 +64,7 @@ def all_refs(model: Model) -> list[str]:
     for kind, items in model.elements.items():
         for eid, body in items.items():
             out.append(make(kind, eid))
-            if kind in TABULAR:
+            if kind == "dataset":
                 out += [make(kind, eid, "fields", f["name"]) for f in body["fields"]]
     return out
 
@@ -84,7 +83,7 @@ def change_targets(kind: str, element_id: str, path: list) -> tuple[str, tuple[s
         return ref, ("implementation",), False
     if kind in TWO_ASPECTS:
         return ref, (("meaning",) if head in MEANING else ("implementation",)), False
-    if kind not in TABULAR:
+    if kind != "dataset":
         return ref, ("meaning",), False
     if head in SUB_KINDS:
         if len(path) < 2 or path[1] == ORDER:
@@ -109,7 +108,9 @@ def _impl(field: dict | None) -> dict | None:
 
 
 def _source(ds: dict | None):
-    return ds and [ds.get("connection"), ds["source"], ds.get("dialect"), ds.get("filter")]
+    # The third slot held a base query's dialect. It stays None so existing source fingerprints, and the
+    # certifications that rely on them, keep their values.
+    return ds and [ds.get("connection"), ds["source"], None, ds.get("filter")]
 
 
 def deps(model: Model, ref: str, aspect: str) -> dict[str, str]:
@@ -121,7 +122,7 @@ def deps(model: Model, ref: str, aspect: str) -> dict[str, str]:
     out: dict[str, object] = {}
     if body is None:
         return {}
-    if kind in TABULAR:
+    if kind == "dataset":
         ds = model.dataset(eid)
         if sub == "fields":
             if aspect == "meaning" and body.get("value_mapping"):

@@ -3,7 +3,7 @@ import { Badge, Button, EmptyState, Link, Page, PageHeader, SaveBar, TabNav } fr
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { CertBadges } from "../components";
-import { datasetOf, kindOf, relationshipsOf } from "../model";
+import { datasetOf, relationshipsOf } from "../model";
 import { Overview } from "./dataset/Overview";
 import { Fields } from "./dataset/Fields";
 import { Checks, Code, DraftCode, Relationships, Values } from "./dataset/Tabs";
@@ -13,11 +13,11 @@ import { useSourceColumns, withSourceTypes, type TabProps } from "./dataset/shar
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
-/** One page per dataset or base query. The page keeps a single draft, so switching tabs never loses an edit. */
+/** One page per dataset. The page keeps a single draft, so switching tabs never loses an edit. */
 export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: string; focus?: string; scoped?: boolean }) {
   const { model, selection, setSelection, routePath, domain: currentDomain, setDomain, csId, edit, proposed, user, go } = useApp();
   const ds = datasetOf(model, id);
-  const kind = kindOf(model, id);
+  const kind = "dataset";
   const [edited, setDraft] = useState<any>(ds);
   const [distinctFields, setDistinctFields] = useState<string[] | null>(null);
   const columns = useSourceColumns(kind, ds);
@@ -63,7 +63,6 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
   return (
     <Page width={tab === "Fields" ? "wide" : undefined} className="dataset-page">
       <PageHeader title={ds.label} heading={scoped ? "h2" : "h1"} meta={<span className="meta-line">{meta}</span>} actions={<>
-        {kind === "base_query" && <Badge>Base query</Badge>}
         {d.distinct && <Badge title="One row per distinct combination of the fields">Distinct rows</Badge>}
         <CertBadges refKey={ref} />
         {kind === "dataset" && !scoped && user.role !== "viewer" &&

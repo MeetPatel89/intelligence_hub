@@ -44,7 +44,7 @@ function dependents(model: any, sel: any): string[] {
         out.push(`Test: “${ex.question}”`);
     return out;
   }
-  if (sel.kind !== "dataset" && sel.kind !== "base_query") return [];
+  if (sel.kind !== "dataset") return [];
   const [section, subId] = (sel.sub || "").split("/");
   for (const ex of Object.values<any>(model.elements.test || {})) {
     const ops: any[] = ex.expects?.operations || [];
