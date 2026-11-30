@@ -182,7 +182,7 @@ def test_pause_and_unsupported_evidence():
 
 
 def test_input_files_and_gateway(monkeypatch):
-    r = http.post("/api/studio/preview", files={"file": ("pairs.csv", 'question,sql\n"Where, exactly?",SELECT 1')})
+    r = http.post("/api/studio/preview", files={"file": ("pairs.csv", 'question,sql,label\n"Where, exactly?",SELECT 1,Where')})
     assert r.json()[0]["question"] == "Where, exactly?"
     post("/api/studio/sessions", {"title": "Test", "domain": "producer_licensing", "request_key": "x",
                                   "queries": [dict(Q, connection="another-tenant")]}, status=422)

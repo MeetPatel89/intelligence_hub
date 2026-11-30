@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS studio_items (
  analysis TEXT, metadata TEXT, inference TEXT, PRIMARY KEY(session_id,artifact));
 CREATE TABLE IF NOT EXISTS studio_holdouts (
  session_id TEXT NOT NULL, artifact TEXT NOT NULL, cases TEXT NOT NULL, PRIMARY KEY(session_id,artifact));
+CREATE TABLE IF NOT EXISTS studio_annotations (
+ session_id TEXT NOT NULL, artifact TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '',
+ ai_context TEXT NOT NULL DEFAULT '', PRIMARY KEY(session_id,artifact));
 CREATE TABLE IF NOT EXISTS studio_expectations (
  session_id TEXT NOT NULL, artifact TEXT NOT NULL, spec TEXT NOT NULL, PRIMARY KEY(session_id,artifact));
 CREATE TABLE IF NOT EXISTS studio_changesets (cs_id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
@@ -112,6 +115,9 @@ class ImportItem(Contract):
     sql: str = Field(min_length=1, max_length=64_000)
     dialect: Literal["tsql", "sqlite"]
     connection: str
+    label: str = Field(default="", max_length=180, description="Short name for the verified query.")
+    description: str = Field(default="", max_length=2000, description="What the answer means, beyond the question.")
+    ai_context: str = Field(default="", max_length=4000, description="Guidance for agents that pick and explain it.")
 
     @field_validator("question", "sql")
     @classmethod
@@ -207,7 +213,10 @@ def session(sid: str) -> SessionRecord:
 def items(sid: str):
     with catalog_conn() as c:
         return [record(r) for r in c.execute("""
-          SELECT i.*,a.sql,a.connection,a.dialect,e.spec AS expected,h.cases AS holdouts FROM studio_items i JOIN studio_artifacts a ON a.id=i.artifact
+          SELECT i.*,a.sql,a.connection,a.dialect,e.spec AS expected,h.cases AS holdouts,
+                 COALESCE(n.label,'') AS label,COALESCE(n.description,'') AS description,COALESCE(n.ai_context,'') AS ai_context
+          FROM studio_items i JOIN studio_artifacts a ON a.id=i.artifact
+          LEFT JOIN studio_annotations n ON n.session_id=i.session_id AND n.artifact=i.artifact
           LEFT JOIN studio_holdouts h ON h.session_id=i.session_id AND h.artifact=i.artifact
           LEFT JOIN studio_expectations e ON e.session_id=i.session_id AND e.artifact=i.artifact WHERE i.session_id=? ORDER BY i.rowid""", (sid,))]
 

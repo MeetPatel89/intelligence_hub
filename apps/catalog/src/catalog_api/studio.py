@@ -1,10 +1,8 @@
 """Knowledge Studio HTTP boundary. All mutations carry a session revision."""
-import csv
-import io
 import json
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 
 from ihub_semantic import ai, config, refs, store
 from ihub_semantic.describe import describe_change
@@ -12,6 +10,7 @@ from ihub_semantic.diff import diff
 from ihub_semantic.studio import drafts, persistence as db, workflow
 from ihub_semantic.studio.reconcile import query_mode
 from ihub_semantic.deps import dependencies
+from . import uploads
 from .auth import editor
 
 router = APIRouter(prefix="/api/studio", tags=["Knowledge Studio"], dependencies=[Depends(editor)])
@@ -24,28 +23,14 @@ def overview(domain: str | None = None, cs_id: str | None = None):
 
 @router.post("/preview")
 def preview(file: UploadFile = File(...), dialect: Literal["tsql", "sqlite"] = Form("tsql")):
-    content = file.file.read(2_000_001)
-    if len(content) > 2_000_000:
-        raise ValueError("Upload files of at most 2 MB")
-    text = content.decode("utf-8-sig")
-    ext = (file.filename or "").rpartition(".")[-1].lower()
-    if ext == "sql":
-        rows = [{"sql": text}]
-    elif ext == "csv":
-        rows = list(csv.DictReader(io.StringIO(text)))
-    elif ext == "json":
-        rows = json.loads(text)
-        if isinstance(rows, dict):
-            rows = rows.get("queries", [rows])
-    else:
-        raise ValueError("Choose a SQL, CSV or JSON file")
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 64 or any(not isinstance(r, dict) for r in rows):
-        raise ValueError("Use a list of 1 to 64 question and SQL records")
-    if any(not isinstance(r.get(k, ""), (str, type(None))) for r in rows for k in ("question", "sql", "connection", "dialect")):
-        raise ValueError("Questions, SQL, source and dialect must be text")
-    return [{"question": r.get("question") or "", "sql": r.get("sql") or "",
-             "connection": r.get("connection") or config.CONNECTION, "dialect": r.get("dialect") or dialect,
-             **{k: r[k] for k in ("expected","holdouts") if r.get(k) is not None}} for r in rows]
+    return uploads.parse(file.filename or "", file.file.read(uploads.MAX_BYTES + 1), dialect=dialect,
+                         connection=config.CONNECTION)
+
+
+@router.get("/template.csv")
+def template():
+    return Response(uploads.TEMPLATE, media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="verified_queries.csv"'})
 
 
 @router.post("/sessions", status_code=201)

@@ -19,6 +19,21 @@ from .provenance import receipt, schema_signature
 MODE_STATUS = {"evidence_only": "evidence"}
 
 
+def guided(body: dict, item: dict, old: dict | None) -> dict:
+    """Fill a verified query's blank label, description and agent instructions from the import, then from
+    the published query. A value someone already wrote is never replaced."""
+    body = dict(body)
+    for key in ("label", "description"):
+        if not body.get(key):
+            body[key] = item.get(key) or (old or {}).get(key) or ""
+    ai = dict(body.get("ai_context") or {})
+    if not ai.get("instructions"):
+        instructions = item.get("ai_context") or ((old or {}).get("ai_context") or {}).get("instructions")
+        if instructions:
+            body["ai_context"] = {**((old or {}).get("ai_context") or {}), **ai, "instructions": instructions}
+    return body
+
+
 def query_mode(query: dict) -> str:
     """How a verified query is implemented, as Studio reports it."""
     if query["status"] in ("evidence", "retired"):
@@ -121,7 +136,7 @@ def reconcile(session, items, published: Model):
             c.used = {r for r in _dependencies(c.model, old) if refs.body_of(c.model, r)}
         elif retired:
             body.update(status="retired")
-        queries[qid] = normalize("verified_query", body)
+        queries[qid] = normalize("verified_query", guided(body, item, old))
         diagnostics[qid] = issues
         query_refs[qid] = set(c.used)
         for ref in c.used:

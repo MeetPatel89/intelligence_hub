@@ -1,0 +1,4 @@
+query,label,description,ai_context
+"SELECT a.LICENSE_NUMBER FROM dbo.PRODUCER_LICENSES a WHERE a.LIC_JURIS_ID_C = 'GA'",Georgia licenses,List the Georgia license numbers,Use for license number lookups by state. GA is the state code for Georgia.
+"SELECT COUNT(*) AS total FROM dbo.PRODUCER_LICENSES a WHERE a.LIC_STATUS = 'A'",Active license count,How many licenses are active?,Counts licenses whose status code is A (active). Use for headline active license totals.
+"SELECT a.LICENSE_NUMBER, a.LIC_JURIS_ID_C, a.TERMINATION_DATE FROM dbo.PRODUCER_LICENSES a WHERE a.TERMINATION_DATE >= '2025-09-01' AND a.TERMINATION_DATE < '2026-01-01'",Licenses terminated in late 2025,Which licenses terminated between September and December 2025?,Termination dates are calendar dates. The range includes the whole of 31 December 2025.

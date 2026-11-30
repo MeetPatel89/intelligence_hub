@@ -46,6 +46,9 @@ def changed_base(s):
         raise Stale("The published catalog changed. Analyze again to reconcile this revision.")
 
 
+GUIDANCE = ("label", "description", "ai_context")
+
+
 def register(sid, queries):
     changed = False
     with catalog_conn() as c:
@@ -70,6 +73,15 @@ def register(sid, queries):
                 if not previous:
                     c.execute("INSERT INTO studio_expectations VALUES(?,?,?)", (sid, aid, spec))
                     changed = True
+            guidance = {k: getattr(q, k).strip() for k in GUIDANCE}
+            if any(guidance.values()):
+                # The last filled value wins; an empty one keeps what an earlier import gave.
+                c.execute("INSERT OR IGNORE INTO studio_annotations(session_id,artifact) VALUES(?,?)", (sid, aid))
+                for k, v in guidance.items():
+                    if v:
+                        c.execute(f"UPDATE studio_annotations SET {k}=? WHERE session_id=? AND artifact=? AND {k}<>?",
+                                  (v, sid, aid, v))
+                        changed = changed or c.execute("SELECT changes()").fetchone()[0] > 0
             if q.question.strip() in questions:
                 continue
             questions.append(q.question.strip())
@@ -94,6 +106,11 @@ def register(sid, queries):
 def start(body: db.Start, actor):
     permit(actor, "developer", "reviewer")
     payload = body.model_dump()
+    for q in payload["queries"]:
+        # Imports without guidance replay against sessions created before it was accepted.
+        for k in GUIDANCE:
+            if not q[k]:
+                del q[k]
     if body.cs_id is None and body.staging == "automatic":
         # Preserve import-key replay for clients and sessions predating selective staging.
         del payload["cs_id"], payload["staging"]
