@@ -33,7 +33,7 @@ def _from_for(table: str | None = None, dataset: dict | None = None) -> str:
     return q(table)
 
 
-def profile(column: str, table: str | None = None, dataset: dict | None = None) -> dict:
+def profile(column: str, table: str | None = None, dataset: dict | None = None, top: int = 15) -> dict:
     _check_column(column, table, dataset)
     src = _from_for(table, dataset)
     col = q(column)
@@ -41,7 +41,7 @@ def profile(column: str, table: str | None = None, dataset: dict | None = None) 
         f"SELECT COUNT(*), SUM(CASE WHEN {col} IS NULL THEN 1 ELSE 0 END), COUNT(DISTINCT {col}) FROM {src} AS s"
     )["rows"][0]
     top = run_source_query(
-        f"SELECT {col} AS value, COUNT(*) AS n FROM {src} AS s GROUP BY {col} ORDER BY n DESC LIMIT 15"
+        f"SELECT {col} AS value, COUNT(*) AS n FROM {src} AS s GROUP BY {col} ORDER BY n DESC, 1 LIMIT {max(1, min(int(top), 200))}"
     )["rows"]
     return {
         "column": column,
@@ -50,6 +50,24 @@ def profile(column: str, table: str | None = None, dataset: dict | None = None) 
         "distinct": stats[2],
         "top_values": [{"value": v, "count": n} for v, n in top],
     }
+
+
+def key_check(dataset: dict, fields: list[str]) -> dict:
+    """How many rows the dataset has, and how many of them share their values of `fields` with another row.
+
+    Counts follow the dataset as defined (its filter, and its de-duplication when rows are distinct combinations).
+    NULLs compare equal, as in the validation check of the primary key."""
+    for f in fields:
+        _check_column(f, None, dataset)
+    src = _from_for(dataset=dataset)
+    total = run_source_query(f"SELECT COUNT(*) FROM {src} AS s")["rows"][0][0]
+    if not fields:
+        return {"rows": total, "fields": [], "keys": None, "repeated": None, "unique": None}
+    cols = ", ".join(q(f) for f in fields)
+    keys, repeated = run_source_query(
+        f"SELECT COUNT(*), SUM(CASE WHEN n > 1 THEN 1 ELSE 0 END) FROM "
+        f"(SELECT COUNT(*) AS n FROM {src} AS s GROUP BY {cols}) AS k")["rows"][0]
+    return {"rows": total, "fields": fields, "keys": keys, "repeated": repeated or 0, "unique": not repeated}
 
 
 def _check_column(column: str, table: str | None, dataset: dict | None):

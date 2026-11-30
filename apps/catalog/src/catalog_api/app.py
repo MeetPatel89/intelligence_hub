@@ -692,17 +692,46 @@ def sample(name: str):
     return technical.sample(name)
 
 
-class ProfileIn(BaseModel):
+class DraftDatasetIn(BaseModel):
+    """A dataset or base query from the catalog (`dataset`), or an unsaved draft of one (`body`, with `kind`)."""
+    dataset: str | None = None
+    body: dict | None = None
+    kind: Literal["dataset", "base_query"] = "dataset"
+    cs_id: str | None = None
+
+    def resolve(self) -> dict | None:
+        if self.body is not None:
+            return normalize(self.kind, self.body)
+        if not self.dataset:
+            return None
+        ds = store.get_model(self.cs_id).dataset(self.dataset)
+        if not ds:
+            raise HTTPException(404, f"Unknown dataset {self.dataset}")
+        return ds
+
+
+class ProfileIn(DraftDatasetIn):
     column: str
     table: str | None = None
-    dataset: str | None = None
-    cs_id: str | None = None
+    top: int = Field(15, ge=1, le=200)
 
 
 @app.post("/api/technical/profile")
 def profile(body: ProfileIn):
-    ds = store.get_model(body.cs_id).dataset(body.dataset) if body.dataset else None
-    return technical.profile(body.column, table=body.table, dataset=ds)
+    return technical.profile(body.column, table=body.table, dataset=body.resolve(), top=body.top)
+
+
+class KeyCheckIn(DraftDatasetIn):
+    fields: list[str] = Field(default_factory=list)
+
+
+@app.post("/api/technical/key_check")
+def key_check(body: KeyCheckIn):
+    """Rows of a (draft) dataset and how many share their values of `fields`: live feedback for keys and grain."""
+    ds = body.resolve()
+    if ds is None:
+        raise HTTPException(400, "Name a dataset or send its draft body")
+    return technical.key_check(ds, body.fields)
 
 
 class CardIn(BaseModel):
