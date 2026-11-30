@@ -47,7 +47,7 @@ export function Header({ navigationOpen, onToggleNavigation }: {
       <span>Domain</span>
       <select value={domain} onChange={event => pickDomain(event.target.value)}>
         {domains.length === 0 && <option value="">…</option>}
-        {domains.map(d => <option key={d.id} value={d.id}>{d.label}{model.drafted.includes(`domain:${d.id}`) ? " (draft)" : ""}</option>)}
+        {domains.map(d => <option key={d.name} value={d.name}>{d.label}{model.drafted.includes(`domain:${d.name}`) ? " (draft)" : ""}</option>)}
         {user.role !== "viewer" && <option value="__new__">+ New domain…</option>}
       </select>
     </label>

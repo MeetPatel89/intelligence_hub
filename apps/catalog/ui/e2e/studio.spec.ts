@@ -97,14 +97,14 @@ test("edit a terminated-license finding, visit its field and return to the same 
   const cs = await (await request.post("/api/changesets", {data:{title:"License count edits"}})).json();
   const domain = "license_count_review", dataset = "termination_license_rows";
   const edit = async (kind: string, after: any) => {
-    const res = await request.post("/api/edit",{data:{kind,cs_id:cs.id,element_id:after.id,after}});
+    const res = await request.post("/api/edit",{data:{kind,cs_id:cs.id,element_id:after.name,after}});
     expect(res.ok(),await res.text()).toBeTruthy();
   };
-  await edit("domain",{id:domain,label:"License count review"});
-  await edit("dataset",{id:dataset,label:"License rows",domain,row_meaning:"One imported license observation",
-    source:{connection:"local",table:"PRODUCER_LICENSES"},fields:[
-      {id:"license_id",source:"AGENT_AGENCY_LIC_ID_C",label:"License identifier"},
-      {id:"status",source:"LIC_STATUS_C",label:"License status"}]});
+  await edit("domain",{name:domain,label:"License count review"});
+  await edit("dataset",{name:dataset,label:"License rows",domain,row_meaning:"One imported license observation",
+    connection:"local",source:"PRODUCER_LICENSES",fields:[
+      {name:"license_id",expression:{sql:"AGENT_AGENCY_LIC_ID_C"},label:"License identifier"},
+      {name:"status",expression:{sql:"LIC_STATUS_C"},label:"License status"}]});
   await page.goto("/");
   await page.evaluate(({cs,domain})=>{
     localStorage.setItem("local.csId",cs); localStorage.setItem("local.domain",domain);
@@ -141,14 +141,14 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await page.reload();
   await expect(page.getByLabel("Name",{exact:true})).toBeVisible();
   await page.getByRole("link",{name:"Return to SQL evidence"}).click();
-  expect(Object.keys((await draft()).vocabulary)).not.toContain(dataset+"_status");
+  expect(Object.keys((await draft()).value_mapping)).not.toContain(dataset+"_status");
   await page.getByRole("link",{name:/Review proposed License rows licen.*status/i}).first().click();
   await page.getByLabel("Name",{exact:true}).fill("License status codes");
   await page.getByRole("button",{name:"Create in change set"}).click();
   await expect(page.getByRole("heading",{name:"License status codes",exact:true}).first()).toBeVisible();
   await page.getByRole("link",{name:"Return to SQL evidence"}).click();
   await expect(page.locator(".finding:focus")).toContainText("License status codes");
-  expect((await draft()).dataset[dataset].fields.find(f=>f.id==="status").values).toBe(dataset+"_status");
+  expect((await draft()).dataset[dataset].fields.find(f=>f.name==="status").value_mapping).toBe(dataset+"_status");
 
   await page.getByRole("link",{name:"Return to query editor"}).click();
   await expect(page.getByLabel("SQL 1")).toHaveValue(sql);
@@ -184,7 +184,7 @@ test("edit a terminated-license finding, visit its field and return to the same 
   const metric:any=Object.values(elements.rule).find((r:any)=>r.contract.kind==="count_non_null" && r.domain===domain);
   expect(metric.description).toBe("Count each qualifying non-null license identifier.");
   expect(metric.contract.population).toEqual(["rule:terminated_status"]);
-  expect(elements.dataset[dataset].population).toBeNull();
+  expect(elements.dataset[dataset].filter).toBeNull();
   expect(elements.dataset[dataset].row_meaning).toBe("One imported license observation");
   await page.getByLabel("Knowledge type").selectOption("reference_query");
   await page.getByRole("row").filter({hasText:title}).getByRole("checkbox").check();

@@ -67,9 +67,9 @@ with TestClient(app) as client:
     assert all(not items for items in client.get('/api/model').json()['elements'].values())
     response = client.post('/api/edit', json={
         'kind': 'domain', 'element_id': 'my_catalog',
-        'after': {'id': 'my_catalog', 'label': 'My catalog', 'description': '',
+        'after': {'name': 'my_catalog', 'label': 'My catalog', 'description': '',
                   'owners': {'business': [], 'developer': [], 'reviewer': []},
-                  'example_questions': []}})
+                  }})
     assert response.status_code == 200, response.text
     cs_id = response.json()['change_set_id']
 with TestClient(app) as client:
@@ -192,14 +192,14 @@ def check_blank_api():
         assert all(t["dataset"] is None for t in schema)
         assert client.get("/api/technical/tables/PRODUCER_KEY/sample").status_code == 200
         assert post("/api/technical/profile", {"table": "PRODUCER_KEY", "column": "PRODUCER_IND_ID"})["distinct"] == 2
-        domain = {"id": "my_producers", "label": "My producers", "description": "Created through authoring",
-                  "owners": {"business": [], "developer": [], "reviewer": []}, "example_questions": []}
-        edited = post("/api/edit", {"kind": "domain", "element_id": domain["id"], "after": domain})
+        domain = {"name": "my_producers", "label": "My producers", "description": "Created through authoring",
+                  "owners": {"business": [], "developer": [], "reviewer": []}}
+        edited = post("/api/edit", {"kind": "domain", "element_id": domain["name"], "after": domain})
         cs = edited["change_set_id"]
         sql = ("SELECT k.PRODUCER_USERID_C, k.PRODUCER_IND_ID, "
                "CASE k.PRODUCER_IND_ID WHEN 1001 THEN 'Agent' WHEN 1002 THEN 'Agency' END AS producer_type "
                "FROM dbo.PRODUCER_KEY AS k")
-        body = {"cs_id": cs, "domain": domain["id"], "sql": sql, "dialect": "tsql", "question": "Producer types"}
+        body = {"cs_id": cs, "domain": domain["name"], "sql": sql, "dialect": "tsql", "question": "Producer types"}
         first = post("/api/extract", body)
         assert not first["errors"]
         onboard = next(f["options"][0] for f in first["findings"] if f["kind"] == "dataset" and f["options"])
@@ -207,11 +207,11 @@ def check_blank_api():
         second = post("/api/extract", body)
         assert any(f["kind"] == "values" and f["options"] for f in second["findings"])
         promote = next(o for f in second["findings"] if f["kind"] == "save"
-                       for o in f["options"] if "query-backed dataset" in o["label"])
+                       for o in f["options"] if o["label"].startswith("Promote to a base query"))
         post("/api/extract/apply", {"cs_id": cs, "option": promote})
         derived = promote["proposals"][0]["after"]
-        assert derived["source"]["connection"] == "blank"
-        assert post("/api/technical/profile", {"dataset": derived["id"], "column": "producer_type", "cs_id": cs})["rows"] == 1100
+        assert derived["connection"] == "blank"
+        assert post("/api/technical/profile", {"dataset": derived["name"], "column": "producer_type", "cs_id": cs})["rows"] == 1100
         review = client.get(f"/api/changesets/{cs}").json()
         assert not [issue for issue in review["validation"] if issue["level"] == "error"]
         for proposal in review["proposals"]:

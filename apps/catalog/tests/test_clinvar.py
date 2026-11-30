@@ -95,17 +95,17 @@ def check_api():
         chosen = post("/api/extract/compare/tests", {"question": samples[0]["question"], "intended": "detail",
                       "dataset": "variants", "instances": [{"question": case["question"], "key_counts": detail}]})
         draft_model = store.get_model(chosen["change_set_id"])
-        example = next(e for e in draft_model.all("verified_example") if e["origin"] == "compare:detail")
+        example = next(e for e in draft_model.all("test") if e["origin"] == "compare:detail")
         assert example["expects"]["row_count"] == 9 and example["expects"]["key_counts"] == detail
         assert not run_example(example, draft_model)["passed"]
         details_only = post("/api/extract/compare", {"queries": [samples[1], samples[1]]})
         assert details_only["instances"][0]["differs"]  # Same variant key, different multiplicity from the model.
         options = next(f["options"] for f in extracted["findings"] if f["kind"] == "save")
-        promote = next(o for o in options if "query-backed dataset" in o["label"])
+        promote = next(o for o in options if o["label"].startswith("Promote to a base query"))
         dataset = promote["proposals"][0]["after"]
-        assert dataset["source"]["connection"] == "clinvar"
+        assert dataset["connection"] == "clinvar"
         draft = post("/api/extract/apply", {"option": promote})
-        promoted = post("/api/technical/profile", {"cs_id": draft["change_set_id"], "dataset": dataset["id"],
+        promoted = post("/api/technical/profile", {"cs_id": draft["change_set_id"], "dataset": dataset["name"],
                                                    "column": "condition_id"})
         assert promoted["rows"] == len(links)
         native = post("/api/extract/run", {"dialect": "tsql", "sql":
@@ -121,14 +121,14 @@ def check_api():
         del saved["expects"]["operations"][0]["filter"]["values"][-1]
         assert not run_example(saved, model)["passed"]
         saved = example_from_answer(samples[0]["question"], model, "test")
-        saved["expects"]["operations"][0]["qualify"]["filters"][0]["values"] = ["bad literal"]
+        saved["expects"]["operations"][0]["related"]["where"][0]["values"] = ["bad literal"]
         assert not run_example(saved, model)["passed"]
 
         from ihub_semantic.rename import references, rewrite
-        ref = "dataset:interpretation_members/fields/condition_id"
+        ref = "base_query:interpretation_members/fields/condition_id"
         assert any(samples[0]["question"] in desc for desc in references(model, ref))
         renamed = rewrite(model, ref, "condition_key")
-        assert run_example(renamed.get("verified_example", "ex_cf_conflict"), renamed)["passed"]
+        assert run_example(renamed.get("test", "ex_cf_conflict"), renamed)["passed"]
 
         source = active_source()
         assert source.query("SELECT * FROM (SELECT 1 UNION SELECT 2) AS numbers ORDER BY 1")["rows"] == [[1], [2]]
@@ -209,7 +209,7 @@ def test_llm_plan_uses_catalog_mappings(monkeypatch):
 
     model = Model()
     for kind, record in seed_elements():
-        model.put(kind, record["id"], KIND_MODELS[kind].model_validate(record).model_dump())
+        model.put(kind, record["name"], KIND_MODELS[kind].model_validate(record).model_dump(by_alias=True))
     # Exercise normalization even when the optional planner emits a partial group,
     # or the whole group when the user explicitly named just one raw code.
     def planned(question, generated):
@@ -217,7 +217,7 @@ def test_llm_plan_uses_catalog_mappings(monkeypatch):
         caps = ChatCapabilities(json_output=True, system_prompt=False, multi_turn=False)
         fake = FakeChatModel([ChatResponse(Message.from_text("assistant", json.dumps(proposal)))], capabilities=caps)
         with ai.use(ai.Services(chat=fake)):
-            planned = plan_llm(question, model, "clinvar", [])["plan"]
+            planned = plan_llm(question, model, "clinvar", [])["query"]
         assert fake.requests[0].json_output and [m.role for m in fake.requests[0].messages] == ["user"]
         return planned.filters[0].values
 

@@ -25,7 +25,7 @@ from ihub_semantic.diff import apply as apply_changes
 from ihub_semantic.extract import apply_option, extract, Extractor
 from ihub_semantic.model import Model
 from ihub_semantic.models import json_schema, normalize
-from ihub_semantic.runtime import ask, example_from_answer, impact, run_examples
+from ihub_semantic.runtime import ask, ask_query, example_from_answer, impact, run_examples
 from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
@@ -167,8 +167,8 @@ def get_model(cs: str | None = None):
 
 @app.get("/api/health")
 def health(cs: str | None = None):
-    """What is currently failing, per element reference: validation errors and failing verified examples
-    (an example marks itself, its dataset and the relationships it uses)."""
+    """What is currently failing, per element reference: validation errors and failing tests
+    (a test marks itself, its dataset and the relationships it uses)."""
     model = store.get_model(cs)
     failing: dict[str, list[str]] = {}
     for i in validate(model):
@@ -177,15 +177,16 @@ def health(cs: str | None = None):
     for r in run_examples(model):
         if r["passed"]:
             continue
-        ex = model.get("verified_example", r["id"])
+        ex = model.get("test", r["id"])
         ds = ex["expects"]["dataset"]
-        targets = {f"verified_example:{r['id']}", f"dataset:{ds}"}
+        targets = {f"test:{r['id']}", model.ref(ds)}
         rels = [spec["relationship"] for op in ex["expects"].get("operations", [])
                 for kind, spec in op.items() if kind != "filter"]
-        rels += [x["relationship"] for x in (r.get("plan") or {}).get("relations", [])]
-        targets |= {f"dataset:{ds}/relationships/{x}" for x in rels}
+        query = r.get("query") or {}
+        rels += [x["relationship"] for x in query.get("related", []) + query.get("include", [])]
+        targets |= {f"relationship:{x}" for x in rels}
         for t in targets:
-            failing.setdefault(t, []).append(f"Verified example “{r['question']}” fails: {r['failures'][0]}")
+            failing.setdefault(t, []).append(f"Test “{r['question']}” fails: {r['failures'][0]}")
     return {"failing": failing}
 
 
@@ -330,7 +331,7 @@ def counterexample(pid: str, body: CounterexampleIn, user=Depends(editor)):
         raise ValueError(now["error"])
 
     def signature(r: dict):
-        return r.get("error"), r.get("row_count"), sorted(map(str, r.get("rows") or [])), r.get("plan")
+        return r.get("error"), r.get("row_count"), sorted(map(str, r.get("rows") or [])), r.get("query")
     summary = {"now": now["row_count"], "with_rejected_change": then.get("row_count"), "error": then.get("error")}
     if signature(now) == signature(then):
         return {"differs": False, **summary,
@@ -341,7 +342,7 @@ def counterexample(pid: str, body: CounterexampleIn, user=Depends(editor)):
                              f"Guards against a rejected proposal: {p['summary']}{reason}", body.domain)
     cs_id = cs_id or store.create_change_set(f"Counterexample for rejected {pid}", user["name"])["id"]
     after = then.get("error") or f"{then['row_count']} row(s)"
-    prop = store.add_proposal(cs_id, "verified_example", ex["id"], after=ex, channel="verify", author=user["name"],
+    prop = store.add_proposal(cs_id, "test", ex["name"], after=ex, channel="verify", author=user["name"],
                               needs_confirmation_by="business_owner",
                               evidence=[f"Rejected proposal {pid}: {p['summary']}",
                                         f"Answer now: {now['row_count']} row(s); with the rejected change: {after}"])
@@ -386,14 +387,14 @@ def rename_element(body: RenameIn, user=Depends(editor)):
         base = store.model_at_version(store.get_change_set(cs_id)["base_version"])
         if refs.body_of(base, body.ref) is None:
             raise ValueError(f"Unknown original element {body.ref}")
-    what = {"fields": "field", "relationships": "relationship"}.get(sub, KIND_LABELS.get(kind, kind).lower())
+    what = {"fields": "field"}.get(sub, KIND_LABELS.get(kind, kind).lower())
     created = []
     for k, i, new_body in rename.changed_elements(draft, after):
         owner = (k, i) == (kind, eid) and sub is not None
-        summary = (f"Rename {what} id {old} → {body.new_id} and update references in "
+        summary = (f"Rename {what} {old} → {body.new_id} and update references in "
                    f"{(new_body or {}).get('label', i)}") if owner else None
         p = store.add_proposal(cs_id, k, i, after=new_body, channel="rename", author=user["name"], summary=summary,
-                               evidence=[f"Rename of {body.ref} to {body.new_id}: ids are stable, so every "
+                               evidence=[f"Rename of {body.ref} to {body.new_id}: names are stable, so every "
                                          f"reference is updated in the same change set"])
         if p:
             created.append(p)
@@ -459,7 +460,7 @@ class CertIn(BaseModel):
 
 @app.post("/api/certify")
 def certify(body: CertIn, user=Depends(current_user)):
-    """element_id may address a field or relationship, e.g. licenses/relationships/covers_product_line."""
+    """element_id may address a field, e.g. licenses/fields/status."""
     store.certify(body.kind, body.element_id, body.aspect, user["name"], user["role"])
     return store.certification_status(store.published_model()).get(f"{body.kind}:{body.element_id}")
 
@@ -717,7 +718,7 @@ def compare_tests(body: CompareTestsIn, user=Depends(editor)):
             continue
         if counts is not None:
             ex["expects"].update(key_counts=counts, row_count=sum(counts.values()))
-        p = store.add_proposal(cs_id, "verified_example", ex["id"], after=ex, channel="reference_query",
+        p = store.add_proposal(cs_id, "test", ex["name"], after=ex, channel="reference_query",
                                author=user["name"], needs_confirmation_by="business_owner",
                                evidence=[f"Query variants disagree for {inst.label}",
                                          f"Intended semantics: {body.intended}"])
@@ -768,7 +769,8 @@ def apply_finding_option(body: ApplyIn, user=Depends(editor)):
 # ---------------------------------------------------------------- runtime: ask, verify, examples
 
 class AskIn(BaseModel):
-    question: str
+    question: str = ""
+    query: dict | None = Field(default=None, description="A typed semantic query; skips the planner.")
     cs_id: str | None = None
     use_llm: bool = False
     domain: str | None = None
@@ -783,8 +785,11 @@ def run_ask(body: AskIn, user=Depends(current_user)):
     shown in the interpretation and never stored."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
+    model = store.get_model(body.cs_id)
+    if body.query is not None:
+        return ask_query(body.query, model, body.question, overrides=body.overrides)
     with accounting.run("planner", author=user["name"], domain=body.domain):
-        return ask(body.question, store.get_model(body.cs_id), body.domain, prefer_llm=body.use_llm,
+        return ask(body.question, model, body.domain, prefer_llm=body.use_llm,
                    overrides=body.overrides, parameters=body.parameters, dimension=body.dimension)
 
 
@@ -803,9 +808,9 @@ class ExampleIn(BaseModel):
 @app.post("/api/examples")
 def save_example(body: ExampleIn, user=Depends(editor)):
     ex = example_from_answer(body.question, store.get_model(body.cs_id), "verify_playground", body.note, body.domain)
-    ex_id = ex["id"]
-    cs_id = body.cs_id or store.create_change_set(f"Verified example: {body.question[:40]}", user["name"])["id"]
-    p = store.add_proposal(cs_id, "verified_example", ex_id, after=ex, channel="verify", author=user["name"],
+    ex_id = ex["name"]
+    cs_id = body.cs_id or store.create_change_set(f"Test: {body.question[:40]}", user["name"])["id"]
+    p = store.add_proposal(cs_id, "test", ex_id, after=ex, channel="verify", author=user["name"],
                            needs_confirmation_by="business_owner")
     return {"change_set_id": cs_id, "proposal": p}
 

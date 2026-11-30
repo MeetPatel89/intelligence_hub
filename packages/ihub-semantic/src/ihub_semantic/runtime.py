@@ -1,49 +1,63 @@
-"""Answer questions against a model (published or draft) and run verified examples as regression checks."""
+"""Answer questions against a model (published or draft) and run tests as regression checks."""
 
 from __future__ import annotations
 
 from collections import Counter
 import re
 
-from .compiler import Plan, PlanError, compile_plan
+from .compiler import PlanError, compile_query
 from .db import QueryRejected, run_source_query
-from .describe import USE_SHORT
 from .model import Model
 from .planner import plan_question
+from .semantic_query import Include, Related, RowsQuery
+
+USE_LABEL = {"qualify": "keep rows that have a match", "exclude": "keep rows that have no match",
+             "enrich": "add related columns", "expand": "show each related row"}
 
 
-def execute_plan(plan: Plan, model: Model) -> dict:
-    compiled = compile_plan(plan, model)
-    res = run_source_query(compiled["sql"], compiled["params"], max_rows=plan.limit, trace=True)
-    return {**compiled, "sql": res["sql"], "params": res["params"], "rows": res["rows"], "truncated": res["truncated"], "row_count": len(res["rows"])}
+def execute_query(query: RowsQuery, model: Model) -> dict:
+    compiled = compile_query(query, model)
+    res = run_source_query(compiled["sql"], compiled["params"], max_rows=query.limit, trace=True,
+                           dialect=compiled["dialect"])
+    return {**compiled, "sql": res["sql"], "params": res["params"], "rows": res["rows"], "truncated": res["truncated"],
+            "row_count": len(res["rows"])}
 
 
-def apply_overrides(plan: Plan, model: Model, overrides: list[dict]) -> list[str]:
-    """Session overrides change how one answer uses a relationship, within what the relationship allows.
-    They are never saved; the notes say so. Each override: {element, use?, keep_unmatched?}."""
+def apply_overrides(query: RowsQuery, model: Model, overrides: list[dict]) -> list[str]:
+    """Session overrides change how one answer uses a relationship. They are never saved; the notes say so.
+    Each override: {element: "relationship:<name>", use?: qualify|exclude|enrich|expand, keep_unmatched?}."""
     notes = []
     for o in overrides or []:
-        ds_id, _, rel_id = o.get("element", "").removeprefix("dataset:").partition("/relationships/")
-        rel = model.relationship(ds_id, rel_id)
-        step = next((r for r in plan.relations if r.relationship == rel_id), None) if ds_id == plan.dataset else None
-        if not rel or not step:
+        name = o.get("element", "").removeprefix("relationship:")
+        rel = model.relationship(name)
+        related = next((r for r in query.related if r.relationship == name), None)
+        include = next((i for i in query.include if i.relationship == name), None)
+        if not rel or not (related or include):
             continue
         changes = []
         use = o.get("use")
-        if use and use != step.use:
-            if use not in rel["uses"]:
-                notes.append(f"Session override ignored: “{rel['label']}” does not allow {USE_SHORT.get(use, use)}. "
-                             f"Report an issue to change the model.")
-            else:
-                changes.append(f"{USE_SHORT[step.use]} → {USE_SHORT[use]}")
-                step.use = use
+        current = ("qualify" if related.exists else "exclude") if related else (
+            "enrich" if model.keeps_grain(rel, query.dataset) else "expand")
+        if use and use != current:
+            if use in ("qualify", "exclude"):
+                where = related.where if related else include.where
+                query.include = [i for i in query.include if i.relationship != name]
+                query.related = [r for r in query.related if r.relationship != name]
+                query.related.append(Related(relationship=name, exists=use == "qualify", where=where))
+            elif related:
+                query.related = [r for r in query.related if r.relationship != name]
+                include = Include(relationship=name, where=related.where)
+                query.include.append(include)
+            changes.append(f"{USE_LABEL.get(current, current)} → {USE_LABEL.get(use, use)}")
+        include = next((i for i in query.include if i.relationship == name), None)
         keep = o.get("keep_unmatched")
-        if keep is not None and keep != rel["keep_unmatched"] and step.use in ("expand", "enrich"):
-            step.keep_unmatched = keep
+        if keep is not None and include and keep != (rel["join_type"] == "left_outer"):
+            include.keep_unmatched = keep
             changes.append("keep rows with no match" if keep else "drop rows with no match")
         if changes:
-            step.overridden = ", ".join(changes)
-            notes.append(f"Session override on “{rel['label']}”: {step.overridden}. This applies to your session "
+            if include:
+                include.overridden = ", ".join(changes)
+            notes.append(f"Session override on “{rel['label']}”: {', '.join(changes)}. This applies to your session "
                          f"only and is not saved; report an issue if the model should change.")
     return notes
 
@@ -58,13 +72,13 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
         if parameters or dimension:
             return {"question": question, "error": "No approved recipe accepts these parameters for this question."}
         planned = plan_question(question, model, domain_id, prefer_llm)
-        override_notes = apply_overrides(planned["plan"], model, overrides or [])
-        result = execute_plan(planned["plan"], model)
+        override_notes = apply_overrides(planned["query"], model, overrides or [])
+        result = execute_query(planned["query"], model)
     except (PlanError, ValueError) as e:
         return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
     return {
         "question": question,
-        "plan": planned["plan"].model_dump(),
+        "query": planned["query"].model_dump(),
         "notes": planned["notes"] + override_notes,
         "overrides": [o for o in overrides or []] if override_notes else [],
         "planner": planned["planner"],
@@ -73,84 +87,101 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
     }
 
 
-def expected_operations(plan: Plan) -> list[dict]:
-    def filter_spec(f):
-        return {"field": f.field, "op": f.op, "values": list(f.values)}
+def ask_query(query: dict, model: Model, question: str = "", overrides: list[dict] | None = None) -> dict:
+    """Run a typed semantic query as given (no planner). The compiler still checks every name."""
+    from pydantic import ValidationError
+    try:
+        typed = RowsQuery.model_validate(query)
+        notes = apply_overrides(typed, model, overrides or [])
+        result = execute_query(typed, model)
+    except ValidationError as e:
+        return {"question": question, "error": f"Invalid semantic query: {e.errors()[0]['msg']}", "element": None}
+    except (PlanError, ValueError) as e:
+        return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
+    return {"question": question, "query": typed.model_dump(), "notes": notes, "planner": "typed",
+            "overrides": list(overrides or []) if notes else [], "model_version": model.version, **result}
 
-    ops = [{"filter": filter_spec(f)} for f in plan.filters]
-    for r in plan.relations:
-        spec = {"relationship": r.relationship}
-        if r.filters:
-            spec["filters"] = [filter_spec(f) for f in r.filters]
-        ops.append({r.use: spec})
+
+def expected_operations(query: RowsQuery) -> list[dict]:
+    def filter_spec(f):
+        return {"field": f.field, "op": f.op, "values": [str(v) for v in f.values]}
+
+    ops = [{"filter": filter_spec(f)} for f in query.filters]
+    for r in query.related:
+        ops.append({"related": {"relationship": r.relationship, "exists": r.exists,
+                                "where": [filter_spec(f) for f in r.where]}})
+    for i in query.include:
+        ops.append({"include": {"relationship": i.relationship, "where": [filter_spec(f) for f in i.where]}})
     return ops
 
 
 def _matches_filter(f, spec):
     if f.field != spec["field"] or ("op" in spec and f.op != spec["op"]):
         return False
-    if "values" in spec:
-        return set(f.values) == set(spec["values"])
-    return str(spec.get("value")) in f.values
+    return {str(v) for v in f.values} == {str(v) for v in spec.get("values", [])}
 
 
 def example_from_answer(question: str, model: Model, origin: str, note: str = "", domain_id: str | None = None,
                         key_set: list[str] | None = None, with_row_count: bool = True) -> dict:
-    """A verified example whose expectations are what the model answers now (or an explicit key set)."""
+    """A test whose expectations are what the model answers now (or an explicit key set)."""
     res = ask(question, model, domain_id)
     if res.get("error"):
         raise ValueError(res["error"])
     if res["planner"] == "published_recipe":
         raise ValueError("Review the reference execution and expected results in Knowledge Studio")
-    plan = res["plan"]
-    ops = expected_operations(Plan.model_validate(plan))
-    ds = model.dataset(plan["dataset"])
-    counts = identity_counts(ds, res) if not plan["aggregate"] else None
+    query = RowsQuery.model_validate(res["query"])
+    ops = expected_operations(query)
+    ds = model.dataset(query.dataset)
+    counts = identity_counts(ds, res) if not query.count else None
     keys = sorted(counts) if counts is not None else None
-    expects = {"dataset": plan["dataset"], "operations": ops, "row_count": res["row_count"], "key_set": keys}
+    expects = {"dataset": query.dataset, "operations": ops, "row_count": res["row_count"], "key_set": keys}
     if counts and any(n > 1 for n in counts.values()):
         expects["key_counts"] = counts
     if key_set is not None:
-        expects = {"dataset": plan["dataset"], "operations": [], "key_set": sorted(key_set),
+        expects = {"dataset": query.dataset, "operations": [], "key_set": sorted(key_set),
                    "row_count": len(key_set) if with_row_count else None}
-    ex_id = "ex_" + re.sub(r"[^a-z0-9]+", "_", question.lower()).strip("_")[:48]
-    return {"id": ex_id, "domain": ds["domain"], "question": question, "expects": expects,
+    name = "ex_" + re.sub(r"[^a-z0-9]+", "_", question.lower()).strip("_")[:48]
+    return {"name": name, "domain": ds["domain"], "question": question, "expects": expects,
             "origin": origin, "note": note}
 
 
 def identity_counts(ds: dict, result: dict) -> dict[str, int] | None:
     keys = [c["key"] for c in result["columns"]]
-    if not ds["identity"] or not all(i in keys for i in ds["identity"]):
+    if not ds["primary_key"] or not all(i in keys for i in ds["primary_key"]):
         return None
-    idx = [keys.index(i) for i in ds["identity"]]
+    idx = [keys.index(i) for i in ds["primary_key"]]
     return dict(Counter("|".join(str(row[i]) for i in idx) for row in result["rows"]))
 
 
 def run_example(example: dict, model: Model) -> dict:
     exp = example["expects"]
-    out = {"id": example["id"], "question": example["question"], "failures": []}
+    out = {"id": example["name"], "question": example["question"], "failures": []}
     try:
         planned = plan_question(example["question"], model, example["domain"])
-        plan = planned["plan"]
-        result = execute_plan(plan, model)
+        query = planned["query"]
+        result = execute_query(query, model)
     except (PlanError, QueryRejected) as e:
-        out.update(passed=False, failures=[f"Could not answer: {e}"], row_count=None, plan=None)
+        out.update(passed=False, failures=[f"Could not answer: {e}"], row_count=None, query=None)
         return out
     f = out["failures"]
-    if plan.dataset != exp["dataset"]:
-        f.append(f"Expected dataset {exp['dataset']}, planner chose {plan.dataset}")
+    if query.dataset != exp["dataset"]:
+        f.append(f"Expected dataset {exp['dataset']}, planner chose {query.dataset}")
     for op in exp.get("operations", []):
         (kind, spec), = op.items()
         if kind == "filter":
-            if not any(_matches_filter(x, spec) for x in plan.filters):
+            if not any(_matches_filter(x, spec) for x in query.filters):
                 f.append(f"Missing filter {spec}")
-        elif kind in ("qualify", "exclude", "expand", "enrich"):
-            if not any(r.relationship == spec["relationship"] and r.use == kind
-                       and all(any(_matches_filter(x, expected) for x in r.filters)
-                               for expected in spec.get("filters", [])) for r in plan.relations):
-                used = [f"{r.relationship}:{r.use}" for r in plan.relations] or ["none"]
-                f.append(f"Expected {kind} via {spec['relationship']}, plan used {', '.join(used)}")
-    counts = identity_counts(model.dataset(plan.dataset), result)
+            continue
+        steps = query.related if kind == "related" else query.include
+        if not any(s.relationship == spec["relationship"]
+                   and (kind != "related" or s.exists == spec.get("exists", True))
+                   and all(any(_matches_filter(x, expected) for x in s.where) for expected in spec.get("where", []))
+                   for s in steps):
+            used = [f"{s.relationship}:{'exists' if s.exists else 'not exists'}" for s in query.related] + [
+                f"{s.relationship}:include" for s in query.include] or ["none"]
+            want = ("exists" if spec.get("exists", True) else "not exists") if kind == "related" else "include"
+            f.append(f"Expected {want} via {spec['relationship']}, query used {', '.join(used)}")
+    counts = identity_counts(model.dataset(query.dataset), result)
     keys = sorted(counts or {})
     if exp.get("row_count") is not None and result["row_count"] != exp["row_count"]:
         f.append(f"Expected {exp['row_count']} rows, got {result['row_count']}")
@@ -158,22 +189,22 @@ def run_example(example: dict, model: Model) -> dict:
         f.append(f"Expected keys {sorted(exp['key_set'])}, got {keys}")
     if exp.get("key_counts") is not None and counts != exp["key_counts"]:
         f.append(f"Expected rows per key {exp['key_counts']}, got {counts}")
-    out.update(passed=not f, row_count=result["row_count"], keys=keys, plan=plan.model_dump(),
+    out.update(passed=not f, row_count=result["row_count"], keys=keys, query=query.model_dump(),
                steps=[s["text"] for s in result["steps"]])
     return out
 
 
 def run_examples(model: Model, domain_id: str | None = None) -> list[dict]:
-    return [run_example(e, model) for e in model.all("verified_example") if not domain_id or e["domain"] == domain_id]
+    return [run_example(e, model) for e in model.all("test") if not domain_id or e["domain"] == domain_id]
 
 
 def impact(published: Model, draft: Model) -> list[dict]:
-    """Run every verified example present in either model on both, and report what changed."""
-    ids = {e["id"] for e in published.all("verified_example")} | {e["id"] for e in draft.all("verified_example")}
+    """Run every test present in either model on both, and report what changed."""
+    ids = {e["name"] for e in published.all("test")} | {e["name"] for e in draft.all("test")}
     out = []
     for eid in sorted(ids):
-        ex_d = draft.get("verified_example", eid)
-        ex_p = published.get("verified_example", eid) or ex_d
+        ex_d = draft.get("test", eid)
+        ex_p = published.get("test", eid) or ex_d
         before = run_example(ex_p, published) if ex_p else None
         after = run_example(ex_d, draft) if ex_d else None
         changed = (
@@ -181,8 +212,8 @@ def impact(published: Model, draft: Model) -> list[dict]:
             or before.get("row_count") != after.get("row_count")
             or before.get("keys") != after.get("keys")
             or before.get("passed") != after.get("passed")
-            or before.get("plan") != after.get("plan")
+            or before.get("query") != after.get("query")
         )
         out.append({"id": eid, "question": (ex_d or ex_p)["question"], "before": before, "after": after,
-                    "changed": changed, "new": eid not in {e["id"] for e in published.all("verified_example")}})
+                    "changed": changed, "new": eid not in {e["name"] for e in published.all("test")}})
     return out

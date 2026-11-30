@@ -19,13 +19,14 @@ from ihub_core import (
 from . import accounting, ai, assistant_context, refs, rename, retrieval, store, technical
 from .assistant_window import AssistantWindow, WRITE_TOOLS
 from .budgets import BudgetStop, payload_bytes
-from .compiler import Plan, PlanError
+from .compiler import PlanError
 from .db import QueryRejected
-from .describe import describe_relationship, USE_SHORT
+from .describe import describe_relationship
 from .diff import get_at, parse_dotted, set_at
 from .extract import apply_option, extract, humanize
-from .model import Model
-from .runtime import ask, execute_plan, expected_operations
+from .model import Model, field_column
+from .runtime import ask, execute_query, expected_operations
+from .semantic_query import Related, RowsQuery, schema_text
 from .sources import active_source
 
 logger = logging.getLogger(__name__)
@@ -36,20 +37,21 @@ You produce proposals and questions, never final decisions.
 Rules:
 - Use only datasets, fields, and values that exist in the catalog or in tool results.
   Never invent table names, columns, codes, or business definitions.
-- Grain, identity, relationship use, expected cardinality, and business definitions require confirmation
+- Grain, primary keys, relationships, expected cardinality, and business definitions require confirmation
   by the owning role. Propose them with evidence and set needs_confirmation_by.
 - When a decision belongs to a business owner and the current user is not one, use ask_owner instead of guessing.
 - Prefer existing definitions. Before proposing a new element, search for one that already means the same thing.
 - Every proposal cites evidence: a tool result, a SQL span, a recorded decision, or the user's statement.
-- Complex logic goes in reviewed SQL attached to an element, not in new syntax.
+- Objects follow Apache Ossie: fields have an `expression` ({sql: portable Ossie SQL}); relationships have
+  `from` (the many side), `to`, `from_columns` and `to_columns`. Complex logic goes in a base query (reviewed SQL).
 - Respect recorded decisions and rejections; if you think one should be revisited, say so and explain why.
-- Relationship uses: qualify = keep rows that have a match (EXISTS); exclude = NOT EXISTS;
-  enrich = add columns from at most one related row; expand = one row per related match.
+- To answer data questions use run_query with a typed semantic query; never write SQL. A related dataset can
+  keep rows that have a match (related, exists: true), that have none (exists: false), or add its columns (include).
 When authoring from trusted SQL, follow this order:
 1. Identify the domain. If it is missing, ask its name and propose a domain with an id and label.
 2. Extract the query and propose draft datasets for its source tables.
-3. Confirm what one row means and which fields identify it.
-4. Reconcile coded values with the domain's value sets.
+3. Confirm what one row means and which fields form its primary key.
+4. Reconcile coded values with the domain's value mappings.
 5. Review relationships, match conditions and their effects on row counts.
 6. Save the SQL and its question as a reference query in the active domain.
 7. Verify the modeled answer against the trusted query.
@@ -72,12 +74,12 @@ def build_context(selection: dict | None, cs_id: str | None, model: Model, user:
 OFFSET = {"type": "integer", "minimum": 0, "description": "Start at next_offset to read the next page."}
 
 TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
-    {"name": "search_catalog", "description": "Search datasets, fields, value sets and source tables.",
+    {"name": "search_catalog", "description": "Search datasets, base queries, fields, relationships, value mappings and source tables.",
      "parameters": {"type": "object", "properties": {"query": {"type": "string"},
          "domain": {"type": "string"}, "kinds": {"type": "array", "items": {"type": "string"}}},
                     "required": ["query"]}},
     {"name": "get_element", "description": "Get a catalog element definition (draft state).",
-     "parameters": {"type": "object", "properties": {"kind": {"type": "string"}, "id": {"type": "string"},
+     "parameters": {"type": "object", "properties": {"kind": {"type": "string"}, "name": {"type": "string"},
          "ref": {"type": "string", "description": "Stable reference, e.g. dataset:licenses/fields/status"}}}},
     {"name": "sample_values", "description": "Read up to 50 distinct values of a known column or field.",
      "parameters": {"type": "object", "properties": {"table": {"type": "string"}, "dataset": {"type": "string"},
@@ -103,9 +105,12 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
          "option_index": {"type": "integer", "minimum": 0}}, "required": ["finding_id", "title", "option_index"]}},
     {"name": "run_question", "description": "Answer a business question against the draft model.",
      "parameters": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]}},
+    {"name": "run_query", "description": "Run a typed semantic query against the draft model and return the "
+                                         f"first rows, the compiled SQL and its trace. Shape: {schema_text()}",
+     "parameters": {"type": "object", "properties": {"query": {"type": "object"}}, "required": ["query"]}},
     {"name": "propose_change",
      "description": "Create a proposal in the active change set. edits: list of {op: set|add_item|remove_item|create|"
-                    "delete, path: dotted path like 'relationships.covers_product_line.uses', value}.",
+                    "delete, path: dotted path like 'fields.status.value_mapping', value}.",
      "parameters": {"type": "object", "properties": {
          "kind": {"type": "string"}, "element_id": {"type": "string"},
          "edits": {"type": "array", "items": {"type": "object"}}, "summary": {"type": "string"},
@@ -119,7 +124,7 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
          "options": {"type": "array", "items": {"type": "string"}}, "blocking": {"type": "boolean"},
          "action": {"type": "object", "description":
                     'What the answer becomes: {"path": "row_meaning"} sets that attribute of the element the '
-                    'question is about; {"type": "value_set"} turns "CODE = Name" pairs into a value set.'}},
+                    'question is about; {"type": "value_mapping"} turns "CODE = Name" pairs into a value mapping.'}},
          "required": ["about", "text", "ask_role"]}},
     {"name": "get_memory", "description": "Decision log, rejections and answers recorded for an element.",
      "parameters": {"type": "object", "properties": {"element": {"type": "string"}}, "required": ["element"]}},
@@ -256,7 +261,7 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
             return retrieval.search(m, args["query"], domain=args.get("domain") or ctx.domain,
                                     kinds=args.get("kinds"), limit=20)
         if name == "get_element":
-            ref = args.get("ref") or refs.make(args["kind"], args["id"])
+            ref = args.get("ref") or refs.make(args["kind"], args.get("name") or args["id"])
             element = refs.body_of(m, ref)
             published = store.published_model()
             certification = store.certification_status(published).get(ref)
@@ -288,9 +293,13 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
         if name == "apply_extraction_option":
             return _apply_finding(args, ctx, m)
         if name == "run_question":
-            res = ask(args["question"], m)
+            res = ask(args["question"], m, ctx.domain)
             return {k: res.get(k) for k in ("error", "notes", "steps", "grain", "row_count")} | {
                 "rows": (res.get("rows") or [])[:5]}
+        if name == "run_query":
+            res = execute_query(RowsQuery.model_validate(args["query"]), m)
+            return {k: res.get(k) for k in ("sql", "params", "steps", "grain", "columns", "row_count")} | {
+                "rows": res["rows"][:5]}
         if name == "propose_change":
             if not args.get("evidence") or not all(isinstance(e, str) and e.strip() for e in args["evidence"]):
                 raise ValueError("Every proposal must cite evidence")
@@ -355,7 +364,7 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
     selected = model.get((selection or {}).get("kind", ""), (selection or {}).get("id", ""))
     domain = (selected or {}).get("domain") or (selection or {}).get("domain") or model.default_domain()
     if selected and (selection or {}).get("kind") == "domain":
-        domain = selected["id"]
+        domain = selected["name"]
     chat_model = ai.current().chat
     use_tools = chat_model is not None and chat_model.capabilities.tools
     with accounting.run("assistant", author=user["name"], domain=domain) as account:
@@ -427,7 +436,7 @@ def _llm_loop(account, built, ctx, mode):
 # ---------------------------------------------------------------- deterministic fallback
 
 HELP = """The offline assistant supports these commands about the selected dataset:
-- "interview" — walk the onboarding checklist (row meaning, identity, code values, relationships, defaults)
+- "interview" — walk the onboarding checklist (row meaning, primary key, code values, relationships, defaults)
 - "describe fields" — draft missing field descriptions from profiling
 - "suggest relationships" — find matching keys to other datasets and measure them
 - "explain" — explain the selected dataset/relationship and its recorded decisions
@@ -462,7 +471,16 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
         return "SQL findings:\n" + "\n".join(f"- {f['title']}" for f in parsed["findings"]) + (
             "\nOpen Inspect SQL evidence in Knowledge Studio to review options and add proposals to the draft.")
     t = text.lower()
-    ds = model.dataset(selection["id"]) if selection and selection.get("kind") == "dataset" else None
+    if selection and selection.get("kind") == "relationship" and (rel := model.relationship(selection["id"])):
+        lines = [f"**{rel['label']}** — " + describe_relationship(model, rel)]
+        if rel.get("description"):
+            lines.append(rel["description"])
+        dec = store.list_decisions(f"relationship:{rel['name']}", limit=8)
+        if dec:
+            lines.append("Recorded decisions:")
+            lines += [f"- {d['text']}" for d in dec]
+        return "\n".join(lines)
+    ds = model.dataset(selection["id"]) if selection and selection.get("kind") in ("dataset", "base_query") else None
     if not ds:
         return HELP + "\n\nSelect a dataset (Datasets page or Model view) to work on it."
     if "interview" in t or "model this" in t or "onboard" in t:
@@ -474,10 +492,10 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
     if "relationship" in t or "relate" in t:
         return _suggest_relationships(ds, ctx, model)
     if m := re.search(r"profile\s+(\w+)", t):
-        f = next((f for f in ds["fields"] if f["id"] == m.group(1) or f["label"].lower() == m.group(1)), None)
+        f = next((f for f in ds["fields"] if f["name"] == m.group(1) or f["label"].lower() == m.group(1)), None)
         if not f:
             return f"No field {m.group(1)} in {ds['label']}."
-        p = _tool(ctx, "profile_column", {"dataset": ds["id"], "column": f["id"]})
+        p = _tool(ctx, "profile_column", {"dataset": ds["name"], "column": f["name"]})
         if "error" in p:
             return p["error"]
         top = ", ".join(f"{x['value']} ({x['count']})" for x in p["top_values"][:10])
@@ -487,7 +505,8 @@ def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:
 
 def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
     lines = [f"Onboarding checklist for **{ds['label']}**:"]
-    ref = f"dataset:{ds['id']}"
+    kind = model.kind_of(ds["name"])
+    ref = model.ref(ds["name"])
     open_qs = {q["about"]: q for q in store.list_questions(status="open", about_prefix=ref)}
     # 1. row meaning
     if not ds["row_meaning"]:
@@ -502,51 +521,52 @@ def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
             lines.append("1. Row meaning — waiting for the business owner.")
     else:
         lines.append(f"1. Row meaning — ✓ {ds['row_meaning']}")
-    # 2. identity
-    if not ds["identity"] and ds["source"].get("table"):
+    # 2. primary key
+    if not ds["primary_key"] and kind == "dataset":
         candidates = []
         for f in ds["fields"][:12]:
-            p = _tool(ctx, "profile_column", {"dataset": ds["id"], "column": f["id"]})
+            p = _tool(ctx, "profile_column", {"dataset": ds["name"], "column": f["name"]})
             if "error" not in p and p["rows"] and p["distinct"] == p["rows"] and not p["nulls"]:
-                candidates.append(f["id"])
+                candidates.append(f["name"])
         if candidates:
-            _tool(ctx, "propose_change", {"kind": "dataset", "element_id": ds["id"],
-                                          "edits": [{"op": "set", "path": "identity", "value": [candidates[0]]}],
+            _tool(ctx, "propose_change", {"kind": kind, "element_id": ds["name"],
+                                          "edits": [{"op": "set", "path": "primary_key", "value": [candidates[0]]}],
                                           "evidence": [f"{candidates[0]} is unique and never empty in current data"],
                                           "needs_confirmation_by": "reviewer"})
-            lines.append(f"2. Identity — proposed {candidates[0]} (unique and non-empty in the data; needs review).")
+            lines.append(f"2. Primary key — proposed {candidates[0]} (unique and non-empty in the data; needs review).")
         else:
-            lines.append("2. Identity — no single unique column found; the developer should define a composite key.")
+            lines.append("2. Primary key — no single unique column found; the developer should define a composite key.")
     else:
-        lines.append(f"2. Identity — ✓ {', '.join(ds['identity']) or '(n/a)'}")
-    # 3. code-like columns without value sets
+        lines.append(f"2. Primary key — ✓ {', '.join(ds['primary_key']) or '(n/a)'}")
+    # 3. code-like columns without value mappings
     asked = 0
     for f in ds["fields"]:
-        if f.get("values") or f.get("calculated"):
+        if f.get("value_mapping") or field_column(f) is None:
             continue
-        p = _tool(ctx, "profile_column", {"dataset": ds["id"], "column": f["id"]})
+        p = _tool(ctx, "profile_column", {"dataset": ds["name"], "column": f["name"]})
         if "error" in p or not (1 < p["distinct"] <= 12):
             continue
         if all(len(str(x["value"])) <= 12 for x in p["top_values"]):
-            about = f"{ref}/fields/{f['id']}"
+            about = f"{ref}/fields/{f['name']}"
             if about not in open_qs:
                 vals = [str(x["value"]) for x in p["top_values"]]
                 _tool(ctx, "ask_owner", {"about": about, "ask_role": "business_owner", "options": vals,
-                                         "action": {"type": "value_set"},
+                                         "action": {"type": "value_mapping"},
                                          "text": f"What do the {f['label']} values {', '.join(vals)} mean in business "
                                                  f"terms? Answer like “{vals[0]} = name, {vals[-1]} = name”."})
                 asked += 1
     lines.append(f"3. Code values — asked the business owner about {asked} field(s)." if asked else
                  "3. Code values — ✓ nothing new to ask.")
     # 4. relationships
-    if not ds["relationships"]:
+    related = model.relationships_of(ds["name"])
+    if not related:
         lines.append("4. Relationships — " + _suggest_relationships(ds, ctx, model, brief=True))
     else:
-        lines.append(f"4. Relationships — ✓ {len(ds['relationships'])} defined.")
+        lines.append(f"4. Relationships — ✓ {len(related)} defined.")
     # 5. defaults
     if not ds["settings"]["default_columns"]:
-        cols = [f["id"] for f in ds["fields"][:5]]
-        _tool(ctx, "propose_change", {"kind": "dataset", "element_id": ds["id"],
+        cols = [f["name"] for f in ds["fields"][:5]]
+        _tool(ctx, "propose_change", {"kind": kind, "element_id": ds["name"],
                                       "edits": [{"op": "set", "path": "settings.default_columns", "value": cols}],
                                       "evidence": ["First five fields as a starting point"],
                                       "needs_confirmation_by": "business_owner"})
@@ -554,7 +574,7 @@ def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
     else:
         lines.append("5. Default columns — ✓")
     lines.append("6. Example questions — add two or three real questions in the Verify page and save the good "
-                 "answers as verified examples.")
+                 "answers as tests.")
     return "\n".join(lines)
 
 
@@ -563,7 +583,7 @@ def _describe_fields(ds: dict, ctx: Ctx) -> str:
     for f in ds["fields"]:
         if f["description"]:
             continue
-        p = _tool(ctx, "profile_column", {"dataset": ds["id"], "column": f["id"]})
+        p = _tool(ctx, "profile_column", {"dataset": ds["name"], "column": f["name"]})
         if "error" in p:
             continue
         if p["distinct"] == p["rows"]:
@@ -571,14 +591,15 @@ def _describe_fields(ds: dict, ctx: Ctx) -> str:
         elif p["distinct"] <= 12:
             desc = "Code: " + ", ".join(str(x["value"]) for x in p["top_values"]) + "."
         else:
-            desc = f"{humanize(f.get('source') or f['id'])} ({p['distinct']} distinct values)."
+            desc = f"{humanize(field_column(f) or f['name'])} ({p['distinct']} distinct values)."
         if p["nulls"]:
             desc += f" Empty in {p['nulls']} of {p['rows']} rows."
-        edits.append({"op": "set", "path": f"fields.{f['id']}.description", "value": desc})
+        edits.append({"op": "set", "path": f"fields.{f['name']}.description", "value": desc})
         notes.append(f"- {f['label']}: {desc}")
     if not edits:
         return "Every field already has a description."
-    _tool(ctx, "propose_change", {"kind": "dataset", "element_id": ds["id"], "edits": edits,
+    _tool(ctx, "propose_change", {"kind": ctx.model().kind_of(ds["name"]) or "dataset", "element_id": ds["name"],
+                                  "edits": edits,
                                   "summary": f"Draft descriptions for {len(edits)} field(s) of {ds['label']}",
                                   "evidence": ["Column profiling"], "needs_confirmation_by": "business_owner"})
     return "Drafted descriptions from profiling (business owner should confirm):\n" + "\n".join(notes)
@@ -587,48 +608,46 @@ def _describe_fields(ds: dict, ctx: Ctx) -> str:
 def _suggest_relationships(ds: dict, ctx: Ctx, model: Model, brief: bool = False) -> str:
     found = []
     for other in model.datasets(ds["domain"]):
-        if other["id"] == ds["id"] or model.relationships_between(ds["id"], other["id"]):
+        if other["name"] == ds["name"] or model.relationships_between(ds["name"], other["name"]):
             continue
         for f in ds["fields"]:
-            if not f.get("source"):
+            column = field_column(f)
+            if not column:
                 continue
-            g = next((g for g in other["fields"] if g.get("source") and
-                      (g["source"].lower() == f["source"].lower() or g["id"] == f["id"])), None)
+            g = next((g for g in other["fields"] if field_column(g) and
+                      (field_column(g).lower() == column.lower() or g["name"] == f["name"])), None)
             if not g:
                 continue
-            stats = _tool(ctx, "check_cardinality", {"dataset": ds["id"], "target": other["id"],
-                                                     "match": [[f["id"], g["id"]]]})
+            stats = _tool(ctx, "check_cardinality", {"dataset": ds["name"], "target": other["name"],
+                                                     "match": [[f["name"], g["name"]]]})
             if "error" in stats or stats["unmatched_share"] > 0.9:
                 continue
             card = stats["observed_cardinality"]
-            uses = ["enrich", "qualify"] if card in ("many_to_one", "one_to_one") else ["qualify", "expand"]
-            rel = {"id": f"{ds['id']}_to_{other['id']}", "label": f"{ds['label']} to {other['label']}",
-                   "to": other["id"], "match": [[f["id"], g["id"]]], "uses": uses, "cardinality": card}
+            frm, to, fc, tc = (other, ds, g, f) if card == "one_to_many" else (ds, other, f, g)
+            rel = {"name": f"{frm['name']}_to_{to['name']}", "domain": ds["domain"],
+                   "label": f"{frm['label']} to {to['label']}", "from": frm["name"], "to": to["name"],
+                   "from_columns": [fc["name"]], "to_columns": [tc["name"]],
+                   "cardinality": "many_to_one" if card == "one_to_many" else card}
             ev = (f"{stats['unmatched_left']} of {stats['left_rows']} rows have no match; observed "
                   f"{card.replace('_', ' ')}; max {stats['matches_per_left']['max']} matches per row")
-            _tool(ctx, "propose_change", {"kind": "dataset", "element_id": ds["id"],
-                                          "edits": [{"op": "add_item", "path": "relationships", "value": rel}],
-                                          "evidence": [ev, f"Same key column {f['source']}"],
+            _tool(ctx, "propose_change", {"kind": "relationship", "element_id": rel["name"],
+                                          "edits": [{"op": "create", "value": rel}],
+                                          "evidence": [ev, f"Same key column {column}"],
                                           "needs_confirmation_by": "reviewer"})
-            found.append(f"{other['label']} on {f['id']} = {g['id']} ({ev}; uses "
-                         f"{', '.join(USE_SHORT[u] for u in uses)})")
+            found.append(f"{other['label']} on {f['name']} = {g['name']} ({ev})")
             break
     if not found:
         return "no matching keys to other datasets found."
-    return ("proposed " if brief else "Proposed relationships (reviewer must confirm uses):\n- ") + \
+    return ("proposed " if brief else "Proposed relationships (reviewer must confirm):\n- ") + \
         ("; ".join(found) if brief else "\n- ".join(found))
 
 
 def _explain(ds: dict, selection: dict, model: Model) -> str:
-    lines = [f"**{ds['label']}** — one row = {ds['row_meaning'] or '(not defined)'}; identity: "
-             f"{', '.join(ds['identity']) or '(not defined)'}."]
-    sub = (selection or {}).get("sub") or ""
-    rels = ds["relationships"]
-    if sub.startswith("relationships/"):
-        rels = [r for r in rels if r["id"] == sub.split("/", 1)[1]]
-    for r in rels:
-        lines.append("- " + describe_relationship(ds, r, model.dataset(r["to"])))
-    dec = store.list_decisions(f"dataset:{ds['id']}", limit=8)
+    lines = [f"**{ds['label']}** — one row = {ds['row_meaning'] or '(not defined)'}; primary key: "
+             f"{', '.join(ds['primary_key']) or '(not defined)'}."]
+    for r, _ in model.relationships_of(ds["name"]):
+        lines.append("- " + describe_relationship(model, r))
+    dec = store.list_decisions(model.ref(ds["name"]), limit=8)
     if dec:
         lines.append("Recorded decisions:")
         lines += [f"- {d['text']}" for d in dec]
@@ -644,57 +663,60 @@ def draft_fix(correction_id: str, ctx: Ctx) -> str:
     trace = corr["trace"] or {}
     steps = trace.get("steps") or []
     step = steps[corr["step_index"]] if corr["step_index"] is not None and corr["step_index"] < len(steps) else None
-    plan_dict = trace.get("plan")
+    query_dict = trace.get("query")
     cs = ctx.ensure_cs(f"Fix {corr['id']}: {corr['question'][:50]}")
     store.update_change_set(cs, description=f"{corr['id']}: {corr['observed']} Expected: {corr['expected']}")
     model = ctx.model()
     lines = []
 
-    if step and step.get("kind") == "relationship" and step.get("use") == "expand" and \
-            corr["category"] == "wrong_rows_included" and plan_dict:
-        _, ds_id, _, rel_id = re.split(r"[:/]", step["element"])
-        rel = model.relationship(ds_id, rel_id)
-        decisions = store.list_decisions(f"dataset:{ds_id}/relationships/{rel_id}")
-        rejected = [d for d in decisions if d["type"] == "rejected" and "qualify" in d["text"].lower()]
-        lines.append(f"Triage: **model defect**. Step {corr['step_index'] + 1} used “{rel['label']}” as Expand "
-                     f"(keeps rows with no match), but the question asks for rows that *have* the value. "
-                     f"The relationship allows only {', '.join(USE_SHORT[u] for u in rel['uses'])}.")
+    if step and step.get("kind") == "relationship" and step.get("use") in ("expand", "enrich") and \
+            corr["category"] == "wrong_rows_included" and query_dict:
+        rel_name = step["element"].removeprefix("relationship:")
+        rel = model.relationship(rel_name)
+        decisions = store.list_decisions(step["element"])
+        rejected = [d for d in decisions if d["type"] == "rejected"]
+        lines.append(f"Triage: **model defect**. Step {corr['step_index'] + 1} showed the related rows of "
+                     f"“{rel['label']}” (keeping rows with no match), but the question asks for rows that *have* "
+                     f"a match.")
         if rejected:
             lines.append("Note: a similar proposal was rejected before — " + rejected[0]["text"])
-        conv = [c["text"] for c in model.all("convention")]
-        p = _tool(ctx, "propose_change", {
-            "kind": "dataset", "element_id": ds_id,
-            "edits": [{"op": "set", "path": f"relationships.{rel_id}.uses",
-                       "value": list(dict.fromkeys(rel["uses"] + ["qualify"]))}],
-            "summary": f"Add use Qualify to “{rel['label']}” (keep Expand for detail reports)",
-            "evidence": [f"{corr['id']}: {corr['observed']}", f"Trace step: {step['text']}"] + conv[:1],
-            "needs_confirmation_by": "reviewer"})
-        lines.append(f"Proposed: {p.get('summary', p)}.")
-        # regression example from the corrected plan, evaluated on the draft that includes the fix
-        plan = Plan.model_validate(plan_dict)
-        for r in plan.relations:
-            if r.relationship == rel_id:
-                r.use = "qualify"
-        fixed_model = ctx.model()
-        ds = fixed_model.dataset(plan.dataset)
+        query = RowsQuery.model_validate(query_dict)
+        moved = [i for i in query.include if i.relationship == rel_name]
+        query.include = [i for i in query.include if i.relationship != rel_name]
+        query.related += [Related(relationship=rel_name, exists=True, where=i.where) for i in moved]
+        domain = model.get("domain", model.dataset(query.dataset)["domain"])
+        instruction = (f"Questions about {model.dataset(query.dataset)['label'].lower()} \u201cwith\u201d a related "
+                       f"value keep the rows that have a match via \u201c{rel['label']}\u201d; show the related rows "
+                       f"only when asked.")
+        current = (domain.get("ai_context") or {}).get("instructions", "")
+        if instruction not in current:
+            p = _tool(ctx, "propose_change", {
+                "kind": "domain", "element_id": domain["name"],
+                "edits": [{"op": "set", "path": "ai_context.instructions",
+                           "value": (current + "\n\n" + instruction).strip()}],
+                "summary": f"Instruct agents to keep matching rows via “{rel['label']}”",
+                "evidence": [f"{corr['id']}: {corr['observed']}", f"Trace step: {step['text']}"],
+                "needs_confirmation_by": "reviewer"})
+            lines.append(f"Proposed: {p.get('summary', p)}.")
+        ds = model.dataset(query.dataset)
         try:
-            res = execute_plan(plan, fixed_model)
-            keys_idx = [i for i, c in enumerate(res["columns"]) if c["key"] in ds["identity"]]
+            res = execute_query(query, ctx.model())
+            keys_idx = [i for i, c in enumerate(res["columns"]) if c["key"] in ds["primary_key"]]
             key_set = sorted({"|".join(str(row[i]) for i in keys_idx) for row in res["rows"]}) if keys_idx else None
             row_count = res["row_count"]
         except (PlanError, QueryRejected):
             key_set, row_count = None, None
-        ops = expected_operations(plan)
         ex_id = f"ex_{corr['id'].lower().replace('-', '_')}"
-        ex = {"id": ex_id, "domain": ds["domain"], "question": corr["question"],
-              "expects": {"dataset": plan.dataset, "operations": ops, "row_count": row_count, "key_set": key_set},
-              "origin": corr["id"], "note": corr["expected"]}
-        pe = _tool(ctx, "propose_change", {"kind": "verified_example", "element_id": ex_id,
-                                           "edits": [{"op": "create", "value": ex}],
-                                           "summary": f"Add regression example from {corr['id']}",
-                                           "evidence": [f"Corrected plan returns {row_count} rows"],
+        test = {"name": ex_id, "domain": ds["domain"], "question": corr["question"],
+                "expects": {"dataset": query.dataset, "operations": expected_operations(query),
+                            "row_count": row_count, "key_set": key_set},
+                "origin": corr["id"], "note": corr["expected"]}
+        pe = _tool(ctx, "propose_change", {"kind": "test", "element_id": ex_id,
+                                           "edits": [{"op": "create", "value": test}],
+                                           "summary": f"Add regression test from {corr['id']}",
+                                           "evidence": [f"Corrected query returns {row_count} rows"],
                                            "needs_confirmation_by": "business_owner"})
-        lines.append(f"Proposed regression example ({row_count} expected rows): {pe.get('summary', pe)}.")
+        lines.append(f"Proposed regression test ({row_count} expected rows): {pe.get('summary', pe)}.")
         store.update_correction(corr["id"], triage="model_defect", change_set_id=cs, tests_added=[ex_id],
                                 status="in_change_set")
     elif step and step.get("kind") == "filter" and "identifier" in step.get("text", "").lower():

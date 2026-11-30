@@ -59,11 +59,11 @@ test.describe("catalog shell routes", () => {
       }, { cs: workspace.cs_id, input: inputs[0] });
       const model = await json(await request.get("/api/model", { headers: developer, params: { cs: workspace.cs_id } }));
       const dataset = model.elements.dataset.producer_licenses;
-      const datasetRoute = `datasets/${dataset.id}`;
+      const datasetRoute = `datasets/${dataset.name}`;
       const session = `studio/${workspace.id}`;
       const queryId = workspace.report.queries[0].query;
       const queryRef = encodeURIComponent(`reference_query:${queryId}`);
-      const object = `studio/object/${encodeURIComponent(`dataset:${dataset.id}`)}?cs=${workspace.cs_id}`;
+      const object = `studio/object/${encodeURIComponent(`dataset:${dataset.name}`)}?cs=${workspace.cs_id}`;
       const routes = [
         { name: "home", path: "home", heading: /^My work/, ready: "Model usage" },
         { name: "studio", path: "studio", heading: "Knowledge Studio", ready: "Modeling sessions" },
@@ -130,16 +130,16 @@ test("opens the selected domain's datasets without loading source tables", async
   }));
   const empty = "navigation_empty";
   const populated = "navigation_populated";
-  const edit = async (kind: string, after: { id: string; [key: string]: unknown }) =>
+  const edit = async (kind: string, after: { name: string; [key: string]: unknown }) =>
     json(await request.post("/api/edit", {
-      headers: developer, data: { kind, cs_id: cs, element_id: after.id, after },
+      headers: developer, data: { kind, cs_id: cs, element_id: after.name, after },
     }));
-  await edit("domain", { id: empty, label: "Empty domain" });
-  await edit("domain", { id: populated, label: "Populated domain" });
+  await edit("domain", { name: empty, label: "Empty domain" });
+  await edit("domain", { name: populated, label: "Populated domain" });
   await edit("dataset", {
-    id: "navigation_licenses", label: "License rows", domain: populated, row_meaning: "One source license row",
-    source: { connection: "local", table: "PRODUCER_LICENSES" },
-    fields: [{ id: "license_id", label: "License ID", source: "AGENT_AGENCY_LIC_ID_C" }],
+    name: "navigation_licenses", label: "License rows", domain: populated, row_meaning: "One source license row",
+    connection: "local", source: "PRODUCER_LICENSES",
+    fields: [{ name: "license_id", label: "License ID", expression: { sql: "AGENT_AGENCY_LIC_ID_C" } }],
   });
 
   await page.addInitScript(({ cs, empty }) => {

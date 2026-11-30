@@ -71,3 +71,27 @@ def test_cli_validates_a_directory_without_a_source(tmp_path):
     run = subprocess.run([sys.executable, "-m", "catalog_api.cli", "validate", str(tmp_path)],
                          capture_output=True, text=True)
     assert run.returncode == 1 and "missing" in run.stderr
+
+
+def test_catalog_v1_files_are_upgraded_on_import():
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    names = {"domain": "Domain", "vocabulary": "Vocabulary", "dataset": "Dataset", "verified_example": "VerifiedExample",
+             "convention": "Convention"}
+    rows = json.loads((Path(__file__).parent / "fixtures" / "catalog_v1.json").read_text())["tables"]["elements"]
+    docs = [{"apiVersion": "catalog/v1", "kind": names[r["kind"]], **json.loads(r["body"])}
+            for r in rows if r["kind"] in names]
+    parsed = parse_documents(yaml.safe_dump_all(docs), "catalog-v1.yaml")
+    by_kind = {}
+    for d in parsed:
+        by_kind.setdefault(d["kind"], set()).add(d["id"])
+    published = store.published_model()
+    assert by_kind["relationship"] == set(published.elements["relationship"])
+    assert by_kind["base_query"] == {"license_product_lines"}
+    assert by_kind["value_mapping"] == set(published.elements["value_mapping"])
+    assert by_kind["test"] == set(published.elements["test"])
+    relationship = next(d["body"] for d in parsed if d["id"] == "covers_product_line")
+    assert relationship == published.relationship("covers_product_line")

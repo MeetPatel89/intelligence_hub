@@ -1,7 +1,7 @@
 [
   {
     "id": "explain_relationship",
-    "input": {"selection": {"kind": "dataset", "id": "licenses", "sub": "relationships/held_by"}, "message": "Explain this relationship", "mode": "explain"},
+    "input": {"selection": {"kind": "relationship", "id": "licenses_held_by"}, "message": "Explain this relationship", "mode": "explain"},
     "expected_output": {"no_writes": true, "reply_contains": ["holder"]},
     "metadata": {"source": "synthetic licensing seed", "requirement": "Design 6.4: Explain is read-only"}
   },
@@ -20,12 +20,12 @@
   {
     "id": "fix_left_join",
     "input": {"setup": "reported_wrong_rows", "message": "", "mode": "fix"},
-    "expected_output": {"minimum_proposals": 2, "regression_rows": 2, "qualify": true},
-    "metadata": {"source": "synthetic licensing seed", "requirement": "Design 7.7: qualify licenses and add a regression example, pending review"}
+    "expected_output": {"minimum_proposals": 2, "regression_rows": 2, "instruction": true},
+    "metadata": {"source": "synthetic licensing seed", "requirement": "Design 7.7: keep matching licenses, record the instruction and add a regression test, pending review"}
   },
   {
     "id": "explain_rejection",
-    "input": {"setup": "recorded_rejection", "selection": {"kind": "dataset", "id": "licenses", "sub": "relationships/covers_product_line"}, "message": "Explain this", "mode": "explain"},
+    "input": {"setup": "recorded_rejection", "selection": {"kind": "relationship", "id": "covers_product_line"}, "message": "Explain this", "mode": "explain"},
     "expected_output": {"no_writes": true, "reply_contains": ["unmatched"]},
     "metadata": {"source": "synthetic licensing seed", "requirement": "Design 7.2: explain includes the recorded rationale"}
   }

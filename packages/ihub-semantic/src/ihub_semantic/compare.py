@@ -14,9 +14,9 @@ from sqlglot import exp
 
 from .db import QueryRejected, run_source_query
 from .compiler import q
-from .describe import USE_SHORT
+from .describe import JOIN_PLAIN
 from .extract import Extractor, _conjuncts
-from .model import Model
+from .model import Model, field_column, value_groups
 from .runtime import ask, identity_counts
 
 RULE = "‹classification rule›"
@@ -69,24 +69,26 @@ def _published_cell(element: str, model: Model, base_ds: dict | None, ex: Extrac
     if kind in ("Join type", "Match"):
         ds = model.dataset_for_table(table, ex.domain)
         if ds and base_ds:
-            for owner, rel, reversed_ in model.relationships_between(base_ds["id"], ds["id"]):
-                if reversed_:
-                    continue
+            for rel in model.relationships_between(base_ds["name"], ds["name"]):
                 if kind == "Match":
-                    return f"“{rel['label']}”: " + " and ".join(f"{a} = {b}" for a, b in rel["match"])
-                return f"“{rel['label']}” allows {', '.join(USE_SHORT[u] for u in rel['uses'])}"
-        inside = [d["label"] for d in model.all("dataset")
-                  if re.search(rf"\b{re.escape(table)}\b", d["source"].get("sql") or "", re.I)]
+                    return f"“{rel['label']}”: " + " and ".join(
+                        f"{a} = {b}" for a, b in model.join_pairs(rel, base_ds["name"]))
+                return f"“{rel['label']}”: {rel['cardinality'].replace('_', ' ')}; {JOIN_PLAIN[rel['join_type']]}"
+        inside = [d["label"] for d in model.all("base_query")
+                  if re.search(rf"\b{re.escape(table)}\b", d["source"], re.I)]
         if inside:
-            return f"Inside dataset “{inside[0]}” (reviewed SQL)"
+            return f"Inside base query “{inside[0]}” (reviewed SQL)"
         return "Not modeled" if not ds else f"Dataset “{ds['label']}”, no relationship from {base_ds['label'] if base_ds else 'the base'}"
     if kind == "Classification rule":
         select = ex.tree if isinstance(ex.tree, exp.Select) else ex.tree.find(exp.Select)
         tables = {t.name.lower() for c in select.find_all(exp.Case) for t in c.find_all(exp.Table)}
         hits = []
-        for d in model.all("dataset"):
+        for d in model.datasets():
             for f in d["fields"]:
-                calc = (f.get("calculated") or {}).get("sql", "")
+                if field_column(f) is not None:
+                    continue
+                expression = f["expression"]
+                calc = " ".join([expression.get("sql") or ""] + [v["expression"] for v in expression.get("dialects", [])])
                 if tables and any(re.search(rf"\b{re.escape(t)}\b", calc, re.I) for t in tables):
                     hits.append(f"Field “{f['label']}”: {f['description'] or 'calculated (reviewed SQL)'}")
         return " | ".join(hits) or "No published rule over the same tables"
@@ -102,15 +104,20 @@ def _substitute(question: str, model: Model, changes: list[tuple[str, str, str]]
         if old == new:
             continue
         field = model.field(*ref.split(".", 1))
-        vocab = model.vocab(field.get("values")) if field else None
+        mapping = model.value_mapping(field.get("value_mapping")) if field else None
+        groups = value_groups(mapping)
 
         def entry(literal):
-            return next((v for v in (vocab or {}).get("values", []) if literal in v["literals"]), None)
+            for label, codes in groups.items():
+                if literal in {str(c) for c in codes}:
+                    synonyms = sorted({s for v in mapping["values"] if v["label"] == label for s in v.get("synonyms", [])})
+                    return {"label": label, "codes": codes, "synonyms": synonyms}
+            return None
 
         previous, following = entry(old), entry(new)
-        names = ([previous["label"], *previous.get("aliases", [])] if previous else []) + [old]
-        # Comparison cells represent individual literals even when several codes share a label.
-        replacement = following["label"] if following and len(following["literals"]) == 1 else new
+        names = ([previous["label"], *previous["synonyms"]] if previous else []) + [old]
+        # Comparison cells represent individual codes even when several codes share a label.
+        replacement = following["label"] if following and len(following["codes"]) == 1 else new
         for phrase in sorted(names, key=len, reverse=True):
             m = re.search(rf"(?<![\w&]){re.escape(phrase)}(?![\w&])", out, re.I)
             if m:
@@ -127,9 +134,9 @@ def _published_answer(question: str | None, model: Model, domain: str | None, li
     res = ask(question, model, domain)
     if res.get("error"):
         return None
-    plan = res["plan"]
-    used = {v for f in plan["filters"] for v in f["values"]} | \
-           {v for r in plan["relations"] for f in r["filters"] for v in f["values"]}
+    plan = res["query"]
+    used = {str(v) for f in plan["filters"] for v in f["values"]} | \
+           {str(v) for r in plan["related"] + plan["include"] for f in r["where"] for v in f["values"]}
     if not all(lit in used for lit in literals):
         return None  # the rewritten question was not understood the same way
     ds = model.dataset(plan["dataset"])
@@ -172,13 +179,13 @@ def compare(queries: list[dict], model: Model, domain: str | None = None) -> dic
             promoted.append(ex.build_promoted(set(common)))
         except Exception:  # noqa: BLE001 - a variant that cannot be rewritten is reported, not fatal
             promoted.append(None)
-    same_base = len({ex.ds_for(ex.base_alias)["id"] if ex.ds_for(ex.base_alias) else None for _, ex in live}) == 1
+    same_base = len({ex.ds_for(ex.base_alias)["name"] if ex.ds_for(ex.base_alias) else None for _, ex in live}) == 1
     if not base_ds or not same_base or any(not p or not p["identity"] for p in promoted):
         out["notes"].append("Results are not compared: every variant must start from the same published dataset "
                             "with an identity, and be a plain SELECT (no GROUP BY / UNION).")
         return out
-    out["base"] = {"dataset": base_ds["id"], "label": base_ds["label"],
-                   "identity": [model.field(base_ds["id"], i)["label"] for i in base_ds["identity"]]}
+    out["base"] = {"dataset": base_ds["name"], "label": base_ds["label"],
+                   "identity": [model.field(base_ds["name"], i)["label"] for i in base_ds["primary_key"]]}
     results: list[dict[tuple, dict[str, int]]] = []
     for (v, ex), p in zip(live, promoted):
         cols = [p["stripped"][f] for f in common] + [o for _, o in p["identity"]]
@@ -212,8 +219,8 @@ def compare(queries: list[dict], model: Model, domain: str | None = None) -> dic
         parts = []
         for ref, lit in zip(common, inst):
             f = model.field(*ref.split(".", 1))
-            vocab = model.vocab(f.get("values"))
-            name = next((v["label"] for v in (vocab or {}).get("values", []) if lit in v["literals"]), None)
+            groups = value_groups(model.value_mapping(f.get("value_mapping")))
+            name = next((label for label, codes in groups.items() if lit in {str(c) for c in codes}), None)
             parts.append(f"{f['label']} = {name + ' (' + lit + ')' if name else lit}")
         return ", ".join(parts) or "As written"
 

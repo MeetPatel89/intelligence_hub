@@ -17,9 +17,9 @@ def publish(cs_id):
 
 @pytest.mark.parametrize(("old", "new_id", "new"), [
     ("dataset:licenses/fields/status", "license_status", "dataset:licenses/fields/license_status"),
-    ("dataset:licenses/relationships/held_by", "holder", "dataset:licenses/relationships/holder"),
+    ("relationship:licenses_held_by", "license_holder", "relationship:license_holder"),
     ("dataset:licenses", "license_records", "dataset:license_records"),
-    ("vocabulary:license_status", "lic_status", "vocabulary:lic_status"),
+    ("value_mapping:license_status", "lic_status", "value_mapping:lic_status"),
 ])
 def test_published_rename_preserves_certifications_and_decisions(old, new_id, new):
     before = store.certification_status(store.published_model())[old]
@@ -44,7 +44,7 @@ def test_published_rename_preserves_certifications_and_decisions(old, new_id, ne
     assert store.get_correction(correction["id"])["trace"]["element"] == old  # original answer stays intact
     if old == "dataset:licenses":
         assert store.certification_status(store.published_model())[new + "/fields/status"]["state"] == "certified"
-    if old == "vocabulary:license_status":
+    if old == "value_mapping:license_status":
         assert store.certification_status(store.published_model())["dataset:licenses/fields/status"]["state"] == "certified"
 
 
@@ -80,9 +80,9 @@ def test_already_stale_memory_stays_stale_through_rename():
     old = "dataset:licenses/fields/status"
     store.add_decision(old, "rejected", "Old definition", author="a.patel")
     cs = store.create_change_set("Change mapping", "j.doe")["id"]
-    vocab = store.published_model().vocab("license_status")
-    vocab["values"].append({"id": "suspended", "label": "Suspended", "literals": ["S"]})
-    store.add_proposal(cs, "vocabulary", "license_status", after=vocab)
+    mapping = store.published_model().value_mapping("license_status")
+    mapping["values"].append({"value": "S", "label": "Suspended"})
+    store.add_proposal(cs, "value_mapping", "license_status", after=mapping)
     publish(cs)
     assert store.certification_status(store.published_model())[old]["state"] == "stale"
     result = rename_element(RenameIn(ref=old, new_id="license_status"), DEV)

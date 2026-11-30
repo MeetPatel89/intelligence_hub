@@ -7,11 +7,12 @@ import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
 import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
+import { datasetsOf, refOf } from "../model";
 import { ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
 
-const labels = {metric:"Metric", filter:"Filter", concept:"Business concept", vocabulary:"Value set",
+const labels = {metric:"Metric", filter:"Filter", concept:"Business concept", value_mapping:"Value mapping",
   reference_query:"Reference query", dataset:"Dataset from a source table", field:"Dataset field",
-  relationship:"Dataset relationship", domain:"Domain"} as const;
+  relationship:"Relationship", domain:"Domain"} as const;
 type ObjectType = keyof typeof labels;
 const ruleTypes = {metric:"count_non_null",filter:"value_set"};
 const slug = (label:string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"");
@@ -21,12 +22,12 @@ export function CreateObject() {
   const { model, domain, csId, go, user } = useApp();
   const [type,setType] = useState<ObjectType>("concept"), [name,setName] = useState(""), [dataset,setDataset] = useState("");
   const [issue,setIssue] = useState("");
-  const datasets = Object.values<any>(model.elements.dataset).filter(d=>d.domain===domain);
+  const datasets = datasetsOf(model, domain);
   const nested = type==="field" || type==="relationship";
   const create = (event:FormEvent) => {
     event.preventDefault(); setIssue("");
     if (type==="dataset") return go("studio/source");
-    if (nested) return go(objectPath("dataset:"+dataset,"studio/create",csId)+"&tab="+(type==="field"?"Fields":"Relationships"));
+    if (nested) return go(objectPath(refOf(model, dataset),"studio/create",csId)+"&tab="+(type==="field"?"Fields":"Relationships"));
     const id=slug(name);
     if (!id || model.elements[objectKind(type)]?.[id]) {setIssue("Choose a name with an unused identifier.");return;}
     go("studio/create/"+type+qs({name,cs:csId}));
@@ -37,7 +38,7 @@ export function CreateObject() {
       <Field>Object type<select value={type} onChange={e=>{setType(e.target.value as ObjectType);setIssue("");}}>
         {Object.entries(labels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></Field>
       {nested ? <Field>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
-        {datasets.map(ds=><option key={ds.id} value={ds.id}>{ds.label}</option>)}</select></Field> :
+        {datasets.map(ds=><option key={ds.name} value={ds.name}>{ds.label}</option>)}</select></Field> :
         type!=="dataset" && <Field>{type==="reference_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></Field>}
       {issue && <p role="alert">{issue}</p>}
       <Button type="submit" variant="primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</Button>
@@ -52,8 +53,8 @@ export function SourcePicker() {
 
 function initialObject(type:string,name:string,domain:string,dialect:string) {
   const id=slug(name), base={id,label:name,description:""};
-  if(type==="domain") return {...base,owners:{business:[],developer:[],reviewer:[]},identifier_default:null,example_questions:[]};
-  if(type==="vocabulary") return {...base,values:[]};
+  if(type==="domain") return {name:id,label:name,description:"",owners:{business:[],developer:[],reviewer:[]},identifier_default:null};
+  if(type==="value_mapping") return {name:id,domain,label:name,description:"",values:[]};
   if(type==="reference_query") return {id,domain,question:name,sql:"",dialect};
   if(type==="concept") return {...base,domain,category:"concept",aliases:[],bindings:[]};
   const field={dataset:"",field:""};
@@ -188,7 +189,8 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
         {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
-         kind==="vocabulary" ? <VocabEditor vocabId={id} standalone/> :
+         kind==="base_query" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
+         kind==="value_mapping" ? <VocabEditor vocabId={id} standalone/> :
          <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}
            save={body=>save(kind,id,body)} analyze={analyze}/>}
       </fieldset></EditorScope>}

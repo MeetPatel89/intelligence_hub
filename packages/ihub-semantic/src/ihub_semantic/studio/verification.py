@@ -143,7 +143,7 @@ def profile_rules(model, findings, source):
                 expr = compiler.column(col)
                 counts = source.query(f"SELECT COUNT(*) AS total, COUNT({raw}) AS present, COUNT({expr}) AS mapped FROM {table}",
                                       max_rows=1, dialect=source.dialect)["rows"][0]
-                profiles.append({"ref": "vocabulary:" + col.vocabulary, "kind": "mapping_coverage", "at": store.now(),
+                profiles.append({"ref": "value_mapping:" + col.vocabulary, "kind": "mapping_coverage", "at": store.now(),
                                  "dataset": col.dataset, "field": col.field, "rows": counts[0],
                                  "nulls": counts[0]-counts[1], "unmapped_non_null": counts[1]-counts[2],
                                  "limitation": "Counts describe the visible population at profiling time."})

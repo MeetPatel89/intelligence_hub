@@ -3,6 +3,7 @@ import { RefLink } from "../components";
 import { useApp } from "../state";
 import { Badge } from "../ui";
 import { Search as SearchIcon } from "../ui/icons";
+import { datasetsOf, fieldColumn, kindOf, mappingGroups, synonymsOf } from "../model";
 
 /** Business-language search over the model: labels, aliases, value names, and (for developers) source names. */
 export function Search() {
@@ -13,16 +14,20 @@ export function Search() {
     if (!model || needle.length < 2) return [];
     const out: { ref: string; label: string; kind: string; tab?: string }[] = [];
     const has = (...xs: any[]) => xs.flat().some((x) => typeof x === "string" && x.toLowerCase().includes(needle));
-    for (const ds of Object.values<any>(model.elements.dataset)) {
-      if (has(ds.label, ds.description, ds.row_meaning, ds.source?.table)) out.push({ ref: `dataset:${ds.id}`, label: ds.label, kind: "dataset" });
+    for (const ds of datasetsOf(model)) {
+      const kind = kindOf(model, ds.name);
+      if (has(ds.label, ds.description, ds.row_meaning, kind === "dataset" ? ds.source : "", synonymsOf(ds)))
+        out.push({ ref: `${kind}:${ds.name}`, label: ds.label, kind: kind === "base_query" ? "base query" : "dataset" });
       for (const f of ds.fields)
-        if (has(f.label, f.description, f.aliases, f.source)) out.push({ ref: `dataset:${ds.id}/fields/${f.id}`, label: `${ds.label} › ${f.label}`, kind: "field" });
-      for (const r of ds.relationships)
-        if (has(r.label, r.description)) out.push({ ref: `dataset:${ds.id}/relationships/${r.id}`, label: `${ds.label} › ${r.label}`, kind: "relationship" });
+        if (has(f.label, f.description, synonymsOf(f), fieldColumn(f) || ""))
+          out.push({ ref: `${kind}:${ds.name}/fields/${f.name}`, label: `${ds.label} › ${f.label}`, kind: "field" });
     }
-    for (const v of Object.values<any>(model.elements.vocabulary))
-      for (const val of v.values)
-        if (has(v.label, val.label, val.aliases, val.literals)) out.push({ ref: `vocabulary:${v.id}`, label: `${v.label} › ${val.label} (${val.literals.join(", ")})`, kind: "value" });
+    for (const r of Object.values<any>(model.elements.relationship || {}))
+      if (has(r.label, r.description, synonymsOf(r))) out.push({ ref: `relationship:${r.name}`, label: r.label, kind: "relationship" });
+    for (const v of Object.values<any>(model.elements.value_mapping || {}))
+      for (const [label, codes] of mappingGroups(v))
+        if (has(v.label, label, codes.map(String), v.values.filter((x: any) => x.label === label).flatMap((x: any) => x.synonyms || [])))
+          out.push({ ref: `value_mapping:${v.name}`, label: `${v.label} › ${label} (${codes.join(", ")})`, kind: "value" });
     return out.slice(0, 10);
   }, [q, model]);
   return (

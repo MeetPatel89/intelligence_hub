@@ -128,7 +128,8 @@ def test_concurrent_import_requires_reconciliation():
     s = analyze(create())
     s = action(ready(resolve(s)), "approve", REVIEWER)
     cs = store.create_change_set("Another publication", "author")["id"]
-    p = store.add_proposal(cs, "convention", "editorial", after={"id": "editorial", "domain": "producer_licensing", "text": "Note"})
+    contracting = store.published_model().get("domain", "contracting")
+    p = store.add_proposal(cs, "domain", "contracting", after={**contracting, "description": "Note"})
     store.decide_proposal(p["id"], "accept", "steward", "reviewer")
     store.publish_change_set(cs, "steward")
     action(s, "publish", REVIEWER, 409)

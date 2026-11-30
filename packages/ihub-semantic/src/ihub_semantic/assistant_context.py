@@ -9,6 +9,7 @@ from .accounting import TokenAccountant
 
 from . import refs, retrieval, store
 from .model import Model
+from .models import TABULAR
 
 
 def _selection_ref(selection: dict | None) -> str | None:
@@ -19,53 +20,46 @@ def _selection_ref(selection: dict | None) -> str | None:
 
 
 def _dependencies(model: Model, ref: str) -> list[tuple[str, dict]]:
-    """Definitions required to understand the selected implementation; no similarity cutoff."""
+    """Definitions required to understand the selected object; no similarity cutoff."""
+    from .deps import dependencies
+
     found: dict[str, dict] = {}
     visited = {ref}
 
-    def visit(target: str):
+    def visit(target: str, depth: int):
         if target in visited:
             return
         visited.add(target)
         body = refs.body_of(model, target)
-        if body is not None:
-            # A related dataset's source, grain and fields are dependencies. Its unrelated
-            # outgoing relationships need not pull the entire domain into a single turn.
-            found[target] = {k: v for k, v in body.items() if k != "relationships"}
-            for field in body.get("fields", []):
-                if field.get("values"):
-                    visit(refs.make("vocabulary", field["values"]))
+        if body is None:
+            return
+        found[target] = body
+        if depth:
+            kind = refs.parse(target)[0]
+            for dep in dependencies(model, kind, body):
+                visit(dep, depth - 1)
 
     kind, eid, sub, _ = refs.parse(ref)
     body = refs.body_of(model, ref)
     if not body:
         return []
-    if kind == "dataset":
+    if kind in TABULAR:
         parent = model.dataset(eid)
         if sub:
-            needed = set(parent["identity"])
-            if sub == "relationships":
-                needed.update(a for a, _ in body["match"])
-            found[f"dataset:{eid} (parent contract)"] = {
-                k: v for k, v in parent.items() if k not in ("fields", "relationships")} | {
-                "fields": [f for f in parent["fields"] if f["id"] in needed]}
-        fields = [body] if sub == "fields" else parent["fields"] if not sub else []
-        for field in fields:
-            if field.get("values"):
-                visit(refs.make("vocabulary", field["values"]))
-        relationships = [body] if sub == "relationships" else body.get("relationships", [])
-        for relationship in relationships:
-            visit(refs.make("dataset", relationship["to"]))
-        visit(refs.make("domain", parent["domain"]))
-    elif kind == "verified_example":
-        visit(refs.make("dataset", body["expects"]["dataset"]))
-    elif kind == "reference_query":
-        if body.get("implements"):
-            visit(body["implements"])
-        for param in body["parameters"]:
-            visit(refs.make("dataset", param["field"].split(".", 1)[0]))
-    elif kind == "domain" and body.get("identifier_default"):
-        visit(refs.make("dataset", body["identifier_default"]["field"].split(".", 1)[0]))
+            needed = set(parent["primary_key"])
+            found[f"{kind}:{eid} (parent contract)"] = {
+                k: v for k, v in parent.items() if k != "fields"} | {
+                "fields": [f for f in parent["fields"] if f["name"] in needed]}
+            if body.get("value_mapping"):
+                visit(f"value_mapping:{body['value_mapping']}", 0)
+        else:
+            for rel, other in model.relationships_of(eid):
+                visit(f"relationship:{rel['name']}", 0)
+                visit(model.ref(other), 0)
+        visit(f"domain:{parent['domain']}", 0)
+    for dep in dependencies(model, kind, body if not sub else model.dataset(eid)):
+        if not sub or dep.startswith("domain:"):
+            visit(dep, 1 if kind == "relationship" else 0)
     return list(found.items())
 
 
@@ -107,10 +101,10 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
     certs = store.certification_status(published)
     if selected:
         kind, eid, _, _ = refs.parse(ref)
-        if kind == "dataset":
-            domain = model.dataset(eid)["domain"]
-        elif kind == "domain":
+        if kind == "domain":
             domain = eid
+        elif (owner := model.get(kind, eid)) and owner.get("domain"):
+            domain = owner["domain"]
         certification = certs.get(ref, {"state": "uncertified"})
         if refs.body_of(published, ref) != selected:
             certification = {"state": "draft", "published": certification}
@@ -132,14 +126,14 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         for decision in store.list_decisions(ref, limit=20):
             add(5, f"Decision log (memory) {decision['id']}", {k: decision[k] for k in (
                 "element", "type", "text", "author", "element_changed")})
-    for convention in model.all("convention"):
-        if convention["domain"] == domain:
-            add(6, f"Domain convention {convention['id']}", convention["text"])
+    instructions = ((model.get("domain", domain or "") or {}).get("ai_context") or {}).get("instructions")
+    if instructions:
+        add(6, f"Domain instructions ({domain})", instructions)
     retrieved = retrieval.search(model, query, domain=domain) if query else {
         "hits": [], "mode": "lexical", "warnings": []}
     for hit in retrieved["hits"]:
         add(7, f"Catalog candidate {hit['ref']}", hit)
-    add(7, "Catalog overview", [{"id": d["id"], "label": d["label"], "row_meaning": d["row_meaning"]}
+    add(7, "Catalog overview", [{"name": d["name"], "label": d["label"], "row_meaning": d["row_meaning"]}
                                 for d in model.datasets(domain)])
     sections.sort(key=lambda section: section["priority"])
 

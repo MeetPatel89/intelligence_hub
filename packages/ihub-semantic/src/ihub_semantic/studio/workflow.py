@@ -255,7 +255,7 @@ def analyze_item(s, item, source, metadata, model, token):
             candidates = Candidates(model.copy(), s["domain"])
             lower(candidates, analysis, item["sql"], item["questions"][0], selected)
             targets = {r: refs.body_of(candidates.model, r) for r in sorted(candidates.used)}
-            hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "concept", "rule", "convention"],
+            hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "base_query", "concept", "rule"],
                           limit=6, tables=[])["hits"]
             approved = [{"ref": h["ref"], "summary": h["summary"]} for h in hits]
             for h in hits:
@@ -460,7 +460,7 @@ def validate_session(sid, token, actor):
         db.update(sid, "validation_started", actor, cs_id=cs, findings=findings)
     source = active_source()
     scoped = {f["ref"][8:] for f in findings if f["type"] == "dataset"}
-    physical_names = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table")}
+    physical_names = {ds["source"].split(".")[-1] for ds in model.tables()}
     structural = validate_structure(model, source.metadata(physical_names))
     profiling = validate_data(model, None if shared else scoped)
     try:

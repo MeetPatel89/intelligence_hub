@@ -166,7 +166,7 @@ def dependencies(kind: str, body: dict) -> list[str]:
     if isinstance(spec, MatchingRule):
         columns = [col for pair in spec.conditions for col in (pair.left, pair.right)]
         return list(dict.fromkeys([*spec.prerequisites, *(field_ref(c) for c in columns),
-                                   *(f"vocabulary:{c.vocabulary}" for c in columns if c.vocabulary)]))
+                                   *(f"value_mapping:{c.vocabulary}" for c in columns if c.vocabulary)]))
     if isinstance(spec, Membership):
         return [spec.match.relationship, *spec.target_filters]
     if isinstance(spec, ColumnCount):

@@ -1,6 +1,7 @@
 import { CertBadges, DomainNotice } from "../components";
 import { useApp, useDomainDatasets } from "../state";
 import { Card, EmptyState, Link, ListRow, Page, PageHeader } from "../ui";
+import { refOf } from "../model";
 
 export function Datasets() {
   const { domain, model, user } = useApp();
@@ -11,12 +12,12 @@ export function Datasets() {
       {!domain ? <DomainNotice action="organize datasets" /> : datasets.length ? (
         <Card as="div" className="flush">
           {datasets.map(dataset => (
-            <ListRow key={dataset.id}>
+            <ListRow key={dataset.name}>
               <div>
-                <Link path={`datasets/${dataset.id}`}>{dataset.label}</Link>
+                <Link path={`datasets/${dataset.name}`}>{dataset.label}</Link>
                 {dataset.row_meaning && <small>{dataset.row_meaning}</small>}
               </div>
-              <CertBadges refKey={`dataset:${dataset.id}`} allowCertify={false} compact />
+              <CertBadges refKey={refOf(model, dataset.name)} allowCertify={false} compact />
             </ListRow>
           ))}
         </Card>

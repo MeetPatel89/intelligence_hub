@@ -4,6 +4,7 @@ import { api, ApiError, qs } from "../api";
 import { useApp } from "../state";
 import { CertBadges } from "../components";
 import { VocabEditor } from "../VocabEditor";
+import { datasetsOf } from "../model";
 
 export function DomainPage() {
   const { model, edit, csId, setCsId, toast, refreshAll, domain: domainId } = useApp();
@@ -13,12 +14,15 @@ export function DomainPage() {
   const [d, setD] = useState<any>(domain);
   useEffect(() => { setD(domain); }, [JSON.stringify(domain)]);
   const dirty = JSON.stringify(d) !== JSON.stringify(domain);
-  const datasets: any[] = Object.values(model.elements.dataset).filter((ds: any) => ds.domain === domainId);
-  const fields = datasets.flatMap((ds: any) => ds.fields.map((f: any) => ({ ref: `${ds.id}.${f.id}`, label: `${ds.label} › ${f.label}` })));
-  const conventions: any[] = Object.values(model.elements.convention).filter((c: any) => !c.domain || c.domain === domainId);
-  // Value sets are shared; show the ones this domain's fields use, the rest collapsed below.
-  const usedVocabs = new Set(datasets.flatMap((ds: any) => ds.fields.map((f: any) => f.values).filter(Boolean)));
-  const vocabIds = Object.keys(model.elements.vocabulary);
+  const datasets: any[] = datasetsOf(model, domainId);
+  const fields = datasets.flatMap((ds: any) => ds.fields.map((f: any) => ({ ref: `${ds.name}.${f.name}`, label: `${ds.label} › ${f.label}` })));
+  // Value mappings belong to a domain. Show this domain's and any other domain's mapping its fields use.
+  const usedVocabs = new Set(datasets.flatMap((ds: any) => ds.fields.map((f: any) => f.value_mapping).filter(Boolean)));
+  const mappings: any[] = Object.values(model.elements.value_mapping || {});
+  const vocabIds = mappings.filter((v: any) => v.domain === domainId || usedVocabs.has(v.name)).map((v: any) => v.name);
+  const otherIds = mappings.filter((v: any) => !vocabIds.includes(v.name)).map((v: any) => v.name);
+  const ai = d?.ai_context || {};
+  const setAi = (patch: any) => setD({ ...d, ai_context: { instructions: "", synonyms: [], examples: [], ...ai, ...patch } });
 
   const upload = async (file: File) => {
     const fd = new FormData();
@@ -38,7 +42,7 @@ export function DomainPage() {
   if (!domain) return <Page><EmptyState>No domain.</EmptyState></Page>;
   return (
     <Page>
-      <PageHeader title={domain.label} actions={<CertBadges refKey={`domain:${domain.id}`} />} />
+      <PageHeader title={domain.label} actions={<CertBadges refKey={`domain:${domain.name}`} />} />
       <div className="stack narrow">
         <Field>Purpose<textarea rows={2} value={d.description} onChange={(e) => setD({ ...d, description: e.target.value })} /></Field>
         <div className="small">
@@ -57,27 +61,27 @@ export function DomainPage() {
               value={d.identifier_default?.pattern || ""} onChange={e => setD({ ...d, identifier_default: { ...d.identifier_default, pattern: e.target.value } })} />}
           </Field>
         </div>
-        <Field>
-          Example questions (one per line)
-          <textarea rows={4} value={d.example_questions.join("\n")} onChange={(e) => setD({ ...d, example_questions: e.target.value.split("\n").filter(Boolean) })} />
+        <Field label="Example questions (one per line)" hint="AI context: questions people ask in this domain.">
+          {hintId => <textarea aria-describedby={hintId} rows={4} value={(ai.examples || []).join("\n")}
+            onChange={(e) => setAi({ examples: e.target.value.split("\n").filter(Boolean) })} />}
+        </Field>
+        <Field label="Instructions for agents" hint="AI context: reviewed guidance agents follow when they answer questions in this domain.">
+          {hintId => <textarea aria-describedby={hintId} rows={4} value={ai.instructions || ""}
+            onChange={(e) => setAi({ instructions: e.target.value })} />}
         </Field>
         {dirty && <SaveBar message="Unsaved edits"><Button size="small" onClick={() => setD(domain)}>Discard</Button>
-          <Button variant="primary" size="small" onClick={() => edit("domain", domain.id, d)}>Save to change set</Button></SaveBar>}
+          <Button variant="primary" size="small" onClick={() => edit("domain", domain.name, d, undefined, { needs_confirmation_by: "reviewer" })}>Save to change set</Button></SaveBar>}
       </div>
 
-      <h3>Value sets</h3>
-      <div className="muted small">Shared business vocabularies: canonical values, the source literals they map to, and the words people use.</div>
+      <h3>Value mappings</h3>
+      <div className="muted small">Business labels for stored codes, and the words people use for them. Several codes can share a label.</div>
       {datasets.length === 0 && <Card as="div" className="small">This domain has no datasets yet. <Link path="technical">Publish a table from the Technical catalog</Link> — it is created in this domain.</Card>}
-      {vocabIds.filter((v) => usedVocabs.has(v)).map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
-      {vocabIds.some((v) => !usedVocabs.has(v)) && (
-        <Disclosure title={`Value sets not used by this domain (${vocabIds.filter((v) => !usedVocabs.has(v)).length}) — shared with other domains`}>
-          {vocabIds.filter((v) => !usedVocabs.has(v)).map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
+      {vocabIds.map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
+      {otherIds.length > 0 && (
+        <Disclosure title={`Value mappings of other domains (${otherIds.length})`}>
+          {otherIds.map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
         </Disclosure>
       )}
-
-      <h3>Conventions (reviewed guidance memory)</h3>
-      {conventions.map((c) => <ConventionRow key={c.id} c={c} />)}
-      <Button variant="text" onClick={() => edit("convention", `conv_${Date.now() % 100000}`, { id: `conv_${Date.now() % 100000}`, domain: domain.id, text: "New convention" })}>+ Add convention</Button>
 
       <h3>Model as code</h3>
       <Toolbar>
@@ -97,17 +101,5 @@ export function DomainPage() {
       )}
       <div className="muted small">Uploads become a change set. Long SQL is kept in <span className="mono">sql/*.sql</span> files next to the YAML. Files missing from an upload are not deleted (use <span className="mono">deleted: true</span>). Unknown keys are rejected.</div>
     </Page>
-  );
-}
-
-function ConventionRow({ c }: { c: any }) {
-  const { edit } = useApp();
-  const [text, setText] = useState(c.text);
-  useEffect(() => { setText(c.text); }, [c.text]);
-  return (
-    <Card as="div" className="row gap">
-      <textarea className="grow" rows={2} value={text} onChange={(e) => setText(e.target.value)} />
-      {text !== c.text && <Button variant="primary" size="small" onClick={() => edit("convention", c.id, { ...c, text }, undefined, { needs_confirmation_by: "reviewer" })}>Save</Button>}
-    </Card>
   );
 }

@@ -126,7 +126,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
     <form onSubmit={submit} className="stack"><fieldset className="stack" disabled={busy || wrongDraft || !["developer", "reviewer"].includes(user.role)}>
       {!session && <Toolbar className="field-toolbar"><Field>Session name<input maxLength={180} value={title} onChange={e => setTitle(e.target.value)} placeholder={rows[0]?.question || "Defaults to the first business question"}/></Field>
         <Field label="Domain">{Object.keys(model.elements.domain).length ? <select value={dom} onChange={e => setDom(e.target.value)}>
-          {Object.values<any>(model.elements.domain).map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select> :
+          {Object.values<any>(model.elements.domain).map(d => <option key={d.name} value={d.name}>{d.label}</option>)}</select> :
           <input value={dom} onChange={e => setDom(e.target.value)} placeholder="general" pattern="[A-Za-z0-9_-]+"/>}</Field></Toolbar>}
       <div className="section-heading"><h2>Imported queries</h2><Toolbar>
         <input type="file" ref={file} hidden multiple accept=".sql,.csv,.json" onChange={e => upload(e.target.files)}/>

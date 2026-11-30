@@ -22,7 +22,7 @@ function Library({ selected }: { selected: string }) {
   return <Page className="studio"><PageHeader title="Query library and catalog" back={<Link path="studio">Knowledge Studio</Link>} meta={csId ? "Catalog and changes in " + csId : "Published catalog"} />
     <Toolbar><input placeholder="Search catalog definitions…" aria-label="Search catalog definitions" value={q} onChange={e => {setQ(e.target.value);setOffset(0);}}/>
       <select aria-label="Object type" value={kind} onChange={e => {setKind(e.target.value);setOffset(0);setMode("");}}>
-        <option value="">All objects</option>{["reference_query","dataset","rule","concept","vocabulary"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>
+        <option value="">All objects</option>{["reference_query","dataset","base_query","relationship","rule","concept","value_mapping"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>
       {kind === "reference_query" && <select aria-label="Implementation mode" value={mode} onChange={e => {setMode(e.target.value);setOffset(0);}}>
         <option value="">All implementations</option>{["fully_modeled","verified_sql_backed","evidence_only"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>}</Toolbar>
     {err || !data ? <LoadState error={err} retry={reload}/> : <><Card as="div" className="flush">{data.rows.length ? data.rows.map(row =>

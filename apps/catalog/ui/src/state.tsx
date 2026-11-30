@@ -2,6 +2,7 @@ import { LoadState, Page } from "./ui";
 import { useDialogs } from "./ui/Dialog";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
+import { datasetsOf } from "./model";
 import { newWorkbench, restoreWorkbench, type WorkbenchQuery, type WorkbenchState } from "./workbench";
 
 export type Selection = { kind: string; id: string; sub?: string } | null;
@@ -55,9 +56,7 @@ export const useApp = () => useContext(AppContext);
 
 export function useDomainDatasets() {
   const { model, domain } = useApp();
-  return Object.values<{ id: string; label: string; domain: string; row_meaning?: string }>(model?.elements.dataset || {})
-    .filter(dataset => dataset.domain === domain)
-    .sort((a, b) => a.label.localeCompare(b.label));
+  return datasetsOf(model, domain).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /** Associate assistant context with the current page, even when the panel is closed. */
@@ -212,11 +211,16 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   const refPath = (ref: string, tab?: string) => {
     const [kind, rest = ""] = ref.split(":");
     const [id, section] = rest.split("/");
-    if (kind === "dataset") {
-      const t = tab || (section === "fields" ? "Fields" : section === "relationships" ? "Relationships" : "Overview");
+    if (kind === "dataset" || kind === "base_query") {
+      const t = tab || (section === "fields" ? "Fields" : "Overview");
       return `datasets/${id}?tab=${t}`;
     }
-    if (kind === "verified_example") return "verify";
+    if (kind === "relationship") {
+      const rel = model?.elements?.relationship?.[id];
+      return rel ? `datasets/${rel.from}?tab=Relationships` : "model";
+    }
+    if (kind === "value_mapping") return "domain";
+    if (kind === "test") return "verify";
     if (kind === "concept" || kind === "rule" || (kind === "reference_query" && model?.elements?.reference_query?.[id]?.definition)) {
       return "studio/library/" + encodeURIComponent(ref);
     }
@@ -228,7 +232,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     const [id, section, subId] = rest.split("/");
     const owner = kind === "domain" ? id : model?.elements?.[kind]?.[id]?.domain;
     if (owner && owner !== domain && model?.elements?.domain?.[owner]) setDomain(owner);
-    if (kind === "dataset") {
+    if (kind === "dataset" || kind === "base_query" || kind === "relationship") {
       setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
     } else if (kind === "reference_query") {
       const saved = model?.elements?.reference_query?.[id];
@@ -262,7 +266,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       return null;
     }
     try {
-      await edit("domain", id, { id, label, description: "", owners: { business: [], developer: [], reviewer: [] }, identifier_default: null, example_questions: [] });
+      await edit("domain", id, { name: id, label, description: "", owners: { business: [], developer: [], reviewer: [] }, identifier_default: null });
       setDomain(id);
       return id;
     } catch {

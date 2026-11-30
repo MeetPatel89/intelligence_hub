@@ -13,16 +13,16 @@ from itertools import count
 import sqlglot
 from sqlglot import exp
 
-from . import refs, store
-from .compiler import q
+from . import expressions as ex, refs, store
+from .compiler import PlanError, field_tree, q, source_tree
 from .config import CONNECTION
 from .sources import active_source, read_tree
 from .db import QueryRejected, catalog_transaction, run_source_query, source_schema
-from .describe import USE_SHORT
-from .diff import diff
-from .model import Model
+from .diff import diff, item_key
+from .model import Model, field_column, value_groups
 from .studio.analysis import fingerprint
 from .technical import dataset_match_stats
+from .upgrade import column_expression
 
 
 def slug(s: str) -> str:
@@ -67,15 +67,37 @@ def _sql_literal(v: str) -> str:
     return "'" + v.replace("'", "''") + "'"
 
 
+TYPE_PATTERNS = [(r"bool|bit\b", "Boolean"), (r"datetimeoffset|timestamptz|with time zone", "DateTimeTz"),
+                 (r"datetime|timestamp", "DateTime"), (r"^date$", "Date"), (r"^time", "Time"),
+                 (r"int\b|integer|bigint|smallint|tinyint", "Integer"), (r"decimal|numeric|money", "Decimal"),
+                 (r"float|real|double", "Float"), (r"char|text|string|clob|uniqueidentifier", "String")]
+
+
+def datatype(sql_type: str | None) -> str | None:
+    """Ossie datatype for a discovered column type, when it is clear."""
+    t = (sql_type or "").lower().strip()
+    return next((name for pattern, name in TYPE_PATTERNS if re.search(pattern, t)), None)
+
+
+def discovered_field(column: dict) -> dict:
+    field = {"name": slug(column["name"]), "label": humanize(column["name"]),
+             "expression": column_expression(column["name"])}
+    if dt := datatype(column.get("type")):
+        field["datatype"] = dt
+        if dt in ("Date", "DateTime", "DateTimeTz", "Time"):
+            field["dimension"] = {"is_time": True}
+    return field
+
+
 def discovered_dataset(t: dict, domain: str, model: Model | None = None) -> dict:
     ds_id = slug(t["name"])
     if model and model.dataset(ds_id):
         ds_id += "_" + fingerprint([domain, CONNECTION, t["name"]])[:12]
     return {
-        "id": ds_id, "label": humanize(t["name"]).title(), "domain": domain,
-        "source": {"connection": CONNECTION, "table": t["name"]}, "row_meaning": "",
-        "identity": [slug(c["name"]) for c in t["columns"] if c["pk"]],
-        "fields": [{"id": slug(c["name"]), "label": humanize(c["name"]), "source": c["name"]} for c in t["columns"]],
+        "name": ds_id, "label": humanize(t["name"]).title(), "domain": domain, "connection": CONNECTION,
+        "source": t["name"], "row_meaning": "",
+        "primary_key": [slug(c["name"]) for c in t["columns"] if c["pk"]],
+        "fields": [discovered_field(c) for c in t["columns"]],
         "settings": {"default_columns": [slug(c["name"]) for c in t["columns"][:5]]},
     }
 
@@ -114,8 +136,9 @@ class Extractor:
                 alias, name = self.col(column)
                 ds, field = self.ds_for(alias), self.field_for(alias, name)
                 if ds and field:
-                    links.append(refs.make("dataset", ds["id"], "fields", field["id"]))
-        f["targets"] = [{"ref": ref, "label": refs.body_of(self.model, ref)["label"]} for ref in dict.fromkeys(links)]
+                    links.append(self.model.field_ref(ds["name"], field["name"]))
+        f["targets"] = [{"ref": ref, "label": (refs.body_of(self.model, ref) or {}).get("label", ref)}
+                        for ref in dict.fromkeys(links)]
         for option in f["options"]:
             proposed = {}
             for prop in option["proposals"]:
@@ -125,7 +148,7 @@ class Extractor:
                 for change in diff(prop.get("base"), after):
                     ref, _, _ = refs.change_targets(kind, eid, change["path"])
                     _, _, section, child = refs.parse(ref)
-                    body = next((v for v in after[section] if v["id"] == child), None) if section else after
+                    body = next((v for v in after[section] if str(item_key(v)) == child), None) if section else after
                     if body:
                         proposed[ref] = body.get("label") or body.get("question") or eid
             option["targets"] = [{"ref": ref, "label": label} for ref, label in proposed.items()]
@@ -138,7 +161,7 @@ class Extractor:
 
     def draft(self, ds: dict) -> dict:
         """Working copy so several options from one extraction can be expressed relative to the same base."""
-        return self.ds_drafts.setdefault(ds["id"], ds)
+        return self.ds_drafts.setdefault(ds["name"], ds)
 
     def col(self, c: exp.Column) -> tuple[str | None, str]:
         alias = c.table or (self.base_alias if len(self.aliases) == 1 else None)
@@ -148,7 +171,7 @@ class Extractor:
         ds = self.ds_for(alias)
         if not ds:
             return None
-        return next((f for f in ds["fields"] if (f.get("source") or "").lower() == column.lower()), None)
+        return next((f for f in ds["fields"] if (field_column(f) or "").lower() == column.lower()), None)
 
     def top_aliases(self, node: exp.Expression) -> set[str]:
         return {c.table for c in node.find_all(exp.Column) if c.table in self.aliases}
@@ -197,17 +220,18 @@ class Extractor:
             options = []
             if outputs and all(o and o != "*" for o in outputs) and len(set(outputs)) == len(outputs) and not uses_ctes:
                 ds_id = slug(cte.alias)
-                ds = {"id": ds_id, "label": humanize(cte.alias).title(), "domain": self.domain,
-                      "source": {"connection": CONNECTION, "sql": self._portable(body).sql(dialect="sqlite", pretty=True)},
-                      "row_meaning": "", "identity": [],
-                      "fields": [{"id": slug(o), "label": humanize(o), "source": o} for o in outputs],
+                ds = {"name": ds_id, "label": humanize(cte.alias).title(), "domain": self.domain,
+                      "connection": CONNECTION, "dialect": "sqlite",
+                      "source": self._portable(body).sql(dialect="sqlite", pretty=True), "row_meaning": "",
+                      "fields": [{"name": slug(o), "label": humanize(o), "expression": column_expression(o)}
+                                 for o in outputs],
                       "settings": {"default_columns": [slug(o) for o in outputs[:5]]}}
-                options.append({"label": "Publish this CTE as a derived (query-backed) dataset",
+                options.append({"label": "Publish this CTE as a base query",
                                 "needs_confirmation_by": "developer",
-                                "proposals": [{"kind": "dataset", "element_id": ds_id, "base": None, "after": ds}]})
-            self.add("dataset", f"CTE {cte.alias}: candidate derived dataset", node=cte, severity="warning",
+                                "proposals": [{"kind": "base_query", "element_id": ds_id, "base": None, "after": ds}]})
+            self.add("dataset", f"CTE {cte.alias}: candidate base query", node=cte, severity="warning",
                      detail="Does this intermediate result have a meaning of its own (a row meaning someone would "
-                            "name)? If yes, publish it as a derived dataset. If it only exists to make this query "
+                            "name)? If yes, publish it as a base query. If it only exists to make this query "
                             "work, keep it inside the query and promote the query as a whole.", options=options)
 
     def unions(self) -> None:
@@ -237,7 +261,7 @@ class Extractor:
                  node=self.tree, severity="warning", evidence=evidence,
                  detail=f"What does one row mean across the branches, and can the same record legitimately come "
                         f"from more than one branch? This query {keeps} duplicates. A union stays as reviewed SQL: "
-                        f"promote the query to a query-backed dataset. The findings below describe the first "
+                        f"promote the query to a base query. The findings below describe the first "
                         f"branch only.")
 
     def windows(self) -> None:
@@ -270,11 +294,11 @@ class Extractor:
                          detail=f"If the query keeps only the first row, this defines a grain: one row per {ptext}. "
                                 "Confirm that this is the dataset's row meaning and identity, and that the ordering "
                                 "breaks every tie. Survivor rules stay as reviewed SQL: promote the query to a "
-                                "query-backed dataset whose identity is the partition columns.")
+                                "base query whose primary key is the partition columns.")
             else:
                 self.add("measure", f"Window function {w.sql(dialect=self.dialect)[:80]}", node=w,
-                         detail="Window calculations are kept as reviewed SQL (a calculated field or a query-backed "
-                                "dataset); confirm what the value means at the row's grain.")
+                         detail="Window calculations are kept as reviewed SQL (a calculated field or a base "
+                                "query); confirm what the value means at the row's grain.")
 
     def _portable(self, node: exp.Expression) -> exp.Expression:
         return active_source().qualify(node.copy(), None, self.dialect)
@@ -325,17 +349,17 @@ class Extractor:
                          detail="Subqueries in FROM/JOIN are not decomposed. Promote the query if needed.")
                 continue
             alias = src.alias_or_name
-            ds = next((d for d in self.model.datasets(self.domain) if d["source"]["connection"] == CONNECTION and
-                       (d["source"].get("table") or "").casefold() == src.name.casefold()), None)
+            ds = next((d for d in self.model.tables(self.domain) if d["connection"] == CONNECTION and
+                       d["source"].split(".")[-1].casefold() == src.name.casefold()), None)
             if src.name.lower() in self.cte_names:
-                ds = self.model.dataset(slug(src.name))  # a CTE published as a derived dataset earlier
-            self.aliases[alias] = {"table": src.name, "dataset": ds["id"] if ds else None}
+                ds = self.model.dataset(slug(src.name))  # a CTE published as a base query earlier
+            self.aliases[alias] = {"table": src.name, "dataset": ds["name"] if ds else None}
             if n == 0:
                 self.base_alias = alias
             if src.name.lower() in self.cte_names and not ds:
                 continue
             if ds:
-                self.add("dataset", f"{src.name} → dataset “{ds['label']}”", node=src, targets=[refs.make("dataset", ds["id"])],
+                self.add("dataset", f"{src.name} → dataset “{ds['label']}”", node=src, targets=[self.model.ref(ds["name"])],
                          detail=f"One row = {ds['row_meaning'] or '(row meaning not defined)'}")
             else:
                 self.new_dataset_finding(src)
@@ -346,7 +370,7 @@ class Extractor:
             self.add("warning", f"Table {src.name} is not in the technical catalog", node=src, severity="warning")
             return
         body = discovered_dataset(t, self.domain, self.model)
-        ds_id = body["id"]
+        ds_id = body["name"]
         if self.model.dataset(ds_id):
             self.add("warning", f"{t['name']} needs an explicit dataset binding", node=src, severity="warning")
             return
@@ -400,8 +424,7 @@ class Extractor:
                          node=on, severity="warning",
                          detail=f"The conditions involve {names} together. A pairwise relationship would lose a "
                                 "condition, and conditions must match the same row. Recommended: promote this query to "
-                                "a query-backed dataset (see “Save or promote”), or model it as an existing "
-                                "query-backed relationship.")
+                                "a base query (see “Save or promote”).")
                 continue
             for left, plist in pairs.items():
                 self.relationship_finding(left, right, plist, technical, join_type, effective, on)
@@ -421,23 +444,24 @@ class Extractor:
             if not rf:
                 missing.append((rds, rc))
             if lf and rf:
-                match.append([lf["id"], rf["id"]])
+                match.append((lf["name"], rf["name"]))
         for ds, column in missing:
             self.missing_field_finding(ds, column)
         if missing:
             self.add("relationship", f"Relationship {lds['label']} → {rds['label']} needs fields first", spans=spans,
                      severity="warning", detail="Add the missing fields above, then extract again.")
             return
-        conditions = []
-        for _, text, n in technical:
-            cond = n.copy()
-            for c in cond.find_all(exp.Column):
-                f = self.field_for(right, c.name)
-                c.replace(exp.column(f["id"] if f else c.name, table="r"))
-            conditions.append(cond.sql(dialect="sqlite"))
+        title = f"{lds['label']} → {rds['label']} on " + " and ".join(f"{a} = {b}" for a, b in match)
+        if technical:
+            self.composite = True
+            conditions = "; ".join(text for _, text, _ in technical)
+            self.add("relationship", title, spans=spans, severity="warning",
+                     detail=f"The join also requires {conditions}. A relationship matches equal fields only, so "
+                            "this join is reviewed SQL: promote the query to a base query (see “Save or promote”).")
+            return
         try:
-            stats = dataset_match_stats(self.model, lds["id"], rds["id"], [tuple(m) for m in match])
-        except QueryRejected as e:
+            stats = dataset_match_stats(self.model, lds["name"], rds["name"], match)
+        except (QueryRejected, PlanError) as e:
             stats = None
             self.add("warning", "Could not profile the join", detail=str(e), severity="warning")
         evidence = []
@@ -449,87 +473,64 @@ class Extractor:
             evidence.append(f"Observed cardinality: {stats['observed_cardinality'].replace('_', ' ')}")
         if effective != join_type:
             evidence.append("The WHERE clause filters on the LEFT-joined table, so it behaves like an INNER JOIN.")
-        hint = "qualify" if effective == "INNER" else (
-            "enrich" if stats and stats["right_key_unique"] else "expand")
-        match_set = {tuple(m) for m in match}
-        existing, reverse = None, None
-        for owner, rel, reversed_ in self.model.relationships_between(lds["id"], rds["id"]):
-            rel_set = {tuple(m) for m in rel["match"]}
-            if reversed_:
-                reverse = rel
-                continue
-            existing = (owner, rel, rel_set)
-            if rel_set == match_set:
-                break
-        title = f"{lds['label']} → {rds['label']} on " + " and ".join(f"{a} = {b}" for a, b in match)
         join_text = f"{join_type} JOIN" + (" (effectively INNER)" if effective != join_type else "")
-        if existing:
-            owner, rel, rel_set = existing
-            owner_ds = self.draft(self.model.dataset(owner))
-            if rel_set != match_set:
-                missing_pairs = match_set - rel_set
-                after = _with_rel(owner_ds, rel["id"], match=sorted([list(p) for p in (rel_set | match_set)]))
-                self.add("relationship", title, spans=spans, evidence=evidence, severity="conflict",
-                         conflict=f"Published “{rel['label']}” matches on "
-                                  f"{' and '.join(f'{a} = {b}' for a, b in sorted(rel_set))}; this query also requires "
-                                  f"{' and '.join(f'{a} = {b}' for a, b in sorted(missing_pairs)) or 'different pairs'}.",
-                         options=[{"label": "Add the query's match conditions to the published relationship",
-                                   "needs_confirmation_by": "reviewer",
-                                   "proposals": [{"kind": "dataset", "element_id": owner, "base": owner_ds,
-                                                  "after": after}]}])
-            elif hint in rel["uses"] or (hint == "enrich" and "expand" in rel["uses"]):
-                self.add("relationship", title, spans=spans, evidence=evidence,
-                         targets=[refs.make("dataset", owner, "relationships", rel["id"])],
-                         detail=f"Matches published “{rel['label']}” "
-                                f"({', '.join(USE_SHORT[u] for u in rel['uses'])}). {join_text} is consistent.")
-            else:
-                after = _with_rel(owner_ds, rel["id"], uses=list(dict.fromkeys(rel["uses"] + [hint])))
-                why = (f"{join_text} only keeps {lds['label'].lower()} that have a match — that is "
-                       f"{USE_SHORT[hint]}." if hint == "qualify" else
-                       f"{join_text} keeps {lds['label'].lower()} without a match — that is {USE_SHORT[hint]}.")
-                self.add("relationship", title, spans=spans, evidence=evidence, severity="conflict",
-                         conflict=f"Published “{rel['label']}” allows {', '.join(USE_SHORT[u] for u in rel['uses'])} "
-                                  f"only. {why}",
-                         detail="Is the INNER JOIN there because you only want rows that have a match (Qualify), or "
-                                "because every row always has one? Evidence below shows how many rows have none."
-                         if hint == "qualify" else "",
-                         options=[{"label": f"Add use {USE_SHORT[hint]} to “{rel['label']}”",
-                                   "needs_confirmation_by": "reviewer",
-                                   "proposals": [{"kind": "dataset", "element_id": owner, "base": owner_ds,
-                                                  "after": after}]}])
+        suggested = "inner" if effective == "INNER" else "left_outer"
+        match_set = set(match)
+        for rel in self.model.relationships_between(lds["name"], rds["name"]):
+            rel_set = set(self.model.join_pairs(rel, lds["name"]))
+            ref = f"relationship:{rel['name']}"
+            if rel_set == match_set:
+                note = "" if rel["join_type"] == suggested else (
+                    f" The query's {join_text} keeps only rows that have a match; asking for such rows uses an "
+                    f"existence filter, so the relationship needs no change.")
+                self.add("relationship", title, spans=spans, evidence=evidence, targets=[ref],
+                         detail=f"Matches published “{rel['label']}”.{note}")
+                return
+            union = sorted(rel_set | match_set)
+            pairs = union if rel["from"] == lds["name"] else [(b, a) for a, b in union]
+            after = {**rel, "from_columns": [a for a, _ in pairs], "to_columns": [b for _, b in pairs]}
+            self.add("relationship", title, spans=spans, evidence=evidence, severity="conflict",
+                     conflict=f"Published “{rel['label']}” matches on "
+                              f"{' and '.join(f'{a} = {b}' for a, b in sorted(rel_set))}; this query also requires "
+                              f"{' and '.join(f'{a} = {b}' for a, b in sorted(match_set - rel_set)) or 'different fields'}.",
+                     options=[{"label": "Add the query's match conditions to the published relationship",
+                               "needs_confirmation_by": "reviewer",
+                               "proposals": [{"kind": "relationship", "element_id": rel["name"], "base": rel,
+                                              "after": after}]}])
             return
-        rel_id = slug(f"{lds['id']}_to_{rds['id']}")
-        card = stats["observed_cardinality"] if stats else "many_to_many"
-        base_rel = {"id": rel_id, "label": f"{lds['label']} to {rds['label']}", "to": rds["id"], "match": match,
-                    "conditions": conditions, "cardinality": card, "keep_unmatched": True}
-        options = []
-        uses_opts = [("qualify", "Create as Qualify (keep rows that have a match)")]
-        if stats and stats["right_key_unique"]:
-            uses_opts.append(("enrich", "Create as Enrich (add one related row's columns, keep all rows)"))
-        uses_opts.append(("expand", "Create as Expand (one row per match, keep unmatched rows)"))
-        uses_opts.sort(key=lambda u: u[0] != hint)
-        draft = self.draft(lds)
-        for use, label in uses_opts:
-            after = {**draft, "relationships": draft["relationships"] + [{**base_rel, "uses": [use]}]}
-            options.append({"label": label + (" — suggested" if use == hint else ""),
-                            "needs_confirmation_by": "reviewer",
-                            "proposals": [{"kind": "dataset", "element_id": lds["id"], "base": draft, "after": after}]})
-        reverse_note = (f" The reverse relationship “{reverse['label']}” exists on {rds['label']}; uses are defined "
-                        f"from the owning dataset's side, so this direction is a separate relationship."
-                        if reverse else "")
+        observed = stats["observed_cardinality"] if stats else "many_to_many"
+        if observed == "one_to_many":  # Ossie puts the many side in `from`
+            frm, to, pairs, cardinality = rds, lds, [(b, a) for a, b in match], "many_to_one"
+        else:
+            frm, to, pairs, cardinality = lds, rds, match, observed
+        rel_name = slug(f"{frm['name']}_to_{to['name']}")
+        while self.model.relationship(rel_name):
+            rel_name = f"{rel_name}_{next(self.ids)}"
+        body = {"name": rel_name, "domain": self.domain, "label": f"{frm['label']} to {to['label']}",
+                "from": frm["name"], "to": to["name"], "from_columns": [a for a, _ in pairs],
+                "to_columns": [b for _, b in pairs], "cardinality": cardinality}
+        choices = [("left_outer", "keep rows with no match when adding columns"),
+                   ("inner", "drop rows with no match when adding columns")]
+        choices.sort(key=lambda c: c[0] != suggested)
+        options = [{"label": f"Create relationship ({text})" + (" — suggested" if jt == suggested else ""),
+                    "needs_confirmation_by": "reviewer",
+                    "proposals": [{"kind": "relationship", "element_id": rel_name, "base": None,
+                                   "after": {**body, "join_type": jt}}]} for jt, text in choices]
         self.add("relationship", f"New relationship: {title}", spans=spans, evidence=evidence, options=options,
-                 detail=f"From {join_text}." + (f" Technical conditions: {'; '.join(conditions)}." if conditions else "")
-                 + reverse_note)
+                 detail=f"From {join_text}. A query keeps rows that have (or lack) a match with an existence filter, "
+                        f"or shows the related rows; the relationship itself only states how rows match.")
 
     def missing_field_finding(self, ds: dict, column: str) -> None:
         draft = self.draft(ds)
         fid = slug(column)
-        if any(f["id"] == fid for f in draft["fields"]):
+        if any(f["name"] == fid for f in draft["fields"]):
             fid = f"{fid}_{next(self.ids)}"
-        after = {**draft, "fields": draft["fields"] + [{"id": fid, "label": humanize(column), "source": column}]}
+        field = {"name": fid, "label": humanize(column), "expression": column_expression(column)}
+        after = {**draft, "fields": draft["fields"] + [field]}
         self.add("field", f"Column {column} is not a field of {ds['label']}", severity="warning",
                  options=[{"label": f"Add field “{humanize(column)}”", "needs_confirmation_by": None,
-                           "proposals": [{"kind": "dataset", "element_id": ds["id"], "base": draft, "after": after}]}])
+                           "proposals": [{"kind": self.model.kind_of(ds["name"]) or "dataset",
+                                          "element_id": ds["name"], "base": draft, "after": after}]}])
 
     # ------------------------------------------------------------ WHERE -> parameters, population, values
     def where(self, select: exp.Select) -> None:
@@ -569,58 +570,61 @@ class Extractor:
                          detail="Column is not a published field; publish/add it to interpret this filter.")
                 continue
             for lit in literals:
-                self.parameters.append({"literal": lit, "field": f"{ds['id']}.{f['id']}"})
+                self.parameters.append({"literal": lit, "field": f"{ds['name']}.{f['name']}"})
             self.param_filters.append({"sql": c.sql(), "alias": alias, "column": col, "literals": literals,
-                                       "field": f"{ds['id']}.{f['id']}"})
+                                       "field": f"{ds['name']}.{f['name']}"})
             is_ident = ident and all(re.fullmatch(ident, x) for x in literals)
             draft = self.draft(ds)
-            pred = (f"t.{q(col)} = {_sql_literal(literals[0])}" if len(literals) == 1 else
-                    f"t.{q(col)} IN ({', '.join(_sql_literal(x) for x in literals)})")
-            options = [{"label": "Always apply as the dataset's population filter",
-                        "needs_confirmation_by": "business_owner",
-                        "proposals": [{"kind": "dataset", "element_id": ds["id"], "base": draft,
-                                       "after": {**draft, "population": pred}}]}]
+            column_sql = column_expression(col)["sql"]
+            pred = (f"{column_sql} = {_sql_literal(literals[0])}" if len(literals) == 1 else
+                    f"{column_sql} IN ({', '.join(_sql_literal(x) for x in literals)})")
+            options = [] if self.model.kind_of(ds["name"]) != "dataset" else [
+                {"label": "Always apply as the dataset's filter", "needs_confirmation_by": "business_owner",
+                 "proposals": [{"kind": "dataset", "element_id": ds["name"], "base": draft,
+                                "after": {**draft, "filter": {"sql": pred}}}]}]
             self.add("filter", f"{ds['label']} › {f['label']} = {', '.join(literals)}", node=c,
                      detail="Analyze the query to model this filter within the count." if column_count else (
                              "Looks like an identifier, so it is treated as a question input (parameter). "
                              if is_ident else "Treated as a question input (parameter) by default. ")
                             + "Is it part of what the dataset means, or just this question's input?",
                      options=[] if is_ident or column_count else options)
-            vocab = self.model.vocab(f.get("values"))
-            if vocab:
-                known = {lit for v in vocab["values"] for lit in v["literals"]}
+            mapping = self.model.value_mapping(f.get("value_mapping"))
+            if mapping:
+                labels = {str(code): label for label, codes in value_groups(mapping).items() for code in codes}
                 for lit in literals:
-                    if lit in known:
-                        label = next(v["label"] for v in vocab["values"] if lit in v["literals"])
-                        self.add("values", f"{lit} → {label} in “{vocab['label']}”", node=c,
-                                 targets=[refs.make("vocabulary", vocab["id"])])
+                    if lit in labels:
+                        self.add("values", f"{lit} → {labels[lit]} in “{mapping['label']}”", node=c,
+                                 targets=[f"value_mapping:{mapping['name']}"])
                     else:
-                        after = {**vocab, "values": vocab["values"] + [{"id": slug(lit), "label": lit, "literals": [lit]}]}
-                        self.add("values", f"{lit} is not in value set “{vocab['label']}”", node=c, severity="warning",
-                                 options=[{"label": f"Add {lit} to “{vocab['label']}” (business name to confirm)",
+                        after = {**mapping, "values": mapping["values"] + [{"value": lit, "label": lit}]}
+                        self.add("values", f"{lit} is not in value mapping “{mapping['label']}”", node=c,
+                                 severity="warning",
+                                 options=[{"label": f"Add {lit} to “{mapping['label']}” (business name to confirm)",
                                            "needs_confirmation_by": "business_owner",
-                                           "proposals": [{"kind": "vocabulary", "element_id": vocab["id"],
-                                                          "base": vocab, "after": after}]}])
+                                           "proposals": [{"kind": "value_mapping", "element_id": mapping["name"],
+                                                          "base": mapping, "after": after}]}])
             elif not is_ident and all(len(x) <= 6 for x in literals):
                 self.value_set_option(ds, f, col, c)
 
     def value_set_option(self, ds: dict, f: dict, col: str, node) -> None:
+        if self.model.kind_of(ds["name"]) != "dataset":
+            return
         try:
-            rows = run_source_query(f"SELECT {q(col)}, COUNT(*) FROM {q(ds['source']['table'])} "
+            rows = run_source_query(f"SELECT {q(col)}, COUNT(*) FROM {q(ds['source'])} "
                                     f"WHERE {q(col)} IS NOT NULL GROUP BY {q(col)} ORDER BY 2 DESC LIMIT 25")["rows"]
         except (QueryRejected, KeyError, TypeError):
             return
-        vid = slug(f"{ds['id']}_{f['id']}")
-        vocab = {"id": vid, "label": f"{ds['label']} {f['label'].lower()}",
-                 "values": [{"id": slug(str(v)), "label": str(v), "literals": [str(v)]} for v, _ in rows]}
+        vid = slug(f"{ds['name']}_{f['name']}")
+        mapping = {"name": vid, "domain": ds["domain"], "label": f"{ds['label']} {f['label'].lower()}",
+                   "values": [{"value": str(v), "label": str(v)} for v, _ in rows]}
         draft = self.draft(ds)
-        fields = [{**x, "values": vid} if x["id"] == f["id"] else x for x in draft["fields"]]
-        self.add("values", f"{f['label']} looks like a code field without a value set", node=node,
+        fields = [{**x, "value_mapping": vid} if x["name"] == f["name"] else x for x in draft["fields"]]
+        self.add("values", f"{f['label']} looks like a code field without a value mapping", node=node,
                  evidence=[f"Distinct values: {', '.join(f'{v} ({n})' for v, n in rows[:10])}"],
-                 options=[{"label": "Create a value set from the data (business names to confirm)",
+                 options=[{"label": "Create a value mapping from the data (business names to confirm)",
                            "needs_confirmation_by": "business_owner",
-                           "proposals": [{"kind": "vocabulary", "element_id": vid, "base": None, "after": vocab},
-                                         {"kind": "dataset", "element_id": ds["id"], "base": draft,
+                           "proposals": [{"kind": "value_mapping", "element_id": vid, "base": None, "after": mapping},
+                                         {"kind": "dataset", "element_id": ds["name"], "base": draft,
                                           "after": {**draft, "fields": fields}}]}])
 
     # ------------------------------------------------------------ CASE -> value sets or calculated fields
@@ -654,56 +658,75 @@ class Extractor:
         if not ds or not f:
             self.add("values", f"CASE maps {col} literals to labels", node=case, detail=mapping, severity="warning")
             return
-        vid = slug(f"{ds['id']}_{f['id']}")
-        vocab = {"id": vid, "label": f"{f['label']}",
-                 "values": [{"id": slug(label), "label": label, "literals": lits} for label, lits in groups.items()]}
+        vid = slug(f"{ds['name']}_{f['name']}")
+        body = {"name": vid, "domain": ds["domain"], "label": f"{f['label']}",
+                "values": [{"value": lit, "label": label} for label, lits in groups.items() for lit in lits]}
         draft = self.draft(ds)
-        fields = [{**x, "values": vid} if x["id"] == f["id"] else x for x in draft["fields"]]
-        existing = self.model.vocab(f.get("values"))
+        fields = [{**x, "value_mapping": vid} if x["name"] == f["name"] else x for x in draft["fields"]]
+        existing = self.model.value_mapping(f.get("value_mapping"))
         self.add("values", f"CASE maps {f['label']} codes to business names", node=case, detail=mapping,
                  severity="conflict" if existing else "info",
-                 conflict=f"Field already uses value set “{existing['label']}”; compare before replacing."
+                 conflict=f"Field already uses value mapping “{existing['label']}”; compare before replacing."
                  if existing else None,
-                 options=[{"label": "Create value set and attach it to the field",
+                 options=[{"label": "Create a value mapping and attach it to the field",
                            "needs_confirmation_by": "business_owner",
-                           "proposals": [{"kind": "vocabulary", "element_id": vid, "base": None, "after": vocab},
-                                         {"kind": "dataset", "element_id": ds["id"], "base": draft,
+                           "proposals": [{"kind": "value_mapping", "element_id": vid, "base": None, "after": body},
+                                         {"kind": self.model.kind_of(ds["name"]) or "dataset",
+                                          "element_id": ds["name"], "base": draft,
                                           "after": {**draft, "fields": fields}}]}])
 
     def calculated_case(self, case: exp.Case) -> None:
         owners = self.top_aliases(case)
         if len(owners) != 1:
             self.add("calculated", "Calculated expression spans several tables", node=case, severity="warning",
-                     detail="Put this logic in a query-backed dataset or relationship (promote the query).")
+                     detail="Put this logic in a base query (promote the query).")
             return
         alias = owners.pop()
         ds = self.ds_for(alias)
-        if not ds or not ds["source"].get("table"):
+        if not ds or self.model.kind_of(ds["name"]) != "dataset":
             self.add("calculated", "Calculated expression found", node=case, severity="warning",
                      detail="Its table is not a published table-backed dataset.")
             return
         expr = case.copy()
         for c in expr.find_all(exp.Column):
             if c.table == alias:
-                c.replace(exp.column(c.name, table="t"))
-        new_sql = expr.sql(dialect="sqlite", pretty=True)
+                c.replace(exp.column(c.this.copy()))
+        bare = expr.sql(dialect=self.dialect)
+        try:
+            ex.validate(bare)
+            expression = {"sql": bare}
+        except ex.ExpressionError:
+            with_alias = case.copy()
+            for c in with_alias.find_all(exp.Column):
+                if c.table == alias:
+                    c.replace(exp.column(c.this.copy(), table="t"))
+            # Outside the portable subset: keep the source-row alias t and write generic SQL that the
+            # compiler transpiles for the source, as calculated fields always were.
+            expression = {"dialects": [{"dialect": ex.ANSI, "expression": with_alias.sql(pretty=True)}]}
+        fid = f"calc_{next(self.ids)}"
+        candidate = {"name": fid, "label": "Calculated value", "expression": expression,
+                     "description": "Extracted from a reference query; rename."}
         evidence, conflict, severity = [], None, "info"
         tables = {t.name.lower() for t in case.find_all(exp.Table)}
+        try:
+            new_sql = field_tree(ds, candidate, "sqlite").sql(dialect="sqlite")
+        except PlanError as e:
+            new_sql = None
+            evidence.append(f"Could not compare with published fields: {e}")
         for f in ds["fields"]:
-            calc = f.get("calculated")
-            if not calc:
+            if field_column(f) is not None or new_sql is None:
                 continue
             try:
-                ftables = {t.name.lower() for t in sqlglot.parse_one(f"SELECT {calc['sql']}", read="sqlite")
-                           .find_all(exp.Table)}
-            except sqlglot.errors.ParseError:
+                tree = field_tree(ds, f, "sqlite")
+            except PlanError:
                 continue
+            ftables = {t.name.lower() for t in tree.find_all(exp.Table)}
             if not tables or not (tables & ftables):
                 continue
             try:
                 rows = run_source_query(
-                    f"SELECT published, proposed, COUNT(*) AS n FROM (SELECT ({calc['sql']}) AS published, "
-                    f"({new_sql}) AS proposed FROM {q(ds['source']['table'])} AS t) AS compared "
+                    f"SELECT published, proposed, COUNT(*) AS n FROM (SELECT ({tree.sql(dialect='sqlite')}) AS published, "
+                    f"({new_sql}) AS proposed FROM {q(ds['source'])} AS t) AS compared "
                     "GROUP BY published, proposed ORDER BY n DESC")["rows"]
             except QueryRejected as e:
                 evidence.append(f"Could not compare with {f['label']}: {e}")
@@ -715,14 +738,12 @@ class Extractor:
                         + (f": {null_diff} rows are empty on one side and not the other (e.g. missing key handling)."
                            if null_diff else "; compare the value crosstab below."))
         draft = self.draft(ds)
-        fid = f"calc_{next(self.ids)}"
-        after = {**draft, "fields": draft["fields"] + [
-            {"id": fid, "label": "Calculated value", "description": "Extracted from a reference query; rename.",
-             "calculated": {"sql": new_sql}}]}
-        self.add("calculated", f"Calculated expression on {ds['label']}", node=case, detail=new_sql,
+        after = {**draft, "fields": draft["fields"] + [candidate]}
+        self.add("calculated", f"Calculated expression on {ds['label']}", node=case,
+                 detail=expression.get("sql") or expression["dialects"][0]["expression"],
                  evidence=evidence, severity=severity, conflict=conflict,
                  options=[{"label": "Add as a new calculated field", "needs_confirmation_by": "developer",
-                           "proposals": [{"kind": "dataset", "element_id": ds["id"], "base": draft, "after": after}]}])
+                           "proposals": [{"kind": "dataset", "element_id": ds["name"], "base": draft, "after": after}]}])
 
     # ------------------------------------------------------------ SELECT list, measures
     def columns(self, select: exp.Select) -> None:
@@ -735,13 +756,14 @@ class Extractor:
             if isinstance(node, exp.Column):
                 alias, col = self.col(node)
                 if alias == self.base_alias and (f := self.field_for(alias, col)):
-                    cols.append(f["id"])
+                    cols.append(f["name"])
         if cols and cols != ds["settings"]["default_columns"]:
             draft = self.draft(ds)
             self.add("columns", f"Selected {ds['label']} columns differ from the defaults",
                      detail=f"Query: {', '.join(cols)}. Defaults: {', '.join(ds['settings']['default_columns'])}.",
                      options=[{"label": "Use the query's columns as defaults", "needs_confirmation_by": "business_owner",
-                               "proposals": [{"kind": "dataset", "element_id": ds["id"], "base": draft,
+                               "proposals": [{"kind": self.model.kind_of(ds["name"]) or "dataset",
+                                              "element_id": ds["name"], "base": draft,
                                               "after": {**draft, "settings": {"default_columns": cols}}}]}])
 
     def measures(self, select: exp.Select) -> None:
@@ -762,15 +784,17 @@ class Extractor:
         column = argument.name if isinstance(argument, exp.Column) else None
         alias = self.col(argument)[0] if column else self.base_alias
         ds = self.ds_for(alias)
-        if not ds or not (table := ds["source"].get("table")):
+        if not ds or self.model.kind_of(ds["name"]) != "dataset":
             return "Identify the table-backed dataset being counted to verify this row count.", []
+        table = ds["source"].split(".")[-1]
         schema = self.schema.get(table.lower())
         if schema is None:
             return f"The source table for {ds['label']} is unavailable. Its row count could not be checked.", []
         detail = f"The catalog answers counts by counting {ds['label']} dataset rows with the requested filters and grouping."
         if select.args.get("joins"):
             detail += " This SQL counts joined rows. Check repeated and unmatched rows when verifying the result."
-        where = f" WHERE {ds['population']}" if ds.get("population") else ""
+        filtered = source_tree(ds, "sqlite").args.get("where") if ds.get("filter") else None
+        where = f" WHERE {filtered.this.sql(dialect='sqlite')}" if filtered else ""
         source = f"FROM {q(table)} AS t{where}"
         try:
             if column:
@@ -824,10 +848,11 @@ class Extractor:
             if where:
                 select.set("where", exp.Where(this=reduce(lambda a, b: exp.and_(a, b), keep)) if keep else None)
             base = self.ds_for(self.base_alias)
-            if base and base["identity"]:
-                fields = [self.model.field(base["id"], i) for i in base["identity"]]
-                if all(f and f.get("source") for f in fields):
-                    identity = [(f["id"], self._ensure_output(select, self.base_alias, f["source"])) for f in fields]
+            if base and base["primary_key"]:
+                fields = [self.model.field(base["name"], i) for i in base["primary_key"]]
+                if all(f and field_column(f) for f in fields):
+                    identity = [(f["name"], self._ensure_output(select, self.base_alias, field_column(f)))
+                                for f in fields]
         first = select if select is not None else portable.find(exp.Select)
         outputs = [e.alias_or_name for e in first.expressions]
         if not outputs or any(not o or o == "*" for o in outputs) or \
@@ -837,13 +862,14 @@ class Extractor:
                 "identity": identity}
 
     def _output_field(self, name: str, promoted: dict) -> dict:
-        """A promoted dataset's field; outputs that carry a published field inherit its name and value set."""
-        field = {"id": slug(name), "label": humanize(name), "source": name}
+        """A base query's field; outputs that carry a published field inherit its name and value mapping."""
+        field = {"name": slug(name), "label": humanize(name), "expression": column_expression(name)}
         for ref, out in promoted["stripped"].items():
             if out == name:
                 src = self.model.field(*ref.split(".", 1))
-                field = {**field, "id": src["id"], "label": src["label"], "values": src.get("values")}
-        return field
+                field = {**field, "name": src["name"], "label": src["label"],
+                         "value_mapping": src.get("value_mapping"), "datatype": src.get("datatype")}
+        return {k: v for k, v in field.items() if v is not None}
 
     def save_option(self, select: exp.Select) -> None:
         dom = self.domain
@@ -859,58 +885,55 @@ class Extractor:
         except (sqlglot.errors.SqlglotError, QueryRejected):
             promoted = None
         if promoted:
-            ds_id = slug(f"{base}_dataset")
+            ds_id = slug(f"{base}_base")
             fields = [self._output_field(o, promoted) for o in promoted["outputs"]]
-            ds = {"id": ds_id, "label": (self.question or "Promoted query")[:60], "domain": dom,
-                  "source": {"connection": CONNECTION, "sql": promoted["sql"]}, "row_meaning": "", "identity": [],
-                  "fields": fields, "settings": {"default_columns": [f["id"] for f in fields]}}
+            outputs = dict(zip(promoted["outputs"], fields))
+            bq = {"name": ds_id, "label": (self.question or "Promoted query")[:60], "domain": dom,
+                  "connection": CONNECTION, "dialect": "sqlite", "source": promoted["sql"], "row_meaning": "",
+                  "fields": fields, "settings": {"default_columns": [f["name"] for f in fields]}}
             removed = ", ".join(self.model.field(*r.split(".", 1))["label"] for r in promoted["stripped"])
             if removed:
                 detail = (f" Promotion removes the question's own filters ({removed}) from the SQL and exposes "
                           f"them as columns, so the same logic answers the question for any value.")
             options.append({
-                "label": "Promote to a query-backed dataset" + (" (question filters become columns)" if removed else ""),
+                "label": "Promote to a base query" + (" (question filters become columns)" if removed else ""),
                 "needs_confirmation_by": "developer",
-                "proposals": [{"kind": "dataset", "element_id": ds_id, "base": None, "after": ds},
+                "proposals": [{"kind": "base_query", "element_id": ds_id, "base": None, "after": bq},
                               {"kind": "reference_query", "element_id": rq_id, "base": None,
-                               "after": {**rq, "role": "implementation", "implements": f"dataset:{ds_id}",
+                               "after": {**rq, "role": "implementation", "implements": f"base_query:{ds_id}",
                                          "status": "promoted"}}]})
             owner = self.ds_for(self.base_alias)
             if owner and promoted["identity"]:
                 rel_id = slug(base)[:40]
-                by_out = {f["source"]: f["id"] for f in fields}
-                match = [[fid, by_out[out]] for fid, out in promoted["identity"]]
+                keys = [(fid, outputs[out]["name"]) for fid, out in promoted["identity"]]
                 try:
-                    keys = ", ".join(q(out) for _, out in promoted["identity"])
+                    cols = ", ".join(q(out) for _, out in promoted["identity"])
                     most = run_source_query(f"SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) n FROM "
-                                            f"({promoted['sql']}) AS detail GROUP BY {keys}) AS grouped")["rows"][0][0]
+                                            f"({promoted['sql']}) AS detail GROUP BY {cols}) AS grouped")["rows"][0][0]
                 except QueryRejected:
                     most = 2
-                draft = self.draft(owner)
-                rel = {"id": rel_id, "label": (self.question or f"{owner['label']} matching the promoted query")[:60],
-                       "description": f"Implemented by reviewed SQL (reference query {rq_id}); the match conditions "
-                                      f"live inside that query.",
-                       "to": ds_id, "match": match, "uses": ["qualify", "expand"],
-                       "cardinality": "one_to_many" if most > 1 else "one_to_one", "keep_unmatched": True}
-                if not any(r["id"] == rel_id for r in draft["relationships"]):
+                many = most > 1
+                rel = {"name": rel_id, "domain": dom,
+                       "label": (self.question or f"{owner['label']} matching the promoted query")[:60],
+                       "description": f"Joins {owner['label']} to the base query promoted from reference query {rq_id}.",
+                       "from": ds_id if many else owner["name"], "to": owner["name"] if many else ds_id,
+                       "from_columns": [b for _, b in keys] if many else [a for a, _ in keys],
+                       "to_columns": [a for a, _ in keys] if many else [b for _, b in keys],
+                       "cardinality": "many_to_one" if many else "one_to_one"}
+                if not self.model.relationship(rel_id):
                     options.append({
-                        "label": f"Promote to a query-backed relationship on {owner['label']} "
+                        "label": f"Promote to a base query related to {owner['label']} "
                                  f"(up to {most} matching row(s) per record)",
                         "needs_confirmation_by": "reviewer",
                         "proposals": [
-                            {"kind": "dataset", "element_id": ds_id, "base": None, "after": ds},
-                            {"kind": "dataset", "element_id": owner["id"], "base": draft,
-                             "after": {**draft, "relationships": draft["relationships"] + [rel]}},
+                            {"kind": "base_query", "element_id": ds_id, "base": None, "after": bq},
+                            {"kind": "relationship", "element_id": rel_id, "base": None, "after": rel},
                             {"kind": "reference_query", "element_id": rq_id, "base": None,
                              "after": {**rq, "role": "implementation", "status": "promoted",
-                                       "implements": f"dataset:{owner['id']}/relationships/{rel_id}"}}]})
+                                       "implements": f"relationship:{rel_id}"}}]})
         params = ", ".join(f"{p['literal']} → {p['field']}" for p in self.parameters) or "none"
         self.add("save", "Save or promote this query", detail=f"Parameters detected: {params}.{detail}",
                  severity="warning" if self.composite else "info", options=options)
-
-
-def _with_rel(ds: dict, rel_id: str, **changes) -> dict:
-    return {**ds, "relationships": [{**r, **changes} if r["id"] == rel_id else r for r in ds["relationships"]]}
 
 
 def extract(sql: str, model: Model, dialect: str = "sqlite", question: str = "",

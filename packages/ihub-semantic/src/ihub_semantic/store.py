@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS proposal_outcomes (
 """
 
 ROLES = ("business_owner", "developer", "reviewer")
-SCHEMA_VERSION = 1  # format of the element bodies stored in this database
+SCHEMA_VERSION = 2  # format of the element bodies stored in this database; migrate.py upgrades older ones
 
 
 class ConflictError(Exception):
@@ -80,13 +80,29 @@ def new_id(prefix: str) -> str:
 def init() -> None:
     with catalog_conn() as c:
         c.executescript(SCHEMA + studio_store.SCHEMA + usage_ledger.SCHEMA)
-        c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+        if c.execute("SELECT 1 FROM meta WHERE key = 'schema_version'").fetchone() is None:
+            # A database from before versioning holds format 1 bodies; an empty one starts current.
+            existing = c.execute("SELECT 1 FROM element_history LIMIT 1").fetchone() is not None
+            c.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
+                      ("1" if existing else str(SCHEMA_VERSION),))
 
 
 def schema_version() -> int:
     with catalog_conn() as c:
         row = c.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     return int(row[0]) if row else SCHEMA_VERSION
+
+
+class OutdatedCatalog(RuntimeError):
+    pass
+
+
+def require_current() -> None:
+    """Refuse to serve a catalog stored in an older format; `catalog migrate` upgrades it."""
+    found = schema_version()
+    if found < SCHEMA_VERSION:
+        raise OutdatedCatalog(f"The catalog database uses object format {found}; this version needs format "
+                              f"{SCHEMA_VERSION}. Back up the data directory and run `catalog migrate`.")
 
 
 def _j(v):
@@ -254,7 +270,7 @@ def get_model(cs_id: str | None) -> Model:
 
 def element_ref(kind: str, element_id: str, path: list | None = None) -> str:
     ref = f"{kind}:{element_id}"
-    if path and len(path) >= 2 and isinstance(path[0], str) and isinstance(path[1], dict):
+    if path and len(path) >= 2 and path[0] in refs.SUB_KINDS and isinstance(path[1], dict):
         ref += f"/{path[0]}/{path[1]['id']}"
     return ref
 
@@ -703,8 +719,8 @@ def certification_status(model: Model) -> dict[str, dict]:
                 aspects[a] = None
         state = "stale" if stale else "certified" if all(aspects.values()) else "uncertified"
         out[ref] = {"aspects": aspects, "state": state}
-    for ds in model.all("dataset"):
-        base = f"dataset:{ds['id']}"
+    for ds in model.datasets():
+        base = model.ref(ds["name"])
         parts = [out[r] for r in out if r.startswith(base + "/")]
         out[base]["parts"] = {"total": len(parts),
                               "certified": sum(p["state"] == "certified" for p in parts),
@@ -714,14 +730,13 @@ def certification_status(model: Model) -> dict[str, dict]:
 
 # ---------------------------------------------------------------- questions ("needs input from")
 
-ANSWER_TARGETS = {None: ("row_meaning", "description"), "fields": ("description",),
-                  "relationships": ("description",)}
+ANSWER_TARGETS = {None: ("row_meaning", "description"), "fields": ("description",)}
 
 
 def create_question(about: str, asked_by: str, ask_role: str, text: str, options=None, evidence=None,
                     blocking: bool = False, change_set_id: str | None = None, action: dict | None = None) -> dict:
     """action says what an answer turns into: {"path": "row_meaning"} sets that attribute of the element the
-    question is about; {"type": "value_set"} reads "CODE = Business name" pairs into a value set."""
+    question is about; {"type": "value_mapping"} reads "CODE = Business name" pairs into a value mapping."""
     q = {
         "id": new_id("Q"), "about": about, "asked_by": asked_by, "ask_role": ask_role, "text": text,
         "options": _j(options or []), "evidence": _j(evidence or []), "blocking": int(blocking),
@@ -791,20 +806,19 @@ def answer_question(qid: str, answer: str, user: str, apply_as: str | None = Non
     cs = get_change_set(q["change_set_id"]) if q["change_set_id"] else None
     cs_id = cs["id"] if cs and cs["status"] == "open" else create_change_set(f"Answer: {q['text'][:50]}", user)["id"]
     doc = draft_model(cs_id)[0].get(kind, eid)
-    if doc is None or (sub and not any(x["id"] == sub_id for x in doc.get(sub, []))):
+    if doc is None or (sub and not any(x["name"] == sub_id for x in doc.get(sub, []))):
         return out
     evidence = [f"Question from {q['asked_by']}: {q['text']}", f"Answer by {user}: {answer}"]
     common = dict(channel="answer", author=user, evidence=evidence)
     prefix = f"{sub}.{sub_id}." if sub else ""
-    pairs = _parse_value_pairs(answer) if action.get("type") == "value_set" else []
-    if action.get("type") == "value_set" and pairs and sub == "fields":
+    pairs = _parse_value_pairs(answer) if action.get("type") in ("value_set", "value_mapping") else []
+    if action.get("type") in ("value_set", "value_mapping") and pairs and sub == "fields":
         vid = f"{eid}_{sub_id}"
-        field = next(x for x in doc["fields"] if x["id"] == sub_id)
-        slug = lambda t: re.sub(r"[^a-z0-9]+", "_", t.lower()).strip("_") or "x"  # noqa: E731
-        vocab = {"id": vid, "label": f"{doc['label']} {field['label'].lower()}",
-                 "values": [{"id": slug(name), "label": name, "literals": [code]} for code, name in pairs]}
-        out["proposals"].append(add_proposal(cs_id, "vocabulary", vid, after=vocab, **common))
-        after = set_at(doc, parse_dotted(doc, f"fields.{sub_id}.values"), vid)
+        field = next(x for x in doc["fields"] if x["name"] == sub_id)
+        mapping = {"name": vid, "domain": doc["domain"], "label": f"{doc['label']} {field['label'].lower()}",
+                   "values": [{"value": code, "label": name} for code, name in pairs]}
+        out["proposals"].append(add_proposal(cs_id, "value_mapping", vid, after=mapping, **common))
+        after = set_at(doc, parse_dotted(doc, f"fields.{sub_id}.value_mapping"), vid)
         out["proposals"].append(add_proposal(cs_id, kind, eid, after=after, **common))
     else:
         path = action.get("path") or "description"

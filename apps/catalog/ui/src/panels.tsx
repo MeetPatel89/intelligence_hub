@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { relationshipsOf } from "./model";
 import { api, qs } from "./api";
 import { selectionFromRef, useApp, useLoad, type Selection } from "./state";
 import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, RichText, refLabel } from "./components";
@@ -33,25 +34,27 @@ function selectionLabel(model: any, selection: Selection) {
   return refLabel(model, `${kind}:${id}${sub ? "/" + sub : ""}`);
 }
 
-/** What would be affected by changing the selection: verified examples and other datasets' relationships. */
+/** What would be affected by changing the selection: tests and relationships that use it. */
 function dependents(model: any, sel: any): string[] {
-  if (!model || sel.kind !== "dataset") return [];
-  const [section, subId] = (sel.sub || "").split("/");
+  if (!model) return [];
   const out: string[] = [];
-  for (const ex of Object.values<any>(model.elements.verified_example)) {
-    const ops: any[] = ex.expects?.operations || [];
-    const hit =
-      section === "relationships" ? ops.some((o) => (Object.values(o)[0] as any)?.relationship === subId)
-      : section === "fields" ? ops.some((o) => o.filter && [subId, `${sel.id}.${subId}`].includes(o.filter.field))
-      : ex.expects?.dataset === sel.id;
-    if (hit) out.push(`Verified example: “${ex.question}”`);
+  if (sel.kind === "relationship") {
+    for (const ex of Object.values<any>(model.elements.test || {}))
+      if ((ex.expects?.operations || []).some((o: any) => (Object.values(o)[0] as any)?.relationship === sel.id))
+        out.push(`Test: “${ex.question}”`);
+    return out;
   }
-  for (const o of Object.values<any>(model.elements.dataset)) {
-    for (const r of o.relationships) {
-      if (!section && o.id !== sel.id && r.to === sel.id) out.push(`Relationship from ${o.label}: ${r.label}`);
-      if (section === "fields" && ((o.id === sel.id && r.match.some((p: string[]) => p[0] === subId)) || (r.to === sel.id && r.match.some((p: string[]) => p[1] === subId))))
-        out.push(`Match condition of ${o.label} › ${r.label}`);
-    }
+  if (sel.kind !== "dataset" && sel.kind !== "base_query") return [];
+  const [section, subId] = (sel.sub || "").split("/");
+  for (const ex of Object.values<any>(model.elements.test || {})) {
+    const ops: any[] = ex.expects?.operations || [];
+    const hit = section === "fields" ? ops.some((o) => o.filter && o.filter.field === subId && ex.expects?.dataset === sel.id)
+      : ex.expects?.dataset === sel.id;
+    if (hit) out.push(`Test: “${ex.question}”`);
+  }
+  for (const { rel, pairs } of relationshipsOf(model, sel.id)) {
+    if (!section) out.push(`Relationship: ${rel.label}`);
+    else if (section === "fields" && pairs.some(([mine]) => mine === subId)) out.push(`Match field of ${rel.label}`);
   }
   return out;
 }

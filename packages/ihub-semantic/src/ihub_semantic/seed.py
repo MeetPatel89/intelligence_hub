@@ -2,9 +2,7 @@
 
 The source data deliberately contains the cases from the design handoff: a producer with several Ohio
 licenses where only some cover Accident & Health, an Agency-only LOA code, producers with missing or
-duplicate classification keys, and an unmapped status code. The initial catalog deliberately models
-"covers product line" as Expand-only (a LEFT JOIN), which reproduces the LEFT-vs-INNER mistake that the
-correction loop is meant to fix.
+duplicate classification keys, and an unmapped status code.
 """
 
 from __future__ import annotations
@@ -142,168 +140,172 @@ JOIN RegEd_LOA_Codes_Licenses m
      END"""
 
 
+def _column(name: str) -> dict:
+    return {"sql": name}
+
+
 def seed_elements() -> list[tuple[str, dict]]:
     dom = "producer_licensing"
     return [
         ("domain", {
-            "id": dom, "label": "Producer Licensing",
+            "name": dom, "label": "Producer Licensing",
             "description": "Licenses held by producers, the lines of authority they cover, and producer classification.",
             "owners": {"business": ["a.patel"], "developer": ["j.doe"], "reviewer": ["r.kim"]},
             "identifier_default": {"field": "licenses.holder_key", "pattern": "[A-Z]\\d{7}", "example": "A2345678"},
-            "example_questions": [
-                "Get licenses for producer A9906586 in Ohio with accident and health",
-                "Fetch me licenses for A2345678",
-                "How many licenses by state",
-                "Terminated licenses in Pennsylvania",
-            ],
+            "ai_context": {
+                "instructions": "When a question asks for records that HAVE a related item, keep the records "
+                                "that have a match. Show the related rows themselves only when the user asks "
+                                "to see them.",
+                "examples": [
+                    "Get licenses for producer A9906586 in Ohio with accident and health",
+                    "Fetch me licenses for A2345678",
+                    "How many licenses by state",
+                    "Terminated licenses in Pennsylvania",
+                ],
+            },
         }),
-        ("vocabulary", {
-            "id": "us_states", "label": "US states",
-            "values": [
-                {"id": "oh", "label": "Ohio", "literals": ["OH"]},
-                {"id": "pa", "label": "Pennsylvania", "literals": ["PA"]},
-                {"id": "ny", "label": "New York", "literals": ["NY"]},
-                {"id": "ca", "label": "California", "literals": ["CA"]},
-                {"id": "tx", "label": "Texas", "literals": ["TX"]},
-            ],
+        ("value_mapping", {
+            "name": "us_states", "domain": dom, "label": "US states",
+            "values": [{"value": "OH", "label": "Ohio"}, {"value": "PA", "label": "Pennsylvania"},
+                       {"value": "NY", "label": "New York"}, {"value": "CA", "label": "California"},
+                       {"value": "TX", "label": "Texas"}],
         }),
-        ("vocabulary", {
-            "id": "license_status", "label": "License status",
+        ("value_mapping", {
+            "name": "license_status", "domain": dom, "label": "License status",
             "description": "Business meaning of license status codes.",
-            "values": [
-                {"id": "active", "label": "Active", "literals": ["A"]},
-                {"id": "pending", "label": "Pending", "literals": ["P"]},
-                {"id": "inactive", "label": "Inactive", "literals": ["I"]},
-                {"id": "terminated", "label": "Terminated", "literals": ["T"], "aliases": ["termed"]},
-            ],
+            "values": [{"value": "A", "label": "Active"}, {"value": "P", "label": "Pending"},
+                       {"value": "I", "label": "Inactive"},
+                       {"value": "T", "label": "Terminated", "synonyms": ["termed"]}],
         }),
-        ("vocabulary", {
-            "id": "product_line", "label": "Product line",
-            "values": [
-                {"id": "ah", "label": "Accident & Health", "literals": ["AH"],
-                 "aliases": ["accident and health", "a&h"]},
-                {"id": "life", "label": "Life", "literals": ["LIFE"]},
-                {"id": "pc", "label": "Property & Casualty", "literals": ["PC"],
-                 "aliases": ["property and casualty", "p&c"]},
-            ],
+        ("value_mapping", {
+            "name": "product_line", "domain": dom, "label": "Product line",
+            "values": [{"value": "AH", "label": "Accident & Health", "synonyms": ["accident and health", "a&h"]},
+                       {"value": "LIFE", "label": "Life"},
+                       {"value": "PC", "label": "Property & Casualty",
+                        "synonyms": ["property and casualty", "p&c"]}],
         }),
         ("dataset", {
-            "id": "licenses", "label": "Licenses", "domain": dom,
+            "name": "licenses", "label": "Licenses", "domain": dom,
             "description": "Producer licenses as recorded in the licensing system.",
-            "source": {"connection": "demo", "table": "PRODUCER_LICENSES"},
+            "source": "PRODUCER_LICENSES",
             "row_meaning": "One published license record",
-            "identity": ["license_id"],
+            "primary_key": ["license_id"],
             "fields": [
-                {"id": "license_id", "label": "License ID", "source": "AGENT_AGENCY_LIC_ID_C",
-                 "description": "Identifier of the license record"},
-                {"id": "license_number", "label": "License number", "source": "LICENSE_NUMBER",
-                 "description": "License number issued by the state"},
-                {"id": "state", "label": "License state", "source": "LIC_JURIS_ID_C", "values": "us_states",
-                 "description": "Jurisdiction of the license"},
-                {"id": "status", "label": "Status", "source": "LIC_STATUS", "values": "license_status",
-                 "description": "Current license status"},
-                {"id": "termination_date", "label": "Termination date", "source": "TERMINATION_DATE"},
-                {"id": "holder_key", "label": "Holder profile key", "source": "PRODUCER_USERID_C",
-                 "description": "Profile key of the producer holding the license", "aliases": ["producer", "profile key"]},
-                {"id": "holder_type", "label": "Holder producer type",
+                {"name": "license_id", "label": "License ID", "expression": _column("AGENT_AGENCY_LIC_ID_C"),
+                 "datatype": "String", "description": "Identifier of the license record"},
+                {"name": "license_number", "label": "License number", "expression": _column("LICENSE_NUMBER"),
+                 "datatype": "String", "description": "License number issued by the state"},
+                {"name": "state", "label": "License state", "expression": _column("LIC_JURIS_ID_C"),
+                 "datatype": "String", "value_mapping": "us_states", "description": "Jurisdiction of the license"},
+                {"name": "status", "label": "Status", "expression": _column("LIC_STATUS"), "datatype": "String",
+                 "value_mapping": "license_status", "description": "Current license status"},
+                {"name": "termination_date", "label": "Termination date", "expression": _column("TERMINATION_DATE"),
+                 "datatype": "Date", "dimension": {"is_time": True}},
+                {"name": "holder_key", "label": "Holder profile key", "expression": _column("PRODUCER_USERID_C"),
+                 "datatype": "String", "description": "Profile key of the producer holding the license",
+                 "ai_context": {"synonyms": ["producer", "profile key"]}},
+                {"name": "holder_type", "label": "Holder producer type", "datatype": "String",
                  "description": "Individual if a 1001 key exists, else Agency if a 1002 key exists, else empty.",
-                 "calculated": {"sql": HOLDER_TYPE_SQL, "output": ["Individual", "Agency"]}},
-            ],
-            "relationships": [
-                {"id": "covers_product_line", "label": "License covers product line", "to": "license_product_lines",
-                 "description": "Product lines the license's LOAs map to for its state and holder type.",
-                 "match": [["license_id", "license_id"]], "uses": ["expand"], "cardinality": "one_to_many",
-                 "keep_unmatched": True},
-                {"id": "held_by", "label": "License held by producer", "to": "producers",
-                 "match": [["holder_key", "holder_key"]], "uses": ["enrich", "qualify"],
-                 "cardinality": "many_to_one", "keep_unmatched": True},
+                 # A correlated subquery is outside the portable Ossie subset, so it is a dialect variant.
+                 "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": HOLDER_TYPE_SQL}]}},
             ],
             "settings": {"default_columns": ["license_id", "license_number", "state", "status", "holder_key"]},
         }),
-        ("dataset", {
-            "id": "license_product_lines", "label": "License product lines", "domain": dom,
+        ("base_query", {
+            "name": "license_product_lines", "label": "License product lines", "domain": dom,
             "description": "Which product lines each license covers, derived from its LOAs through the RegEd codebook.",
-            "source": {"connection": "demo", "sql": LICENSE_PRODUCT_LINES_SQL},
+            "source": LICENSE_PRODUCT_LINES_SQL, "dialect": "sqlite",
             "row_meaning": "One license and one product line it covers",
-            "identity": ["license_id", "product_line"],
+            "primary_key": ["license_id", "product_line"],
             "fields": [
-                {"id": "license_id", "label": "License ID", "source": "license_id"},
-                {"id": "product_line", "label": "Product line", "source": "product_line", "values": "product_line"},
+                {"name": "license_id", "label": "License ID", "expression": _column("license_id"), "datatype": "String"},
+                {"name": "product_line", "label": "Product line", "expression": _column("product_line"),
+                 "datatype": "String", "value_mapping": "product_line"},
             ],
             "settings": {"default_columns": ["license_id", "product_line"]},
         }),
         ("dataset", {
-            "id": "producers", "label": "Producers", "domain": dom,
-            "source": {"connection": "demo", "table": "PRODUCERS"},
+            "name": "producers", "label": "Producers", "domain": dom,
+            "source": "PRODUCERS",
             "row_meaning": "One producer profile",
-            "identity": ["holder_key"],
+            "primary_key": ["holder_key"],
             "fields": [
-                {"id": "holder_key", "label": "Holder profile key", "source": "PRODUCER_USERID_C"},
-                {"id": "name", "label": "Producer name", "source": "PRODUCER_NAME"},
-                {"id": "home_state", "label": "Home state", "source": "HOME_STATE", "values": "us_states"},
+                {"name": "holder_key", "label": "Holder profile key", "expression": _column("PRODUCER_USERID_C"),
+                 "datatype": "String"},
+                {"name": "name", "label": "Producer name", "expression": _column("PRODUCER_NAME"), "datatype": "String"},
+                {"name": "home_state", "label": "Home state", "expression": _column("HOME_STATE"), "datatype": "String",
+                 "value_mapping": "us_states"},
             ],
             "settings": {"default_columns": ["holder_key", "name", "home_state"]},
         }),
+        ("relationship", {
+            "name": "covers_product_line", "domain": dom, "label": "License covers product line",
+            "description": "Product lines the license's LOAs map to for its state and holder type.",
+            "from": "license_product_lines", "to": "licenses",
+            "from_columns": ["license_id"], "to_columns": ["license_id"], "cardinality": "many_to_one",
+        }),
+        ("relationship", {
+            "name": "licenses_held_by", "domain": dom, "label": "License held by producer",
+            "from": "licenses", "to": "producers", "from_columns": ["holder_key"], "to_columns": ["holder_key"],
+            "cardinality": "many_to_one",
+        }),
         ("domain", {
-            "id": "contracting", "label": "Agent Contracting",
+            "name": "contracting", "label": "Agent Contracting",
             "description": "Contracts between the carrier and producers. A second domain, to show that datasets, "
-                           "defaults and examples are scoped per domain while value sets and datasets can be shared.",
+                           "defaults and examples are scoped per domain while value mappings and datasets can be "
+                           "shared.",
             "owners": {"business": ["a.patel"], "developer": ["j.doe"], "reviewer": ["r.kim"]},
             "identifier_default": {"field": "contracts.holder_key", "pattern": "[A-Z]\\d{7}", "example": "A2345678"},
-            "example_questions": ["Contracts for A2345678", "How many contracts by contract type",
-                                  "Terminated contracts"],
+            "ai_context": {"examples": ["Contracts for A2345678", "How many contracts by contract type",
+                                        "Terminated contracts"]},
         }),
-        ("vocabulary", {
-            "id": "contract_status", "label": "Contract status",
-            "values": [
-                {"id": "active", "label": "Active", "literals": ["A"]},
-                {"id": "terminated", "label": "Terminated", "literals": ["T"], "aliases": ["termed"]},
-            ],
+        ("value_mapping", {
+            "name": "contract_status", "domain": "contracting", "label": "Contract status",
+            "values": [{"value": "A", "label": "Active"},
+                       {"value": "T", "label": "Terminated", "synonyms": ["termed"]}],
         }),
         ("dataset", {
-            "id": "contracts", "label": "Contracts", "domain": "contracting",
+            "name": "contracts", "label": "Contracts", "domain": "contracting",
             "description": "Agent contracts as recorded in the contracting system.",
-            "source": {"connection": "demo", "table": "AGENT_CONTRACTS"},
+            "source": "AGENT_CONTRACTS",
             "row_meaning": "One contract between the carrier and a producer",
-            "identity": ["contract_id"],
+            "primary_key": ["contract_id"],
             "fields": [
-                {"id": "contract_id", "label": "Contract ID", "source": "CONTRACT_ID"},
-                {"id": "holder_key", "label": "Holder profile key", "source": "PRODUCER_USERID_C",
-                 "aliases": ["producer"]},
-                {"id": "contract_type", "label": "Contract type", "source": "CONTRACT_TYPE"},
-                {"id": "status", "label": "Status", "source": "STATUS", "values": "contract_status"},
-                {"id": "product_category", "label": "Product category", "source": "PRODUCT_CATEGORY"},
-            ],
-            "relationships": [
-                {"id": "held_by", "label": "Contract held by producer", "to": "producers",
-                 "description": "Crosses into the Producer Licensing domain, which owns Producers.",
-                 "match": [["holder_key", "holder_key"]], "uses": ["enrich", "qualify"],
-                 "cardinality": "many_to_one", "keep_unmatched": True},
+                {"name": "contract_id", "label": "Contract ID", "expression": _column("CONTRACT_ID"), "datatype": "String"},
+                {"name": "holder_key", "label": "Holder profile key", "expression": _column("PRODUCER_USERID_C"),
+                 "datatype": "String", "ai_context": {"synonyms": ["producer"]}},
+                {"name": "contract_type", "label": "Contract type", "expression": _column("CONTRACT_TYPE"),
+                 "datatype": "String"},
+                {"name": "status", "label": "Status", "expression": _column("STATUS"), "datatype": "String",
+                 "value_mapping": "contract_status"},
+                {"name": "product_category", "label": "Product category", "expression": _column("PRODUCT_CATEGORY"),
+                 "datatype": "String"},
             ],
             "settings": {"default_columns": ["contract_id", "holder_key", "contract_type", "status"]},
         }),
-        ("verified_example", {
-            "id": "ex_contracts_for_producer", "domain": "contracting", "question": "Contracts for A2345678",
-            "expects": {"dataset": "contracts",
-                        "operations": [{"filter": {"field": "holder_key", "value": "A2345678"}}], "row_count": 2},
+        ("relationship", {
+            "name": "contracts_held_by", "domain": "contracting", "label": "Contract held by producer",
+            "description": "Crosses into the Producer Licensing domain, which owns Producers.",
+            "from": "contracts", "to": "producers", "from_columns": ["holder_key"], "to_columns": ["holder_key"],
+            "cardinality": "many_to_one",
+        }),
+        ("test", {
+            "name": "ex_contracts_for_producer", "domain": "contracting", "question": "Contracts for A2345678",
+            "expects": {"dataset": "contracts", "row_count": 2,
+                        "operations": [{"filter": {"field": "holder_key", "op": "in", "values": ["A2345678"]}}]},
             "origin": "seed",
         }),
-        ("verified_example", {
-            "id": "ex_pa_licenses", "domain": dom, "question": "Licenses in Pennsylvania",
-            "expects": {"dataset": "licenses", "operations": [{"filter": {"field": "state", "value": "PA"}}]},
-            "origin": "seed",
-        }),
-        ("verified_example", {
-            "id": "ex_bare_identifier", "domain": dom, "question": "Fetch me licenses for A2345678",
+        ("test", {
+            "name": "ex_pa_licenses", "domain": dom, "question": "Licenses in Pennsylvania",
             "expects": {"dataset": "licenses",
-                        "operations": [{"filter": {"field": "holder_key", "value": "A2345678"}}],
-                        "row_count": 3},
+                        "operations": [{"filter": {"field": "state", "op": "in", "values": ["PA"]}}]},
             "origin": "seed",
         }),
-        ("convention", {
-            "id": "qualify_vs_expand", "domain": dom,
-            "text": "When a question asks for records that HAVE a related item, use Qualify (EXISTS). "
-                    "Use Expand only when the user asks to see the related rows themselves.",
+        ("test", {
+            "name": "ex_bare_identifier", "domain": dom, "question": "Fetch me licenses for A2345678",
+            "expects": {"dataset": "licenses", "row_count": 3,
+                        "operations": [{"filter": {"field": "holder_key", "op": "in", "values": ["A2345678"]}}]},
+            "origin": "seed",
         }),
     ]
 
@@ -323,20 +325,21 @@ def seed_catalog() -> None:
         elements = seed_elements()
     cs = store.create_change_set(title, "system", description)
     for kind, body in elements:
-        p = store.add_proposal(cs["id"], kind, body["id"], after=body, channel="upload", author="system")
+        p = store.add_proposal(cs["id"], kind, body["name"], after=body, channel="upload", author="system")
         store.decide_proposal(p["id"], "accept", "system", "reviewer")
     store.publish_change_set(cs["id"], "system")
     if config.PROFILE == "clinvar":
         return
-    # Certification is per element and aspect. Producers is fully certified; Licenses only in part, and its
-    # "covers product line" relationship (the seeded mistake) is deliberately left uncertified.
+    # Certification is per element and aspect. Producers and Contracts are fully certified; Licenses only in
+    # part, and the "covers product line" relationship is deliberately left uncertified.
     model = store.published_model()
     who = {"meaning": ("a.patel", "business_owner"), "contract": ("r.kim", "reviewer"),
            "implementation": ("j.doe", "developer")}
-    full = [r for r in refs.all_refs(model) if r.startswith(("dataset:producers", "dataset:contracts"))]
+    full = [r for r in refs.all_refs(model) if r.startswith(("dataset:producers", "dataset:contracts",
+                                                             "relationship:contracts_held_by"))]
     part = ["dataset:licenses/fields/license_id", "dataset:licenses/fields/state", "dataset:licenses/fields/status",
-            "dataset:licenses/fields/holder_key", "dataset:licenses/relationships/held_by",
-            "vocabulary:us_states", "vocabulary:license_status"]
+            "dataset:licenses/fields/holder_key", "relationship:licenses_held_by",
+            "value_mapping:us_states", "value_mapping:license_status"]
     for ref in full + part:
         kind, _, element_id = ref.partition(":")
         for aspect in refs.aspects(ref):
@@ -369,3 +372,4 @@ def ensure_seeded() -> None:
         seed_catalog()
     else:
         store.init()
+        store.require_current()

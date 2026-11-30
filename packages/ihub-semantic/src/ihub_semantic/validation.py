@@ -7,18 +7,35 @@ import re
 from pydantic import ValidationError
 
 from . import config, refs
-from .sources import active_source
-from .studio.contracts import dependencies
-from .studio.analysis import fingerprint
-from .compiler import dataset_select, q
+from . import expressions as ex
+from .compiler import PlanError, dataset_select, q
 from .db import QueryRejected, run_source_query, source_schema
-from .model import Model
+from .deps import dependencies
+from .model import Model, value_groups
 from .models import normalize
+from .sources import active_source, read_tree
+from .studio.analysis import fingerprint
 from .technical import dataset_match_stats
 
 
 def _issue(level: str, element: str, message: str, check: str) -> dict:
     return {"level": level, "element": element, "message": message, "check": check}
+
+
+def _expression_issues(expression: dict, element: str, what: str, portable_columns: set[str] | None) -> list[dict]:
+    issues = [_issue("error", element, f"{what}: {e}", "expressions") for e in ex.validate_expression(expression)]
+    if issues or not expression.get("sql"):
+        return issues
+    node = ex.parse(expression["sql"])
+    if ex.is_aggregate(node):
+        issues.append(_issue("error", element, f"{what} cannot aggregate rows", "expressions"))
+    for qualifier, name in ex.columns(node):
+        if qualifier:
+            issues.append(_issue("error", element, f"{what} reads source columns; drop the qualifier {qualifier}.",
+                                 "expressions"))
+        elif portable_columns is not None and name.casefold() not in portable_columns:
+            issues.append(_issue("error", element, f"Column {name} not found in source", "references"))
+    return issues
 
 
 def validate_structure(model: Model, physical_schema: list[dict] | None = None, physical: bool = True) -> list[dict]:
@@ -28,11 +45,11 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
     schema: dict[str, set[str]] = {}
     if physical:
         tables = source_schema() if physical_schema is None else physical_schema
-        schema = {t["name"]: {c["name"] for c in t["columns"]} for t in tables}
-        missing = {ds["source"]["table"] for ds in model.datasets()
-                   if ds["source"].get("table") and ds["source"]["table"] not in schema}
+        schema = {t["name"].casefold(): {c["name"].casefold() for c in t["columns"]} for t in tables}
+        missing = {ds["source"] for ds in model.tables() if ds["source"].split(".")[-1].casefold() not in schema}
         if missing and physical_schema is None:
-            schema.update({t["name"]: {c["name"] for c in t["columns"]} for t in active_source().metadata(missing)})
+            schema.update({t["name"].casefold(): {c["name"].casefold() for c in t["columns"]}
+                           for t in active_source().metadata({m.split(".")[-1] for m in missing})})
     governed = {}
     for kind, items in model.elements.items():
         for eid, body in items.items():
@@ -44,14 +61,15 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
             if kind in ("concept", "rule") or (kind == "reference_query" and body.get("definition")):
                 if not model.get("domain", body["domain"]):
                     issues.append(_issue("error", f"{kind}:{eid}", "Unknown domain", "references"))
-                governed[f"{kind}:{eid}"] = links = dependencies(kind, body)
+                governed[f"{kind}:{eid}"] = links = [d for d in dependencies(model, kind, body)
+                                                     if not d.startswith("domain:")]
                 for dep in links:
                     target = refs.body_of(model, dep)
                     if not target or (target.get("domain") and target["domain"] != body["domain"]):
                         issues.append(_issue("error", f"{kind}:{eid}", f"Missing or out-of-scope dependency {dep}", "references"))
 
-
     checked: set[str] = set()
+
     def check_cycle(ref, path):
         if ref in path:
             issues.append(_issue("error", ref, "Circular semantic dependency", "references"))
@@ -66,134 +84,155 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
         if "reference_query:" + query["id"] in governed and definition and definition["artifact"] != fingerprint([definition["connection"], query["dialect"], query["sql"]]):
             issues.append(_issue("error", "reference_query:" + query["id"], "Original SQL does not match its immutable artifact", "references"))
 
-    for ds in model.all("dataset"):
-        ref = f"dataset:{ds['id']}"
+    for name in set(model.elements["dataset"]) & set(model.elements["base_query"]):
+        issues.append(_issue("error", f"base_query:{name}", f"A dataset is also called {name}", "references"))
+
+    for ds in model.datasets():
+        kind = model.kind_of(ds["name"])
+        ref = f"{kind}:{ds['name']}"
         if not model.get("domain", ds["domain"]):
             issues.append(_issue("error", ref, f"Unknown domain '{ds['domain']}'", "references"))
-        src = ds["source"]
-        if physical and src.get("connection", "demo") != config.CONNECTION:
-            issues.append(_issue("error", ref, f"Unknown source connection {src.get('connection')!r}", "references"))
+        if physical and ds.get("connection", "demo") != config.CONNECTION:
+            issues.append(_issue("error", ref, f"Unknown source connection {ds.get('connection')!r}", "references"))
             continue
         cols: set[str] | None = None
-        if not physical:
-            if not src.get("table") and not src.get("sql"):
-                issues.append(_issue("error", ref, "Dataset needs a source table or SQL", "references"))
-        elif src.get("table"):
-            if src["table"] not in schema:
-                issues.append(_issue("error", ref, f"Source table {src['table']} does not exist", "references"))
-            else:
-                cols = schema[src["table"]]
-        elif src.get("sql"):
+        if kind == "base_query":
             try:
-                res = run_source_query(f"SELECT * FROM ({src['sql']}) AS source_rows LIMIT 0")
-                cols = set(res["columns"])
+                read_tree(ds["source"], ds["dialect"])
             except QueryRejected as e:
-                issues.append(_issue("error", ref, f"Source SQL fails: {e}", "references"))
-        else:
-            issues.append(_issue("error", ref, "Dataset needs a source table or SQL", "references"))
+                issues.append(_issue("error", ref, f"Base query: {e}", "references"))
+            else:
+                if physical:
+                    try:
+                        sql = f"SELECT * FROM ({ds['source']}) AS source_rows LIMIT 0"
+                        res = run_source_query(sql, dialect="sqlite" if ds["dialect"] == "sqlite" else ds["dialect"])
+                        cols = {c.casefold() for c in res["columns"]}
+                    except QueryRejected as e:
+                        issues.append(_issue("error", ref, f"Base query fails: {e}", "references"))
+        elif physical:
+            table = ds["source"].split(".")[-1].casefold()
+            if table not in schema:
+                issues.append(_issue("error", ref, f"Source table {ds['source']} does not exist", "references"))
+            else:
+                cols = schema[table]
+        if ds.get("filter"):
+            issues += _expression_issues(ds["filter"], ref, "Dataset filter", cols)
 
-        field_ids = [f["id"] for f in ds["fields"]]
-        for dup in {x for x in field_ids if field_ids.count(x) > 1}:
-            issues.append(_issue("error", ref, f"Duplicate field id '{dup}'", "references"))
+        field_names = [f["name"] for f in ds["fields"]]
+        for dup in {x for x in field_names if field_names.count(x) > 1}:
+            issues.append(_issue("error", ref, f"Duplicate field name '{dup}'", "references"))
         for f in ds["fields"]:
-            fref = f"{ref}/fields/{f['id']}"
-            if f.get("source") and cols is not None and f["source"] not in cols:
-                issues.append(_issue("error", fref, f"Column {f['source']} not found in source", "references"))
-            if not f.get("source") and not f.get("calculated"):
-                issues.append(_issue("error", fref, "Field needs a source column or a calculation", "references"))
-            if f.get("values") and not model.vocab(f["values"]):
-                issues.append(_issue("error", fref, f"Unknown value set '{f['values']}'", "references"))
-        for i in ds["identity"]:
-            if i not in field_ids:
-                issues.append(_issue("error", ref, f"Identity field '{i}' does not exist", "references"))
+            fref = f"{ref}/fields/{f['name']}"
+            issues += _expression_issues(f["expression"], fref, "Expression", cols)
+            if f.get("value_mapping") and not model.value_mapping(f["value_mapping"]):
+                issues.append(_issue("error", fref, f"Unknown value mapping '{f['value_mapping']}'", "references"))
+        for key_name, key in [("Primary key", ds["primary_key"])] + [("Unique key", k) for k in ds["unique_keys"]]:
+            for i in key:
+                if i not in field_names:
+                    issues.append(_issue("error", ref, f"{key_name} field '{i}' does not exist", "references"))
         if not ds["row_meaning"]:
             issues.append(_issue("warning", ref, "Row meaning is not defined", "completeness"))
-        if not ds["identity"]:
-            issues.append(_issue("warning", ref, "Identity is not defined", "completeness"))
+        if not ds["primary_key"]:
+            issues.append(_issue("warning", ref, "Primary key is not defined", "completeness"))
         for c in ds["settings"]["default_columns"]:
-            if c not in field_ids:
+            if c not in field_names:
                 issues.append(_issue("error", ref, f"Default column '{c}' does not exist", "references"))
-        for r in ds["relationships"]:
-            rref = f"{ref}/relationships/{r['id']}"
-            target = model.dataset(r["to"])
+
+    for rel in model.all("relationship"):
+        rref = f"relationship:{rel['name']}"
+        if not model.get("domain", rel["domain"]):
+            issues.append(_issue("error", rref, f"Unknown domain '{rel['domain']}'", "references"))
+        for side, cols in (("from", rel["from_columns"]), ("to", rel["to_columns"])):
+            target = model.dataset(rel[side])
             if not target:
-                issues.append(_issue("error", rref, f"Target dataset '{r['to']}' does not exist", "references"))
+                issues.append(_issue("error", rref, f"Dataset '{rel[side]}' does not exist", "references"))
                 continue
-            tfields = {f["id"] for f in target["fields"]}
-            for a, b in r["match"]:
-                if a not in field_ids:
-                    issues.append(_issue("error", rref, f"Match field '{a}' not in {ds['label']}", "references"))
-                if b not in tfields:
-                    issues.append(_issue("error", rref, f"Match field '{b}' not in {target['label']}", "references"))
-            if not r["match"]:
-                issues.append(_issue("error", rref, "Relationship needs at least one match pair", "references"))
-            if not r["uses"]:
-                issues.append(_issue("error", rref, "Relationship needs at least one allowed use", "contract"))
-            if "enrich" in r["uses"] and r["cardinality"] not in ("many_to_one", "one_to_one"):
-                issues.append(_issue("error", rref, "Enrich requires at most one related row (many-to-one or "
-                                                    "one-to-one); use Expand or Qualify instead", "contract"))
+            names = {f["name"] for f in target["fields"]}
+            for c in cols:
+                if c not in names:
+                    issues.append(_issue("error", rref, f"Field '{c}' not in {target['label']}", "references"))
+        if rel["from"] == rel["to"]:
+            issues.append(_issue("error", rref, "A relationship needs two different datasets", "references"))
+
+    for vm in model.all("value_mapping"):
+        vref = f"value_mapping:{vm['name']}"
+        if not model.get("domain", vm["domain"]):
+            issues.append(_issue("error", vref, f"Unknown domain '{vm['domain']}'", "references"))
+        codes = [str(v["value"]) for v in vm["values"]]
+        for dup in sorted({c for c in codes if codes.count(c) > 1}):
+            issues.append(_issue("error", vref, f"Code {dup} is listed twice", "values"))
 
     for dom in model.all("domain"):
         ident = dom.get("identifier_default")
         if ident:
             ds_id, _, fid = ident["field"].partition(".")
             if not model.field(ds_id, fid):
-                issues.append(_issue("error", f"domain:{dom['id']}",
+                issues.append(_issue("error", f"domain:{dom['name']}",
                                      f"Identifier default field {ident['field']} does not exist", "references"))
             try:
                 re.compile(ident["pattern"])
             except re.error as e:
-                issues.append(_issue("error", f"domain:{dom['id']}", f"Bad identifier pattern: {e}", "schema"))
-    for ex in model.all("verified_example"):
-        if not model.dataset(ex["expects"]["dataset"]):
-            issues.append(_issue("error", f"verified_example:{ex['id']}",
-                                 f"Expected dataset {ex['expects']['dataset']} does not exist", "references"))
+                issues.append(_issue("error", f"domain:{dom['name']}", f"Bad identifier pattern: {e}", "schema"))
+    for t in model.all("test"):
+        if not model.dataset(t["expects"]["dataset"]):
+            issues.append(_issue("error", f"test:{t['name']}",
+                                 f"Expected dataset {t['expects']['dataset']} does not exist", "references"))
+        for dep, _ in model.expected_refs(t["expects"]):
+            if refs.body_of(model, dep) is None:
+                issues.append(_issue("error", f"test:{t['name']}", f"Expected operation uses missing {dep}",
+                                     "references"))
     return issues
 
 
 def validate_data(model: Model, only: set[str] | None = None) -> list[dict]:
-    """Bounded checks against source data: identity uniqueness, declared cardinality, unmapped values."""
+    """Bounded checks against source data: key uniqueness, declared cardinality, unmapped values."""
     issues = []
-    for ds in model.all("dataset"):
-        if only is not None and ds["id"] not in only:
+    for ds in model.datasets():
+        if only is not None and ds["name"] not in only:
             continue
-        ref = f"dataset:{ds['id']}"
+        ref = model.ref(ds["name"])
         try:
             sel = dataset_select(ds)
-            if ds["identity"]:
-                cols = ", ".join(q(i) for i in ds["identity"])
+            if ds["primary_key"]:
+                cols = ", ".join(q(i) for i in ds["primary_key"])
                 dup = run_source_query(
                     f"SELECT COUNT(*) FROM (SELECT 1 AS duplicate_key FROM ({sel}) AS d GROUP BY {cols} HAVING COUNT(*) > 1) AS duplicates"
                 )["rows"][0][0]
                 if dup:
-                    issues.append(_issue("error", ref, f"Identity ({', '.join(ds['identity'])}) is not unique: "
+                    issues.append(_issue("error", ref, f"Primary key ({', '.join(ds['primary_key'])}) is not unique: "
                                                        f"{dup} duplicated key(s)", "identity"))
             for f in ds["fields"]:
-                vocab = model.vocab(f.get("values"))
-                if not vocab:
+                mapping = model.value_mapping(f.get("value_mapping"))
+                if not mapping:
                     continue
-                known = {lit for v in vocab["values"] for lit in v["literals"]}
+                known = {str(c) for codes in value_groups(mapping).values() for c in codes}
                 rows = run_source_query(
-                    f"SELECT {q(f['id'])}, COUNT(*) AS frequency FROM ({sel}) AS d WHERE {q(f['id'])} IS NOT NULL "
-                    f"GROUP BY {q(f['id'])} ORDER BY frequency DESC LIMIT 50"
+                    f"SELECT {q(f['name'])}, COUNT(*) AS frequency FROM ({sel}) AS d WHERE {q(f['name'])} IS NOT NULL "
+                    f"GROUP BY {q(f['name'])} ORDER BY frequency DESC LIMIT 50"
                 )["rows"]
                 unknown = [(v, n) for v, n in rows if str(v) not in known]
                 if unknown:
                     desc = ", ".join(f"{v} ({n} rows)" for v, n in unknown[:5])
-                    issues.append(_issue("warning", f"{ref}/fields/{f['id']}",
-                                         f"Values in data with no mapping in “{vocab['label']}”: {desc}", "values"))
-            for r in ds["relationships"]:
-                if not model.dataset(r["to"]):
-                    continue
-                stats = dataset_match_stats(model, ds["id"], r["to"], [tuple(p) for p in r["match"]])
-                declared = r["cardinality"]
-                rref = f"{ref}/relationships/{r['id']}"
-                if declared in ("many_to_one", "one_to_one") and not stats["right_key_unique"]:
-                    issues.append(_issue("error", rref, f"Declared {declared.replace('_', ' ')} but the target has "
-                                                        f"several rows per key (max {stats['matches_per_left']['max']})",
-                                         "cardinality"))
-        except QueryRejected as e:
+                    issues.append(_issue("warning", f"{ref}/fields/{f['name']}",
+                                         f"Values in data with no mapping in “{mapping['label']}”: {desc}", "values"))
+        except (QueryRejected, PlanError) as e:
             issues.append(_issue("error", ref, f"Data check failed: {e}", "data"))
+    for rel in model.all("relationship"):
+        if only is not None and not ({rel["from"], rel["to"]} & only):
+            continue
+        if not model.dataset(rel["from"]) or not model.dataset(rel["to"]):
+            continue
+        rref = f"relationship:{rel['name']}"
+        try:
+            stats = dataset_match_stats(model, rel["from"], rel["to"], list(zip(rel["from_columns"], rel["to_columns"])))
+        except (QueryRejected, PlanError) as e:
+            issues.append(_issue("error", rref, f"Data check failed: {e}", "data"))
+            continue
+        declared = rel["cardinality"]
+        if declared in ("many_to_one", "one_to_one") and not stats["right_key_unique"]:
+            issues.append(_issue("error", rref, f"Declared {declared.replace('_', ' ')} but "
+                                                f"{model.dataset(rel['to'])['label']} has several rows per key "
+                                                f"(max {stats['matches_per_left']['max']})", "cardinality"))
     return issues
 
 
@@ -202,3 +241,4 @@ def validate(model: Model, data: bool = True, only: set[str] | None = None) -> l
     if data and not any(i["level"] == "error" and i["check"] == "references" for i in issues):
         issues += validate_data(model, only)
     return issues
+

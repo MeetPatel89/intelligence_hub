@@ -6,6 +6,8 @@ Catalog directories hold one YAML file per semantic object, so a catalog can liv
     catalog validate ./catalog          check files without a database or source connection
     catalog diff ./catalog              show what the files would change
     catalog apply ./catalog             turn the files into proposals in a change set for review
+
+`catalog migrate` upgrades a catalog database written in an older object format (it copies the file first).
 """
 
 import argparse
@@ -26,6 +28,8 @@ def _parser():
     login = sub.add_parser("login", help="Sign in to Azure SQL")
     login.add_argument("--device-code", action="store_true", help="Use device-code sign-in")
     sub.add_parser("check-source", help="Check the Azure SQL connection")
+    migrate = sub.add_parser("migrate", help="Upgrade a catalog database stored in an older object format")
+    migrate.add_argument("--no-backup", action="store_true", help="Do not copy the database file first")
 
     export = sub.add_parser("export", help="Write the catalog as one YAML file per object")
     export.add_argument("directory")
@@ -107,6 +111,14 @@ def main():
     if command in ("export", "validate", "diff", "apply"):
         return _files_command(args, parser)
     from ihub_semantic import config, seed
+
+    if command == "migrate":
+        from ihub_semantic.migrate import migrate
+        from ihub_semantic.db import CATALOG_DB
+        if not CATALOG_DB.exists():
+            parser.exit(1, f"No catalog database at {CATALOG_DB}\n")
+        print(json.dumps(migrate(backup=not args.no_backup), indent=2))
+        return
 
     if command in ("login", "check-source"):
         from sqlalchemy.exc import SQLAlchemyError

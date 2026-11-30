@@ -2,11 +2,12 @@ import { Alert, Button, Field, SaveBar, Toolbar } from "../ui";
 import { useState, type FormEvent } from "react";
 import { useApp } from "../state";
 import { pretty } from "./shared";
+import { datasetsOf, fieldColumn, refOf } from "../model";
 
 function catalogFields(model: any, domain: string) {
-  return Object.values<any>(model.elements.dataset).filter(ds => ds.domain === domain)
-    .flatMap(ds => ds.fields.filter(f => f.source && !f.calculated).map(f => ({
-      ref: "dataset:"+ds.id+"/fields/"+f.id, label: ds.label+" › "+f.label, dataset:ds.id, field:f.id
+  return Object.values<any>(model.elements.dataset || {}).filter(ds => ds.domain === domain)
+    .flatMap(ds => ds.fields.filter((f: any) => fieldColumn(f)).map((f: any) => ({
+      ref: "dataset:"+ds.name+"/fields/"+f.name, label: ds.label+" › "+f.label, dataset:ds.name, field:f.name
     })));
 }
 
@@ -70,8 +71,9 @@ export function DefinitionForm({kind, initial, create, stageLabel, save, analyze
     catch(e:any){setError(e.message);} finally{setBusy(false);}
   };
   const bindings = [
-    ...Object.values<any>(model.elements.dataset).filter(ds=>ds.domain===d.domain).flatMap(ds=>[
-      {ref:"dataset:"+ds.id,label:ds.label}, ...ds.fields.map(f=>({ref:"dataset:"+ds.id+"/fields/"+f.id,label:ds.label+" › "+f.label}))]),
+    ...datasetsOf(model, d.domain).flatMap(ds=>[
+      {ref:refOf(model, ds.name),label:ds.label}, ...ds.fields.map((f: any)=>({ref:refOf(model, ds.name, f.name),label:ds.label+" › "+f.label}))]),
+    ...Object.values<any>(model.elements.relationship || {}).filter(r=>r.domain===d.domain).map(r=>({ref:"relationship:"+r.name,label:r.label})),
     ...Object.values<any>(model.elements.rule).filter(r=>r.domain===d.domain).map(r=>({ref:"rule:"+r.id,label:r.label}))
   ];
   // Historical bindings can refer to any supported object. Keep them visible while editing.

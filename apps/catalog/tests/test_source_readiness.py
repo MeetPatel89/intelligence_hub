@@ -57,7 +57,7 @@ with TestClient(app) as client:
         assert 'private-provider-detail' not in response.text
     edit = client.post('/api/edit', json={
         'kind': 'domain', 'element_id': 'new_domain',
-        'after': {'id': 'new_domain', 'label': 'New domain',
+        'after': {'name': 'new_domain', 'label': 'New domain',
                   'owners': {'business': [], 'developer': [], 'reviewer': []}}})
     assert edit.status_code == 200, edit.text
     model = client.get('/api/model', params={'cs': edit.json()['change_set_id']})

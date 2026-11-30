@@ -9,18 +9,18 @@ from __future__ import annotations
 import hashlib
 import json
 
-from .diff import ORDER
+from .diff import ORDER, item_key
 from .model import Model
-from .studio.contracts import dependencies
+from .models import TABULAR
 
 ALL = ("meaning", "contract", "implementation")
-SUB_KINDS = {"fields": "field", "relationships": "relationship"}
+SUB_KINDS = {"fields": "field"}
 
-FIELD_MEANING = {"label", "description", "aliases", "values"}
-REL_MEANING = {"label", "description"}
-REL_CONTRACT = {"uses", "cardinality", "keep_unmatched"}
-DS_MEANING = {"label", "description", "row_meaning", "settings", "domain"}
-DS_CONTRACT = {"identity", "population"}
+FIELD_MEANING = {"label", "description", "ai_context", "value_mapping", "datatype", "dimension"}
+REL_MEANING = {"label", "description", "ai_context", "domain"}
+REL_CONTRACT = {"cardinality", "join_type"}
+DS_MEANING = {"label", "description", "row_meaning", "settings", "domain", "ai_context"}
+DS_CONTRACT = {"primary_key", "unique_keys", "filter"}
 
 
 def parse(ref: str) -> tuple[str, str, str | None, str | None]:
@@ -41,12 +41,14 @@ def body_of(model: Model, ref: str) -> dict | None:
     body = model.get(kind, eid)
     if body is None or not sub:
         return body
-    return next((x for x in body.get(sub, []) if x["id"] == sub_id), None)
+    return next((x for x in body.get(sub, []) if str(item_key(x)) == sub_id), None)
 
 
 def aspects(ref: str) -> tuple[str, ...]:
     kind, _, sub, _ = parse(ref)
-    if kind != "dataset":
+    if kind == "relationship":
+        return ALL
+    if kind not in TABULAR:
         return ("meaning",)
     if sub == "fields":
         return ("meaning", "implementation")
@@ -58,9 +60,8 @@ def all_refs(model: Model) -> list[str]:
     for kind, items in model.elements.items():
         for eid, body in items.items():
             out.append(make(kind, eid))
-            if kind == "dataset":
-                out += [make(kind, eid, "fields", f["id"]) for f in body["fields"]]
-                out += [make(kind, eid, "relationships", r["id"]) for r in body["relationships"]]
+            if kind in TABULAR:
+                out += [make(kind, eid, "fields", f["name"]) for f in body["fields"]]
     return out
 
 
@@ -68,24 +69,23 @@ def change_targets(kind: str, element_id: str, path: list) -> tuple[str, tuple[s
     """Which certification a change invalidates: (ref, aspects, cascade to sub-elements)."""
     if not path:
         return make(kind, element_id), ALL, True
-    if kind != "dataset":
-        return make(kind, element_id), ("meaning",), False
     head = path[0]
-    if head in SUB_KINDS:
-        if len(path) < 2 or path[1] == ORDER:
-            return make(kind, element_id), (), False
-        ref = make(kind, element_id, head, path[1]["id"])
-        if len(path) == 2:
-            return ref, ALL, False
-        attr = path[2]
-        if head == "fields":
-            return ref, (("meaning",) if attr in FIELD_MEANING else ("implementation",)), False
-        if attr in REL_MEANING:
+    ref = make(kind, element_id)
+    if kind == "relationship":
+        if head in REL_MEANING:
             return ref, ("meaning",), False
-        if attr in REL_CONTRACT:
+        if head in REL_CONTRACT:
             return ref, ("contract",), False
         return ref, ("implementation",), False
-    ref = make(kind, element_id)
+    if kind not in TABULAR:
+        return ref, ("meaning",), False
+    if head in SUB_KINDS:
+        if len(path) < 2 or path[1] == ORDER:
+            return ref, (), False
+        sub_ref = make(kind, element_id, head, path[1]["id"])
+        if len(path) == 2:
+            return sub_ref, ALL, False
+        return sub_ref, (("meaning",) if path[2] in FIELD_MEANING else ("implementation",)), False
     if head in DS_MEANING:
         return ref, ("meaning",), False
     if head in DS_CONTRACT:
@@ -98,55 +98,66 @@ def digest(value) -> str:
 
 
 def _impl(field: dict | None) -> dict | None:
-    return {"source": field.get("source"), "calculated": field.get("calculated")} if field else None
+    return field.get("expression") if field else None
+
+
+def _source(ds: dict | None):
+    return ds and [ds.get("connection"), ds["source"], ds.get("dialect"), ds.get("filter")]
 
 
 def deps(model: Model, ref: str, aspect: str) -> dict[str, str]:
     """What a certified aspect relies on outside itself: {readable dependency name: fingerprint}."""
+    from .deps import dependencies
+
     kind, eid, sub, sub_id = parse(ref)
     body = body_of(model, ref)
     out: dict[str, object] = {}
     if body is None:
         return {}
-    if kind == "dataset":
+    if kind in TABULAR:
         ds = model.dataset(eid)
         if sub == "fields":
-            if aspect == "meaning" and body.get("values"):
-                vocab = model.vocab(body["values"])
-                out[f"Value set “{vocab['label'] if vocab else body['values']}”"] = vocab
+            if aspect == "meaning" and body.get("value_mapping"):
+                mapping = model.value_mapping(body["value_mapping"])
+                out[f"Value mapping “{mapping['label'] if mapping else body['value_mapping']}”"] = mapping
             if aspect == "implementation":
-                out[f"Source of {ds['label']}"] = ds["source"]
-        elif sub == "relationships":
-            target = model.dataset(body["to"])
-            tlabel = target["label"] if target else body["to"]
-            if aspect == "meaning":
-                out[f"Row meaning of {tlabel}"] = target and target["row_meaning"]
-            elif aspect == "contract":
-                out[f"Identity of {ds['label']}"] = ds["identity"]
-                out[f"Identity of {tlabel}"] = target and target["identity"]
-            else:
-                for a, b in body["match"]:
-                    fa, fb = model.field(eid, a), model.field(body["to"], b)
-                    out[f"Field {ds['label']} › {fa['label'] if fa else a}"] = _impl(fa)
-                    out[f"Field {tlabel} › {fb['label'] if fb else b}"] = _impl(fb)
-                out[f"Source of {tlabel}"] = target and [target["source"], target.get("population")]
+                out[f"Source of {ds['label']}"] = _source(ds)
         elif aspect == "contract":
-            for i in body["identity"]:
+            for i in body["primary_key"]:
                 f = model.field(eid, i)
                 out[f"Field {body['label']} › {f['label'] if f else i}"] = _impl(f)
+    elif kind == "relationship":
+        sides = [(name, model.dataset(name)) for name in (body["from"], body["to"])]
+        if aspect == "meaning":
+            for name, ds in sides:
+                out[f"Row meaning of {ds['label'] if ds else name}"] = ds and ds["row_meaning"]
+        elif aspect == "contract":
+            for name, ds in sides:
+                out[f"Primary key of {ds['label'] if ds else name}"] = ds and ds["primary_key"]
+        else:
+            for (name, ds), cols in zip(sides, (body["from_columns"], body["to_columns"])):
+                label = ds["label"] if ds else name
+                for c in cols:
+                    f = model.field(name, c)
+                    out[f"Field {label} › {f['label'] if f else c}"] = _impl(f)
+                out[f"Source of {label}"] = _source(ds)
     elif kind in ("rule", "concept", "reference_query"):
-        for dep in dependencies(kind, body):
-            out[dep] = body_of(model, dep)
-    elif kind == "verified_example":
+        for dep in dependencies(model, kind, body):
+            if not dep.startswith("domain:"):
+                out[dep] = body_of(model, dep)
+    elif kind == "test":
         ds = model.dataset(body["expects"]["dataset"])
         if ds:
-            out[f"Identity and row meaning of {ds['label']}"] = [ds["identity"], ds["row_meaning"]]
-            for owner, part, spec, key in model.expected_refs(body["expects"]):
-                if part == "relationships" and (rel := model.relationship(owner, spec[key])):
-                    out[f"Relationship “{rel['label']}”"] = {k: rel[k] for k in (
-                        "to", "match", "conditions", "uses", "cardinality", "keep_unmatched")}
-                elif part == "fields" and "values" in spec and (field := model.field(owner, spec[key])):
-                    out[f"Filter on {owner}.{field['id']}"] = [_impl(field), model.vocab(field.get("values"))]
+            out[f"Primary key and row meaning of {ds['label']}"] = [ds["primary_key"], ds["row_meaning"]]
+            for dep, spec in model.expected_refs(body["expects"]):
+                target = body_of(model, dep)
+                if dep.startswith("relationship:") and target:
+                    out[f"Relationship “{target['label']}”"] = {k: v for k, v in target.items()
+                                                                if k not in REL_MEANING}
+                elif target and spec.get("values"):
+                    owner = parse(dep)[1]
+                    out[f"Filter on {owner}.{target['name']}"] = [_impl(target),
+                                                                   model.value_mapping(target.get("value_mapping"))]
     return {k: digest(v) for k, v in out.items()}
 
 

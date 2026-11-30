@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from sqlglot import exp
 
-from .. import config, refs
+from .. import config
 from ..extract import _conjuncts, discovered_dataset
-from ..model import Model
-from ..models import normalize
+from ..model import Model, field_column
+from ..models import element_id, normalize
 from .analysis import Analysis, fingerprint, parsed
 from .contracts import (
     Column, ColumnCount, CountMetric, Detail, Equality, Join, MappedColumn, MatchingRule, MatchUse,
@@ -36,7 +36,7 @@ class Candidates:
         self.used: set[str] = set()
 
     def put(self, kind: str, body: dict) -> str:
-        eid = body["id"]
+        eid = element_id(body)
         if not self.model.get(kind, eid):
             self.model.put(kind, eid, normalize(kind, body))
         return self.use(f"{kind}:{eid}")
@@ -59,23 +59,23 @@ class Candidates:
         return self.put("rule", {"id": eid, "label": label, "domain": self.domain, "contract": contract})
 
     def dataset(self, table: dict) -> dict:
-        matches = [ds for ds in self.model.datasets(self.domain)
-                   if ds["source"]["connection"] == config.CONNECTION and
-                   (ds["source"].get("table") or "").casefold() == table["name"].casefold()]
+        matches = [ds for ds in self.model.tables(self.domain)
+                   if ds["connection"] == config.CONNECTION and
+                   ds["source"].split(".")[-1].casefold() == table["name"].casefold()]
         if len(matches) > 1:
             raise Unsupported(f"Multiple datasets bind {table['name']}. Select an unambiguous binding.")
         if matches:
             ds = matches[0]
-            if ds.get("population"):
-                raise Unsupported(f"{ds['label']} has an approved population. Its raw rows require review.")
+            if ds.get("filter"):
+                raise Unsupported(f"{ds['label']} has an approved dataset filter. Its raw rows require review.")
         else:
             ds = discovered_dataset(table, self.domain, self.model)
-            if self.model.get("dataset", ds["id"]):
+            if self.model.dataset(ds["name"]):
                 raise Unsupported("The physical binding collides with a different catalog identifier")
-            if len({f["id"] for f in ds["fields"]}) != len(ds["fields"]):
+            if len({f["name"] for f in ds["fields"]}) != len(ds["fields"]):
                 raise Unsupported(f"Column identifiers collide in {table['name']}. Create explicit field bindings.")
             self.put("dataset", ds)
-        self.use(f"dataset:{ds['id']}")
+        self.use(f"dataset:{ds['name']}")
         return ds
 
 
@@ -95,7 +95,7 @@ class Lowering:
         if ds in self.aliases.values() or node.alias_or_name.casefold() in self.aliases:
             raise Unsupported("Repeated source occurrences require a SQL-backed recipe")
         self.aliases[node.alias_or_name.casefold()] = ds
-        return ds["id"]
+        return ds["name"]
 
     def column(self, node) -> MappedColumn:
         if not isinstance(node, exp.Column) or node.is_star:
@@ -104,8 +104,8 @@ class Lowering:
         if (alias, name) in self.derived:
             return self.derived[alias, name]
         datasets = [ds for a, ds in self.aliases.items() if not alias or a == alias]
-        choices = [MappedColumn(dataset=ds["id"], field=f["id"]) for ds in datasets for f in ds["fields"]
-                   if (f.get("source") or "").casefold() == name and not f.get("calculated")]
+        choices = [MappedColumn(dataset=ds["name"], field=f["name"]) for ds in datasets for f in ds["fields"]
+                   if (field_column(f) or "").casefold() == name]
         if len(choices) != 1:
             raise Unsupported(f"Column {node.name} needs an unambiguous raw field binding")
         self.c.use(field_ref(choices[0]))
@@ -123,24 +123,28 @@ class Lowering:
                     or not isinstance(then, exp.Literal) or not then.is_string:
                 raise Unsupported("This CASE mapping needs reviewed SQL")
             current = self.column(when.left)
-            if (field and field != current) or any(v["literals"] == [when.right.this] for v in values):
+            if (field and field != current) or any(v["value"] == when.right.this for v in values):
                 raise Unsupported("This CASE has overlapping or mixed inputs")
             field = current
-            values.append({"id": f"v{len(values) + 1}", "label": then.this, "literals": [when.right.this]})
+            values.append({"value": when.right.this, "label": then.this})
         if not field:
             raise Unsupported("Empty CASE expression")
         physical = self.c.model.field(field.dataset, field.field)
-        existing = self.c.model.vocab(physical.get("values"))
-        signature = [(v["label"], v["literals"]) for v in values]
-        if existing and [(v["label"], v["literals"]) for v in existing["values"]] == signature:
-            vid = existing["id"]
+        existing = self.c.model.value_mapping(physical.get("value_mapping"))
+        signature = [(v["label"], [str(v["value"])]) for v in values]
+
+        def signature_of(mapping):
+            return [(v["label"], [str(v["value"])]) for v in mapping["values"]]
+        if existing and signature_of(existing) == signature:
+            vid = existing["name"]
         else:
             vid = "mapping_" + fingerprint([self.c.domain, field.model_dump(), signature])[:20]
-        previous = self.c.model.vocab(vid)
-        if previous and [(v["label"], v["literals"]) for v in previous["values"]] != signature:
+        previous = self.c.model.value_mapping(vid)
+        if previous and signature_of(previous) != signature:
             raise Unsupported("The observed CASE conflicts with the existing approved mapping")
-        self.c.put("vocabulary", {"id": vid, "label": physical["label"] + " mapping", "values": values,
-                                   "description": "Ordered labels observed in CASE. Unmapped inputs return NULL."})
+        self.c.put("value_mapping", {"name": vid, "domain": self.c.domain, "label": physical["label"] + " mapping",
+                                     "values": values,
+                                     "description": "Ordered labels observed in CASE. Unmapped inputs return NULL."})
         return field.model_copy(update={"vocabulary": vid})
 
     def population(self, term) -> str:
@@ -181,11 +185,11 @@ class Lowering:
             raise Unsupported("A relationship requires an explicit matching condition")
         owners = {p.left.dataset for p in pairs}
         if len(owners) == 1 and not prerequisites and not any(p.left.vocabulary or p.right.vocabulary for p in pairs):
-            owner = self.c.model.dataset(pairs[0].left.dataset)
-            fields = [[p.left.field, p.right.field] for p in pairs]
-            for rel in owner["relationships"]:
-                if rel["to"] == target and rel["match"] == fields and not rel["conditions"] and usage in rel["uses"]:
-                    ref = self.c.use(refs.make("dataset", owner["id"], "relationships", rel["id"]))
+            owner = pairs[0].left.dataset
+            fields = [(p.left.field, p.right.field) for p in pairs]
+            for rel in self.c.model.relationships_between(owner, target):
+                if self.c.model.join_pairs(rel, owner) == fields:
+                    ref = self.c.use(f"relationship:{rel['name']}")
                     return MatchUse(relationship=ref, reversed_terms=reversed_terms)
         spec = MatchingRule(target=target, conditions=pairs, prerequisites=prerequisites)
         labels = [self.c.model.dataset(d)["label"] for d in sorted(owners)]
@@ -274,7 +278,7 @@ class Lowering:
             value = output.unalias()
             if value.is_star:
                 only(value if isinstance(value, exp.Star) else value.this)
-                star_ds = self.aliases[value.table.casefold()]["id"] if isinstance(value, exp.Column) else None
+                star_ds = self.aliases[value.table.casefold()]["name"] if isinstance(value, exp.Column) else None
                 project.append(Projection(star_dataset=star_ds))
             else:
                 if not isinstance(value, exp.Column) and not output.alias:
@@ -322,7 +326,8 @@ def recipe_inputs(candidates: Candidates, sql: str, dialect: str, analysis: Anal
     for node in [tree.args["from_"].this, *(j.this for j in tree.args.get("joins", []))]:
         if not isinstance(node, exp.Table) or not isinstance(bound_sources.get(node.alias_or_name.casefold()), str):
             return {}
-        ds = next((d for d in candidates.model.datasets(candidates.domain) if (d["source"].get("table") or "").casefold() == node.name.casefold()), None)
+        ds = next((d for d in candidates.model.tables(candidates.domain)
+                   if d["source"].split(".")[-1].casefold() == node.name.casefold()), None)
         if not ds:
             return {}
         lowering.aliases[node.alias_or_name.casefold()] = ds

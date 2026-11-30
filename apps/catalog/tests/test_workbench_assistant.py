@@ -56,7 +56,7 @@ def test_empty_catalog_can_propose_a_first_domain_even_when_source_is_unavailabl
     monkeypatch.setattr(retrieval, "source_schema", unavailable)
     fake = FakeChatModel([
         call("propose_change", kind="domain", element_id="permits",
-             edits=[{"op": "create", "value": {"id": "permits", "label": "Permits"}}],
+             edits=[{"op": "create", "value": {"name": "permits", "label": "Permits"}}],
              evidence=["The user named the domain Permits."], needs_confirmation_by="business_owner"),
         reply("Proposed the Permits domain.")])
     out = turn(fake, "Create a domain called Permits", workbench={"sql": "", "dialect": "tsql"})
@@ -156,8 +156,8 @@ def test_provider_failure_is_categorized_and_detail_stays_in_log(error, category
 def test_compound_extraction_option_rolls_back_on_a_later_error():
     before = store.list_change_sets()
     option = {"proposals": [
-        {"kind": "domain", "element_id": "permits", "after": {"id": "permits", "label": "Permits"}},
-        {"kind": "dataset", "element_id": "bad", "after": {"id": "bad"}}]}
+        {"kind": "domain", "element_id": "permits", "after": {"name": "permits", "label": "Permits"}},
+        {"kind": "dataset", "element_id": "bad", "after": {"name": "bad"}}]}
     response = TestClient(app).post("/api/extract/apply", json={"option": option})
     assert response.status_code == 400
     assert store.list_change_sets() == before
@@ -196,14 +196,14 @@ def test_concurrent_draft_edit_invalidates_a_previously_parsed_option():
         if "findings" in result:
             f = next(f for f in result["findings"] if f["kind"] == "filter")
             ds = store.get_model(cs).dataset("licenses")
-            store.add_proposal(cs, "dataset", "licenses", after={**ds, "population": "t.LIC_STATUS = 'T'"})
+            store.add_proposal(cs, "dataset", "licenses", after={**ds, "filter": {"sql": "LIC_STATUS = 'T'"}})
             return call("apply_extraction_option", finding_id=f["id"], title=f["title"], option_index=0)
         assert "Stale finding" in result["error"]
-        return reply("The population changed. Review the new findings.")
+        return reply("The dataset filter changed. Review the new findings.")
 
     out = turn(FakeChatModel(respond), "Apply the filter", workbench=wb, cs_id=cs)
     assert not out["proposals"] and len(store.list_proposals(cs)) == 1
-    assert store.get_model(cs).dataset("licenses")["population"] == "t.LIC_STATUS = 'T'"
+    assert store.get_model(cs).dataset("licenses")["filter"] == {"sql": "LIC_STATUS = 'T'", "dialects": []}
 
 
 def test_offline_ask_about_a_finding_beyond_first_page():

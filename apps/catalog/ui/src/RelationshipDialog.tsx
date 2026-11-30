@@ -4,155 +4,154 @@ import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
 import { useApp } from "./state";
+import { datasetOf, datasetsOf } from "./model";
 
-const USES = [
-  ["qualify", "Keep {base} that HAVE a matching {target}", "Qualify (EXISTS)"],
-  ["exclude", "Keep {base} that have NO matching {target}", "Exclude (NOT EXISTS)"],
-  ["enrich", "Add {target} details to each of the {base}, one per row", "Enrich (LEFT JOIN, at most one)"],
-  ["expand", "Show one row per matching {target}", "Expand (detail rows)"],
-];
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
-export function RelationshipDialog({ dsId, relId, initial, onClose }: { dsId: string; relId?: string; initial?: any; onClose: () => void }) {
+/** A relationship in plain words: how rows of the two datasets match and what the cardinality means. */
+export function relationshipSentence(model: any, r: any): string {
+  const from = datasetOf(model, r.from), to = datasetOf(model, r.to);
+  const fl = from?.label || r.from, tl = to?.label || r.to;
+  const label = (ds: any, f: string) => ds?.fields.find((x: any) => x.name === f)?.label || f;
+  const pairs = r.from_columns.map((c: string, i: number) => `${label(from, c)} = ${label(to, r.to_columns[i])}`).join(" and ");
+  const how = r.cardinality === "many_to_one" ? `Each ${fl} row matches at most one ${tl} row; several can share it`
+    : r.cardinality === "one_to_one" ? `Each ${fl} row matches at most one ${tl} row and the other way round`
+    : `${fl} and ${tl} rows can match many rows on either side`;
+  const unmatched = r.join_type === "left_outer" ? "rows with no match are kept" : "rows with no match are dropped";
+  return `${how}, when ${pairs}. When columns are added across it, ${unmatched}.`;
+}
+
+/** Create or edit a relationship. In Apache Ossie `from` is the many side, so the answers to the two
+ *  cardinality questions decide which dataset is `from`. */
+export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?: string; relName?: string; initial?: any; onClose: () => void }) {
   const { model, edit, csId, toast } = useApp();
-  const ds = model.elements.dataset[dsId];
-  const existing = relId ? ds.relationships.find((r: any) => r.id === relId) : null;
-  const [rel, setRel] = useState<any>(
-    existing || {
-      id: "", label: "", description: "", to: initial?.to || "", match: initial?.match || [["", ""]], conditions: [],
-      uses: ["qualify"], cardinality: "many_to_many", keep_unmatched: true, ...initial,
-    },
-  );
+  const existing = relName ? model.elements.relationship?.[relName] : null;
+  const baseName = existing ? existing.from : dsId!;
+  const ds = datasetOf(model, baseName);
+  const [other, setOther] = useState<string>(existing ? existing.to : initial?.to || "");
+  const [pairs, setPairs] = useState<[string, string][]>(existing
+    ? existing.from_columns.map((c: string, i: number) => [c, existing.to_columns[i]])
+    : initial?.match || [["", ""]]);
+  const initialCard = existing?.cardinality || "many_to_one";
+  const [manyHere, setManyHere] = useState(initialCard === "many_to_many");  // one base row can match many others
+  const [shared, setShared] = useState(initialCard !== "one_to_one");        // several base rows can share one other
+  const [keep, setKeep] = useState(existing ? existing.join_type === "left_outer" : true);
+  const [label, setLabel] = useState(existing?.label || "");
+  const [description, setDescription] = useState(existing?.description || "");
   const [stats, setStats] = useState<any>(null);
-  const target = model.elements.dataset[rel.to];
-  const t = (s: string) => s.replaceAll("{base}", ds.label.toLowerCase()).replaceAll("{target}", (target?.label || "related rows").toLowerCase());
-  const set = (patch: any) => setRel({ ...rel, ...patch });
-  // Cardinality is asked as two plain questions and stored as the usual four-way value.
-  const anyNumber = rel.cardinality === "one_to_many" || rel.cardinality === "many_to_many";
-  const shared = rel.cardinality === "many_to_one" || rel.cardinality === "many_to_many";
-  const setCard = (many: boolean, sh: boolean) => set({ cardinality: many ? (sh ? "many_to_many" : "one_to_many") : sh ? "many_to_one" : "one_to_one" });
+  const target = datasetOf(model, other);
+  const t = (s: string) => s.replaceAll("{base}", (ds?.label || baseName).toLowerCase()).replaceAll("{target}", (target?.label || "related rows").toLowerCase());
+  if (!ds) return null;
 
+  // Ossie shape from the answers: many base rows to one other row keeps the base as `from`;
+  // one base row to many others puts the other dataset in `from`.
+  const shape = () => {
+    const mine = pairs.map(p => p[0]), theirs = pairs.map(p => p[1]);
+    if (manyHere && !shared) return { from: other, to: baseName, from_columns: theirs, to_columns: mine, cardinality: "many_to_one" };
+    const cardinality = manyHere ? "many_to_many" : shared ? "many_to_one" : "one_to_one";
+    return { from: baseName, to: other, from_columns: mine, to_columns: theirs, cardinality };
+  };
+  const setObserved = (observed: string) => {
+    setManyHere(observed === "one_to_many" || observed === "many_to_many");
+    setShared(observed === "many_to_one" || observed === "many_to_many");
+  };
   const check = async () => {
     try {
-      setStats(await api.post("/api/technical/cardinality", { dataset: dsId, target: rel.to, match: rel.match, cs_id: csId }));
+      setStats(await api.post("/api/technical/cardinality", { dataset: baseName, target: other, match: pairs, cs_id: csId }));
     } catch (e: any) {
       toast(e.message, "err");
     }
   };
   const save = async () => {
-    const id = rel.id || `${dsId}_to_${rel.to}`;
-    const body = { ...rel, id, label: rel.label || `${ds.label} to ${target?.label}` };
-    const rels = existing ? ds.relationships.map((r: any) => (r.id === relId ? body : r)) : [...ds.relationships, body];
-    await edit("dataset", dsId, { ...ds, relationships: rels }, undefined, { needs_confirmation_by: "reviewer" });
+    const s = shape();
+    const name = existing?.name || slug(`${s.from}_to_${s.to}`);
+    const fromDs = datasetOf(model, s.from), toDs = datasetOf(model, s.to);
+    const body = { ...(existing || {}), name, domain: existing?.domain || ds.domain, ...s,
+      label: label || `${fromDs?.label} to ${toDs?.label}`, description, join_type: keep ? "left_outer" : "inner" };
+    await edit("relationship", name, body, undefined, { needs_confirmation_by: "reviewer" });
     onClose();
   };
   const remove = async () => {
-    await edit("dataset", dsId, { ...ds, relationships: ds.relationships.filter((r: any) => r.id !== relId) });
+    await edit("relationship", existing.name, null);
     onClose();
   };
+  const complete = !!other && pairs.length > 0 && pairs.every(p => p[0] && p[1]);
 
   return (
     <Dialog title={existing ? `Relationship: ${existing.label}` : `New relationship from ${ds.label}`} onClose={onClose} wide>
       <div className="stack">
         <Field>
           Related dataset
-          <select value={rel.to} onChange={(e) => set({ to: e.target.value })} disabled={!!existing}>
+          <select value={other} onChange={(e) => setOther(e.target.value)} disabled={!!existing}>
             <option value="">choose…</option>
-            {Object.values(model.elements.dataset).filter((d: any) => d.id !== dsId).sort((a: any, b: any) => Number(b.domain === ds.domain) - Number(a.domain === ds.domain)).map((d: any) => (
-              <option key={d.id} value={d.id}>{d.label}</option>
+            {datasetsOf(model).filter((d: any) => d.name !== baseName).sort((a: any, b: any) => Number(b.domain === ds.domain) - Number(a.domain === ds.domain)).map((d: any) => (
+              <option key={d.name} value={d.name}>{d.label}</option>
             ))}
           </select>
         </Field>
         <div>
           <b>Rows match when (all must hold)</b>
-          {rel.match.map((pair: string[], i: number) => (
+          {pairs.map((pair, i) => (
             <Toolbar key={i}>
-              <select value={pair[0]} onChange={(e) => set({ match: rel.match.map((p: any, j: number) => (j === i ? [e.target.value, p[1]] : p)) })}>
+              <select aria-label={`${ds.label} field`} value={pair[0]} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [e.target.value, p[1]] : p)))}>
                 <option value="">{ds.label} field…</option>
-                {ds.fields.map((f: any) => <option key={f.id} value={f.id}>{f.label}</option>)}
+                {ds.fields.map((f: any) => <option key={f.name} value={f.name}>{f.label}</option>)}
               </select>
               =
-              <select value={pair[1]} onChange={(e) => set({ match: rel.match.map((p: any, j: number) => (j === i ? [p[0], e.target.value] : p)) })}>
+              <select aria-label={`${target?.label || "Related"} field`} value={pair[1]} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [p[0], e.target.value] : p)))}>
                 <option value="">{target?.label || "target"} field…</option>
-                {(target?.fields || []).map((f: any) => <option key={f.id} value={f.id}>{f.label}</option>)}
+                {(target?.fields || []).map((f: any) => <option key={f.name} value={f.name}>{f.label}</option>)}
               </select>
-              <IconButton label="Remove condition" variant="text" onClick={() => set({ match: rel.match.filter((_: any, j: number) => j !== i) })}><X aria-hidden="true" /></IconButton>
+              <IconButton label="Remove condition" variant="text" onClick={() => setPairs(pairs.filter((_, j) => j !== i))}><X aria-hidden="true" /></IconButton>
             </Toolbar>
           ))}
-          <Button variant="text" onClick={() => set({ match: [...rel.match, ["", ""]] })}>+ Add condition</Button>
+          <Button variant="text" onClick={() => setPairs([...pairs, ["", ""]])}>+ Add condition</Button>
           <div className="muted small">
-            Technical conditions (SQL, use <span className="mono">b.</span> for {ds.label} and <span className="mono">r.</span> for {target?.label || "target"}):
+            A relationship matches equal fields, as in Apache Ossie. Logic involving a third dataset, a filter, or a non-equality rule?{" "}
+            <Link path="studio/import" onClick={onClose}>Write it as a base query (reviewed SQL)</Link> instead.
           </div>
-          <input value={(rel.conditions || []).join(" AND ")} placeholder="e.g. r.is_current = 1"
-            onChange={(e) => set({ conditions: e.target.value ? e.target.value.split(/\s+AND\s+/i) : [] })} />
-          <div className="muted small">
-            Logic involving a third dataset or non-equality rules?{" "}
-            <Link path="studio/import" onClick={onClose}>Implement it as reviewed SQL in the Knowledge Studio</Link> instead of stretching this form.
-          </div>
-        </div>
-        <div>
-          <b>How will questions use this? (one or more)</b>
-          {USES.map(([u, text, tech]) => (
-            <label key={u} className="check">
-              <input type="checkbox" checked={rel.uses.includes(u)}
-                onChange={(e) => set({ uses: e.target.checked ? [...rel.uses, u] : rel.uses.filter((x: string) => x !== u) })} />
-              {t(text)} <span className="muted small">→ {tech}</span>
-            </label>
-          ))}
-          <label className="check">
-            <input type="checkbox" checked={rel.keep_unmatched} onChange={(e) => set({ keep_unmatched: e.target.checked })} />
-            When adding details or detail rows, still show {ds.label.toLowerCase()} with no match
-          </label>
-          {rel.uses.includes("expand") && (
-            <div className="muted small">
-              Expand changes what one result row means: one row for every match between {ds.label} and {target?.label || "the related dataset"}, instead of
-              “{ds.row_meaning || `one row of ${ds.label}`}”.
-            </div>
-          )}
         </div>
         <div>
           <b>{t("How many {target} can one of the {base} match?")}</b>
           <div className="row gap wrap">
-            <label className="check"><input type="radio" name="per" checked={!anyNumber} onChange={() => setCard(false, shared)} /> at most one</label>
-            <label className="check"><input type="radio" name="per" checked={anyNumber} onChange={() => setCard(true, shared)} /> any number</label>
+            <label className="check"><input type="radio" name="per" checked={!manyHere} onChange={() => setManyHere(false)} /> at most one</label>
+            <label className="check"><input type="radio" name="per" checked={manyHere} onChange={() => setManyHere(true)} /> any number</label>
           </div>
           <b>{t("Can several {base} match the same {target} row?")}</b>
           <div className="row gap wrap">
-            <label className="check"><input type="radio" name="shared" checked={shared} onChange={() => setCard(anyNumber, true)} /> yes</label>
-            <label className="check"><input type="radio" name="shared" checked={!shared} onChange={() => setCard(anyNumber, false)} /> no, each is matched by one only</label>
-            <span className="muted small">→ {rel.cardinality.replaceAll("_", " ")}</span>
-            <Button size="small" onClick={check} disabled={!rel.to || rel.match.some((p: string[]) => !p[0] || !p[1])}>
-              Check with data
-            </Button>
+            <label className="check"><input type="radio" name="shared" checked={shared} onChange={() => setShared(true)} /> yes</label>
+            <label className="check"><input type="radio" name="shared" checked={!shared} onChange={() => setShared(false)} /> no, each is matched by one only</label>
+            <Button size="small" onClick={check} disabled={!complete}>Check with data</Button>
           </div>
-          {rel.uses.includes("enrich") && anyNumber && (
-            <div className="conflict">
-              “Add details, one per row” needs at most one match. With any number of matches, rows would be duplicated — use Qualify or Expand, or say “at most one”.
-            </div>
-          )}
+          {complete && <div className="muted small">Stored as <span className="mono">from: {shape().from}</span> (the many side), <span className="mono">to: {shape().to}</span>, {shape().cardinality.replaceAll("_", " ")}.</div>}
           {stats && (
             <div className="evidence">
               Observed: <b>{stats.observed_cardinality.replaceAll("_", " ")}</b> · {stats.unmatched_left} of {stats.left_rows} rows have no match (
               {(stats.unmatched_share * 100).toFixed(0)}%) · matches per row min {stats.matches_per_left.min}, avg {stats.matches_per_left.avg}, max{" "}
               {stats.matches_per_left.max}.{" "}
-              {stats.observed_cardinality !== rel.cardinality && (
-                <Button variant="text" onClick={() => set({ cardinality: stats.observed_cardinality })}>Use observed</Button>
-              )}
-              <div className="muted small">Observed data is evidence; the expected cardinality you choose is your assertion and becomes a check.</div>
+              <Button variant="text" onClick={() => setObserved(stats.observed_cardinality)}>Use observed</Button>
+              <div className="muted small">Observed data is evidence; the cardinality you choose is your assertion and becomes a check.</div>
             </div>
           )}
         </div>
+        <label className="check">
+          <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+          When a question adds the related dataset's columns, keep rows with no match
+        </label>
+        <div className="muted small">
+          Questions decide how to use a relationship: keep rows that have a match, keep rows that have none, or show the related rows.
+          The answer's steps say when showing related rows changes what one row means.
+        </div>
         <Field>
           Name
-          <input value={rel.label} onChange={(e) => set({ label: e.target.value })} placeholder={`${ds.label} to ${target?.label || "…"}`} />
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={`${ds.label} to ${target?.label || "…"}`} />
         </Field>
         <Field>
           Business description
-          <textarea value={rel.description} onChange={(e) => set({ description: e.target.value })} rows={2} />
+          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
         </Field>
         <Toolbar>
-          <Button variant="primary" onClick={save} disabled={!rel.to || !rel.uses.length}>
-            Add to change set
-          </Button>
+          <Button variant="primary" onClick={save} disabled={!complete}>Add to change set</Button>
           {existing && <Button onClick={remove}>Remove relationship</Button>}
           <Button onClick={onClose}>Cancel</Button>
         </Toolbar>

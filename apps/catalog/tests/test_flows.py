@@ -21,34 +21,41 @@ def test_seeded_model_is_valid_and_examples_pass():
 
 def test_bare_identifier_uses_domain_default():
     res = ask("Fetch me licenses for A2345678", store.published_model())
-    assert res["plan"]["filters"][0]["field"] == "holder_key"
+    assert res["query"]["filters"][0]["field"] == "holder_key"
     assert res["row_count"] == 3
     assert any("domain default" in n for n in res["notes"])
 
 
-def test_seeded_expand_mistake_and_correction_loop():
+def test_related_value_keeps_matching_rows_and_correction_loop_records_it():
     model = store.published_model()
-    wrong = ask(Q_OH_AH, model)
-    assert wrong["plan"]["relations"][0]["use"] == "expand"
-    assert wrong["row_count"] == 5  # all Ohio licenses, three with empty product line
+    right = ask(Q_OH_AH, model)
+    assert right["query"]["related"][0] == {"relationship": "covers_product_line", "exists": True, "where": [
+        {"field": "product_line", "op": "in", "values": ["AH"],
+         "resolved_from": '"accident and health" → Accident & Health (AH)'}]}
+    assert sorted(r[0] for r in right["rows"]) == ["L-100231", "L-100877"]
 
+    # Showing the related rows instead keeps Ohio licenses without AH: the mistake a reader reports.
+    wrong = ask(Q_OH_AH, model, overrides=[{"element": "relationship:covers_product_line", "use": "expand"}])
+    assert wrong["row_count"] == 5 and wrong["query"]["include"][0]["relationship"] == "covers_product_line"
     rel_step = next(i for i, s in enumerate(wrong["steps"]) if s["kind"] == "relationship")
     corr = store.create_correction("m.chen", Q_OH_AH, wrong, rel_step, wrong["steps"][rel_step]["element"],
                                    "wrong_rows_included", "Licenses without AH appear", "Only licenses that have AH")
     out = assistant.chat([], {"kind": "correction", "id": corr["id"]}, None, REVIEWER, mode="fix")
     cs_id = out["change_set_id"]
-    assert len(out["proposals"]) == 2
+    assert sorted(p["kind"] for p in out["proposals"]) == ["domain", "test"]
 
     draft, conflicts = store.draft_model(cs_id)
     assert not conflicts
-    fixed = ask(Q_OH_AH, draft)
-    assert fixed["plan"]["relations"][0]["use"] == "qualify"
-    assert fixed["row_count"] == 2
-    keys = sorted(r[0] for r in fixed["rows"])
-    assert keys == ["L-100231", "L-100877"]
+    assert "covers product line" in draft.get("domain", "producer_licensing")["ai_context"]["instructions"]
+    test = draft.get("test", f"ex_{corr['id'].lower().replace('-', '_')}")
+    assert test["expects"]["row_count"] == 2
+    assert test["expects"]["operations"][-1]["related"]["relationship"] == "covers_product_line"
 
-    changed = [r for r in impact(store.published_model(), draft) if r["changed"]]
-    assert [r["id"] for r in changed] == [f"ex_{corr['id'].lower().replace('-', '_')}"]
+    # The model already answers correctly, so the new test passes before and after: it guards the answer.
+    report = impact(store.published_model(), draft)
+    assert [r["id"] for r in report if r["new"]] == [test["name"]] and not any(r["changed"] and not r["new"]
+                                                                              for r in report)
+    assert next(r for r in report if r["new"])["after"]["passed"]
 
     for p in out["proposals"]:
         store.decide_proposal(p["id"], "accept", "r.kim", "reviewer")
@@ -57,7 +64,7 @@ def test_seeded_expand_mistake_and_correction_loop():
     assert version == 2
     assert store.get_correction(corr["id"])["status"] == "resolved"
     assert all(r["passed"] for r in run_examples(store.published_model()))
-    memory = store.list_decisions("dataset:licenses/relationships/covers_product_line")
+    memory = store.list_decisions("domain:producer_licensing")
     assert any(d["type"] == "published" for d in memory)
 
 
@@ -97,30 +104,50 @@ def test_extraction_recognises_published_relationship_and_new_one():
              LEFT JOIN PRODUCER_LICENSES l ON l.PRODUCER_USERID_C = p.PRODUCER_USERID_C AND l.LIC_STATUS = 'A'"""
     res = extract(sql, store.published_model())
     rel = next(f for f in res["findings"] if f["kind"] == "relationship")
-    assert rel["title"].startswith("New relationship: Producers → Licenses")
-    assert "reverse relationship" in rel["detail"] and "r.status = 'A'" in rel["detail"]
-    assert rel["options"][0]["label"].startswith("Create as Expand")  # LEFT JOIN, one-to-many
+    # A condition on one table cannot be part of an equi-join relationship: it stays reviewed SQL.
+    assert rel["title"] == "Producers → Licenses on holder_key = holder_key"
+    assert "LIC_STATUS = 'A'" in rel["detail"] and "base query" in rel["detail"] and not rel["options"]
+
+    sql = """SELECT p.PRODUCER_NAME, a.STATE FROM PRODUCERS p
+             LEFT JOIN PRODUCER_APPOINTMENTS a ON a.PRODUCER_USERID_C = p.PRODUCER_USERID_C"""
+    model = store.published_model()
+    res = extract(sql, model)
+    publish = next(f for f in res["findings"] if f["options"] and f["kind"] == "dataset")
+    cs = store.create_change_set("Appointments", "j.doe")
+    prop = publish["options"][0]["proposals"][0]
+    store.add_proposal(cs["id"], prop["kind"], prop["element_id"], after=prop["after"])
+    res = extract(sql, store.get_model(cs["id"]))
+    rel = next(f for f in res["findings"] if f["kind"] == "relationship")
+    assert rel["title"].startswith("New relationship: Producers → Producer Appointments")
+    created = rel["options"][0]["proposals"][0]["after"]
+    # One producer has many appointments, so Ossie's many side (`from`) is the appointments dataset.
+    assert (created["from"], created["to"], created["cardinality"]) == ("producer_appointments", "producers",
+                                                                         "many_to_one")
+    assert created["join_type"] == "left_outer" and rel["options"][0]["label"].endswith("suggested")
 
 
 def test_yaml_round_trip_creates_atomic_proposal():
     model = store.published_model()
-    text = to_yaml("vocabulary", model.get("vocabulary", "license_status"))
-    text = text.replace("- id: inactive", "- id: suspended\n  label: Suspended\n  literals:\n  - S\n- id: inactive")
+    text = to_yaml("value_mapping", model.get("value_mapping", "license_status"))
+    assert text.startswith("apiVersion: catalog/v2\nkind: ValueMapping\nname: license_status\n")
+    text = text.replace("- value: I\n", "- value: S\n  label: Suspended\n- value: I\n")
     docs = parse_documents(text)
     cs = store.create_change_set("YAML", "j.doe")
     p = store.add_proposal(cs["id"], docs[0]["kind"], docs[0]["id"], after=docs[0]["body"], channel="yaml")
-    assert p["descriptions"] == ['Value set "License status": add value "Suspended" (S)']
+    assert p["descriptions"] == ['Value mapping "License status": add value "Suspended" (S)']
     draft, _ = store.draft_model(cs["id"])
     assert not [i for i in validate(draft) if "no mapping" in i["message"] and "status" in i["element"]]
 
 
 def test_yaml_unknown_key_rejected():
-    try:
-        parse_documents("apiVersion: catalog/v1\nkind: Vocabulary\nid: x\nlabel: X\nvalus: []\n")
-    except Exception as e:  # noqa: BLE001
-        assert "valus" in str(e)
-    else:
-        raise AssertionError("unknown key should be rejected")
+    for text in ("apiVersion: catalog/v2\nkind: ValueMapping\nname: x\ndomain: d\nlabel: X\nvalus: []\n",
+                 "apiVersion: catalog/v1\nkind: Vocabulary\nid: x\nlabel: X\nvalus: []\n"):
+        try:
+            parse_documents(text)
+        except Exception as e:  # noqa: BLE001
+            assert "valus" in str(e)
+        else:
+            raise AssertionError("unknown key should be rejected")
 
 
 def test_assistant_interview_on_new_dataset_routes_business_questions():

@@ -13,7 +13,7 @@ def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
     if model:
         for t in out:
             ds = model.dataset_for_table(t["name"], domain)
-            t["dataset"] = ds["id"] if ds else None
+            t["dataset"] = ds["name"] if ds else None
     return out
 
 
@@ -53,7 +53,7 @@ def profile(column: str, table: str | None = None, dataset: dict | None = None) 
 
 
 def _check_column(column: str, table: str | None, dataset: dict | None):
-    names = {f["id"] for f in dataset["fields"]} if dataset else {
+    names = {f["name"] for f in dataset["fields"]} if dataset else {
         c["name"] for t in source_schema() if t["name"] == table for c in t["columns"]}
     if column not in names:
         raise ValueError(f"Unknown column {column}")

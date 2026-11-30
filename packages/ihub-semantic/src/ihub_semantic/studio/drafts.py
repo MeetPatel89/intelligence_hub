@@ -35,14 +35,15 @@ def draft_dependencies(kind, doc):
     if domain := doc.get("domain"):
         yield "domain:" + domain
     yield from dependencies(kind, doc)
-    if kind == "dataset":
-        yield from ("vocabulary:" + field["values"] for field in doc["fields"] if field.get("values"))
-        yield from ("dataset:" + rel["to"] for rel in doc["relationships"])
+    if kind in ("dataset", "base_query"):
+        yield from ("value_mapping:" + f["value_mapping"] for f in doc["fields"] if f.get("value_mapping"))
+    if kind == "relationship":
+        yield from ("dataset:" + doc["from"], "dataset:" + doc["to"])
     if kind == "reference_query":
         if doc.get("implements"):
             yield doc["implements"]
         yield from ("dataset:" + p["field"].split(".")[0] for p in doc.get("parameters", []))
-    if kind == "verified_example":
+    if kind == "test":
         yield "dataset:" + doc["expects"]["dataset"]
     if kind == "domain" and (identifier := doc.get("identifier_default")):
         yield "dataset:" + identifier["field"].split(".")[0]

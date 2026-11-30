@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useApp, useDomainDatasets, useLoad } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
 import { Activity, BookOpen, CircleAlert, Database, FlaskConical, GitBranch, Home, Layers, Network, X } from "../ui/icons";
+import { refOf } from "../model";
 
 const groups = [
   { label: "Workspace", entries: [
@@ -69,11 +70,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 {page === "issues" && openIssues > 0 && <Badge tone="warning">{openIssues}</Badge>}
               </Link>
               {isDatasets && datasets.length > 0 && <ul className="nav-datasets">
-                {datasets.map(d => <li key={d.id}>
-                  <Link path={`datasets/${d.id}`} className="nav-link" aria-current={route.page === page && route.parts[1] === d.id ? "page" : undefined}
+                {datasets.map(d => <li key={d.name}>
+                  <Link path={`datasets/${d.name}`} className="nav-link" aria-current={route.page === page && route.parts[1] === d.name ? "page" : undefined}
                     onClick={event => { if (isPlainClick(event)) onClose(); }}>
                     <span>{d.label}</span>
-                    {model.drafted.some((ref: string) => ref === `dataset:${d.id}` || ref.startsWith(`dataset:${d.id}/`)) &&
+                    {model.drafted.some((ref: string) => ref === refOf(model, d.name) || ref.startsWith(`${refOf(model, d.name)}/`)) &&
                       <span className="dot" role="img" aria-label="changed in change set" title="changed in change set" />}
                   </Link>
                 </li>)}

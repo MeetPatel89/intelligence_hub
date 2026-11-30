@@ -68,14 +68,16 @@ def _worker(use_llm: bool):
                 store.add_proposal(cs_id, "dataset", "licenses", after=draft.dataset("licenses"))
             elif setup == "reported_wrong_rows":
                 question = "Get licenses for producer A9906586 in Ohio with accident and health"
-                answer = ask(question, store.published_model())
+                # A session override shows the related rows, which is the reported mistake.
+                answer = ask(question, store.published_model(),
+                             overrides=[{"element": "relationship:covers_product_line", "use": "expand"}])
                 index = next(i for i, s in enumerate(answer["steps"]) if s["kind"] == "relationship")
                 correction = store.create_correction("benchmark.viewer", question, answer, index,
                     answer["steps"][index]["element"], "wrong_rows_included", "Licenses without AH appear",
                     "Only licenses that cover accident and health")
                 selection = {"kind": "correction", "id": correction["id"]}
             elif setup == "recorded_rejection":
-                store.add_decision("dataset:licenses/relationships/covers_product_line", "rejected",
+                store.add_decision("relationship:covers_product_line", "rejected",
                                    "Keep unmatched licenses for the coverage report.", author="benchmark.owner")
             before = store.published_model().to_json()
             start = time.monotonic()
@@ -104,10 +106,11 @@ def _worker(use_llm: bool):
                 draft = store.get_model(response["change_set_id"])
                 if expected.get("changed_field"):
                     checks["description_drafted"] = bool(draft.field("licenses", expected["changed_field"])["description"])
-                if expected.get("qualify"):
-                    checks["qualify_added"] = "qualify" in draft.relationship("licenses", "covers_product_line")["uses"]
+                if expected.get("instruction"):
+                    checks["instruction_added"] = "keep the rows that have a match" in (
+                        draft.get("domain", "producer_licensing").get("ai_context") or {}).get("instructions", "")
                 if "regression_rows" in expected:
-                    new_tests = [p["after"] for p in proposals if p["kind"] == "verified_example"]
+                    new_tests = [p["after"] for p in proposals if p["kind"] == "test"]
                     checks["regression_expected_rows"] = any(e["expects"]["row_count"] == expected["regression_rows"] for e in new_tests)
                     checks["regression_passes"] = all(r["passed"] for r in run_examples(draft))
                 results.append({"id": case["id"], "passed": all(checks.values()), "checks": checks,

@@ -6,6 +6,13 @@ import { api } from "../api";
 import { useApp } from "../state";
 import { ResultTable, USE_LABEL, USE_TECH, refLabel } from "../components";
 
+const OTHER_USES: Record<string, [string, string][]> = {
+  qualify: [["exclude", "Keep rows with no match instead"], ["expand", "Show the related rows instead"]],
+  exclude: [["qualify", "Keep rows that have a match instead"]],
+  enrich: [["qualify", "Only keep rows that have a match"]],
+  expand: [["qualify", "Only keep rows that have a match"]],
+};
+
 const CATEGORIES = [
   ["wrong_rows_included", "Wrong rows included"],
   ["wrong_rows_missing", "Rows missing"],
@@ -48,8 +55,8 @@ export function Verify() {
     ];
   });
   const relOf = (s: any) => {
-    const m = /^dataset:([^/]+)\/relationships\/(.+)$/.exec(s.element || "");
-    return m ? model.elements.dataset[m[1]]?.relationships.find((r: any) => r.id === m[2]) : null;
+    const m = /^relationship:(.+)$/.exec(s.element || "");
+    return m ? model.elements.relationship?.[m[1]] || null : null;
   };
 
   const run = async (q = question, ov = overrides, dimension?: string) => {
@@ -76,7 +83,7 @@ export function Verify() {
     try {
       const r = await api.post("/api/examples", { question: res.question, cs_id: csId, domain: domainId });
       if (r.change_set_id !== csId) setCsId(r.change_set_id);
-      toast(`Verified example proposed in ${r.change_set_id}`);
+      toast(`Test proposed in ${r.change_set_id}`);
       refreshAll();
     } catch (e: any) {
       toast(e.message, "err");
@@ -142,14 +149,14 @@ export function Verify() {
                   {(() => {
                     const rel = relOf(s);
                     if (!rel) return null;
-                    const keeps = overrides[s.element]?.keep_unmatched ?? rel.keep_unmatched;
+                    const keeps = overrides[s.element]?.keep_unmatched ?? rel.join_type === "left_outer";
                     const options: [string, string][] = [
-                      ...rel.uses.filter((u: string) => u !== s.use).map((u: string): [string, string] => [`use:${u}`, `Use as: ${USE_LABEL[u]}`]),
+                      ...(OTHER_USES[s.use] || []).map(([u, label]): [string, string] => [`use:${u}`, label]),
                       ...(s.use === "expand" || s.use === "enrich" ? [[`keep:${!keeps}`, keeps ? "Drop rows with no match" : "Keep rows with no match"] as [string, string]] : []),
                     ];
                     if (!options.length) return null;
                     return (
-                      <select className="tiny-select" value="" title="Adjust how this answer uses the relationship, for this session only. Limited to what the relationship allows; nothing is saved."
+                      <select className="tiny-select" value="" title="Adjust how this answer uses the relationship, for this session only. Nothing is saved."
                         onChange={(e) => {
                           const [k, v] = e.target.value.split(":");
                           override(s.element, k === "use" ? { use: v } : { keep_unmatched: v === "true" });
@@ -195,7 +202,7 @@ export function Verify() {
             <div className="row between">
               <h3>Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h3>
               <span className="row gap">
-                {user.role !== "viewer" && res.planner !== "published_recipe" && <Button variant="primary" size="small" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as verified example</Button>}
+                {user.role !== "viewer" && res.planner !== "published_recipe" && <Button variant="primary" size="small" onClick={save} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as a test</Button>}
                 <Button size="small" onClick={() => setReport({ step: null })}>Something is wrong — report</Button>
               </span>
             </div>
@@ -212,7 +219,7 @@ export function Verify() {
             </Field>
             <Field>What did you see?<textarea name="observed" rows={2} required placeholder={status.profile === "clinvar" ? "e.g. The same Variation ID appears several times." : "e.g. Licenses without accident and health coverage appear, with an empty product line."} /></Field>
             <Field>What did you expect?<textarea name="expected" rows={2} required placeholder={status.profile === "clinvar" ? "e.g. One row for each matching variant." : "e.g. Only licenses that actually cover accident and health."} /></Field>
-            <div className="muted small">The full trace (plan, SQL, model version, result) is attached automatically.</div>
+            <div className="muted small">The full trace (typed query, SQL, model version, result) is attached automatically.</div>
             <Button type="submit" variant="primary">Submit report</Button>
           </form>
         </Dialog>

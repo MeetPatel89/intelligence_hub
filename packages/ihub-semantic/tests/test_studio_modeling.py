@@ -79,7 +79,7 @@ def test_count(source, change, roles, expected):
     report = verify(query, candidates.model, source)
     assert report["equivalence"] == "passed"
     assert report["reference_count"] == report["compiled_count"] == expected
-    assert candidates.model.dataset("producer_licenses")["identity"] == []
+    assert candidates.model.dataset("producer_licenses")["primary_key"] == []
 
 
 @pytest.mark.parametrize("alias", ["", " AS terminated"])
@@ -101,7 +101,7 @@ def test_terminated_license_count(source, alias):
     spec = model.get("rule", query["definition"]["implementation"]["metric"][5:])["contract"]
     assert spec["kind"] == "count_non_null"
     assert model.get("rule", spec["population"][0][5:])["contract"]["members"] == [{"text": "7011", "string": True}]
-    assert not model.dataset("producer_licenses")["population"]
+    assert not model.dataset("producer_licenses")["filter"]
 
 
 def test_contextual_lookup_and_shared_relationship(source):

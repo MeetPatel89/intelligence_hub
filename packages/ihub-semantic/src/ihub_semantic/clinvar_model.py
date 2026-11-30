@@ -17,7 +17,13 @@ JOIN conditions AS c ON c.condition_id = m.condition_id"""
 
 
 def value(key, label, literals, *aliases):
-    return {"id": key, "label": label, "literals": literals, "aliases": list(aliases)}
+    """One business value and the stored codes it stands for (expanded into a value mapping below)."""
+    return {"label": label, "literals": literals, "aliases": list(aliases)}
+
+
+def mapping(name, label, values):
+    rows = [{"value": code, "label": v["label"], "synonyms": v["aliases"]} for v in values for code in v["literals"]]
+    return "value_mapping", {"name": name, "domain": DOMAIN, "label": label, "values": rows}
 
 
 def classifications(submitted):
@@ -49,33 +55,37 @@ def reviews(submitted):
 
 
 def field(name, label=None, vocab=None):
-    return {"id": name, "label": label or name.replace("_", " ").capitalize(), "source": name, "values": vocab}
+    return {"name": name, "label": label or name.replace("_", " ").capitalize(), "expression": {"sql": name},
+            "datatype": "String", "value_mapping": vocab}
 
 
-def relationship(key, label, target, column, *, many=False):
-    return {"id": key, "label": label, "to": target, "match": [[column, column]],
-            "uses": ["qualify", "exclude", "expand"] if many else ["enrich", "qualify"],
-            "cardinality": "one_to_many" if many else "many_to_one", "keep_unmatched": not many}
+def relationship(name, label, frm, to, column, *, join_type="left_outer"):
+    """`frm` is the many side, as in Apache Ossie."""
+    return ("relationship", {"name": name, "domain": DOMAIN, "label": label, "from": frm, "to": to,
+                             "from_columns": [column], "to_columns": [column], "cardinality": "many_to_one",
+                             "join_type": join_type})
 
 
-def dataset(key, label, meaning, identity, fields, defaults, relationships=(), sql=None):
-    return ("dataset", {"id": key, "label": label, "row_meaning": meaning, "identity": identity, "domain": DOMAIN,
-                        "source": {"connection": DOMAIN, **({"sql": sql} if sql else {"table": key})},
-                        "fields": fields, "settings": {"default_columns": defaults}, "relationships": list(relationships)})
+def dataset(key, label, meaning, identity, fields, defaults, sql=None):
+    body = {"name": key, "label": label, "row_meaning": meaning, "primary_key": identity, "domain": DOMAIN,
+            "connection": DOMAIN, "fields": fields, "settings": {"default_columns": defaults}}
+    if sql:
+        return ("base_query", {**body, "source": sql, "dialect": "sqlite"})
+    return ("dataset", {**body, "source": key})
 
 
 def example(key, question, ds, operations, count, keys=None):
-    return ("verified_example", {"id": key, "question": question, "domain": DOMAIN, "origin": "ClinVar 2026-10",
-                                 "expects": {"dataset": ds, "operations": operations, "row_count": count, "key_set": keys}})
+    return ("test", {"name": key, "question": question, "domain": DOMAIN, "origin": "ClinVar 2026-10",
+                     "expects": {"dataset": ds, "operations": operations, "row_count": count, "key_set": keys}})
 
 
 def seed_elements():
     questions = [QUESTION, "Show P/LP interpretations", "Show one-star interpretations", "Show one-star submissions"]
-    yield "domain", {"id": DOMAIN, "label": "ClinVar human genetics",
+    yield "domain", {"name": DOMAIN, "label": "ClinVar human genetics",
                      "description": "Germline classifications and their supporting submissions in six CFTR and PAH records.",
                      "owners": {"business": ["a.patel"], "developer": ["j.doe"], "reviewer": ["r.kim"]},
                      "identifier_default": {"field": "variants.vcv_accession", "pattern": r"VCV\d{9}",
-                                            "example": "VCV000035839"}, "example_questions": questions}
+                                            "example": "VCV000035839"}, "ai_context": {"examples": questions}}
 
     with (BUNDLE / "conditions.csv").open(encoding="utf-8", newline="") as stream:
         aliases = {"C0010674": ["CF"], "C0031485": ["PKU"]}
@@ -89,47 +99,53 @@ def seed_elements():
         ("scv_class", "Submitted germline classification", classifications(True)),
         ("rcv_review", "Aggregate review status", reviews(False)), ("scv_review", "Submission review status", reviews(True)),
     ]:
-        yield "vocabulary", {"id": key, "label": label, "values": values}
+        yield mapping(key, label, values)
 
     vid, rcv = field("variation_id", "Variation ID"), field("rcv_accession", "RCV accession")
     cid = field("condition_id", "Condition identifier", "clinvar_conditions")
     agg = [field("classification", vocab="rcv_class"), field("review_status", vocab="rcv_review")]
-    variant = relationship("variant", "Classified variant", "variants", "variation_id")
-    parent = relationship("interpretation", "Parent interpretation", "interpretations", "rcv_accession")
-    condition = relationship("condition", "Listed condition", "conditions", "condition_id")
     yield dataset("variants", "Variants", "One ClinVar Variation ID", ["variation_id"],
                   [vid, field("vcv_accession", "VCV accession"), field("vcv_version"), field("gene", vocab="gene_symbols"),
-                   field("preferred_name"), field("variant_type")], ["variation_id", "vcv_accession", "gene", "preferred_name"],
-                  [relationship("has_interpretation", "Interpretation for a listed condition", "interpretation_members",
-                                "variation_id", many=True)])
+                   field("preferred_name"), field("variant_type")], ["variation_id", "vcv_accession", "gene", "preferred_name"])
     yield dataset("conditions", "Conditions", "One source-identified condition", ["condition_id"],
-                  [cid, field("preferred_name")], ["condition_id", "preferred_name"],
-                  [relationship("listed_in", "Interpretations listing this condition", "interpretation_members",
-                                "condition_id", many=True)])
+                  [cid, field("preferred_name")], ["condition_id", "preferred_name"])
     yield dataset("interpretations", "Interpretations", "One aggregate ClinVar condition record (RCV)", ["rcv_accession"],
-                  [rcv, field("rcv_version"), vid, *agg], ["rcv_accession", "variation_id", "classification", "review_status"],
-                  [variant, relationship("submissions", "Linked germline submissions", "submissions", "rcv_accession", many=True),
-                   relationship("members", "Conditions listed together", "interpretation_conditions", "rcv_accession", many=True)])
+                  [rcv, field("rcv_version"), vid, *agg], ["rcv_accession", "variation_id", "classification", "review_status"])
     yield dataset("interpretation_conditions", "Condition memberships", "One condition listed on one RCV",
-                  ["rcv_accession", "condition_id"], [rcv, cid], ["rcv_accession", "condition_id"], [parent, condition])
+                  ["rcv_accession", "condition_id"], [rcv, cid], ["rcv_accession", "condition_id"])
     yield dataset("submissions", "Submissions", "One submitted germline assertion (SCV)", ["scv_accession"],
                   [field("scv_accession", "SCV accession"), field("scv_version"), rcv, field("submitter"),
                    field("classification", vocab="scv_class"), field("review_status", vocab="scv_review")],
-                  ["scv_accession", "rcv_accession", "submitter", "classification", "review_status"], [parent])
+                  ["scv_accession", "rcv_accession", "submitter", "classification", "review_status"])
     yield dataset("interpretation_members", "Interpretations by condition",
                   "One aggregate interpretation and one member of its reported condition set",
                   ["rcv_accession", "condition_id"], [rcv, cid, vid, field("condition_name"), *agg],
-                  ["rcv_accession", "condition_id", "condition_name", "classification"], [parent, condition, variant], MEMBERS_SQL)
+                  ["rcv_accession", "condition_id", "condition_name", "classification"], MEMBERS_SQL)
+    # One relationship per join; queries use it from either side.
+    yield relationship("has_interpretation", "Interpretation for a listed condition", "interpretation_members",
+                       "variants", "variation_id", join_type="inner")
+    yield relationship("listed_in", "Interpretations listing this condition", "interpretation_members", "conditions",
+                       "condition_id", join_type="inner")
+    yield relationship("member_interpretation", "Parent interpretation", "interpretation_members", "interpretations",
+                       "rcv_accession")
+    yield relationship("variant", "Classified variant", "interpretations", "variants", "variation_id")
+    yield relationship("submissions", "Linked germline submissions", "submissions", "interpretations", "rcv_accession",
+                       join_type="inner")
+    yield relationship("members", "Conditions listed together", "interpretation_conditions", "interpretations",
+                       "rcv_accession", join_type="inner")
+    yield relationship("condition", "Listed condition", "interpretation_conditions", "conditions", "condition_id")
 
-    yield example("ex_cf_conflict", QUESTION, "variants", [{"qualify": {"relationship": "has_interpretation", "filters": [
-        {"field": "condition_id", "values": ["C0010674"]},
-        {"field": "classification", "values": ["Conflicting classifications of pathogenicity"]}]}}], 1, ["35839"])
+    yield example("ex_cf_conflict", QUESTION, "variants", [{"related": {"relationship": "has_interpretation",
+        "exists": True, "where": [
+            {"field": "condition_id", "op": "in", "values": ["C0010674"]},
+            {"field": "classification", "op": "in", "values": ["Conflicting classifications of pathogenicity"]}]}}],
+        1, ["35839"])
     for key, question, ds, column, literals, count in [
         ("ex_p_lp", questions[1], "interpretations", "classification", P_LP, 19),
         ("ex_rcv_review", questions[2], "interpretations", "review_status", ONE_STAR, 15),
         ("ex_scv_review", questions[3], "submissions", "review_status", ONE_STAR[:1], 100),
     ]:
-        yield example(key, question, ds, [{"filter": {"field": column, "values": literals}}], count)
+        yield example(key, question, ds, [{"filter": {"field": column, "op": "in", "values": literals}}], count)
 
 
 def workbench_samples():

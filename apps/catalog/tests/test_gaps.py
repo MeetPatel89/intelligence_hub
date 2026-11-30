@@ -15,7 +15,7 @@ from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import export_zip, parse_documents, read_upload, to_yaml
 
 Q_OH_AH = "Get licenses for producer A9906586 in Ohio with accident and health"
-COVERS = "dataset:licenses/relationships/covers_product_line"
+COVERS = "relationship:covers_product_line"
 DEV = {"X-User": "j.doe", "X-Role": "developer"}
 OWNER = {"X-User": "a.patel", "X-Role": "business_owner"}
 REVIEWER = {"X-User": "r.kim", "X-Role": "reviewer"}
@@ -62,37 +62,44 @@ def edit(kind: str, eid: str, mutate, title: str = "Edit") -> str:
 def test_certification_is_per_field_and_relationship_and_goes_stale():
     status = store.certification_status(store.published_model())
     assert status["dataset:licenses/fields/status"]["state"] == "certified"
-    assert status[COVERS]["state"] == "uncertified"  # the seeded mistake was never certified
-    assert status["dataset:licenses"]["parts"]["total"] == 9
+    assert status[COVERS]["state"] == "uncertified"  # never certified
+    assert status["dataset:licenses"]["parts"]["total"] == 7
 
-    # a value set the field relies on changes -> the field's meaning certification is stale, not removed
+    # a value mapping the field relies on changes -> the field's meaning certification is stale, not removed
     def add_suspended(v):
-        v["values"] = v["values"] + [{"id": "suspended", "label": "Suspended", "literals": ["S"]}]
+        v["values"] = v["values"] + [{"value": "S", "label": "Suspended"}]
         return v
-    publish(edit("vocabulary", "license_status", add_suspended))
+    publish(edit("value_mapping", "license_status", add_suspended))
     status = store.certification_status(store.published_model())
     field = status["dataset:licenses/fields/status"]
     assert field["state"] == "stale"
-    assert field["aspects"]["meaning"]["stale"] == ["Value set “License status”"]
+    assert field["aspects"]["meaning"]["stale"] == ["Value mapping “License status”"]
     assert field["aspects"]["implementation"]["stale"] == []
     store.certify("dataset", "licenses/fields/status", "meaning", "a.patel", "business_owner")
     assert store.certification_status(store.published_model())["dataset:licenses/fields/status"]["state"] == "certified"
 
 
 def test_publish_invalidates_only_the_changed_aspect_of_the_changed_part():
-    def change_uses(ds):
-        ds["relationships"] = [{**r, "uses": ["qualify"]} if r["id"] == "held_by" else r for r in ds["relationships"]]
-        return ds
-    publish(edit("dataset", "licenses", change_uses))
+    def drop_unmatched(rel):
+        rel["join_type"] = "inner"
+        return rel
+    publish(edit("relationship", "licenses_held_by", drop_unmatched))
     status = store.certification_status(store.published_model())
-    rel = status["dataset:licenses/relationships/held_by"]["aspects"]
+    rel = status["relationship:licenses_held_by"]["aspects"]
     assert rel["contract"] is None and rel["meaning"] and rel["implementation"]
-    assert status["dataset:licenses/fields/state"]["state"] == "certified"  # untouched sibling keeps its badge
+    assert status["dataset:licenses/fields/state"]["state"] == "certified"  # untouched part keeps its badge
+
+    def relabel_field(ds):
+        ds["fields"] = [{**f, "label": "Jurisdiction"} if f["name"] == "state" else f for f in ds["fields"]]
+        return ds
+    publish(edit("dataset", "licenses", relabel_field))
+    field = store.certification_status(store.published_model())["dataset:licenses/fields/state"]["aspects"]
+    assert field["meaning"] is None and field["implementation"]
 
 
 def test_health_reports_failing_elements():
     def break_identity(ds):
-        ds["identity"] = ["state"]
+        ds["primary_key"] = ["state"]
         return ds
     cs_id = edit("dataset", "licenses", break_identity)
     with TestClient(app) as client:
@@ -167,14 +174,14 @@ def test_answering_a_question_creates_a_proposal():
     out = store.answer_question(q1["id"], "One appointment of a producer with a carrier in a state", "a.patel")
     assert out["change_set_id"] == cs["id"] and out["proposals"][0]["channel"] == "answer"
     q2 = store.create_question(f"{ref}/fields/status", "j.doe", "business_owner", "What do A and T mean?",
-                               change_set_id=cs["id"], action={"type": "value_set"})
+                               change_set_id=cs["id"], action={"type": "value_mapping"})
     out = store.answer_question(q2["id"], "A = Active, T = Terminated", "a.patel")
-    assert [p["kind"] for p in out["proposals"]] == ["vocabulary", "dataset"]
+    assert [p["kind"] for p in out["proposals"]] == ["value_mapping", "dataset"]
     draft, _ = store.draft_model(cs["id"])
     ds = draft.dataset(opt["element_id"])
     assert ds["row_meaning"].startswith("One appointment")
-    vocab = draft.vocab(draft.field(ds["id"], "status")["values"])
-    assert [(v["label"], v["literals"]) for v in vocab["values"]] == [("Active", ["A"]), ("Terminated", ["T"])]
+    mapping = draft.field_mapping(ds["name"], "status")
+    assert [(v["value"], v["label"]) for v in mapping["values"]] == [("A", "Active"), ("T", "Terminated")]
     assert not [i for i in validate(draft) if i["level"] == "error"]
 
 
@@ -185,10 +192,10 @@ def test_export_puts_sql_in_files_and_import_reads_them_back():
     data = export_zip(model)
     names = zipfile.ZipFile(io.BytesIO(data)).namelist()
     assert "catalog/producer_licensing/sql/license_product_lines.sql" in names
-    assert "catalog/producer_licensing/sql/licenses.holder_type.sql" in names
+    assert "catalog/producer_licensing/sql/licenses.holder_type.ansi_sql.sql" in names
     ds_yaml = zipfile.ZipFile(io.BytesIO(data)).read(
-        "catalog/producer_licensing/datasets/license_product_lines.yaml").decode()
-    assert "sql: ../sql/license_product_lines.sql" in ds_yaml and "SELECT" not in ds_yaml
+        "catalog/producer_licensing/base_queries/license_product_lines.yaml").decode()
+    assert "source: ../sql/license_product_lines.sql" in ds_yaml and "SELECT" not in ds_yaml
 
     files, sql_files = read_upload("catalog.zip", data)
     for name, text in files:
@@ -204,7 +211,7 @@ def test_export_puts_sql_in_files_and_import_reads_them_back():
 
 def test_id_changed_in_yaml_is_flagged_as_rename_and_can_update_references():
     text = to_yaml("dataset", store.published_model().dataset("licenses"))
-    text = text.replace("- id: status\n", "- id: license_status\n")
+    text = text.replace("- name: status\n", "- name: license_status\n")
     cs = store.create_change_set("YAML", "j.doe")
     store.add_proposal(cs["id"], "dataset", "licenses", after=parse_documents(text)[0]["body"], channel="yaml")
     draft, _ = store.draft_model(cs["id"])
@@ -231,10 +238,11 @@ def test_explicit_rename_updates_every_reference():
     draft, _ = store.draft_model(res["change_set_id"])
     ds = draft.dataset("licenses")
     assert draft.field("licenses", "producer_key") and not draft.field("licenses", "holder_key")
-    assert draft.relationship("licenses", "held_by")["match"] == [["producer_key", "holder_key"]]
+    held_by = draft.relationship("licenses_held_by")
+    assert (held_by["from_columns"], held_by["to_columns"]) == (["producer_key"], ["holder_key"])
     assert draft.get("domain", "producer_licensing")["identifier_default"]["field"] == "licenses.producer_key"
-    ex = draft.get("verified_example", "ex_bare_identifier")
-    assert ex["expects"]["operations"] == [{"filter": {"field": "producer_key", "value": "A2345678"}}]
+    ex = draft.get("test", "ex_bare_identifier")
+    assert ex["expects"]["operations"] == [{"filter": {"field": "producer_key", "op": "in", "values": ["A2345678"]}}]
     assert ds["settings"]["default_columns"][-1] == "producer_key"
     assert not [i for i in validate(draft) if i["level"] == "error"]
     assert all(r["passed"] for r in run_examples(draft))
@@ -247,20 +255,26 @@ def test_promotion_strips_question_filters_and_offers_a_relationship():
     save = next(f for f in res["findings"] if f["kind"] == "save")
     labels = [o["label"] for o in save["options"]]
     assert labels[0].startswith("Save as reference query") and save["safe"]
-    promote = next(o for o in save["options"] if "query-backed dataset" in o["label"])
-    ds = promote["proposals"][0]["after"]
-    assert "A9906586" not in ds["source"]["sql"] and "'OH'" not in ds["source"]["sql"]
-    assert {"holder_key", "state"} <= {f["id"] for f in ds["fields"]}
-    assert next(f for f in ds["fields"] if f["id"] == "state")["values"] == "us_states"
+    promote = next(o for o in save["options"] if o["label"].startswith("Promote to a base query ("))
+    bq = promote["proposals"][0]
+    assert bq["kind"] == "base_query"
+    bq = bq["after"]
+    assert "A9906586" not in bq["source"] and "'OH'" not in bq["source"]
+    assert {"holder_key", "state"} <= {f["name"] for f in bq["fields"]}
+    assert next(f for f in bq["fields"] if f["name"] == "state")["value_mapping"] == "us_states"
 
-    as_rel = next(o for o in save["options"] if "query-backed relationship" in o["label"])
+    as_rel = next(o for o in save["options"] if "related to Licenses" in o["label"])
     cs = store.create_change_set("Promote", "j.doe")
     for prop in as_rel["proposals"]:
         store.add_proposal(cs["id"], prop["kind"], prop["element_id"], after=prop["after"], base=prop["base"],
                            use_base=True)
     draft, _ = store.draft_model(cs["id"])
-    rel = draft.dataset("licenses")["relationships"][-1]
-    assert rel["to"] == ds["id"] and rel["uses"] == ["qualify", "expand"] and rel["match"][0][0] == "license_id"
+    rel = next(r for r in draft.all("relationship") if bq["name"] in (r["from"], r["to"]))
+    # Several matching rows per license: Ossie's many side (`from`) is the base query.
+    assert (rel["from"], rel["to"], rel["cardinality"]) == (bq["name"], "licenses", "many_to_one")
+    assert rel["to_columns"] == ["license_id"]
+    answer = ask("licenses with accident and health", draft, "producer_licensing")
+    assert not answer.get("error")
     assert not [i for i in validate(draft) if i["level"] == "error"]
     assert not any(f["safe"] for f in res["findings"] if f["severity"] == "conflict")
 
@@ -276,7 +290,8 @@ def test_window_union_and_cte_are_reported():
     survivor = next(f for f in res["findings"] if f["kind"] == "survivor")
     assert "PRODUCER_USERID_C" in survivor["title"] and "tied" in survivor["evidence"][0]
     cte = next(f for f in res["findings"] if f["title"].startswith("CTE latest"))
-    assert cte["options"][0]["proposals"][0]["after"]["source"]["sql"].startswith("SELECT")
+    proposal = cte["options"][0]["proposals"][0]
+    assert proposal["kind"] == "base_query" and proposal["after"]["source"].startswith("SELECT")
 
     res = extract("""SELECT PRODUCER_USERID_C, STATE FROM PRODUCER_APPOINTMENTS
                      UNION ALL SELECT PRODUCER_USERID_C, LIC_JURIS_ID_C FROM PRODUCER_LICENSES""", model)
@@ -348,7 +363,7 @@ def test_compare_finds_the_cases_where_variants_disagree_and_makes_tests():
 def test_second_domain_has_its_own_datasets_defaults_and_examples():
     model = store.published_model()
     res = ask("Contracts for A2345678", model, "contracting")
-    assert res["plan"]["dataset"] == "contracts" and res["row_count"] == 2
+    assert res["query"]["dataset"] == "contracts" and res["row_count"] == 2
     assert [r["id"] for r in run_examples(model, "contracting")] == ["ex_contracts_for_producer"]
     res = extract('SELECT * FROM "PRODUCER_APPOINTMENTS"', model, domain="contracting")
     assert res["findings"][0]["options"][0]["proposals"][0]["after"]["domain"] == "contracting"
@@ -382,12 +397,14 @@ def test_technical_catalog_reports_publication_per_domain():
 
 def test_session_override_changes_one_answer_and_is_not_saved():
     model = store.published_model()
-    res = ask(Q_OH_AH, model, overrides=[{"element": COVERS, "keep_unmatched": False}])
-    assert res["row_count"] == 2 and any("Session override" in n for n in res["notes"])
+    res = ask(Q_OH_AH, model, overrides=[{"element": COVERS, "use": "expand"}])
+    assert res["row_count"] == 5 and any("Session override" in n for n in res["notes"])
     assert "session override" in next(s for s in res["steps"] if s["kind"] == "relationship")["text"]
-    res = ask(Q_OH_AH, model, overrides=[{"element": COVERS, "use": "qualify"}])
-    assert res["row_count"] == 5 and any("does not allow" in n for n in res["notes"])  # cannot exceed the model
-    assert ask(Q_OH_AH, model)["row_count"] == 5
+    res = ask(Q_OH_AH, model, overrides=[{"element": COVERS, "use": "expand", "keep_unmatched": False}])
+    assert res["row_count"] == 2 and any("drop rows with no match" in n for n in res["notes"])
+    res = ask(Q_OH_AH, model, overrides=[{"element": COVERS, "use": "exclude"}])
+    assert res["query"]["related"][0]["exists"] is False and res["row_count"] == 3
+    assert ask(Q_OH_AH, model)["row_count"] == 2
 
 
 def test_requested_changes_block_publishing_until_waived():
@@ -407,11 +424,10 @@ def test_requested_changes_block_publishing_until_waived():
 
 
 def test_rejected_proposal_becomes_a_counterexample_and_old_decisions_are_flagged():
-    def drop_unmatched(ds):
-        ds["relationships"] = [{**r, "keep_unmatched": False} if r["id"] == "covers_product_line" else r
-                               for r in ds["relationships"]]
-        return ds
-    cs_id = edit("dataset", "licenses", drop_unmatched)
+    def drop_synonym(vm):
+        vm["values"] = [{**v, "synonyms": []} if v["value"] == "AH" else v for v in vm["values"]]
+        return vm
+    cs_id = edit("value_mapping", "product_line", drop_synonym)
     pid = store.list_proposals(cs_id)[0]["id"]
     store.decide_proposal(pid, "reject", "r.kim", "reviewer", "Detail reports need every license")
     with TestClient(app) as client:
@@ -419,23 +435,23 @@ def test_rejected_proposal_becomes_a_counterexample_and_old_decisions_are_flagge
                            json={"question": "Licenses in Pennsylvania"}).json()
         assert same["differs"] is False
         made = client.post(f"/api/proposals/{pid}/counterexample", headers=REVIEWER, json={"question": Q_OH_AH}).json()
-    assert made["differs"] and (made["now"], made["with_rejected_change"]) == (5, 2)
+    assert made["differs"] and (made["now"], made["with_rejected_change"]) == (2, 5)
     assert made["proposal"]["after"]["origin"] == f"rejected:{pid}"
 
-    decisions = store.list_decisions(COVERS)
+    decisions = store.list_decisions("value_mapping:product_line")
     assert not any(d["element_changed"] for d in decisions if d["type"] == "rejected")
 
-    def add_qualify(ds):
-        ds["relationships"] = [{**r, "uses": ["expand", "qualify"]} if r["id"] == "covers_product_line" else r
-                               for r in ds["relationships"]]
-        return ds
-    publish(edit("dataset", "licenses", add_qualify))
-    decisions = store.list_decisions(COVERS)
+    def add_synonym(vm):
+        vm["values"] = [{**v, "synonyms": [*v["synonyms"], "health"]} if v["value"] == "AH" else v
+                        for v in vm["values"]]
+        return vm
+    publish(edit("value_mapping", "product_line", add_synonym))
+    decisions = store.list_decisions("value_mapping:product_line")
     assert all(d["element_changed"] for d in decisions if d["type"] == "rejected")
 
 
 def test_reporter_sees_that_their_report_was_resolved():
-    wrong = ask(Q_OH_AH, store.published_model())
+    wrong = ask(Q_OH_AH, store.published_model(), overrides=[{"element": COVERS, "use": "expand"}])
     step = next(i for i, s in enumerate(wrong["steps"]) if s["kind"] == "relationship")
     with TestClient(app) as client:
         viewer = {"X-User": "m.chen", "X-Role": "viewer"}
@@ -449,4 +465,4 @@ def test_reporter_sees_that_their_report_was_resolved():
         mine = next(c for c in client.get("/api/corrections").json() if c["id"] == corr["id"])
         assert mine["status"] == "resolved" and mine["resolved_version"] == 2 and not mine["acknowledged"]
         assert client.post(f"/api/corrections/{corr['id']}/ack", headers=viewer).json()["acknowledged"]
-    assert refs.parse(COVERS) == ("dataset", "licenses", "relationships", "covers_product_line")
+    assert refs.parse(COVERS) == ("relationship", "covers_product_line", None, None)

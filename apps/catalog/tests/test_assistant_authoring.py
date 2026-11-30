@@ -26,7 +26,7 @@ def test_field_context_loads_definition_certification_dependencies_and_exact_mem
     assert "Keep pending renewal separate" in built["context"]
     assert "Sibling-only jurisdiction rule" not in built["context"]
     assert '"state":"certified"' in built["context"]
-    assert "Required dependency vocabulary:license_status" in built["sections"]
+    assert "Required dependency value_mapping:license_status" in built["sections"]
     assert "parent contract" in built["context"]
     assert not built["budget"]["blocked"]
     assert built["budget"]["used"] <= built["budget"]["limit"]
@@ -48,7 +48,7 @@ def test_long_conversation_keeps_current_turn_and_required_data_with_bounded_his
                for i in range(20)] + [{"role": "user", "content": "Explain current status mappings"}]
     built = assistant.build_context(STATUS, None, store.published_model(), DEV, history)
     assert built["messages"][-1] == history[-1]
-    assert "Required dependency vocabulary:license_status" in built["sections"]
+    assert "Required dependency value_mapping:license_status" in built["sections"]
     assert built["budget"]["used"] <= built["budget"]["limit"]
     assert built["budget"]["history_summarized"] or any("Conversation history" in s for s in built["budget"]["omitted"])
     assert len(built["messages"]) < len(history)
@@ -171,7 +171,7 @@ def test_text_only_model_uses_offline_tools_and_planning():
 
 def test_lexical_retrieval_scopes_domain_and_finds_aliases():
     model = store.published_model()
-    hits = retrieval.search(model, "accident and health", domain="producer_licensing", kinds=["vocabulary"])["hits"]
+    hits = retrieval.search(model, "accident and health", domain="producer_licensing", kinds=["value_mapping"])["hits"]
     assert any("AH" in h["summary"] for h in hits)
     scoped = retrieval.search(model, "contract", domain="producer_licensing")
     assert all("contracting" not in h["domains"] or "producer_licensing" in h["domains"] for h in scoped["hits"])
@@ -182,22 +182,22 @@ def test_hybrid_index_reuses_vectors_and_tracks_draft_changes_and_deletions():
     model = store.published_model()
 
     def search():
-        return retrieval.search(model, "status", domain="producer_licensing", kinds=["vocabulary"])
+        return retrieval.search(model, "status", domain="producer_licensing", kinds=["value_mapping"])
 
     with ai.use(ai.Services(embedder=fake, store=InMemoryVectorStore())):
         first = search()
-        assert first["mode"] == "hybrid" and first["hits"][0]["ref"] == "vocabulary:license_status"
+        assert first["mode"] == "hybrid" and first["hits"][0]["ref"] == "value_mapping:license_status"
         count = len(fake.calls)
         search()
         assert fake.calls[count:] == [(("status",), "query")]
-        model.vocab("license_status")["description"] = "New status definition"
+        model.value_mapping("license_status")["description"] = "New status definition"
         count = len(fake.calls)
         search()
         assert len(fake.calls[count:]) == 2
         assert len(fake.calls[-1][0]) == 1 and "New status definition" in fake.calls[-1][0][0]
-        model.put("vocabulary", "license_status", None)
+        model.put("value_mapping", "license_status", None)
         final = search()
-        assert not any(h["ref"] == "vocabulary:license_status" for h in final["hits"])
+        assert not any(h["ref"] == "value_mapping:license_status" for h in final["hits"])
 
 
 def test_embedding_failure_falls_back_without_exposing_provider_error():
@@ -214,9 +214,9 @@ def test_vector_retrieval_can_find_a_definition_without_lexical_overlap():
     embedder = FakeEmbedder(lambda text: (1, 0) if text == "eligibility classification" or
                             "license_status" in text else (0, 1))
     with ai.use(ai.Services(embedder=embedder, store=InMemoryVectorStore())):
-        result = retrieval.search(store.published_model(), "eligibility classification", kinds=["vocabulary"])
+        result = retrieval.search(store.published_model(), "eligibility classification", kinds=["value_mapping"])
     assert result["mode"] == "hybrid"
-    hit = next(h for h in result["hits"] if h["ref"] == "vocabulary:license_status")
+    hit = next(h for h in result["hits"] if h["ref"] == "value_mapping:license_status")
     assert hit["lexical_score"] == 0 and hit["vector_score"] == 1
 
 
@@ -253,7 +253,7 @@ def test_question_metrics_distinguish_answered_open_and_abandoned():
 def test_proposal_metrics_count_review_and_actual_edits_separately():
     cs = store.create_change_set("Descriptions", "j.doe")["id"]
     ds = store.published_model().dataset("licenses")
-    next(f for f in ds["fields"] if f["id"] == "status")["description"] = ""
+    next(f for f in ds["fields"] if f["name"] == "status")["description"] = ""
     store.add_proposal(cs, "dataset", "licenses", after=ds)
     result = assistant.chat([{"role": "user", "content": "describe fields"}], {"kind": "dataset", "id": "licenses"}, cs, DEV)
     pid = result["proposals"][0]["id"]

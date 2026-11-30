@@ -60,7 +60,7 @@ def test_explicit_openai_selector_uses_responses_with_legacy_credentials():
         assert calls[1]["input"][-1]["type"] == "function_call_output"
         assert calls[1]["input"][-1]["call_id"] == "call_1"
         planned = planner.plan_llm("List license statuses", store.published_model(), None, [])
-        assert planned["planner"] == "llm" and planned["plan"].columns == ["status"]
+        assert planned["planner"] == "llm" and planned["query"].columns == ["status"]
         assert calls[2]["text"] == {"format": {"type": "json_object"}}
     transport.close()
 
@@ -175,6 +175,6 @@ def test_persistent_retrieval_across_restarts_and_endpoint_change(tmp_path):
         settings = Settings.from_env(env | {"OPENAI_BASE_URL": f"https://{host}.invalid/v1"})
         calls.clear()
         with open_services(settings, directory=tmp_path, transport=transport):
-            assert retrieval.search(model, "status", kinds=["vocabulary"])["mode"] == "hybrid"
+            assert retrieval.search(model, "status", kinds=["value_mapping"])["mode"] == "hybrid"
         assert len(calls) == requests
     transport.close()

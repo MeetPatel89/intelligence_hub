@@ -5,42 +5,32 @@ import json
 from sqlalchemy.exc import SQLAlchemyError
 
 from ihub_retrieval import Document, search as search_documents, terms
-from . import accounting, ai, refs
+from . import accounting, ai, cards, refs
 from .db import source_schema
 from .model import Model
+from .models import TABULAR
 
 
 def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
+    """One search document per object, field and source table. Text is the object's agent card."""
     docs = []
-    vocab_domains: dict[str, set[str]] = {}
-    for ds in model.datasets():
-        for f in ds["fields"]:
-            if f.get("values"):
-                vocab_domains.setdefault(f["values"], set()).add(ds["domain"])
 
-    def add(ref, kind, body, domains, label=None):
-        text = json.dumps(body, ensure_ascii=False, sort_keys=True)
-        docs.append({"ref": ref, "kind": kind, "label": label or body.get("label") or body.get("question")
-                     or body.get("id", ref), "domains": sorted(domains), "text": text})
+    def add(ref, kind, text, domains, label):
+        docs.append({"ref": ref, "kind": kind, "label": label, "domains": sorted(domains), "text": text})
 
     for kind, items in model.elements.items():
         for eid, body in sorted(items.items()):
             domains = {body["domain"]} if body.get("domain") else {eid} if kind == "domain" else set()
-            if kind == "vocabulary":
-                domains = vocab_domains.get(eid, set())
-            indexed = body
-            if kind == "reference_query" and (definition := body.get("definition")):
-                indexed = {k: body[k] for k in ("id", "question", "domain")}
-                indexed.update({k: definition.get(k) for k in ("questions", "scope", "dependencies", "mode", "tags")})
-            add(refs.make(kind, eid), kind, indexed, domains)
-            if kind == "dataset":
-                for sub, name in (("fields", "field"), ("relationships", "relationship")):
-                    for child in body[sub]:
-                        add(refs.make(kind, eid, sub, child["id"]), name,
-                            {"dataset": body["label"], **child}, domains, f"{body['label']} › {child['label']}")
+            label = body.get("label") or body.get("question") or eid
+            add(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label)
+            if kind in TABULAR:
+                for f in body["fields"]:
+                    add(refs.make(kind, eid, "fields", f["name"]), "field", cards.field_card(model, body, f),
+                        domains, f"{body['label']} › {f['label']}")
     for table in source_schema() if tables is None else tables:
-        domains = {ds["domain"] for ds in model.datasets() if ds["source"].get("table") == table["name"]}
-        add(f"technical:{table['name']}", "technical", table, domains, table["name"])
+        domains = {ds["domain"] for ds in model.tables() if ds["source"].split(".")[-1] == table["name"]}
+        text = json.dumps(table, ensure_ascii=False, sort_keys=True)
+        add(f"technical:{table['name']}", "technical", text, domains, table["name"])
     return docs
 
 

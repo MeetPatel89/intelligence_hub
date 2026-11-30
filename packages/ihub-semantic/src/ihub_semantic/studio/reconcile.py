@@ -6,7 +6,7 @@ from copy import deepcopy
 
 from .. import config, refs
 from ..model import Model
-from ..models import normalize
+from ..models import element_id, normalize
 from .analysis import Analysis, fingerprint
 from .contracts import Detail
 from .modeling import Candidates, lower, recipe_inputs
@@ -34,7 +34,7 @@ def reconcile(session, items, published: Model):
             return
         kind, _, section, _ = refs.parse(ref)
         f = findings.setdefault(ref, {
-            "ref": ref, "label": doc.get("label") or doc.get("question") or doc["id"],
+            "ref": ref, "label": doc.get("label") or doc.get("question") or element_id(doc),
             "type": doc.get("contract", {}).get("kind") or refs.SUB_KINDS.get(section, kind),
             "layer": "business" if kind in ("concept", "domain") else "logical", "queries": [],
             "evidence": {"directly_observed": not inferred, "schema_verified": kind != "concept",
@@ -60,7 +60,7 @@ def reconcile(session, items, published: Model):
             queries[qid]["definition"].update(mode="evidence_only", implementation=None, inputs={})
 
     if not published.get("domain", domain):
-        c.put("domain", {"id": domain, "label": context["domain_label"] or domain})
+        c.put("domain", {"name": domain, "label": context["domain_label"] or domain})
 
     for item in items:
         artifact, sql, questions = item["artifact"], item["sql"], item["questions"]
@@ -164,17 +164,16 @@ def reconcile(session, items, published: Model):
     # Reuse the explicit CASE mapping as supporting evidence for related literal comparisons.
     # Eligibility still compares the original source literal.
     for field, vocab_ids in mappings.items():
-        linked = c.model.field(*field).get("values")
-        if linked and c.model.vocab(linked):
+        linked = c.model.field(*field).get("value_mapping")
+        if linked and c.model.value_mapping(linked):
             vocab_ids.add(linked)
         labels = defaultdict(set)
         for vid in vocab_ids:
-            for value in c.model.vocab(vid)["values"]:
-                for code in value["literals"]:
-                    labels[code].add(value["label"])
+            for value in c.model.value_mapping(vid)["values"]:
+                labels[str(value["value"])].add(value["label"])
         disagreements = {code: names for code, names in labels.items() if len(names) > 1}
         if disagreements:
-            affected = ["vocabulary:" + vid for vid in sorted(vocab_ids)]
+            affected = ["value_mapping:" + vid for vid in sorted(vocab_ids)]
             qids = {q for ref in affected if ref in findings for q in findings[ref]["queries"]}
             if qids:
                 detail = "Observed meanings differ for " + ", ".join(f"{code} ({', '.join(sorted(names))})" for code, names in sorted(disagreements.items()))
@@ -190,9 +189,9 @@ def reconcile(session, items, published: Model):
         for rule in scopes.get(field, []):
             members = {v["text"] for v in refs.body_of(c.model, rule)["contract"]["members"]}
             for vid in vocab_ids:
-                codes = {x for v in c.model.vocab(vid)["values"] for x in v["literals"]}
+                codes = {str(v["value"]) for v in c.model.value_mapping(vid)["values"]}
                 if members <= codes:
-                    ref = "vocabulary:" + vid
+                    ref = "value_mapping:" + vid
                     for qid in findings[rule]["queries"]:
                         query_refs[qid].add(ref)
                         finding(ref, qid)
@@ -268,7 +267,7 @@ def reconcile(session, items, published: Model):
     grouped = defaultdict(list)
     for qid, obs in inferred:
         bindings = sorted(ref for ref in query_refs[qid] if ref.startswith("dataset:") and "/" not in ref and
-                          c.model.dataset(ref[8:])["source"]["table"].casefold() in {a.casefold() for a in obs["assets"]})
+                          c.model.dataset(ref[8:])["source"].split(".")[-1].casefold() in {a.casefold() for a in obs["assets"]})
         target = obs.get("target") or ""
         if (obs["candidate"] in ("concept", "property") and "/fields/" in target and target in query_refs[qid]
                 and target.split("/")[0] in bindings):

@@ -1,8 +1,9 @@
-"""Turn a business question into a typed Plan.
+"""Turn a business question into a typed semantic query (see semantic_query.py).
 
 The rule-based planner is deliberately simple and deterministic: it resolves dataset names, identifier
-tokens (via the domain's identifier default), and vocabulary values/aliases. An optional LLM planner
-produces the same Plan type; both go through the same compiler validation.
+tokens (via the domain's identifier default), and value-mapping labels and synonyms. An optional LLM
+planner proposes the same typed query; both go through the same compiler validation, and neither
+writes SQL.
 """
 
 from __future__ import annotations
@@ -14,9 +15,9 @@ from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
 from . import accounting, ai
 from .budgets import BudgetStop
-from .compiler import Aggregate, Filter, Plan, PlanError, RelStep, compile_plan
-from .describe import USE_SHORT
-from .model import Model
+from .compiler import PlanError, compile_query
+from .model import Model, value_groups
+from .semantic_query import Filter, Related, RowCount, RowsQuery, schema_text
 
 NEGATION = re.compile(r"\b(without|no|not|excluding|except)\b[\w\s]{0,20}$", re.I)
 COUNT = re.compile(r"\b(how many|count|number of)\b", re.I)
@@ -24,7 +25,7 @@ COUNT = re.compile(r"\b(how many|count|number of)\b", re.I)
 
 def _terms(ds: dict) -> list[str]:
     label = ds["label"].lower()
-    terms = {label, ds["id"].replace("_", " ")}
+    terms = {label, ds["name"].replace("_", " ")}
     if label.endswith("s"):
         terms.add(label[:-1])
     return sorted(terms, key=len, reverse=True)
@@ -42,39 +43,45 @@ def _choose_dataset(question: str, datasets: list[dict]) -> dict | None:
 
 
 def _vocabulary_matches(question, model, base, consumed):
-    """Resolve the longest terms first. A label covers its entire set and a source literal covers itself."""
+    """Resolve the longest terms first. A label covers every code that carries it; a code covers itself.
+
+    Yields (relationship name or None for the base, field, matched codes, all codes of the label,
+    negated, explanation)."""
     cands = []
-    scopes = [(None, base)] + [(r["id"], model.dataset(r["to"])) for r in base["relationships"]]
+    scopes = [(None, base)] + [(r["name"], model.dataset(other)) for r, other in model.relationships_of(base["name"])]
     for scope, ds in scopes:
         if not ds:
             continue
         for f in ds["fields"]:
-            vocab = model.vocab(f.get("values"))
-            if not vocab:
+            mapping = model.value_mapping(f.get("value_mapping"))
+            if not mapping:
                 continue
-            for v in vocab["values"]:
-                if not v["literals"]:
-                    continue
-                for phrase in [v["label"], *v.get("aliases", [])]:
-                    cands.append((phrase, False, scope, f["id"], v["literals"], v))
-                for literal in v["literals"]:
-                    if len(literal) >= 2:
-                        cands.append((literal, True, scope, f["id"], [literal], v))
+            groups = value_groups(mapping)
+            synonyms: dict[str, set[str]] = {}
+            for v in mapping["values"]:
+                synonyms.setdefault(v["label"], set()).update(v.get("synonyms", []))
+            for label, codes in groups.items():
+                codes = [str(c) for c in codes]
+                for phrase in [label, *sorted(synonyms[label])]:
+                    cands.append((phrase, False, scope, f["name"], codes, codes, label))
+                for code in codes:
+                    if len(code) >= 2:
+                        cands.append((code, True, scope, f["name"], [code], codes, label))
     cands.sort(key=lambda c: (-len(c[0]), c[2] is not None))
-    for phrase, case_sensitive, scope, field_id, literals, value in cands:
+    for phrase, case_sensitive, scope, field_name, literals, group, label in cands:
         flags = 0 if case_sensitive else re.I
         for m in re.finditer(rf"(?<![\w&]){re.escape(phrase)}(?![\w&])", question, flags):
             if any(m.start() < end and m.end() > start for start, end in consumed):
                 continue
             consumed.append((m.start(), m.end()))
             negated = bool(NEGATION.search(question[: m.start()]))
-            how = f'"{m.group(0)}" → {value["label"]} ({", ".join(literals)})'
-            yield scope, field_id, literals, value["literals"], negated, how
+            how = f'"{m.group(0)}" → {label} ({", ".join(literals)})'
+            yield scope, field_name, literals, group, negated, how
 
 
 def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -> dict:
     domain = model.get("domain", domain_id or model.default_domain() or "") or {}
-    datasets = model.datasets(domain.get("id")) if domain else model.datasets()
+    datasets = model.datasets(domain.get("name")) if domain else model.datasets()
     base = _choose_dataset(question, datasets)
     if not base:
         raise PlanError("No datasets are published in this domain yet")
@@ -83,6 +90,7 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -
 
     base_filters: dict[tuple[str, bool], Filter] = {}
     rel_filters: dict[tuple[str, bool], list[Filter]] = {}
+    related = model.relationships_of(base["name"])
 
     def add_filter(scope: str | None, field_id: str, literal: str, negated: bool, how: str | None):
         if scope is None:
@@ -109,23 +117,23 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -
             before = question[max(0, m.start() - 30): m.start()].lower()
             named = next(
                 (f for f in base["fields"]
-                 if f["label"].lower() in before and not f.get("values")),
+                 if f["label"].lower() in before and not f.get("value_mapping")),
                 None,
             )
             consumed.append((m.start(), m.end()))
             if named:
-                add_filter(None, named["id"], tok, False, f"named in question: {named['label']}")
+                add_filter(None, named["name"], tok, False, f"named in question: {named['label']}")
                 notes.append(f'Interpreted "{tok}" as {named["label"]} because the question names it.')
                 continue
             ds_id, field_id = ident["field"].split(".", 1)
-            if ds_id == base["id"]:
+            if ds_id == base["name"]:
                 label = model.field(ds_id, field_id)["label"]
                 add_filter(None, field_id, tok, False, f"bare identifier → domain default: {label}")
                 notes.append(f'Interpreted "{tok}" as {label} (domain default for bare identifiers).')
             else:
-                rel = next((r for r in base["relationships"] if r["to"] == ds_id), None)
+                rel = next((r for r, other in related if other == ds_id), None)
                 if rel:
-                    add_filter(rel["id"], field_id, tok, False, "bare identifier → domain default")
+                    add_filter(rel["name"], field_id, tok, False, "bare identifier → domain default")
                 else:
                     notes.append(f'Could not apply identifier default to "{tok}" from {base["label"]}.')
 
@@ -134,19 +142,9 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -
         for literal in literals:
             add_filter(scope, field_id, literal, negated, how)
 
-    # 3. relationship uses
-    relations = []
-    for (rel_id, negated), filters in rel_filters.items():
-        rel = next(r for r in base["relationships"] if r["id"] == rel_id)
-        prefs = ["exclude"] if negated else ["qualify", "expand", "enrich"]
-        use = next((u for u in prefs if u in rel["uses"]), None)
-        if not use:
-            notes.append(f"“{rel['label']}” allows {', '.join(USE_SHORT[u] for u in rel['uses'])} only; "
-                         f"could not apply this condition.")
-            continue
-        if use != prefs[0]:
-            notes.append(f"“{rel['label']}” does not allow {USE_SHORT[prefs[0]]}; used {USE_SHORT[use]} instead.")
-        relations.append(RelStep(relationship=rel_id, use=use, filters=filters))
+    # 3. conditions on related datasets keep (or, when negated, drop) rows that have a match
+    relations = [Related(relationship=rel_name, exists=not negated, where=filters)
+                 for (rel_name, negated), filters in rel_filters.items()]
 
     # 4. aggregation
     aggregate = None
@@ -156,46 +154,30 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -
         if m:
             phrase = m.group(1).strip().lower()
             f = next((f for f in base["fields"]
-                      if phrase in (f["label"].lower(), f["id"].replace("_", " "))
+                      if phrase in (f["label"].lower(), f["name"].replace("_", " "))
                       or f["label"].lower().endswith(phrase)), None)
             if f:
-                group_by.append(f["id"])
+                group_by.append(f["name"])
             else:
                 notes.append(f'Could not find a field for "by {phrase}".')
-        aggregate = Aggregate(group_by=group_by)
+        aggregate = RowCount(group_by=group_by)
 
-    plan = Plan(dataset=base["id"], filters=list(base_filters.values()), relations=relations, aggregate=aggregate)
-    return {"plan": plan, "notes": notes, "planner": "rules"}
+    query = RowsQuery(dataset=base["name"], filters=list(base_filters.values()), related=relations, count=aggregate)
+    return {"query": query, "notes": notes, "planner": "rules"}
 
 
 def _catalog_brief(model: Model, domain_id: str | None) -> str:
-    lines = []
-    dom = model.get("domain", domain_id) if domain_id else None
-    if dom and dom.get("identifier_default"):
-        lines.append(f"Bare identifiers matching /{dom['identifier_default']['pattern']}/ mean "
-                     f"{dom['identifier_default']['field']}.")
-    for ds in model.datasets(domain_id):
-        lines.append(f"DATASET {ds['id']} ({ds['label']}): {ds['row_meaning']}")
-        for f in ds["fields"]:
-            vocab = model.vocab(f.get("values"))
-            vals = ""
-            if vocab:
-                vals = " values: " + "; ".join(f"{v['label']}={v['literals']}" for v in vocab["values"])
-            lines.append(f"  field {f['id']} ({f['label']}){vals}")
-        for r in ds["relationships"]:
-            lines.append(f"  relationship {r['id']} -> {r['to']} uses={r['uses']} cardinality={r['cardinality']}")
-    return "\n".join(lines)
+    from .cards import catalog_brief
+    return catalog_brief(model, domain_id)
 
 
 def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[dict]) -> dict:
     system = (
-        "You convert business questions into a JSON query plan over a semantic catalog. "
-        "Use only dataset, field, relationship ids and source literals listed. Relationship uses must be "
-        "one of the relationship's allowed uses. Filters on related datasets go inside the relation step. "
-        'Schema: {"dataset": str, "filters": [{"field": str, "op": "in"|"not_in"|"is_null"|"not_null", '
-        '"values": [str]}], "relations": [{"relationship": str, "use": "qualify"|"exclude"|"enrich"|"expand", '
-        '"filters": [...]}], "columns": [str], "aggregate": null | {"count": true, "group_by": [str]}}. '
-        "Respond with the JSON object only."
+        "You convert business questions into a typed semantic query over a catalog. Never write SQL. "
+        "Use only the dataset, field and relationship names and the stored codes listed. Use `related` to keep "
+        "rows that have (exists: true) or have no (exists: false) a match across a relationship, and `include` "
+        "only to show the related rows' columns. Filters on a related dataset go in that step's `where`. "
+        f"Schema: {schema_text()}. Respond with the JSON object only."
     )
     shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
     user = f"Catalog:\n{_catalog_brief(model, domain_id)}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"
@@ -208,34 +190,36 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
         messages = (Message.from_text("user", system + "\n\n" + user),)
     with accounting.run("planner", domain=domain_id) as meter:
         text = meter.complete(ChatRequest(messages, json_output=True)).message.text
-    plan = Plan.model_validate(json.loads(text))
-    base = model.dataset(plan.dataset)
+    query = RowsQuery.model_validate(json.loads(text))
+    base = model.dataset(query.dataset)
     if base:
         # The catalog decides which raw codes a named value covers, including
         # case-sensitive raw literals. Keep other LLM-inferred constraints.
         matches = list(_vocabulary_matches(question, model, base, []))
-        scopes = [(None, False, plan.filters)] + [(r.relationship, r.use == "exclude", r.filters) for r in plan.relations]
+        scopes = [(None, False, query.filters)] + [(r.relationship, not r.exists, r.where) for r in query.related] + [
+            (i.relationship, False, i.where) for i in query.include]
         for scope, excluded, filters in scopes:
             for f in filters:
                 if f.op not in ("in", "not_in"):
                     continue
                 negated_filter = not excluded if f.op == "not_in" else excluded
+                values = [str(v) for v in f.values]
                 replacements = [(literals, group) for owner, field, literals, group, negated, _ in matches
                                 if (owner, field, negated) == (scope, f.field, negated_filter)
-                                and set(f.values).intersection(group)]
+                                and set(values).intersection(group)]
                 if replacements:
                     covered = {v for _, group in replacements for v in group}
                     codes = [v for literals, _ in replacements for v in literals]
-                    f.values = list(dict.fromkeys(codes + [v for v in f.values if v not in covered]))
-    compile_plan(plan, model)
-    return {"plan": plan, "notes": ["Planned by LLM; validated by the compiler."], "planner": "llm"}
+                    f.values = list(dict.fromkeys(codes + [v for v in values if v not in covered]))
+    compile_query(query, model)
+    return {"query": query, "notes": ["Planned by LLM; validated by the compiler."], "planner": "llm"}
 
 
 def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False) -> dict:
     chat_model = ai.current().chat
     if prefer_llm and chat_model and chat_model.capabilities.json_output:
         try:
-            examples = [e for e in model.all("verified_example") if not domain_id or e["domain"] == domain_id]
+            examples = [e for e in model.all("test") if not domain_id or e["domain"] == domain_id]
             return plan_llm(question, model, domain_id, examples)
         except BudgetStop as exc:
             res = plan_rule_based(question, model, domain_id)

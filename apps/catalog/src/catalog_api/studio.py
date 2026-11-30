@@ -10,7 +10,7 @@ from ihub_semantic import ai, config, refs, store
 from ihub_semantic.describe import describe_change
 from ihub_semantic.diff import diff
 from ihub_semantic.studio import drafts, persistence as db, workflow
-from ihub_semantic.studio.contracts import dependencies
+from ihub_semantic.deps import dependencies
 from .auth import editor
 
 router = APIRouter(prefix="/api/studio", tags=["Knowledge Studio"], dependencies=[Depends(editor)])
@@ -137,12 +137,12 @@ def neighborhood(model, ref):
     if not body:
         return []
     if section == "fields":
-        return ["dataset:" + eid] + (["vocabulary:" + body["values"]] if body.get("values") else [])
-    if section == "relationships":
-        return ["dataset:" + eid, "dataset:" + body["to"]]
-    if kind == "dataset" and body["source"].get("table"):
-        return ["technical:" + body["source"]["table"]]
-    return dependencies(kind, body)
+        return [f"{kind}:{eid}"] + ([f"value_mapping:{body['value_mapping']}"] if body.get("value_mapping") else [])
+    if kind == "relationship":
+        return [model.ref(body["from"]), model.ref(body["to"])]
+    if kind == "dataset":
+        return ["technical:" + body["source"].split(".")[-1]]
+    return [d for d in dependencies(model, kind, body) if not d.startswith("domain:")]
 
 
 @router.get("/object")
@@ -200,7 +200,7 @@ def library(q: str = "", domain: str | None = None, kind: str | None = None, mod
             offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100)):
     model = store.get_model(cs_id)
     rows = []
-    for k in ("reference_query", "concept", "rule", "dataset", "vocabulary"):
+    for k in ("reference_query", "concept", "rule", "dataset", "base_query", "relationship", "value_mapping"):
         if kind and k != kind:
             continue
         for body in model.all(k):
@@ -209,13 +209,15 @@ def library(q: str = "", domain: str | None = None, kind: str | None = None, mod
             d = body.get("definition") or {}
             if mode and d.get("mode", "evidence_only") != mode:
                 continue
-            label = body.get("label") or body.get("question") or body["id"]
-            text = [label, body.get("description", ""), *d.get("questions", []), *d.get("dependencies", []),
+            eid = body.get("name") or body["id"]
+            label = body.get("label") or body.get("question") or eid
+            text = [label, eid, body.get("description", ""), *d.get("questions", []), *d.get("dependencies", []),
                     d.get("scope", ""), d.get("connection", ""), *body.get("aliases", []),
+                    *((body.get("ai_context") or {}).get("synonyms", [])),
                     *((refs.body_of(model, r) or {}).get("label", "") for r in d.get("dependencies", []))]
             if q and q.casefold() not in " ".join(text).casefold():
                 continue
-            rows.append({"ref": f"{k}:{body['id']}", "type": (body.get("contract") or {}).get("kind", k), "label": label,
+            rows.append({"ref": f"{k}:{eid}", "type": (body.get("contract") or {}).get("kind", k), "label": label,
                          "mode": d.get("mode", "evidence_only") if k == "reference_query" else None})
     rows.sort(key=lambda r: (r["label"].casefold(), r["ref"]))
     return {"total": len(rows), "rows": rows[offset:offset+limit]}

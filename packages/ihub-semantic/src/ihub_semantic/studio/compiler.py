@@ -5,7 +5,7 @@ import re
 from sqlglot import exp
 
 from .. import config, refs
-from ..model import Model
+from ..model import Model, field_column
 from .contracts import (
     Column, ColumnCount, CountMetric, Detail, Equality, MappedColumn, MatchingRule, MatchUse, Membership,
     QueryDefinition, Rule, SqlValue, TupleMetric, ValueFilter,
@@ -31,28 +31,28 @@ class Compiler:
         return exp.to_identifier(name, quoted=True).sql(dialect=self.dialect)
 
     def table(self, ds_id: str):
-        ds = self.model.dataset(ds_id)
-        if not ds or not ds["source"].get("table") or ds.get("population") or ds["source"]["connection"] != config.CONNECTION:
+        ds = self.model.get("dataset", ds_id)
+        if not ds or ds.get("filter") or ds["connection"] != config.CONNECTION:
             raise ValueError("The approved physical dataset binding has changed")
         if ds_id in self.aliases:
             raise ValueError("Duplicate dataset role in one source context")
         alias = f"s{len(self.aliases)}"
         self.aliases[ds_id] = alias
-        return self.ident(ds["source"]["table"]) + " AS " + alias
+        return self.ident(ds["source"].split(".")[-1]) + " AS " + alias
 
     def column(self, col: Column):
         f = self.model.field(col.dataset, col.field)
-        if not f or not f.get("source") or f.get("calculated") or col.dataset not in self.aliases:
+        if not f or not field_column(f) or col.dataset not in self.aliases:
             raise ValueError("Field is missing a direct binding in this query scope")
         value = self.grain.get((col.dataset, col.field))
         if value is None:
-            value = self.aliases[col.dataset] + "." + self.ident(f["source"])
+            value = self.aliases[col.dataset] + "." + self.ident(field_column(f))
         if isinstance(col, MappedColumn) and col.vocabulary:
-            vocab = self.model.vocab(col.vocabulary)
-            if not vocab or not vocab["values"]:
+            mapping = self.model.value_mapping(col.vocabulary)
+            if not mapping or not mapping["values"]:
                 raise ValueError("Missing CASE mapping")
-            cases = [f"WHEN {value} = {self.string(item)} THEN {self.string(v['label'])}"
-                     for v in vocab["values"] for item in v["literals"]]
+            cases = [f"WHEN {value} = {self.string(str(v['value']))} THEN {self.string(v['label'])}"
+                     for v in mapping["values"]]
             return "CASE " + " ".join(cases) + " END"
         return value
 
@@ -88,13 +88,15 @@ class Compiler:
     def relation(self, ref):
         if ref.startswith("rule:"):
             return self.rule(ref, MatchingRule)
-        kind, ds, section, rid = refs.parse(ref)
-        rel = self.model.relationship(ds, rid) if kind == "dataset" and section == "relationships" else None
-        if not rel or rel["conditions"]:
+        rel = self.model.relationship(ref.removeprefix("relationship:")) if ref.startswith("relationship:") else None
+        in_scope = [side for side in (rel["from"], rel["to"]) if side in self.aliases] if rel else []
+        if len(in_scope) != 1:
             raise ValueError(f"Invalid field matching relationship {ref}")
-        return MatchingRule(target=rel["to"], conditions=[
-            Equality(left=MappedColumn(dataset=ds, field=a), right=MappedColumn(dataset=rel["to"], field=b))
-            for a, b in rel["match"]])
+        owner = in_scope[0]
+        target = rel["to"] if owner == rel["from"] else rel["from"]
+        return MatchingRule(target=target, conditions=[
+            Equality(left=MappedColumn(dataset=owner, field=a), right=MappedColumn(dataset=target, field=b))
+            for a, b in self.model.join_pairs(rel, owner)])
 
     def conditions(self, match: MatchUse, rule: MatchingRule):
         out = []

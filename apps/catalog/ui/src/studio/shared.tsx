@@ -44,7 +44,7 @@ export function ObjectDetail({ objectRef, sid, cs, path, detail }: { objectRef: 
   const b = data.body;
   return <Card className="stack inspector" aria-label="Definition details">
     <span className="muted small">{pretty(b.contract?.kind || objectRef.split(":")[0])}</span>
-    <h2>{b.label || b.question || b.id}</h2>
+    <h2>{b.label || b.question || b.name || b.id}</h2>
     {b.description && <p>{b.description}</p>}
     {b.columns && objectRef.startsWith("technical:") && <Disclosure title={`Physical columns (${b.columns.length})`}>
       <DataTable><thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>Declared key</th></tr></thead>
@@ -63,7 +63,7 @@ export function ObjectDetail({ objectRef, sid, cs, path, detail }: { objectRef: 
       {data.validation.limitation && <p>{data.validation.limitation}</p>}
       {data.validation.compiled_sql && <SqlBlock sql={data.validation.compiled_sql}/>}</Disclosure>}
     <Disclosure title="Dependencies and impact" keepMounted>
-      <Dependencies focus={{ref: objectRef, label: b.label || b.question || b.id}} upstream={data.upstream}
+      <Dependencies focus={{ref: objectRef, label: b.label || b.question || b.name || b.id}} upstream={data.upstream}
         downstream={data.downstream} session={sid} cs={cs} url={ref => href(path(ref))}/>
     </Disclosure>
     <Disclosure title="Structured definition"><pre className="code-block">{JSON.stringify(b, null, 2)}</pre></Disclosure>

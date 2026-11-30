@@ -12,19 +12,12 @@ export const ROLE_LABEL: Record<string, string> = {
   viewer: "viewer",
 };
 
+/** How an answer step used a relationship, in plain words; the mechanism is shown next to it for developers. */
 export const USE_LABEL: Record<string, string> = {
-  qualify: "Qualify",
-  exclude: "Exclude",
-  enrich: "Enrich",
-  expand: "Expand",
-};
-
-/** Consequence-first wording for relationship uses; the mechanism is shown next to it for developers. */
-export const USE_PLAIN: Record<string, string> = {
-  qualify: "keep {base} that have a matching {target}",
-  exclude: "keep {base} that have no matching {target}",
-  enrich: "add {target} details to each of the {base}",
-  expand: "show one row per matching {target}",
+  qualify: "has a match",
+  exclude: "has no match",
+  enrich: "adds details",
+  expand: "one row per match",
 };
 export const USE_TECH: Record<string, string> = { qualify: "EXISTS", exclude: "NOT EXISTS", enrich: "LEFT JOIN, at most one", expand: "detail rows" };
 
@@ -36,8 +29,8 @@ export function refLabel(model: any, ref: string | null | undefined): string {
   const el = model?.elements?.[kind]?.[id];
   if (!el) return ref;
   const base = el.label || el.question || el.text || id;
-  if (kind === "dataset" && section && subId) {
-    const sub = (el[section] || []).find((x: any) => x.id === subId);
+  if (section && subId) {
+    const sub = (el[section] || []).find((x: any) => String(x.name ?? x.value ?? x.id) === subId);
     return `${base} › ${sub?.label || subId}`;
   }
   return base;
@@ -374,7 +367,7 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
               Reopen
             </Button>
           )}
-          {p.status === "rejected" && p.kind !== "verified_example" && (
+          {p.status === "rejected" && p.kind !== "test" && (
             <Button size="small" onClick={guard} title="Add a verified example that would fail if this rejected change were made later">
               Add a test that guards this
             </Button>

@@ -1,0 +1,111 @@
+"""The typed semantic query: the agent names catalog objects, the compiler checks them and writes the SQL."""
+
+from fastapi.testclient import TestClient
+import pytest
+
+from catalog_api.app import app
+from ihub_semantic import store
+from ihub_semantic.compiler import PlanError, compile_query
+from ihub_semantic.runtime import execute_query
+from ihub_semantic.semantic_query import RowsQuery
+
+
+def run(**query):
+    return execute_query(RowsQuery(**query), store.published_model())
+
+
+def keys(result, column="license_id"):
+    i = [c["key"] for c in result["columns"]].index(column)
+    return sorted(row[i] for row in result["rows"])
+
+
+def test_filter_operators_bind_values_as_parameters():
+    model = store.published_model()
+    pa = run(dataset="licenses", filters=[{"field": "state", "op": "eq", "values": ["PA"]}])
+    assert pa["row_count"] == 29 and pa["params"] == ["PA"] and "'PA'" not in pa["sql"]
+    not_pa = run(dataset="licenses", filters=[{"field": "state", "op": "ne", "values": ["PA"]}], limit=5000)
+    total = run(dataset="licenses", count={})["rows"][0][0]
+    assert not_pa["row_count"] == total - 29
+    between = run(dataset="licenses", filters=[{"field": "license_id", "op": "between", "values": ["L-100000", "L-100900"]}])
+    assert keys(between) == ["L-100231", "L-100554", "L-100555", "L-100556", "L-100877", "L-100900"]
+    like = run(dataset="licenses", filters=[{"field": "license_id", "op": "like", "values": ["L-2001%"]}])
+    assert keys(like) == ["L-200101", "L-200102", "L-200103"]
+    empty = run(dataset="licenses", filters=[{"field": "termination_date", "op": "not_null"}], count={})
+    assert empty["rows"][0][0] > 0
+    with pytest.raises(PlanError, match="between needs two values"):
+        compile_query(RowsQuery(dataset="licenses", filters=[{"field": "state", "op": "between", "values": ["A"]}]), model)
+    with pytest.raises(PlanError, match="does not exist"):
+        compile_query(RowsQuery(dataset="licenses", filters=[{"field": "missing", "values": ["x"]}]), model)
+
+
+def test_related_keeps_or_drops_rows_by_existence():
+    has_ah = run(dataset="licenses", filters=[{"field": "holder_key", "values": ["A9906586"]},
+                                              {"field": "state", "values": ["OH"]}],
+                 related=[{"relationship": "covers_product_line", "where": [{"field": "product_line", "values": ["AH"]}]}])
+    assert keys(has_ah) == ["L-100231", "L-100877"]
+    assert "Keep only licenses that have matching license product lines" in has_ah["steps"][-2]["text"]
+    lacks = run(dataset="licenses", filters=[{"field": "holder_key", "values": ["A9906586"]},
+                                             {"field": "state", "values": ["OH"]}],
+                related=[{"relationship": "covers_product_line", "exists": False,
+                          "where": [{"field": "product_line", "values": ["AH"]}]}])
+    assert keys(lacks) == ["L-100554", "L-100555", "L-100556"]
+    # Parameters are bound in the order they appear in the SQL.
+    assert has_ah["params"] == ["A9906586", "OH", "AH"]
+
+
+def test_include_keeps_the_grain_from_the_many_side_and_states_when_it_changes():
+    enriched = run(dataset="licenses", filters=[{"field": "holder_key", "values": ["A2345678"]}],
+                   include=[{"relationship": "licenses_held_by", "columns": ["name"]}])
+    assert enriched["row_count"] == 3 and enriched["columns"][-1] == {"key": "r1.name", "label": "Producers › Producer name"}
+    assert {row[-1] for row in enriched["rows"]} == {"Keystone Agency LLC"}
+    assert enriched["steps"][-2]["use"] == "enrich" and enriched["grain"] == "each row = one published license record"
+
+    expanded = run(dataset="producers", filters=[{"field": "holder_key", "values": ["A2345678"]}],
+                   include=[{"relationship": "licenses_held_by", "columns": ["license_id"]}])
+    assert expanded["row_count"] == 3 and expanded["steps"][-2]["use"] == "expand"
+    assert "× each matching licenses row" in expanded["grain"]
+
+
+def test_count_group_order_and_limit():
+    by_state = run(dataset="licenses", count={"group_by": ["state"]}, order_by=[{"by": "state"}], limit=2)
+    assert [c["key"] for c in by_state["columns"]] == ["state", "count"]
+    assert by_state["row_count"] == 2
+    with pytest.raises(PlanError, match="not an output column"):
+        compile_query(RowsQuery(dataset="licenses", order_by=[{"by": "nope"}]), store.published_model())
+
+
+def test_base_query_is_queried_like_a_dataset():
+    ah = run(dataset="license_product_lines", filters=[{"field": "product_line", "values": ["AH"]}],
+             columns=["license_id"], limit=1000)
+    assert "L-100231" in keys(ah) and "L-100554" not in keys(ah)
+    assert ah["steps"][0]["element"] == "base_query:license_product_lines"
+
+
+def test_tsql_rendering_translates_portable_expressions_and_boolean_fields():
+    model = store.published_model()
+    licenses = model.dataset("licenses")
+    licenses["filter"] = {"sql": "LIC_STATUS <> 'X'"}
+    licenses["fields"].append({"name": "is_active", "label": "Active", "datatype": "Boolean",
+                               "expression": {"sql": "IFF(LIC_STATUS IN ('A'), TRUE, FALSE)"}})
+    licenses["fields"].append({"name": "active_flag", "label": "Active flag", "datatype": "Boolean",
+                               "expression": {"sql": "LIC_STATUS IN ('A')"}})
+    query = RowsQuery(dataset="licenses", columns=["license_id", "is_active", "active_flag"], limit=10)
+    tsql = compile_query(query, model, "tsql")["sql"]
+    assert tsql.startswith("WITH [ds_licenses] AS") and "SELECT TOP 10" in tsql
+    assert "IIF(t.[LIC_STATUS] IN ('A'), 1, 0) AS [is_active]" in tsql
+    assert "CASE WHEN t.[LIC_STATUS] IN ('A') THEN 1 WHEN NOT t.[LIC_STATUS] IN ('A') THEN 0 END AS [active_flag]" in tsql
+    assert "WHERE t.[LIC_STATUS] <> 'X'" in tsql
+    rows = execute_query(query, model)["rows"]
+    assert all(row[1] in (0, 1) and row[2] in (0, 1) for row in rows)
+
+
+def test_ask_accepts_a_typed_query_and_rejects_unknown_names():
+    with TestClient(app) as client:
+        ok = client.post("/api/ask", json={"query": {"dataset": "contracts",
+                                                     "filters": [{"field": "holder_key", "values": ["A2345678"]}]}})
+        assert ok.status_code == 200 and ok.json()["planner"] == "typed" and ok.json()["row_count"] == 2
+        bad = client.post("/api/ask", json={"query": {"dataset": "contracts", "include": [
+            {"relationship": "covers_product_line"}]}}).json()
+        assert "does not connect Contracts" in bad["error"] and bad["element"] == "relationship:covers_product_line"
+        invalid = client.post("/api/ask", json={"query": {"dataset": "contracts", "sql": "SELECT 1"}}).json()
+        assert invalid["error"].startswith("Invalid semantic query")
