@@ -30,3 +30,9 @@ def editor(user: dict = Depends(current_user)) -> dict:
         raise store.PermissionDenied("Viewers can ask questions and report issues, but cannot change the model. "
                                      "Switch to a business owner, developer or reviewer.")
     return user
+
+
+def remover(user: dict = Depends(editor)) -> dict:
+    """Who may propose deleting objects and domains, restore them, and abandon or reopen change sets. Every editor
+    today; a deletion still takes effect only when a reviewer publishes it. Narrow the roles here for production."""
+    return user

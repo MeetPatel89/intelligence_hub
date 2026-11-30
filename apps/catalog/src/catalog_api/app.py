@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import DBAPIError
 
-from ihub_semantic import accounting, ai, assistant, base_query, files, refs, rename, seed, store, technical, usage_ledger
+from ihub_semantic import accounting, ai, assistant, base_query, files, refs, removal, rename, seed, store, technical, usage_ledger
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
@@ -31,10 +31,10 @@ from ihub_semantic.validation import validate, validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
 from .wiring import open_services
-from .auth import current_user, editor, gateway_identity
+from .auth import current_user, editor, gateway_identity, remover
 from .studio import describe_object, router as studio_router
 from ihub_semantic.studio.workflow import Stale
-from ihub_semantic.studio.persistence import MissingSession
+from ihub_semantic.studio.persistence import MissingSession, active_sessions
 
 
 @asynccontextmanager
@@ -204,9 +204,14 @@ class CSIn(BaseModel):
 
 
 class CSPatch(BaseModel):
+    """Title and description only: status moves through publish, abandon and reopen."""
+    model_config = {"extra": "forbid"}
     title: str | None = None
     description: str | None = None
-    status: str | None = None
+
+
+class AbandonIn(BaseModel):
+    reason: str = ""
 
 
 @app.get("/api/changesets")
@@ -223,6 +228,20 @@ def create_cs(body: CSIn, user=Depends(editor)):
 def patch_cs(cs_id: str, body: CSPatch, user=Depends(editor)):
     store.update_change_set(cs_id, **{k: v for k, v in body.model_dump().items() if v is not None})
     return store.get_change_set(cs_id)
+
+
+@app.post("/api/changesets/{cs_id}/abandon")
+def abandon_cs(cs_id: str, body: AbandonIn, user=Depends(remover)):
+    if not store.get_change_set(cs_id):
+        raise HTTPException(404, "Change set not found")
+    return store.abandon_change_set(cs_id, user["name"], user["role"], body.reason)
+
+
+@app.post("/api/changesets/{cs_id}/reopen")
+def reopen_cs(cs_id: str, user=Depends(remover)):
+    if not store.get_change_set(cs_id):
+        raise HTTPException(404, "Change set not found")
+    return store.reopen_change_set(cs_id, user["name"], user["role"])
 
 
 def _renames(cs_id: str, published: Model, draft: Model) -> list[dict]:
@@ -292,6 +311,83 @@ def edit(body: ProposalIn, user=Depends(editor)):
                                channel=body.channel, author=user["name"], evidence=body.evidence,
                                needs_confirmation_by=body.needs_confirmation_by)
     return {"change_set_id": cs_id, "proposal": p}
+
+
+# ---------------------------------------------------------------- deleting and restoring objects
+
+def _described(model: Model, refs_: list[str]) -> list[dict]:
+    out = []
+    for ref in refs_:
+        kind, eid = ref.split(":", 1)
+        out.append({"ref": ref, "kind": kind, "id": eid, "label": removal.label(model.get(kind, eid), ref)})
+    return out
+
+
+def _removal(model: Model, kind: str, element_id: str) -> dict:
+    try:
+        found = removal.plan(model, kind, element_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0]))
+    blocking = active_sessions(element_id) if kind == "domain" else []
+    return {"remove": _described(model, found["remove"]), "used_by": _described(model, found["used_by"]),
+            "blocked_by_sessions": blocking}
+
+
+@app.get("/api/removal")
+def removal_preview(kind: str, id: str, cs: str | None = None):
+    """What deleting an object would remove with it and what would still point at it."""
+    return _removal(store.get_model(cs), kind, id)
+
+
+class RemoveIn(BaseModel):
+    cs_id: str | None = None
+    kind: str
+    element_id: str
+
+
+@app.post("/api/remove")
+def remove(body: RemoveIn, user=Depends(remover)):
+    """Propose deleting an object (a domain with everything in it, a dataset with its relationships) in one change
+    set. It takes effect when a reviewer publishes; element history keeps every version for restoring."""
+    with catalog_transaction():
+        model = store.get_model(body.cs_id)
+        found = _removal(model, body.kind, body.element_id)
+        if found["blocked_by_sessions"]:
+            raise ValueError("Finish or cancel the Knowledge Studio sessions on this domain first: "
+                             + ", ".join(found["blocked_by_sessions"]))
+        title = found["remove"][-1]["label"]
+        cs_id = body.cs_id or store.create_change_set(f"Delete {title}", user["name"])["id"]
+        confirm = "reviewer" if body.kind == "domain" else None
+        proposals = [store.add_proposal(cs_id, r["kind"], r["id"], after=None, author=user["name"],
+                                        needs_confirmation_by=confirm) for r in found["remove"]]
+    return {"change_set_id": cs_id, "proposals": [p for p in proposals if p], **found}
+
+
+@app.get("/api/deleted")
+def deleted():
+    return removal.deleted(store.published_model())
+
+
+class RestoreIn(BaseModel):
+    cs_id: str | None = None
+    kind: str
+    element_id: str
+
+
+@app.post("/api/restore")
+def restore(body: RestoreIn, user=Depends(remover)):
+    """Propose bringing a deleted object back as it was just before it was deleted."""
+    published = store.published_model()
+    try:
+        bodies = removal.restore(published, body.kind, body.element_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0]))
+    with catalog_transaction():
+        title = removal.label(bodies[0][2], f"{body.kind}:{body.element_id}")
+        cs_id = body.cs_id or store.create_change_set(f"Restore {title}", user["name"])["id"]
+        proposals = [store.add_proposal(cs_id, k, eid, after=b, channel="restore", author=user["name"])
+                     for k, eid, b in bodies]
+    return {"change_set_id": cs_id, "proposals": [p for p in proposals if p]}
 
 
 class DecideIn(BaseModel):
