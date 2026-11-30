@@ -64,3 +64,24 @@ export function mappingGroups(mapping: any): [string, any[]][] {
 export function synonymsOf(body: any): string[] {
   return body?.ai_context?.synonyms || [];
 }
+
+export const DATATYPES = ["String", "Integer", "Decimal", "Float", "Boolean", "Date", "Time", "DateTime", "DateTimeTz", "Opaque"];
+export const TIME_TYPES = ["Date", "Time", "DateTime", "DateTimeTz"];
+
+/** The body with these synonyms in its ai_context (dropping an ai_context that ends up empty). */
+export function withSynonyms(body: any, synonyms: string[]): any {
+  const ai = { ...(body.ai_context || {}), synonyms };
+  return { ...body, ai_context: synonyms.length || ai.instructions || ai.examples?.length ? ai : null };
+}
+
+/** A catalog name from free text: lower case letters, digits and underscores. */
+export function slug(text: string): string {
+  return text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "_$1") || "item";
+}
+
+/** `base`, or `base_2`, `base_3`… when that name is taken. */
+export function freeName(base: string, taken: (name: string) => boolean): string {
+  let name = base;
+  for (let i = 2; taken(name); i++) name = `${base}_${i}`;
+  return name;
+}

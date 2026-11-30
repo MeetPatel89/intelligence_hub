@@ -4,8 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
 import { peekBaseQuery, takeBaseQuery } from "./handoff";
-
-const DATATYPES = ["String", "Integer", "Decimal", "Float", "Boolean", "Date", "Time", "DateTime", "DateTimeTz", "Opaque"];
+import { DATATYPES } from "../model";
 
 type Column = { column: string; samples: string[]; unique_in_sample: boolean;
   field: { name: string; label: string; expression: any; datatype?: string; dimension?: { is_time?: boolean } } };

@@ -138,3 +138,21 @@
 .metrics { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .metrics .metric { flex: 1 1 var(--size-110); }
 .field-toolbar { align-items: end; }
+
+/* Tokens: a short picked list as chips, with an add control at the end */
+.tokens { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.token-list { display: contents; list-style: none; }
+.token {
+  display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%;
+  padding: 0 0 0 var(--space-2); border: var(--line) solid var(--border-strong); border-radius: var(--radius-pill);
+  background: var(--surface); font-size: var(--text-sm); line-height: 1.6;
+}
+.token[draggable="true"] { cursor: grab; }
+.token.dragging { opacity: 0.5; }
+.token-position { color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.token-label { overflow-wrap: anywhere; border-radius: var(--radius-sm); }
+.token .icon-button.small { width: var(--control-h-sm); min-height: 0; height: var(--space-6); color: var(--text-muted); }
+.token .icon-button.small svg { width: var(--space-3); height: var(--space-3); }
+.token:not(:has(.icon-button)) { padding-right: var(--space-2); }
+.token-add { width: auto; min-width: var(--size-130); max-width: 100%; min-height: var(--control-h-sm); font-size: var(--text-sm); }
+input.token-add { border-style: dashed; }
