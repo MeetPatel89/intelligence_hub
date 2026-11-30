@@ -10,7 +10,9 @@ import { Alert, Badge, Button, Card, DataTable, Link, SaveBar, Tabs } from "./ui
 import { CodeEditor, type Problem } from "./ui/CodeEditor";
 import { VocabEditor } from "./VocabEditor";
 import { expressionText, synonymsOf } from "./model";
-import { pretty } from "./studio/shared";
+import { pretty, useAnalyzeQuery } from "./studio/shared";
+import { DefinitionForm } from "./studio/DefinitionForm";
+import { RelationshipForm } from "./RelationshipDialog";
 
 export const KIND_TITLES: Record<string, string> = {
   domain: "Domain", concept: "Concept", dataset: "Dataset", base_query: "Base query", relationship: "Relationship",
@@ -100,63 +102,79 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
     <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }
 
-/** A readable summary of an object with the way to edit it in its own editor. */
-export function ObjectProperties({ kind, id, onEditRelationship }: { kind: string; id: string; onEditRelationship?: () => void }) {
+/** A readable summary of an object, for people who can read but not change it. */
+function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
   const { model } = useApp();
   const b = model.elements[kind]?.[id];
-  if (!b) return <Alert>This object is not in the current catalog view.</Alert>;
-  if (kind === "value_mapping") return <VocabEditor vocabId={id} />;
   const label = (name: string) => model.elements.dataset?.[name]?.label || model.elements.base_query?.[name]?.label || name;
-  const synonyms = synonymsOf(b);
-  const common: [string, ReactNode][] = [["Description", b.description], ["Synonyms", synonyms.join(", ")],
+  const common: [string, ReactNode][] = [["Description", b.description], ["Synonyms", synonymsOf(b).join(", ")],
     ["Agent instructions", b.ai_context?.instructions]];
-  const studio = (ref: string) => <Link variant="default" size="small" path={`studio/library/${encodeURIComponent(ref)}`}>Edit in Knowledge Studio</Link>;
-  if (kind === "relationship") return <div className="stack">
-    <Facts rows={[["Joins", <>{label(b.from)} → {label(b.to)}</>],
-      ["On", <span className="mono">{b.from_columns.map((c: string, i: number) => `${b.from}.${c} = ${b.to}.${b.to_columns[i]}`).join(" and ")}</span>],
-      ["Cardinality", pretty(b.cardinality)], ["Unmatched rows", b.join_type === "left_outer" ? `Kept (${label(b.from)} rows without a match stay)` : "Dropped (inner join)"],
-      ...common]} />
-    {onEditRelationship && <div><Button size="small" onClick={onEditRelationship}>Edit relationship</Button></div>}
-  </div>;
-  if (kind === "metric") return <div className="stack">
-    <Facts rows={[["Expression", <span className="mono">{expressionText(b.expression)}</span>],
-      ["Measured over", b.dataset ? <Link path={`datasets/${b.dataset}`}>{label(b.dataset)}</Link> : "named in the expression"],
-      ["Data type", b.datatype], ...common]} />
-    <div>{studio("metric:" + id)}</div>
-  </div>;
+  if (kind === "relationship") return <RelationshipFacts b={b} />;
+  if (kind === "metric") return <Facts rows={[["Expression", <span className="mono">{expressionText(b.expression)}</span>],
+    ["Measured over", b.dataset ? <Link path={`datasets/${b.dataset}`}>{label(b.dataset)}</Link> : "named in the expression"],
+    ["Data type", b.datatype], ...common]} />;
   if (kind === "verified_query") return <div className="stack">
     <Facts rows={[["Question", b.question], ["Other wordings", (b.questions || []).join("; ")], ["Status", <Badge kind={b.status === "verified" ? "ok" : "warn"}>{b.status}</Badge>],
       ["Inputs", (b.parameters || []).map((p: any) => `:${p.name}${p.field ? ` (${p.field})` : ""}`).join(", ") || "None"],
       ["Implementation", b.semantic_query ? `Modelled as a ${b.semantic_query.type} query and checked on validation` : "Reviewed SQL only"],
       ["Verified", b.verified_by ? `by ${b.verified_by}${b.verified_at ? ` on ${b.verified_at.slice(0, 10)}` : ""}` : ""], ...common]} />
     <CodeEditor label={`SQL of ${id}`} language="sql" value={b.sql} readOnly minLines={4} />
-    <div>{studio("verified_query:" + id)}</div>
   </div>;
-  if (kind === "dataset" || kind === "base_query") return <div className="stack">
-    <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{kind === "base_query" ? "SELECT … (reviewed SQL)" : b.source}</span>],
-      ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(b.fields.length)], ...common]} />
-    {kind === "base_query" && <CodeEditor label={`SQL of ${id}`} language="sql" value={b.source} readOnly minLines={4} />}
-    <div><Link variant="default" size="small" path={`datasets/${id}`}>Open {KIND_TITLES[kind].toLowerCase()}</Link></div>
-  </div>;
-  if (kind === "concept") return <div className="stack">
-    <Facts rows={[["Category", b.category], ["Implemented by", (b.bindings || []).join(", ")], ...common]} />
-    <div>{studio("concept:" + id)}</div>
-  </div>;
+  if (kind === "concept") return <Facts rows={[["Category", b.category], ["Implemented by", (b.bindings || []).join(", ")], ...common]} />;
+  if (kind === "value_mapping") return <Facts rows={[["Codes", b.values.map((v: any) => `${v.value} = ${v.label}`).join("; ")], ...common]} />;
   return <Facts rows={[["Label", b.label], ...common]} />;
 }
 
-export function ObjectPanel({ kind, id, properties, heading: Heading = "h2" }: {
-  kind: string; id: string; properties?: ReactNode; heading?: "h2" | "h3";
+function RelationshipFacts({ b }: { b: any }) {
+  const { model } = useApp();
+  const label = (name: string) => model.elements.dataset?.[name]?.label || model.elements.base_query?.[name]?.label || name;
+  return <Facts rows={[["Joins", <>{label(b.from)} → {label(b.to)}</>],
+    ["On", <span className="mono">{b.from_columns.map((c: string, i: number) => `${b.from}.${c} = ${b.to}.${b.to_columns[i]}`).join(" and ")}</span>],
+    ["Cardinality", pretty(b.cardinality)], ["Unmatched rows", b.join_type === "left_outer" ? `Kept (${label(b.from)} rows without a match stay)` : "Dropped (inner join)"]]} />;
+}
+
+/** The object's own editor, in place. Datasets open their page; viewers get a readable summary. */
+export function ObjectProperties({ kind, id, onEditRelationship }: { kind: string; id: string; onEditRelationship?: () => void }) {
+  const { model, user, edit, proposed, csId } = useApp();
+  const analyze = useAnalyzeQuery();
+  const b = model.elements[kind]?.[id];
+  if (!b) return <Alert>This object is not in the current catalog view.</Alert>;
+  const studio = (ref: string) => <Link className="small" path={`studio/library/${encodeURIComponent(ref)}`}>Evidence and history in Knowledge Studio</Link>;
+  if (kind === "dataset" || kind === "base_query") return <div className="stack">
+    <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{kind === "base_query" ? "SELECT … (reviewed SQL)" : b.source}</span>],
+      ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(b.fields.length)], ["Description", b.description]]} />
+    {kind === "base_query" && <CodeEditor label={`SQL of ${id}`} language="sql" value={b.source} readOnly minLines={4} />}
+    <div><Link variant="default" size="small" path={`datasets/${id}`}>Open {KIND_TITLES[kind].toLowerCase()}</Link></div>
+  </div>;
+  if (user.role === "viewer") return <ReadOnlyProperties kind={kind} id={id} />;
+  if (kind === "value_mapping") return <VocabEditor key={id} vocabId={id} standalone />;
+  if (kind === "relationship") return <div className="stack">
+    <RelationshipFacts b={b} />
+    {onEditRelationship ? <div><Button size="small" onClick={onEditRelationship}>Edit relationship</Button></div>
+      : <RelationshipForm key={id} relName={id} onDone={() => undefined} />}
+  </div>;
+  if (kind === "metric" || kind === "verified_query" || kind === "concept") return <div className="stack">
+    <DefinitionForm key={JSON.stringify(b)} kind={kind} initial={b} create={!!proposed} stageLabel={proposed}
+      save={body => edit(kind, id, body, undefined, kind === "concept" ? { needs_confirmation_by: "business_owner" } : undefined)}
+      analyze={body => analyze(body, csId)} />
+    {!proposed && <div>{studio(`${kind}:${id}`)}</div>}
+  </div>;
+  return <ReadOnlyProperties kind={kind} id={id} />;
+}
+
+export function ObjectPanel({ kind, id, properties, heading: Heading = "h2", draft }: {
+  kind: string; id: string; properties?: ReactNode; heading?: "h2" | "h3"; draft?: boolean;
 }) {
   const { model } = useApp();
   const [tab, setTab] = useState("Properties");
   const b = model.elements[kind]?.[id];
-  return <section className="object-panel stack" aria-label={`${KIND_TITLES[kind] || kind} ${b?.label || id}`}>
+  const title = KIND_TITLES[kind] || kind;
+  return <section className="object-panel stack" aria-label={`${title} ${b?.label || id}`}>
     <div className="row between wrap">
-      <Heading className="object-panel-title">{b?.label || b?.question || id} <span className="muted small">{KIND_TITLES[kind] || kind} · <span className="mono">{id}</span></span></Heading>
-      <Tabs label="Object view" tabs={["Properties", "YAML", "JSON"]} active={tab} onChange={setTab} />
+      <Heading className="object-panel-title">{b?.label || b?.question || id} <span className="muted small">{draft ? `New ${title.toLowerCase()}` : title} · <span className="mono">{id}</span></span></Heading>
+      {!draft && <Tabs label="Object view" tabs={["Properties", "YAML", "JSON"]} active={tab} onChange={setTab} />}
     </div>
-    {tab === "Properties" ? properties ?? <ObjectProperties kind={kind} id={id} />
+    {tab === "Properties" || draft ? properties ?? <ObjectProperties kind={kind} id={id} />
       : <ObjectCode key={tab} kind={kind} id={id} format={tab === "YAML" ? "yaml" : "json"} />}
   </section>;
 }

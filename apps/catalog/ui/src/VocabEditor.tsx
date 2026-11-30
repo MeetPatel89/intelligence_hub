@@ -44,12 +44,14 @@ export function VocabEditor({ vocabId, unmapped = [], counts, standalone = false
     <div className="vocab">
       {standalone && <div className="stack narrow"><Field>Name<input value={draft.label} onChange={e => setDraft({ ...draft, label: e.target.value })} /></Field>
         <Field>Description<textarea value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} /></Field></div>}
-      {!embedded && <div className="row between">
+      {/* Standalone, the page or panel around it already names the mapping. */}
+      {!embedded && !standalone && <div className="row between">
         <h4>
           {mapping.label} <span className="muted small mono">{mapping.name}</span>
         </h4>
         <CertBadges refKey={`value_mapping:${vocabId}`} />
       </div>}
+      {standalone && <div><CertBadges refKey={`value_mapping:${vocabId}`} /></div>}
       <DataTable editable dense tall aria-label={`Codes of ${mapping.label}`}>
         <thead>
           <tr>

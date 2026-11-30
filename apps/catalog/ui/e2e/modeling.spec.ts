@@ -107,6 +107,41 @@ test("model on the canvas, then edit an object as YAML and review the diff", asy
   const diff = page.getByRole("region", { name: "Changes to metric canvas_terminated" });
   await expect(diff).toContainText("Terminated license count");
 
+  // Objects are edited in place on their list pages: a metric's properties, a relationship, a new value mapping.
+  const model = async () => (await json(await request.get("/api/model", { params: { cs } }))).elements;
+  await navigation.getByRole("link", { name: "Metrics", exact: true }).click();
+  await main.getByRole("link", { name: "Terminated license count", exact: true }).click();
+  await expect(main.getByRole("region", { name: "Metric Terminated license count" })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/metric.png`, fullPage: true });
+  await main.getByLabel("Business description").fill("Licenses whose status is terminated.");
+  await main.getByRole("group", { name: "Synonyms" }).getByRole("textbox").fill("ended licenses,");
+  await main.getByRole("button", { name: "Save to change set" }).click();
+  await expect(main.getByRole("button", { name: "Save to change set" })).toBeDisabled();
+  expect((await model()).metric.canvas_terminated).toMatchObject({ description: "Licenses whose status is terminated.",
+    ai_context: { synonyms: ["ended licenses"] } });
+
+  await navigation.getByRole("link", { name: "Relationships", exact: true }).click();
+  await main.getByRole("link", { name: "License held by producer", exact: true }).click();
+  await expect(main.getByRole("region", { name: "Relationship License held by producer" })).toBeVisible();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/relationship.png`, fullPage: true });
+  await main.getByLabel("Business description").fill("The producer who holds the license.");
+  await main.getByRole("button", { name: "Save to change set" }).click();
+  await expect.poll(async () => (await model()).relationship.canvas_license_producer.description).toBe("The producer who holds the license.");
+
+  await navigation.getByRole("link", { name: "Value mappings", exact: true }).click();
+  await main.getByRole("button", { name: "+ Value mapping" }).click();
+  await page.getByRole("dialog", { name: "New value mapping" }).getByLabel("Name").fill("Canvas status codes");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(main.getByText("New value mapping")).toBeVisible();
+  await main.getByRole("button", { name: "+ Add code" }).click();
+  await main.getByLabel("Stored code").fill("7011");
+  await main.getByLabel("Business label for 7011").fill("Terminated");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-mapping.png`, fullPage: true });
+  await main.getByRole("button", { name: "Create in change set" }).click();
+  await expect(page).toHaveURL(/#\/values\/canvas_status_codes$/);
+  expect((await model()).value_mapping.canvas_status_codes).toMatchObject({ domain, label: "Canvas status codes",
+    values: [{ value: "7011", label: "Terminated" }] });
+
   for (const [link, heading] of [["Relationships", "Relationships"], ["Value mappings", "Value mappings"], ["Verified queries", "Verified queries"]]) {
     await navigation.getByRole("link", { name: link, exact: true }).click();
     await expect(main.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();

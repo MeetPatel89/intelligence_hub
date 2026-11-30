@@ -1,9 +1,8 @@
-import { Badge, Button, Card, Disclosure, EmptyState, Field, Link, Page, PageHeader, SaveBar, Toolbar } from "../ui";
+import { Badge, Button, Card, Disclosure, EmptyState, Field, Link, ListRow, Page, PageHeader, SaveBar, Toolbar } from "../ui";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp } from "../state";
 import { CertBadges } from "../components";
-import { VocabEditor } from "../VocabEditor";
 import { datasetsOf } from "../model";
 
 export function DomainPage() {
@@ -73,13 +72,15 @@ export function DomainPage() {
           <Button variant="primary" size="small" onClick={() => edit("domain", domain.name, d, undefined, { needs_confirmation_by: "reviewer" })}>Save to change set</Button></SaveBar>}
       </div>
 
-      <h3>Value mappings</h3>
-      <div className="muted small">Business labels for stored codes, and the words people use for them. Several codes can share a label.</div>
+      <div className="section-heading"><h3>Value mappings</h3>
+        <Link variant="default" size="small" path="values?new=1">+ Value mapping</Link></div>
+      <div className="muted small">Business labels for stored codes, and the words people use for them. Several codes can share a label.
+        The quickest way to add one is from a field's values, on its dataset's Fields tab.</div>
       {datasets.length === 0 && <Card as="div" className="small">This domain has no datasets yet. <Link path="technical">Publish a table from the Technical catalog</Link> — it is created in this domain.</Card>}
-      {vocabIds.map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
+      {vocabIds.length > 0 && <MappingList ids={vocabIds} />}
       {otherIds.length > 0 && (
         <Disclosure title={`Value mappings of other domains (${otherIds.length})`}>
-          {otherIds.map((v) => <Card as="div" key={v}><VocabEditor vocabId={v} /></Card>)}
+          <MappingList ids={otherIds} />
         </Disclosure>
       )}
 
@@ -105,4 +106,16 @@ export function DomainPage() {
       <div className="muted small">Uploads become a change set. Long SQL is kept in <span className="mono">sql/*.sql</span> files next to the YAML. Files missing from an upload are not deleted (use <span className="mono">deleted: true</span>). Unknown keys are rejected.</div>
     </Page>
   );
+}
+
+function MappingList({ ids }: { ids: string[] }) {
+  const { model } = useApp();
+  return <Card as="div" className="flush">{ids.map(id => {
+    const m = model.elements.value_mapping[id];
+    return <ListRow key={id}>
+      <span className="grow"><Link path={`values/${id}`}>{m.label}</Link>{" "}
+        <span className="small muted">{m.values.slice(0, 4).map((v: any) => `${v.value} = ${v.label}`).join(" · ")}{m.values.length > 4 ? ` · ${m.values.length - 4} more` : ""}</span></span>
+      <CertBadges refKey={`value_mapping:${id}`} compact allowCertify={false} />
+    </ListRow>;
+  })}</Card>;
 }

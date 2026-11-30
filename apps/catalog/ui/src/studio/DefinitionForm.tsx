@@ -2,19 +2,12 @@ import { Alert, Button, DataTable, Disclosure, Field, IconButton, SaveBar, Toolb
 import { X } from "../ui/icons";
 import { useState, type FormEvent } from "react";
 import { useApp } from "../state";
-import { datasetsOf, refOf } from "../model";
+import { DATATYPES, datasetsOf, refOf, withSynonyms } from "../model";
+import { Tokens } from "../ui/Tokens";
 import { qs } from "../api";
 import { offerBaseQuery } from "./handoff";
 
-const DATATYPES = ["String", "Integer", "Decimal", "Float", "Boolean", "Date", "Time", "DateTime", "DateTimeTz", "Opaque"];
 const lines = (text: string) => text.split("\n").map(x => x.trim()).filter(Boolean);
-const list = (text: string) => text.split(",").map(x => x.trim()).filter(Boolean);
-
-function withSynonyms(body: any, text: string) {
-  const synonyms = list(text);
-  const ai = { ...(body.ai_context || {}), synonyms };
-  return { ...body, ai_context: synonyms.length || ai.instructions || ai.examples?.length ? ai : null };
-}
 
 /** An Ossie metric: an aggregate expression over the fields of one dataset or base query. */
 function MetricFields({ d, patch }: { d: any; patch: (v: any) => void }) {
@@ -113,14 +106,16 @@ export function DefinitionForm({kind, initial, create, stageLabel, save, analyze
   return <form className="stack" onSubmit={submit}><fieldset className="stack" disabled={busy}>
     {query ? <VerifiedQueryFields d={d} patch={patch}/> : <><Field>Name<input required value={d.label} onChange={e=>patch({label:e.target.value})}/></Field>
       <Field>Business description<textarea required={kind==="concept"} value={d.description} onChange={e=>patch({description:e.target.value})}/></Field>
-      <Field>Synonyms<input value={(d.ai_context?.synonyms || []).join(", ")} onChange={e=>set(withSynonyms(d, e.target.value))}/></Field></>}
+      <div className="field"><span className="field-label">Synonyms</span>
+        <Tokens label="Synonyms" free values={d.ai_context?.synonyms || []} placeholder="add a word people use" onChange={v=>set(withSynonyms(d, v))}/></div></>}
     {kind==="concept" && <><Field>Category<select value={d.category} onChange={e=>patch({category:e.target.value})}>
       <option value="concept">Concept</option><option value="property">Property</option></select></Field>
       <Field>Catalog bindings<select required multiple size={6} value={d.bindings} onChange={e=>patch({bindings:Array.from(e.target.selectedOptions,o=>o.value)})}>
         {bindings.map(b=><option key={b.ref} value={b.ref}>{b.label}</option>)}</select></Field></>}
     {kind==="metric" && <MetricFields d={d} patch={patch}/>}
     {error && <Alert tone="danger" role="alert">{error}</Alert>}
-    <SaveBar><Button type="submit" variant="primary" disabled={busy || (!stageLabel && JSON.stringify(d)===JSON.stringify(initial))}>
+    <SaveBar className={!stageLabel && !changedInput && JSON.stringify(d)===JSON.stringify(initial) ? "clean" : undefined}>
+      <Button type="submit" variant="primary" disabled={busy || (!stageLabel && JSON.stringify(d)===JSON.stringify(initial))}>
       {changedInput ? "Analyze new query input" : stageLabel || "Save to change set"}</Button></SaveBar>
   </fieldset></form>;
 }
