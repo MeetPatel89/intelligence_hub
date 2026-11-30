@@ -37,6 +37,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   // An edit on Overview survives a visit to another tab: the page keeps one draft and one save bar.
   await page.goto(`/#/datasets/${id}`);
   await page.getByLabel("One row is…").fill("One license status period of a producer in a state");
+  await page.getByLabel("AI context", { exact: true }).fill("Use for questions about license status history");
   await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Fields/ }).click();
   await expect(page.getByText("Unsaved edits to")).toBeVisible();
   await page.getByRole("group", { name: "Field details" }).getByRole("button", { name: "Technical" }).click();
@@ -65,6 +66,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await expect(page.getByText("Unsaved edits to")).toBeHidden();
   const saved = (await model()).dataset[id];
   expect(saved.row_meaning).toBe("One license status period of a producer in a state");
+  expect(saved.ai_context.instructions).toBe("Use for questions about license status history");
   // Saving records the types the page showed as read from the source.
   expect(saved.fields.map((f: any) => f.datatype)).toEqual(fields.map(() => "String"));
 
@@ -74,6 +76,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await page.getByRole("list", { name: "Fields" }).getByRole("button", { name: new RegExp(`^${status}`) }).click();
   const panel = page.getByRole("region", { name: `Field ${status}` });
   await expect(panel.getByRole("list", { name: `Most common values of ${status}` })).toContainText("7010");
+  await expect(panel.getByLabel(`AI context for ${status}`)).toHaveValue("");
   await panel.getByRole("button", { name: "Create from this field's values" }).click();
   await panel.getByLabel("Business label for 7011").fill("Terminated");
   await panel.getByRole("group", { name: "Synonyms for 7011" }).getByRole("textbox").fill("ended,");

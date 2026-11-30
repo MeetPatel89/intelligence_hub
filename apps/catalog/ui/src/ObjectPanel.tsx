@@ -112,13 +112,13 @@ function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
   const b = model.elements[kind]?.[id];
   const label = (name: string) => model.elements.dataset?.[name]?.label || name;
   const common: [string, ReactNode][] = [["Description", b.description], ["Synonyms", synonymsOf(b).join(", ")],
-    ["Agent instructions", b.ai_context?.instructions]];
+    ["AI context", b.ai_context?.instructions]];
   if (kind === "relationship") return <RelationshipFacts b={b} />;
   if (kind === "metric") return <Facts rows={[["Expression", <span className="mono">{expressionText(b.expression)}</span>],
     ["Measured over", b.dataset ? <Link path={`datasets/${b.dataset}`}>{label(b.dataset)}</Link> : "named in the expression"],
     ["Data type", b.datatype], ...common]} />;
   if (kind === "verified_query") return <div className="stack">
-    <Facts rows={[["Question", b.question], ["Other wordings", (b.questions || []).join("; ")], ["Status", <Badge kind={b.status === "verified" ? "ok" : "warn"}>{b.status}</Badge>],
+    <Facts rows={[["Label", b.label], ["Question", b.question], ["Other wordings", (b.questions || []).join("; ")], ["Status", <Badge kind={b.status === "verified" ? "ok" : "warn"}>{b.status}</Badge>],
       ["Inputs", (b.parameters || []).map((p: any) => `:${p.name}${p.field ? ` (${p.field})` : ""}`).join(", ") || "None"],
       ["Implementation", b.semantic_query ? `Modelled as a ${b.semantic_query.type} query and checked on validation` : "Reviewed SQL only"],
       ["Verified", b.verified_by ? `by ${b.verified_by}${b.verified_at ? ` on ${b.verified_at.slice(0, 10)}` : ""}` : ""], ...common]} />

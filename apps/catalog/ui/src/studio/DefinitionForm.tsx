@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useApp } from "../state";
 import { DATATYPES, datasetsOf, refOf, withSynonyms } from "../model";
 import { Tokens } from "../ui/Tokens";
+import { AiContextField } from "../components";
 
 const lines = (text: string) => text.split("\n").map(x => x.trim()).filter(Boolean);
 
@@ -39,10 +40,16 @@ function VerifiedQueryFields({ d, patch }: { d: any; patch: (v: any) => void }) 
   const { status } = useApp();
   const setParam = (i: number, v: any) => patch({ parameters: d.parameters.map((p: any, j: number) => j === i ? { ...p, ...v } : p) });
   return <>
+    <Field>Label<input maxLength={180} value={d.label || ""} placeholder="A short name" onChange={e => patch({ label: e.target.value })} /></Field>
     <Field>Business question<input required value={d.question} onChange={e => patch({ question: e.target.value })} /></Field>
     <Field label="Other wordings (one per line)" hint="Approved alternative wordings of the same question.">
       {hintId => <textarea aria-describedby={hintId} rows={2} value={(d.questions || []).join("\n")} onChange={e => patch({ questions: lines(e.target.value) })} />}
     </Field>
+    <Field label="Description" hint="What the answer means, for people reading it.">
+      {hintId => <textarea aria-describedby={hintId} rows={2} maxLength={2000} value={d.description || ""} onChange={e => patch({ description: e.target.value })} />}
+    </Field>
+    <AiContextField body={d} onChange={b => patch({ ai_context: b.ai_context })}
+      hint="Guidance agents read when they choose and explain this query. Label, description and AI context can change without a new approval." />
     <Toolbar><small>Source · {d.connection || status.connection}</small>
       <Field>Dialect<select value={d.dialect} onChange={e => patch({ dialect: e.target.value })}>
         <option value="tsql">T-SQL</option><option value="sqlite">SQLite</option></select></Field>

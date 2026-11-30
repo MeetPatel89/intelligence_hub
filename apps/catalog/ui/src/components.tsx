@@ -1,8 +1,9 @@
 import { Check, CircleAlert, RefreshCw, X } from "./ui/icons";
 import { useDialogs } from "./ui/Dialog";
 import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
-import { Badge, Button, Card, DataTable, Link, isPlainClick } from "./ui";
+import { Badge, Button, Card, DataTable, Field, Link, isPlainClick } from "./ui";
 import { api } from "./api";
+import { withAi } from "./model";
 import { useApp, useLoad } from "./state";
 
 export const ROLE_LABEL: Record<string, string> = {
@@ -416,4 +417,14 @@ export function SqlView({ sql, spans, activeSpans, onMarkClick }: { sql: string;
 
 export function datasetLabel(model: any, id: string) {
   return model?.elements?.dataset?.[id]?.label || id;
+}
+
+/** Agent instructions for an object, kept in its AI context. */
+export function AiContextField({ body, onChange, hint, label = "AI context" }: {
+  body: any; onChange: (body: any) => void; hint?: ReactNode; label?: ReactNode;
+}) {
+  return <Field label={label} hint={hint ?? "Guidance agents read when they find, choose and explain this object. Editing it keeps approvals."}>
+    {hintId => <textarea aria-describedby={hintId} rows={3} maxLength={4000} value={body.ai_context?.instructions || ""}
+      onChange={e => onChange(withAi(body, e.target.value))} />}
+  </Field>;
 }

@@ -86,7 +86,8 @@ export function useAnalyzeQuery() {
   const { status, model, go, refreshAll, toast } = useApp();
   const requestKey = useRef(crypto.randomUUID());
   return async (body: any, targetCs: string | null) => {
-    const query = { connection: body.connection || status.connection, dialect: body.dialect, sql: body.sql, question: body.question };
+    const query = { connection: body.connection || status.connection, dialect: body.dialect, sql: body.sql, question: body.question,
+      label: body.label || "", description: body.description || "", ai_context: body.ai_context?.instructions || "" };
     const session = await api.post("/api/studio/sessions", { staging: "selective", cs_id: targetCs, title: body.question.slice(0, 180),
       domain: body.domain, domain_label: model.elements.domain[body.domain]?.label || body.domain, scope: body.scope || "",
       request_key: requestKey.current, queries: [query] });

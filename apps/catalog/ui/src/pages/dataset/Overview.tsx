@@ -2,6 +2,7 @@ import { Check, CircleAlert } from "../../ui/icons";
 import { Button, Disclosure, Field, Link } from "../../ui";
 import { Tokens } from "../../ui/Tokens";
 import { useApp } from "../../state";
+import { AiContextField } from "../../components";
 import { expressionText } from "../../model";
 import { count, listOf, useKeyCheck, type KeyCheck, type TabProps } from "./shared";
 
@@ -41,6 +42,7 @@ export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabPr
       <section className="ov-section" aria-label="Meaning">
         <Field>Name<input value={d.label} onChange={(e) => set({ label: e.target.value })} /></Field>
         <Field>Business description<textarea rows={2} value={d.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+        <AiContextField body={d} onChange={b => set({ ai_context: b.ai_context })} />
       </section>
 
       <section className="ov-section" aria-labelledby="grain-heading">

@@ -68,6 +68,12 @@ export function withSynonyms(body: any, synonyms: string[]): any {
   return { ...body, ai_context: synonyms.length || ai.instructions || ai.examples?.length ? ai : null };
 }
 
+/** Set the agent instructions in a body's AI context; an empty context becomes null, as with synonyms. */
+export function withAi(body: any, instructions: string): any {
+  const ai = { ...(body.ai_context || {}), instructions };
+  return { ...body, ai_context: instructions || ai.synonyms?.length || ai.examples?.length ? ai : null };
+}
+
 /** A catalog name from free text: lower case letters, digits and underscores. */
 export function slug(text: string): string {
   return text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/^(\d)/, "_$1") || "item";

@@ -5,7 +5,7 @@ import { CodeEditor } from "../../ui/CodeEditor";
 import { useDialogs } from "../../ui/Dialog";
 import { api } from "../../api";
 import { useApp } from "../../state";
-import { CertBadges } from "../../components";
+import { AiContextField, CertBadges } from "../../components";
 import { columnExpression, DATATYPES, expressionText, fieldColumn, freeName, mappingGroups, slug, synonymsOf, TIME_TYPES, withSynonyms } from "../../model";
 import { CreateMappingButton, MappedValues, useCreateMapping, useProfile } from "./mappings";
 import { columnOf, count, typeOf, type TabProps } from "./shared";
@@ -162,6 +162,7 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove, columns
           <Tokens label={`Synonyms for ${field.label}`} free values={synonymsOf(field)} placeholder="add a word people use"
             onChange={synonyms => setField(withSynonyms(field, synonyms))} />
         </div>
+        <AiContextField body={field} onChange={b => setField({ ai_context: b.ai_context })} label={<>AI context <span className="sr-only">for {field.label}</span></>} />
       </div>
 
       <div className="panel-section">
