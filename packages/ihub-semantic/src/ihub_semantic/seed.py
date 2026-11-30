@@ -190,6 +190,9 @@ def seed_elements() -> list[tuple[str, dict]]:
             "name": "licenses", "label": "Licenses", "domain": dom,
             "description": "Producer licenses as recorded in the licensing system.",
             "source": "PRODUCER_LICENSES",
+            "ai_context": {"examples": ["Licenses for producer A2345678 in Ohio",
+                                        "Which licenses cover accident and health?",
+                                        "Licenses with a termination date in 2025"]},
             "row_meaning": "One published license record",
             "primary_key": ["license_id"],
             "fields": [

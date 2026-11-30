@@ -34,7 +34,11 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
 
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,
-           limit: int = 8, tables: list[dict] | None = None, published_recipes: bool = False) -> dict:
+           limit: int = 8, cap: int = 30, tables: list[dict] | None = None, dense: bool = True) -> dict:
+    """Rank catalog documents for a query. `cap` bounds `limit`; `dense=False` searches by words only.
+
+    A draft model (no published version) indexes its vectors apart from the published catalog's, so a
+    draft and the published catalog never rewrite each other's collection."""
     if not terms(query):
         return {"hits": [], "mode": "lexical", "warnings": []}
     warnings = []
@@ -47,14 +51,12 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
                if (not domain or not d["domains"] or domain in d["domains"]) and (not kinds or d["kind"] in kinds)}
     services = ai.current()
     scope = json.dumps([services.embedding_namespace, domain, sorted(set(kinds or []))])
-    if published_recipes:
-        # A prepared collection belongs to this immutable set of query documents.
-        # A concurrent draft or another publication can build its own collection.
-        scope += ":recipes:" + refs.digest([(ref, d["text"]) for ref, d in sorted(visible.items())])
+    if model.version is None:
+        scope += ":draft"
     with accounting.run("retrieval", domain=domain):
         result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
-                                  query, namespace=scope, limit=max(1, min(limit, 30)),
-                                  embedder=services.embedder, store=services.store)
+                                  query, namespace=scope, limit=max(1, min(limit, cap)),
+                                  embedder=services.embedder if dense else None, store=services.store)
     hits = []
     for hit in result.hits:
         doc = visible[hit.id]

@@ -65,10 +65,10 @@ def relationship(name, label, frm, to, column, *, join_type="left_outer"):
                              "join_type": join_type})
 
 
-def dataset(key, label, meaning, identity, fields, defaults, source=None):
+def dataset(key, label, meaning, identity, fields, defaults, source=None, examples=()):
     return ("dataset", {"name": key, "label": label, "row_meaning": meaning, "primary_key": identity, "domain": DOMAIN,
                         "connection": DOMAIN, "fields": fields, "settings": {"default_columns": defaults},
-                        "source": source or key})
+                        "source": source or key, "ai_context": {"examples": list(examples)} if examples else None})
 
 
 def example(key, question, ds, operations, count, keys=None):
@@ -103,7 +103,9 @@ def seed_elements():
     agg = [field("classification", vocab="rcv_class"), field("review_status", vocab="rcv_review")]
     yield dataset("variants", "Variants", "One ClinVar Variation ID", ["variation_id"],
                   [vid, field("vcv_accession", "VCV accession"), field("vcv_version"), field("gene", vocab="gene_symbols"),
-                   field("preferred_name"), field("variant_type")], ["variation_id", "vcv_accession", "gene", "preferred_name"])
+                   field("preferred_name"), field("variant_type")], ["variation_id", "vcv_accession", "gene", "preferred_name"],
+                  examples=["Which variants have conflicting classifications for a condition?",
+                            "Which variants in CFTR are pathogenic?"])
     yield dataset("conditions", "Conditions", "One source-identified condition", ["condition_id"],
                   [cid, field("preferred_name")], ["condition_id", "preferred_name"])
     yield dataset("interpretations", "Interpretations", "One aggregate ClinVar condition record (RCV)", ["rcv_accession"],

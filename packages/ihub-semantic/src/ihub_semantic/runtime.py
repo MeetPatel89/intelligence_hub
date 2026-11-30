@@ -93,6 +93,7 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
         "notes": planned["notes"] + override_notes,
         "overrides": [o for o in overrides or []] if override_notes else [],
         "planner": planned["planner"],
+        "routing": planned["routing"],
         "model_version": model.version,
         **result,
     }
@@ -170,7 +171,7 @@ def run_example(example: dict, model: Model) -> dict:
     exp = example["expects"]
     out = {"id": example["name"], "question": example["question"], "failures": []}
     try:
-        planned = plan_question(example["question"], model, example["domain"])
+        planned = plan_question(example["question"], model, example["domain"], dense=False)
         query = planned["query"]
         result = execute_query(query, model)
     except (PlanError, QueryRejected) as e:

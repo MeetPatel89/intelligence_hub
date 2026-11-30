@@ -43,7 +43,7 @@ def select_recipe(question, model, domain, dimension=None) -> Selection:
         if len(grouped) == 1:
             exact = grouped
             dimension = grouping
-    ranked = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[], published_recipes=True)["hits"]
+    ranked = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[])["hits"]
     if not exact:
         visible = {h["ref"] for h in ranked}
         words = set(re.findall(r"\w+", text)) - STOP
@@ -133,7 +133,9 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
     grain = "Rows of the approved query"
     if (q.get("semantic_query") or {}).get("type") == "metric":
         grain = "One reporting count" if not dimension else f"One row per {selection.dimensions[dimension]}"
-    return {**result, "question": question, "plan": {"query": q["name"]}, "planner": "published_recipe",
+    routing = {"decision": "verified_query", "chosen": ref,
+               "reason": "The question matches an approved wording of this verified query."}
+    return {**result, "question": question, "plan": {"query": q["name"]}, "planner": "published_recipe", "routing": routing,
             "grain": grain, "row_count": len(result["rows"]), "overrides": [],
             "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version,
             "notes": [q["scope"]], "columns": [{"key": col, "label": col} for col in result["columns"]], "steps": steps}

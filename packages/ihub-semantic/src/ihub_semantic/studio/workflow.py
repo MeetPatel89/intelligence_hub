@@ -526,7 +526,7 @@ def validate_session(sid, token, actor):
     retrieval_mode = "not_run"
     if passed and queries:
         search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["verified_query"],
-                               tables=[], published_recipes=True)
+                               tables=[])
         retrieval_mode = search_result["mode"]
     compared = {r["query"] for r in reports if r["equivalence"] == "passed"}
     for finding in findings:

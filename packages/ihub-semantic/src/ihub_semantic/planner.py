@@ -17,29 +17,11 @@ from . import accounting, ai
 from .budgets import BudgetStop
 from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
+from .routing import rank_datasets
 from .semantic_query import Filter, MetricQuery, Related, RowCount, RowsQuery, parse_query, schema_text
 
 NEGATION = re.compile(r"\b(without|no|not|excluding|except)\b[\w\s]{0,20}$", re.I)
 COUNT = re.compile(r"\b(how many|count|number of)\b", re.I)
-
-
-def _terms(ds: dict) -> list[str]:
-    label = ds["label"].lower()
-    terms = {label, ds["name"].replace("_", " ")}
-    if label.endswith("s"):
-        terms.add(label[:-1])
-    return sorted(terms, key=len, reverse=True)
-
-
-def _choose_dataset(question: str, datasets: list[dict]) -> dict | None:
-    ql = question.lower()
-    best, best_pos = None, None
-    for ds in datasets:
-        for t in _terms(ds):
-            m = re.search(rf"\b{re.escape(t)}\b", ql)
-            if m and (best_pos is None or m.start() < best_pos):
-                best, best_pos = ds, m.start()
-    return best or (datasets[0] if datasets else None)
 
 
 def _vocabulary_matches(question, model, base, consumed):
@@ -79,13 +61,22 @@ def _vocabulary_matches(question, model, base, consumed):
             yield scope, field_name, literals, group, negated, how
 
 
-def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -> dict:
+def routing_of(ranking: dict, chosen: str | None = None, reason: str | None = None) -> dict:
+    """How the planner arrived at its dataset, for the answer and the developer trace."""
+    chosen = chosen or next((c["ref"] for c in ranking["candidates"] if c["chosen"]), None)
+    return {"decision": "dataset", "chosen": chosen, "reason": reason or ranking["reason"],
+        "fallback": ranking["fallback"], "mode": ranking["mode"], "candidates": ranking["candidates"][:8]}
+
+
+def plan_rule_based(question: str, model: Model, domain_id: str | None = None, *, ranking: dict | None = None,
+                    dense: bool = True) -> dict:
     domain = model.get("domain", domain_id or model.default_domain() or "") or {}
-    datasets = model.datasets(domain.get("name")) if domain else model.datasets()
-    base = _choose_dataset(question, datasets)
+    if ranking is None:
+        ranking = rank_datasets(question, model, domain.get("name"), dense=dense)
+    base = ranking["dataset"]
     if not base:
         raise PlanError("No datasets are published in this domain yet")
-    notes: list[str] = []
+    notes: list[str] = [ranking["reason"]] if ranking["fallback"] else []
     consumed: list[tuple[int, int]] = []
 
     base_filters: dict[tuple[str, bool], Filter] = {}
@@ -163,7 +154,7 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None) -
         aggregate = RowCount(group_by=group_by)
 
     query = RowsQuery(dataset=base["name"], filters=list(base_filters.values()), related=relations, count=aggregate)
-    return {"query": query, "notes": notes, "planner": "rules"}
+    return {"query": query, "notes": notes, "planner": "rules", "routing": routing_of(ranking)}
 
 
 def _catalog_brief(model: Model, domain_id: str | None) -> str:
@@ -222,18 +213,25 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     return {"query": query, "notes": ["Planned by LLM; validated by the compiler."], "planner": "llm"}
 
 
-def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False) -> dict:
+def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False, *,
+                  dense: bool = True) -> dict:
+    domain = model.get("domain", domain_id or model.default_domain() or "") or {}
+    ranking = rank_datasets(question, model, domain.get("name"), dense=dense)
     chat_model = ai.current().chat
     if prefer_llm and chat_model and chat_model.capabilities.json_output:
         try:
             examples = [e for e in model.all("test") if not domain_id or e["domain"] == domain_id]
-            return plan_llm(question, model, domain_id, examples)
+            planned = plan_llm(question, model, domain_id, examples)
+            query = planned["query"]
+            chosen = model.ref(query.dataset) if isinstance(query, RowsQuery) else None
+            planned["routing"] = routing_of(ranking, chosen, "The model chose from the ranked datasets.")
+            return planned
         except BudgetStop as exc:
-            res = plan_rule_based(question, model, domain_id)
+            res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, f"{exc} Used the rule-based planner.")
             return res
         except (ProviderError, ValueError, TypeError, KeyError, PlanError):
-            res = plan_rule_based(question, model, domain_id)
+            res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, "The model could not produce a valid plan. Used the rule-based planner.")
             return res
-    return plan_rule_based(question, model, domain_id)
+    return plan_rule_based(question, model, domain_id, ranking=ranking)
