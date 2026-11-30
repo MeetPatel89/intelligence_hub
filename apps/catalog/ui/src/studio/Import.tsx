@@ -58,7 +58,7 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
     return () => { active = false; };
   }, [copy]);
   const samples: Sample[] = status.workbench_samples || LICENSING_SAMPLES;
-  const saved = Object.values<any>(model.elements.reference_query).filter(q => q.domain === (session?.domain || dom));
+  const saved = Object.values<any>(model.elements.verified_query || {}).filter(q => q.domain === (session?.domain || dom));
   if (error || !overview) return <LoadState error={error} retry={reload}/>;
   const add = (incoming: Pair[]) => {
     setRows(old => [...old.filter(r => r.question || r.sql), ...incoming.map(r=>({...r,question:r.question || commentQuestion(r.sql)}))]);
@@ -136,8 +136,8 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
           add([{...blank(), question: sample.question, sql: sample.sql, dialect: sample.dialect}]);
         }}><option value="">Load a sample…</option>{samples.map((v: Sample,i: number) => <option key={i} value={i}>{v.name}</option>)}</select>}
         {!!saved.length && <select aria-label="Import a catalog query" value="" onChange={e => {
-          const s = saved.find(q => q.id === e.target.value); if (s) add([{...blank(), question:s.question, sql:s.sql, dialect:s.dialect}]);
-        }}><option value="">From query library…</option>{saved.map(q => <option key={q.id} value={q.id}>{q.question || q.id}</option>)}</select>}</Toolbar></div>
+          const s = saved.find(q => q.name === e.target.value); if (s) add([{...blank(), question:s.question, sql:s.sql, dialect:s.dialect}]);
+        }}><option value="">From query library…</option>{saved.map(q => <option key={q.name} value={q.name}>{q.question || q.name}</option>)}</select>}</Toolbar></div>
       {rows.map((r, i) => <Card as="div" className="stack" key={i} onFocus={() => setActiveRow(i)}>
         <Field>Business question <span className="sr-only">{i+1}</span><input required maxLength={2000} value={r.question} onChange={e => set(i, { question: e.target.value })}/></Field>
         <Field>SQL <span className="sr-only">{i+1}</span><textarea required rows={5} maxLength={64000} spellCheck={false} className="mono" value={r.sql} onChange={e => set(i, { sql: e.target.value })}/></Field>

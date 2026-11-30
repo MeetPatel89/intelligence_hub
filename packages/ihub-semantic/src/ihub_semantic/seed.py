@@ -244,6 +244,12 @@ def seed_elements() -> list[tuple[str, dict]]:
             "from": "license_product_lines", "to": "licenses",
             "from_columns": ["license_id"], "to_columns": ["license_id"], "cardinality": "many_to_one",
         }),
+        ("metric", {
+            "name": "active_licenses", "domain": dom, "label": "Active licenses", "dataset": "licenses",
+            "description": "License records whose status is Active.",
+            "expression": {"sql": "COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A')"},
+            "datatype": "Integer", "ai_context": {"synonyms": ["licenses in force"]},
+        }),
         ("relationship", {
             "name": "licenses_held_by", "domain": dom, "label": "License held by producer",
             "from": "licenses", "to": "producers", "from_columns": ["holder_key"], "to_columns": ["holder_key"],

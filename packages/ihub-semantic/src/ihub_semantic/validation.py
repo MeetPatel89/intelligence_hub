@@ -8,13 +8,11 @@ from pydantic import ValidationError
 
 from . import config, refs
 from . import expressions as ex
-from .compiler import PlanError, dataset_select, q
+from .compiler import PlanError, compile_semantic, dataset_select, metric_home, q
 from .db import QueryRejected, run_source_query, source_schema
-from .deps import dependencies
 from .model import Model, value_groups
 from .models import normalize
 from .sources import active_source, read_tree
-from .studio.analysis import fingerprint
 from .technical import dataset_match_stats
 
 
@@ -38,6 +36,62 @@ def _expression_issues(expression: dict, element: str, what: str, portable_colum
     return issues
 
 
+def _metric_issues(model: Model, metric: dict) -> list[dict]:
+    mref = f"metric:{metric['name']}"
+    out = [] if model.get("domain", metric["domain"]) else [_issue("error", mref, "Unknown domain", "references")]
+    out += [_issue("error", mref, f"Expression: {e}", "expressions") for e in ex.validate_expression(metric["expression"])]
+    if out:
+        return out
+    try:
+        home = metric_home(model, metric)
+    except PlanError as e:
+        return [_issue("error", mref, str(e), "references")]
+    ds = model.dataset(home)
+    if not ds:
+        return [_issue("error", mref, f"Dataset '{home}' does not exist", "references")]
+    if metric["expression"].get("sql"):
+        node = ex.parse(metric["expression"]["sql"])
+        if not ex.is_aggregate(node):
+            out.append(_issue("error", mref, "A metric must aggregate rows (SUM, COUNT, AVG, ...)", "expressions"))
+        for qualifier, name in ex.columns(node):
+            if qualifier and qualifier != home:
+                out.append(_issue("error", mref, f"{qualifier}.{name}: this release evaluates metrics over one dataset "
+                                                 f"({home})", "expressions"))
+            elif not model.field(home, name):
+                out.append(_issue("error", mref, f"Field '{name}' not in {ds['label']}", "references"))
+    return out
+
+
+def _verified_query_issues(model: Model, query: dict) -> list[dict]:
+    from .compiler import bind_parameters
+    from .semantic_query import parse_query
+
+    vref = f"verified_query:{query['name']}"
+    out = [] if model.get("domain", query["domain"]) else [_issue("error", vref, "Unknown domain", "references")]
+    if query["status"] in ("evidence", "retired"):
+        return out  # kept for reference only; never executed
+    try:
+        read_tree(query["sql"], query["dialect"])
+    except QueryRejected as e:
+        out.append(_issue("error", vref, f"SQL: {e}", "references"))
+    try:
+        bind_parameters(query["sql"], query["dialect"], {p["name"]: p.get("default") for p in query["parameters"]})
+    except PlanError as e:
+        out.append(_issue("error", vref, f"{e}: declare it as a parameter", "references"))
+    for p in query["parameters"]:
+        if p.get("field"):
+            ds, _, fid = p["field"].partition(".")
+            if not model.field(ds, fid):
+                out.append(_issue("error", vref, f"Parameter {p['name']} filters unknown field {p['field']}", "references"))
+    if query.get("semantic_query"):
+        try:
+            compile_semantic(parse_query(query["semantic_query"]), model, "sqlite")
+        except (PlanError, ValidationError, ValueError) as e:
+            message = e.errors()[0]["msg"] if isinstance(e, ValidationError) else str(e)
+            out.append(_issue("error", vref, f"Semantic query: {message}", "references"))
+    return out
+
+
 def validate_structure(model: Model, physical_schema: list[dict] | None = None, physical: bool = True) -> list[dict]:
     """Schema, reference and completeness checks. With physical=False nothing reads the source, so a
     catalog directory can be checked in CI without a database connection."""
@@ -50,39 +104,24 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
         if missing and physical_schema is None:
             schema.update({t["name"].casefold(): {c["name"].casefold() for c in t["columns"]}
                            for t in active_source().metadata({m.split(".")[-1] for m in missing})})
-    governed = {}
     for kind, items in model.elements.items():
         for eid, body in items.items():
             try:
                 normalize(kind, body)
             except ValidationError as e:
                 issues.append(_issue("error", f"{kind}:{eid}", str(e).splitlines()[0], "schema"))
-                continue
-            if kind in ("concept", "rule") or (kind == "reference_query" and body.get("definition")):
-                if not model.get("domain", body["domain"]):
-                    issues.append(_issue("error", f"{kind}:{eid}", "Unknown domain", "references"))
-                governed[f"{kind}:{eid}"] = links = [d for d in dependencies(model, kind, body)
-                                                     if not d.startswith("domain:")]
-                for dep in links:
-                    target = refs.body_of(model, dep)
-                    if not target or (target.get("domain") and target["domain"] != body["domain"]):
-                        issues.append(_issue("error", f"{kind}:{eid}", f"Missing or out-of-scope dependency {dep}", "references"))
-
-    checked: set[str] = set()
-
-    def check_cycle(ref, path):
-        if ref in path:
-            issues.append(_issue("error", ref, "Circular semantic dependency", "references"))
-        elif ref in governed and ref not in checked:
-            for dep in governed[ref]:
-                check_cycle(dep, path | {ref})
-            checked.add(ref)
-    for ref in governed:
-        check_cycle(ref, set())
-    for query in model.all("reference_query"):
-        definition = query.get("definition")
-        if "reference_query:" + query["id"] in governed and definition and definition["artifact"] != fingerprint([definition["connection"], query["dialect"], query["sql"]]):
-            issues.append(_issue("error", "reference_query:" + query["id"], "Original SQL does not match its immutable artifact", "references"))
+    for concept in model.all("concept"):
+        cref = f"concept:{concept['name']}"
+        if not model.get("domain", concept["domain"]):
+            issues.append(_issue("error", cref, "Unknown domain", "references"))
+        for dep in concept["bindings"]:
+            target = refs.body_of(model, dep)
+            if not target or (target.get("domain") and target["domain"] != concept["domain"]):
+                issues.append(_issue("error", cref, f"Missing or out-of-scope binding {dep}", "references"))
+    for metric in model.all("metric"):
+        issues += _metric_issues(model, metric)
+    for query in model.all("verified_query"):
+        issues += _verified_query_issues(model, query)
 
     for name in set(model.elements["dataset"]) & set(model.elements["base_query"]):
         issues.append(_issue("error", f"base_query:{name}", f"A dataset is also called {name}", "references"))

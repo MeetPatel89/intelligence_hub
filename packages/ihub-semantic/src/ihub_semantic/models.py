@@ -7,6 +7,10 @@ relationships with `from`/`to`/`from_columns`/`to_columns`, and `ai_context`. Ke
 export moves them into `nonportable_extensions` (see ossie.py).
 
 Field `label` is display text here. In Ossie it is a categorization tag; ossie.py translates.
+
+Two kinds have no Ossie counterpart and follow the nearest established convention instead: a verified
+query is a vetted question with SQL that runs as written (Snowflake semantic views' `verified_queries`),
+with declared parameters (LookML `parameter`); a base query is an Ossie dataset whose source is a query.
 """
 
 from __future__ import annotations
@@ -14,8 +18,6 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field as PField, PositiveInt, model_validator
-
-from .studio.contracts import Concept, QueryDefinition, Rule
 
 DataType = Literal["String", "Integer", "Decimal", "Float", "Boolean", "Date", "Time", "DateTime", "DateTimeTz",
                    "Opaque"]
@@ -159,22 +161,76 @@ class Domain(Strict):
     ai_context: AIContext | None = None
 
 
-class QueryParameter(Strict):
-    literal: str
-    field: str
+class Metric(Strict):
+    """Ossie metric: an aggregate expression over fields, e.g. COUNT(licenses.license_id) FILTER (WHERE ...).
 
-
-class ReferenceQuery(Strict):
-    id: str
+    `dataset` names the home dataset or base query (Ossie's dataset-scoped metric). Without it, the home
+    is the one dataset the expression's qualified names refer to."""
+    name: str
     domain: str
-    question: str = ""
+    label: str
+    description: str = ""
+    dataset: str | None = None
+    expression: Expression
+    datatype: DataType | None = None
+    ai_context: AIContext | None = None
+
+
+class QueryParameter(Strict):
+    name: str = PField(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", description="Placeholder :name in the SQL.")
+    datatype: DataType = "String"
+    default: Scalar | None = PField(default=None, description="The value the reviewed SQL was written with.")
+    field: str | None = PField(default=None, description="dataset.field the parameter filters.")
+    description: str = ""
+
+
+class VerifiedQuery(Strict):
+    """A vetted business question and the SQL that answers it, run as written.
+
+    The SQL may contain :name placeholders for declared parameters. `semantic_query` is the typed query
+    that reproduces it from catalog objects when one exists; validation compiles it and compares the two
+    results, and it is never executed in place of the reviewed SQL."""
+    name: str
+    domain: str
+    label: str = ""
+    question: str
+    questions: list[str] = PField(default_factory=list, description="Other approved wordings.")
+    description: str = ""
+    connection: str = "demo"
     dialect: str = "sqlite"
     sql: str
-    definition: QueryDefinition | None = None
     parameters: list[QueryParameter] = PField(default_factory=list)
-    role: Literal["evidence", "implementation"] = "evidence"
-    implements: str | None = None
-    status: Literal["draft", "extracted", "reconciled", "verified", "promoted", "retired"] = "draft"
+    status: Literal["draft", "evidence", "verified", "retired"] = "draft"
+    verified_at: str | None = None
+    verified_by: str | None = None
+    use_as_onboarding_question: bool = False
+    semantic_query: dict | None = None
+    dimensions: list[str] = PField(default_factory=list, description="Approved groupings of a metric answer.")
+    scope: str = ""
+    owner: str = ""
+    tags: list[str] = PField(default_factory=list)
+    artifact: str = PField(default="", description="Fingerprint of the reviewed SQL input.")
+    source_assets: list[str] = PField(default_factory=list)
+    result_columns: list[str] = PField(default_factory=list)
+    ai_context: AIContext | None = None
+
+    @model_validator(mode="after")
+    def check_parameters(self):
+        names = [p.name for p in self.parameters]
+        if len(set(names)) != len(names):
+            raise ValueError("Each parameter needs a distinct name")
+        return self
+
+
+class Concept(Strict):
+    """Business layer: a term and the catalog objects that implement it."""
+    name: str
+    domain: str
+    label: str
+    description: str
+    category: Literal["concept", "property"] = "concept"
+    bindings: list[str] = PField(min_length=1)
+    ai_context: AIContext | None = None
 
 
 class Expectations(Strict):
@@ -201,55 +257,53 @@ class Test(Strict):
 
 KIND_MODELS: dict[str, type[BaseModel]] = {
     "domain": Domain,
-    "value_mapping": ValueMapping,
+    "concept": Concept,
     "dataset": Dataset,
     "base_query": BaseQuery,
     "relationship": Relationship,
-    "reference_query": ReferenceQuery,
-    "rule": Rule,
-    "concept": Concept,
+    "metric": Metric,
+    "value_mapping": ValueMapping,
+    "verified_query": VerifiedQuery,
     "test": Test,
 }
 
 KIND_YAML_NAMES = {
     "domain": "Domain",
-    "value_mapping": "ValueMapping",
+    "concept": "Concept",
     "dataset": "Dataset",
     "base_query": "BaseQuery",
     "relationship": "Relationship",
-    "reference_query": "ReferenceQuery",
-    "rule": "Rule",
-    "concept": "Concept",
+    "metric": "Metric",
+    "value_mapping": "ValueMapping",
+    "verified_query": "VerifiedQuery",
     "test": "Test",
 }
 YAML_NAME_KINDS = {v: k for k, v in KIND_YAML_NAMES.items()}
 
 KIND_FOLDERS = {
     "domain": "domains",
-    "value_mapping": "value_mappings",
+    "concept": "concepts",
     "dataset": "datasets",
     "base_query": "base_queries",
     "relationship": "relationships",
-    "reference_query": "queries",
-    "rule": "rules",
-    "concept": "concepts",
+    "metric": "metrics",
+    "value_mapping": "value_mappings",
+    "verified_query": "verified_queries",
     "test": "tests",
 }
+LAYERS = {"domain": "business", "concept": "business"}  # every other kind is in the logical layer
 TABULAR = ("dataset", "base_query")
 API_VERSION = "catalog/v2"
 
 
 def element_id(body: dict) -> str:
-    """The identifier of an object body. Studio contracts still use `id`."""
-    return body["name"] if "name" in body else body["id"]
+    """The identifier of an object body."""
+    return body["name"]
 
 
 def normalize(kind: str, body: dict) -> dict:
     """Validate and return the canonical JSON form stored in the catalog."""
-    result = KIND_MODELS[kind].model_validate(body).model_dump(mode="json", by_alias=True)
-    if kind == "reference_query" and result["definition"] is None:
-        del result["definition"]  # Preserve the wire format of existing queries.
-    return result
+    return KIND_MODELS[kind].model_validate(body).model_dump(mode="json", by_alias=True)
 
 
 def json_schema() -> dict:

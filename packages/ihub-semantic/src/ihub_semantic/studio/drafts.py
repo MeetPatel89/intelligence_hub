@@ -6,7 +6,7 @@ from .. import refs, store
 from ..db import catalog_conn
 from ..diff import apply, diff
 from ..model import Model
-from .contracts import dependencies
+from ..deps import dependencies
 
 
 class Stale(ValueError):
@@ -29,24 +29,6 @@ def propose(session_id, cs, kind, eid, actor, **changes):
     if proposal:
         with catalog_conn() as c:
             c.execute("INSERT INTO studio_selected_proposals VALUES(?,?)", (proposal["id"], session_id))
-
-
-def draft_dependencies(kind, doc):
-    if domain := doc.get("domain"):
-        yield "domain:" + domain
-    yield from dependencies(kind, doc)
-    if kind in ("dataset", "base_query"):
-        yield from ("value_mapping:" + f["value_mapping"] for f in doc["fields"] if f.get("value_mapping"))
-    if kind == "relationship":
-        yield from ("dataset:" + doc["from"], "dataset:" + doc["to"])
-    if kind == "reference_query":
-        if doc.get("implements"):
-            yield doc["implements"]
-        yield from ("dataset:" + p["field"].split(".")[0] for p in doc.get("parameters", []))
-    if kind == "test":
-        yield "dataset:" + doc["expects"]["dataset"]
-    if kind == "domain" and (identifier := doc.get("identifier_default")):
-        yield "dataset:" + identifier["field"].split(".")[0]
 
 
 @dataclass
@@ -123,7 +105,7 @@ class Selection:
                 doc, conflicts = apply(current.get(kind, eid), diff(previous["generated"], doc))
                 if conflicts:
                     raise Stale("A hand edit overlaps the proposed changes. Review the object in the draft.")
-            for dep in draft_dependencies(kind, doc):
+            for dep in dependencies(generated, kind, doc):
                 include(dep)
 
         for ref in self.roots:
@@ -170,7 +152,7 @@ class Selection:
                 doc = current.get(kind, eid)
                 remaining.put(kind, eid, doc)
             if doc:
-                queue.extend(draft_dependencies(kind, doc))
+                queue.extend(dependencies(remaining, kind, doc))
         for ref in self.staged:
             kind, eid, _, _ = refs.parse(ref)
             if (after := remaining.get(kind, eid)) != current.get(kind, eid):

@@ -32,7 +32,9 @@ test("review both imported queries, restore the session, publish and answer", as
   await page.reload();
   await expect(page.getByRole("heading", {name:"Producer licensing reports"})).toBeVisible();
   await page.getByRole("link", {name:"Findings",exact:true}).click();
-  await expect(page.getByRole("table")).toContainText("Count distinct tuples");
+  // A distinct-tuple count becomes a base query of the tuples plus a COUNT(*) metric over it.
+  await expect(page.getByRole("table")).toContainText("Base query");
+  await expect(page.getByRole("table")).toContainText("Metric");
   await page.getByRole("button",{name:"Select all findings"}).click();
   await page.getByRole("button",{name:/Stage selected/}).click();
   await expect(page.getByText(/objects in draft/)).toBeVisible();
@@ -112,15 +114,16 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await page.reload();
   await page.goto("/#/studio");
   await page.getByRole("link",{name:"Create object"}).click();
-  await page.getByLabel("Object type").selectOption("filter");
+  await page.getByLabel("Object type").selectOption("metric");
   await page.getByLabel("Name",{exact:true}).fill("Terminated status");
   await page.getByRole("button",{name:"Open editor"}).click();
-  await page.getByLabel("Filtered field").selectOption("dataset:"+dataset+"/fields/status");
-  await page.getByLabel("Source value 1").fill("7011");
+  await page.getByLabel("Measured over").selectOption(dataset);
+  const handwritten = `COUNT(${dataset}.license_id) FILTER (WHERE ${dataset}.status = '7011')`;
+  await page.getByLabel("Expression").fill(handwritten);
   await page.getByRole("button",{name:"Create in change set"}).click();
   await expect(page.getByRole("button",{name:"Save to change set"})).toBeDisabled();
   const draft = async ()=>(await (await request.get("/api/model",{params:{cs:cs.id}})).json()).elements;
-  expect((await draft()).rule.terminated_status.contract.members).toEqual([{text:"7011",string:true}]);
+  expect((await draft()).metric.terminated_status.expression.sql).toBe(handwritten);
 
   const title="Fetch terminated license counts";
   const sql="-- Fetch terminated license counts\nselect count(AGENT_AGENCY_LIC_ID_C) from dbo.PRODUCER_LICENSES\nwhere LIC_STATUS_C in ('7011')";
@@ -156,11 +159,11 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await expect(page.getByRole("heading",{name:title,exact:true})).toBeVisible();
   await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
   await page.getByRole("link",{name:"Findings",exact:true}).click();
-  await expect(page.getByRole("row").filter({hasText:"Terminated status"})).toContainText("Reuse");
+  await expect(page.getByRole("row").filter({hasText:"License rows"}).first()).toContainText("Reuse");
   await page.getByLabel("Knowledge type").selectOption("field");
   await expect(page.getByRole("link",{name:"Open License identifier",exact:true})).toBeVisible();
-  await page.getByLabel("Knowledge type").selectOption("count_non_null");
-  const row=page.getByRole("row").filter({hasText:"Count non null"});
+  await page.getByLabel("Knowledge type").selectOption("metric");
+  const row=page.getByRole("row").filter({hasText:"Metric"});
   await row.getByRole("checkbox").check();
   const openMetric = row.getByRole("link",{name:/Review proposed/});
   await openMetric.click();
@@ -168,10 +171,10 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await field.click();
   await expect(page.locator('[id="catalog-fields/license_id"]')).toBeFocused();
   await page.goBack();
-  await expect(page.getByLabel("Counted field")).toHaveValue("dataset:"+dataset+"/fields/license_id");
+  await expect(page.getByLabel("Expression")).toHaveValue(`COUNT(${dataset}.license_id) FILTER (WHERE ${dataset}.status IN ('7011'))`);
   await page.getByRole("link",{name:"Return to findings"}).click();
   await expect(row.getByRole("checkbox")).toBeChecked();
-  await expect(page.getByLabel("Knowledge type")).toHaveValue("count_non_null");
+  await expect(page.getByLabel("Knowledge type")).toHaveValue("metric");
   await openMetric.click();
   await page.reload();
   await page.getByLabel("Business description").fill("Count each qualifying non-null license identifier.");
@@ -181,12 +184,12 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await expect(row.getByRole("link").first()).toBeFocused();
   await expect(row.getByRole("link",{name:/^Open /})).toBeVisible();
   const elements=await draft();
-  const metric:any=Object.values(elements.rule).find((r:any)=>r.contract.kind==="count_non_null" && r.domain===domain);
+  const metric:any=Object.values(elements.metric).find((r:any)=>r.domain===domain && r.name!=="terminated_status");
   expect(metric.description).toBe("Count each qualifying non-null license identifier.");
-  expect(metric.contract.population).toEqual(["rule:terminated_status"]);
+  expect(metric.expression.sql).toContain("FILTER (WHERE");
   expect(elements.dataset[dataset].filter).toBeNull();
   expect(elements.dataset[dataset].row_meaning).toBe("One imported license observation");
-  await page.getByLabel("Knowledge type").selectOption("reference_query");
+  await page.getByLabel("Knowledge type").selectOption("verified_query");
   await page.getByRole("row").filter({hasText:title}).getByRole("checkbox").check();
   await page.getByRole("button",{name:/Stage selected/}).click();
   await expect(page.getByRole("row").filter({hasText:title}).getByRole("checkbox")).toBeDisabled();
@@ -208,6 +211,8 @@ test("edit a terminated-license finding, visit its field and return to the same 
   const proposals=(await (await request.get("/api/changesets/"+cs.id+"?full=false")).json()).proposals;
   const manual=proposals.filter(p=>p.status==="pending");
   expect(manual.map(p=>p.element_id).sort()).toEqual([domain,dataset,dataset,dataset+"_status","terminated_status"].sort());
+  const metricProposal=proposals.find(p=>p.kind==="metric" && p.element_id===metric.name);
+  expect(metricProposal.status).not.toBe("pending");
   for(const proposal of manual) {
     const reviewed=await request.post("/api/proposals/"+proposal.id+"/decide",{data:{decision:"accept"},
       headers:{"X-User":"r.kim","X-Role":"reviewer"}});
@@ -260,19 +265,20 @@ test("carry a Studio assistant conversation from the business question into SQL 
   await page.getByRole("button", { name: "Analyze queries", exact: true }).click();
   await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
   await page.getByRole("link", { name: "Findings", exact: true }).click();
-  const metric = page.getByRole("row").filter({ hasText: "Count non null" });
+  const metric = page.getByRole("row").filter({ hasText: "Metric" });
   await metric.getByRole("button", { name: "Ask assistant", exact: true }).click();
   await expect(thread).toContainText("Assistant reply 3");
   expect(turns[2].workbench?.sql).toBe(sql);
 
-  await metric.getByRole("link", { name: /Review proposed/ }).click();
-  await expect(page.getByLabel("Counted field")).toBeVisible();
+  // The metric may already exist from an earlier publication, in which case the finding reuses it.
+  await metric.getByRole("link", { name: /^(Review proposed|Open) Count of/ }).click();
+  await expect(page.getByLabel("Expression")).toBeVisible();
   const description = "Count license identifiers present in rows with status 7011.";
   await page.getByLabel("Business description").fill(description);
   await expect(thread).toContainText("Assistant reply 3");
   await send("What should I check before saving this metric?", 4);
   expect(turns[3].workbench?.sql).toBe(sql);
-  expect(turns[3].selection?.kind).toBe("rule");
+  expect(turns[3].selection?.kind).toBe("metric");
   expect(turns[3].messages).toHaveLength(7);
   await page.setViewportSize({ width: 390, height: 844 });
   await composer.press("Escape");

@@ -10,13 +10,12 @@ import { DefinitionForm } from "./DefinitionForm";
 import { datasetsOf, refOf } from "../model";
 import { ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
 
-const labels = {metric:"Metric", filter:"Filter", concept:"Business concept", value_mapping:"Value mapping",
-  reference_query:"Reference query", dataset:"Dataset from a source table", field:"Dataset field",
+const labels = {metric:"Metric", concept:"Business concept", value_mapping:"Value mapping",
+  verified_query:"Verified query (reviewed SQL)", dataset:"Dataset from a source table", field:"Dataset field",
   relationship:"Relationship", domain:"Domain"} as const;
 type ObjectType = keyof typeof labels;
-const ruleTypes = {metric:"count_non_null",filter:"value_set"};
 const slug = (label:string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"");
-const objectKind = (type:string) => type in ruleTypes ? "rule" : type;
+const objectKind = (type:string) => type;
 
 export function CreateObject() {
   const { model, domain, csId, go, user } = useApp();
@@ -39,7 +38,7 @@ export function CreateObject() {
         {Object.entries(labels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></Field>
       {nested ? <Field>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
         {datasets.map(ds=><option key={ds.name} value={ds.name}>{ds.label}</option>)}</select></Field> :
-        type!=="dataset" && <Field>{type==="reference_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></Field>}
+        type!=="dataset" && <Field>{type==="verified_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></Field>}
       {issue && <p role="alert">{issue}</p>}
       <Button type="submit" variant="primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</Button>
     </fieldset></form></Page>;
@@ -52,15 +51,12 @@ export function SourcePicker() {
 }
 
 function initialObject(type:string,name:string,domain:string,dialect:string) {
-  const id=slug(name), base={id,label:name,description:""};
+  const id=slug(name);
   if(type==="domain") return {name:id,label:name,description:"",owners:{business:[],developer:[],reviewer:[]},identifier_default:null};
   if(type==="value_mapping") return {name:id,domain,label:name,description:"",values:[]};
-  if(type==="reference_query") return {id,domain,question:name,sql:"",dialect};
-  if(type==="concept") return {...base,domain,category:"concept",aliases:[],bindings:[]};
-  const field={dataset:"",field:""};
-  const contract=type==="metric" ? {kind:"count_non_null",field,population:[]} :
-    {kind:"value_set",field,operator:"in",members:[{text:"",string:true}]};
-  return {...base,domain,contract,reporting_scope:"Observed reporting queries"};
+  if(type==="verified_query") return {name:id,domain,question:name,questions:[],sql:"",dialect,parameters:[],status:"draft"};
+  if(type==="concept") return {name:id,domain,label:name,description:"",category:"concept",bindings:[]};
+  return {name:id,domain,label:name,description:"",dataset:null,expression:{sql:"COUNT(*)"},datatype:"Integer"};
 }
 
 export function ObjectEditor({objectRef,createType}: {objectRef?:string;createType?:string}) {
@@ -107,7 +103,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     ref: createType ? undefined : targetRef,
     domain: body?.domain || data.session?.domain || domain,
     csId: data.session && ["published", "cancelled"].includes(data.session.state) ? undefined : data.targetCs,
-    query: kind === "reference_query" && body?.sql ? body : activeSource || (sourceQueries?.length === 1 ? sourceQueries[0] : undefined),
+    query: kind === "verified_query" && body?.sql ? body : activeSource || (sourceQueries?.length === 1 ? sourceQueries[0] : undefined),
   } : undefined);
   const returnLabel=origin.includes("/findings")?"Return to findings":origin==="studio/create"?"Return to Create object":
     origin.startsWith("studio/evidence")?"Return to SQL evidence":"Return to Knowledge Studio";
@@ -157,10 +153,10 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     finally{setBusy(false);}
   };
   const analyze=async(body:any)=>{
-    const query={connection:body.definition?.connection || status.connection,
+    const query={connection:body.connection || status.connection,
       dialect:body.dialect,sql:body.sql,question:body.question};
     const session=await api.post("/api/studio/sessions",{staging:"selective",cs_id:targetCs,title:body.question.slice(0,180),
-      domain:body.domain,domain_label:scopeModel.elements.domain[body.domain]?.label || body.domain,scope:body.definition?.scope || "",
+      domain:body.domain,domain_label:scopeModel.elements.domain[body.domain]?.label || body.domain,scope:body.scope || "",
       request_key:requestKey.current,queries:[query]});
     go("studio/"+session.id+"/queries");
     if(session.state==="draft") {
@@ -179,7 +175,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const title=detail?.body?.label || doc?.label || doc?.question || id;
   return <Page className="studio">
     <PageHeader title={title} back={<Link path={origin}>{returnLabel}</Link>}
-      meta={`${pretty(doc?.contract?.kind || kind)} · ${targetCs || "New draft on first save"}`} />
+      meta={`${pretty(kind)} · ${targetCs || "New draft on first save"}`} />
     {mismatch && (!s || !["published","cancelled"].includes(s.state)) && <Alert>The header shows a different draft.{" "}
       <Button onClick={()=>app.setCsId(targetCs)}>Use {targetCs || "published catalog"}</Button></Alert>}
     {s && !s.staged && <p><Link path={reopen}>Reopen inputs in selected change set</Link> to edit these findings.</p>}

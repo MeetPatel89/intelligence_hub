@@ -1,5 +1,19 @@
-"""Recognize bounded relational shapes without rewriting unsupported SQL."""
+"""Recognize bounded relational shapes in reviewed SQL and express them with catalog objects.
+
+Lowering turns one reviewed query into:
+
+- datasets for its source tables, relationships for its equi-joins, and a metric for its count (with a
+  base query holding the counted rows when the count is over distinct tuples);
+- the typed semantic query that reproduces the SQL from those objects. Validation compiles it and
+  compares its result with the reviewed SQL; the verified query itself always runs as written;
+- the literal comparisons it filters on, which reviewers may turn into parameters.
+
+Anything outside the modelled subset is left to the reviewed SQL, never partially rewritten.
+"""
 from __future__ import annotations
+
+from dataclasses import dataclass
+import re
 
 from sqlglot import exp
 
@@ -7,11 +21,8 @@ from .. import config
 from ..extract import _conjuncts, discovered_dataset
 from ..model import Model, field_column
 from ..models import element_id, normalize
-from .analysis import Analysis, fingerprint, parsed
-from .contracts import (
-    Column, ColumnCount, CountMetric, Detail, Equality, Join, MappedColumn, MatchingRule, MatchUse,
-    Membership, Projection, SqlValue, TupleMetric, ValueFilter, field_ref,
-)
+from ..upgrade import column_expression
+from .analysis import Analysis, parsed
 
 
 class Unsupported(ValueError):
@@ -26,6 +37,58 @@ def only(node: exp.Expression, *keys: str):
 
 def parts(node):
     return _conjuncts(node.this) if node is not None else []
+
+
+def slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", text.lower())[:48].strip("_") or "item"
+
+
+def scalar(text: str, is_string: bool):
+    if is_string:
+        return text
+    return float(text) if any(c in text for c in ".eE") else int(text)
+
+
+def sql_literal(text: str, is_string: bool) -> str:
+    return "'" + text.replace("'", "''") + "'" if is_string else text
+
+
+@dataclass(frozen=True)
+class Site:
+    """A literal comparison in the reviewed SQL: `field = 'x'` or `field IN ('x', 'y')`."""
+    dataset: str
+    field: str
+    operator: str  # equals | in
+    members: tuple[tuple[str, bool], ...]  # (literal text, is a string literal)
+    spans: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def ref(self) -> str:
+        return f"dataset:{self.dataset}/fields/{self.field}"
+
+    @property
+    def key(self) -> list:
+        return [self.dataset, self.field, self.operator, [list(m) for m in self.members]]
+
+    def values(self) -> list:
+        return [scalar(text, is_string) for text, is_string in self.members]
+
+    def predicate(self) -> str:
+        """Ossie predicate over qualified field names."""
+        column = f"{self.dataset}.{self.field}"
+        literals = [sql_literal(t, s) for t, s in self.members]
+        return f"{column} = {literals[0]}" if self.operator == "equals" else f"{column} IN ({', '.join(literals)})"
+
+    def filter(self) -> dict:
+        return {"field": self.field, "op": "eq" if self.operator == "equals" else "in", "values": self.values()}
+
+    def text(self) -> str:
+        return ", ".join(t for t, _ in self.members)
+
+    @property
+    def can_be_input(self) -> bool:
+        text, is_string = self.members[0]
+        return self.operator == "equals" and len(self.members) == 1 and (is_string or text.isdigit()) and bool(self.spans)
 
 
 class Candidates:
@@ -45,18 +108,13 @@ class Candidates:
         self.used.add(ref)
         return ref
 
-    def rule(self, spec, label: str) -> str:
-        contract = spec.model_dump(mode="json")
-        for rule in self.model.all("rule"):
-            stored = rule["contract"]
-            if isinstance(spec, TupleMetric) and stored.get("kind") == spec.kind:
-                stored = {**stored, "grain_scope": spec.grain_scope, "compatible_dimensions": spec.compatible_dimensions}
-            if rule["domain"] == self.domain and stored == contract:
-                return self.use(f"rule:{rule['id']}")
-        eid = spec.kind + "_" + fingerprint([self.domain, contract])[:20]
-        if self.model.get("rule", eid):
-            raise Unsupported("An existing definition has changed. Its original identifier needs review.")
-        return self.put("rule", {"id": eid, "label": label, "domain": self.domain, "contract": contract})
+    def unique(self, kind: str, base: str) -> str:
+        def taken(name):
+            return self.model.dataset(name) if kind == "base_query" else self.model.get(kind, name)
+        name, n = base, 2
+        while taken(name):
+            name, n = f"{base}_{n}", n + 1
+        return name
 
     def dataset(self, table: dict) -> dict:
         matches = [ds for ds in self.model.tables(self.domain)
@@ -78,12 +136,44 @@ class Candidates:
         self.use(f"dataset:{ds['name']}")
         return ds
 
+    def relationship(self, owner: str, target: str, pairs: list[tuple[str, str]], left: bool) -> str:
+        """An equi-join from `owner` to `target`. Reuses a relationship with the same field pairs."""
+        for rel in self.model.relationships_between(owner, target):
+            if self.model.join_pairs(rel, owner) == pairs:
+                return self.use(f"relationship:{rel['name']}")
+        o, t = self.model.dataset(owner), self.model.dataset(target)
+        name = self.unique("relationship", f"{owner}_to_{target}")
+        # How many rows match on each side is unverified, so the relationship starts as many-to-many:
+        # showing the related rows then always states that one row may become several.
+        return self.put("relationship", {
+            "name": name, "domain": self.domain, "label": f"{o['label']} to {t['label']}",
+            "from": owner, "to": target, "from_columns": [a for a, _ in pairs], "to_columns": [b for _, b in pairs],
+            "cardinality": "many_to_many", "join_type": "left_outer" if left else "inner"})
+
+    def metric(self, label: str, home: str, expression: str, question: str) -> str:
+        for m in self.model.all("metric"):
+            if m["domain"] == self.domain and m["dataset"] == home and m["expression"].get("sql") == expression:
+                return self.use(f"metric:{m['name']}")
+        name = self.unique("metric", slug(label))
+        return self.put("metric", {"name": name, "domain": self.domain, "label": label, "dataset": home,
+                                   "description": f"Observed in “{question}”.",
+                                   "expression": {"sql": expression}, "datatype": "Integer"})
+
+    def base_query(self, label: str, sql: str, dialect: str, fields: list[dict], meaning: str) -> str:
+        for bq in self.model.all("base_query"):
+            if bq["domain"] == self.domain and bq["source"] == sql and bq["dialect"] == dialect:
+                return self.use(f"base_query:{bq['name']}")
+        name = self.unique("base_query", slug(label))
+        return self.put("base_query", {
+            "name": name, "domain": self.domain, "label": label, "connection": config.CONNECTION,
+            "source": sql, "dialect": dialect, "row_meaning": meaning, "fields": fields,
+            "primary_key": [f["name"] for f in fields], "settings": {"default_columns": [f["name"] for f in fields]}})
+
 
 class Lowering:
     def __init__(self, candidates: Candidates, tables: dict[str, dict]):
         self.c, self.tables = candidates, tables
         self.aliases: dict[str, dict] = {}
-        self.derived: dict[tuple[str, str], MappedColumn] = {}
 
     def source(self, node) -> str:
         if not isinstance(node, exp.Table):
@@ -97,207 +187,169 @@ class Lowering:
         self.aliases[node.alias_or_name.casefold()] = ds
         return ds["name"]
 
-    def column(self, node) -> MappedColumn:
+    def column(self, node) -> tuple[str, str]:
+        if isinstance(node, exp.Case):
+            raise Unsupported("A CASE expression is kept in the reviewed SQL")
         if not isinstance(node, exp.Column) or node.is_star:
             raise Unsupported("Expected a directly bound column")
         alias, name = node.table.casefold(), node.name.casefold()
-        if (alias, name) in self.derived:
-            return self.derived[alias, name]
         datasets = [ds for a, ds in self.aliases.items() if not alias or a == alias]
-        choices = [MappedColumn(dataset=ds["name"], field=f["name"]) for ds in datasets for f in ds["fields"]
+        choices = [(ds["name"], f["name"]) for ds in datasets for f in ds["fields"]
                    if (field_column(f) or "").casefold() == name]
         if len(choices) != 1:
             raise Unsupported(f"Column {node.name} needs an unambiguous raw field binding")
-        self.c.use(field_ref(choices[0]))
+        self.c.use(f"dataset:{choices[0][0]}/fields/{choices[0][1]}")
         return choices[0]
 
-    def operand(self, node) -> MappedColumn:
-        if not isinstance(node, exp.Case):
-            return self.column(node)
-        only(node, "ifs")
-        field = None
-        values = []
-        for branch in node.args["ifs"]:
-            when, then = branch.this, branch.args["true"]
-            if not isinstance(when, exp.EQ) or not isinstance(when.right, exp.Literal) or not when.right.is_string \
-                    or not isinstance(then, exp.Literal) or not then.is_string:
-                raise Unsupported("This CASE mapping needs reviewed SQL")
-            current = self.column(when.left)
-            if (field and field != current) or any(v["value"] == when.right.this for v in values):
-                raise Unsupported("This CASE has overlapping or mixed inputs")
-            field = current
-            values.append({"value": when.right.this, "label": then.this})
-        if not field:
-            raise Unsupported("Empty CASE expression")
-        physical = self.c.model.field(field.dataset, field.field)
-        existing = self.c.model.value_mapping(physical.get("value_mapping"))
-        signature = [(v["label"], [str(v["value"])]) for v in values]
-
-        def signature_of(mapping):
-            return [(v["label"], [str(v["value"])]) for v in mapping["values"]]
-        if existing and signature_of(existing) == signature:
-            vid = existing["name"]
-        else:
-            vid = "mapping_" + fingerprint([self.c.domain, field.model_dump(), signature])[:20]
-        previous = self.c.model.value_mapping(vid)
-        if previous and signature_of(previous) != signature:
-            raise Unsupported("The observed CASE conflicts with the existing approved mapping")
-        self.c.put("value_mapping", {"name": vid, "domain": self.c.domain, "label": physical["label"] + " mapping",
-                                     "values": values,
-                                     "description": "Ordered labels observed in CASE. Unmapped inputs return NULL."})
-        return field.model_copy(update={"vocabulary": vid})
-
-    def population(self, term) -> str:
+    def site(self, term) -> Site:
         if isinstance(term, exp.EQ):
             right, op = [term.right], "equals"
         elif isinstance(term, exp.In):
             only(term, "this", "expressions")
             right, op = term.expressions, "in"
         else:
-            raise Unsupported("The population uses an expression outside the modeled subset")
-        col = self.column(term.this)
+            raise Unsupported("The filter uses an expression outside the modeled subset")
+        dataset, field = self.column(term.this)
         if not right or any(not isinstance(v, exp.Literal) for v in right):
             raise Unsupported("Expected a comparison with source literals")
         if op == "in":
             # Positive IN over scalar literals has set membership semantics.
             right = sorted({(v.is_string, v.this): v for v in right}.values(), key=lambda v: (v.is_string, v.this))
-        spec = ValueFilter(field=Column(dataset=col.dataset, field=col.field), operator=op,
-                           members=[SqlValue(text=v.this, string=v.is_string) for v in right])
-        field = self.c.model.field(col.dataset, col.field)
-        return self.c.rule(spec, field["label"] + " in " + ", ".join(v.this for v in right))
+        spans = tuple((v.meta["start"], v.meta["end"] + 1) for v in right if "start" in v.meta)
+        return Site(dataset, field, op, tuple((v.this, v.is_string) for v in right), spans)
 
-    def match(self, target: str, terms, prior: dict[str, str], usage: str) -> MatchUse:
-        pairs, reversed_terms, prerequisites = [], [], []
+    def join(self, target: str, terms, left: bool) -> str:
+        pairs, owners = [], set()
         for term in terms:
             if not isinstance(term, exp.EQ):
                 raise Unsupported("The relationship includes a non-equality condition")
-            left, right = self.operand(term.left), self.operand(term.right)
-            reverse = left.dataset == target
-            if reverse:
-                left, right = right, left
-            if left.dataset == target or right.dataset != target:
+            a, b = self.column(term.left), self.column(term.right)
+            if a[0] == target:
+                a, b = b, a
+            if a[0] == target or b[0] != target:
                 raise Unsupported("The relationship cannot bind both sides of its comparison")
-            if left.dataset in prior and prior[left.dataset] not in prerequisites:
-                prerequisites.append(prior[left.dataset])
-            pairs.append(Equality(left=left, right=right))
-            reversed_terms.append(reverse)
+            owners.add(a[0])
+            pairs.append((a[1], b[1]))
         if not pairs:
             raise Unsupported("A relationship requires an explicit matching condition")
-        owners = {p.left.dataset for p in pairs}
-        if len(owners) == 1 and not prerequisites and not any(p.left.vocabulary or p.right.vocabulary for p in pairs):
-            owner = pairs[0].left.dataset
-            fields = [(p.left.field, p.right.field) for p in pairs]
-            for rel in self.c.model.relationships_between(owner, target):
-                if self.c.model.join_pairs(rel, owner) == fields:
-                    ref = self.c.use(f"relationship:{rel['name']}")
-                    return MatchUse(relationship=ref, reversed_terms=reversed_terms)
-        spec = MatchingRule(target=target, conditions=pairs, prerequisites=prerequisites)
-        labels = [self.c.model.dataset(d)["label"] for d in sorted(owners)]
-        ref = self.c.rule(spec, " and ".join(labels) + " to " + self.c.model.dataset(target)["label"])
-        return MatchUse(relationship=ref, reversed_terms=reversed_terms)
+        if len(owners) != 1:
+            raise Unsupported("A lookup that depends on several datasets is kept in the reviewed SQL")
+        return self.c.relationship(owners.pop(), target, pairs, left)
 
-    def metric(self, tree, question):
+    def metric(self, tree, question, dialect):
         only(tree, "expressions", "from_", "where")
         if len(tree.expressions) != 1 or not isinstance(tree.expressions[0].unalias(), exp.Count):
             raise Unsupported("The outer projection requires a SQL-backed recipe")
         count = tree.expressions[0].unalias()
+        alias = tree.expressions[0].alias or None
         only(count, "this", "big_int")
         if isinstance(tree.args["from_"].this, exp.Table) and isinstance(count.this, exp.Column) and not count.args.get("big_int"):
-            self.source(tree.args["from_"].this)
-            field = self.column(count.this)
-            population = [self.population(term) for term in parts(tree.args.get("where"))]
-            metric = self.c.rule(ColumnCount(field=Column(dataset=field.dataset, field=field.field),
-                                             population=population), question)
-            return CountMetric(metric=metric, alias=tree.expressions[0].alias or None)
+            home = self.source(tree.args["from_"].this)
+            dataset, field = self.column(count.this)
+            sites = [self.site(term) for term in parts(tree.args.get("where"))]
+            expression = f"COUNT({dataset}.{field})"
+            label = "Count of " + self.c.model.field(dataset, field)["label"].lower()
+            if sites:
+                expression += " FILTER (WHERE " + " AND ".join(s.predicate() for s in sites) + ")"
+                label += " where " + " and ".join(
+                    f"{self.c.model.field(s.dataset, s.field)['label'].lower()} {'is' if s.operator == 'equals' else 'in'} {s.text()}"
+                    for s in sites)
+            metric = self.c.metric(label, home, expression, question)
+            return {"type": "metric", "metrics": [{"metric": metric.split(":", 1)[1], "alias": alias}]}, []
         if not isinstance(count.this, exp.Star) or count.args.get("big_int"):
             raise Unsupported("Only COUNT(*) over a distinct projection is modeled")
         sub = tree.args["from_"].this
         if not isinstance(sub, exp.Subquery) or not isinstance(sub.this, exp.Select) or not sub.alias:
             raise Unsupported("Expected a named DISTINCT subquery")
         only(sub, "this", "alias")
-        only(sub.args["alias"], "this")
         inner = sub.this
         only(inner, "expressions", "from_", "where", "distinct")
         if not inner.args.get("distinct") or any(inner.args["distinct"].args.values()):
             raise Unsupported("Expected a SELECT DISTINCT projection")
         if not inner.args.get("from_"):
             raise Unsupported("The distinct projection needs a bound source")
-        base = self.source(inner.args["from_"].this)
-        fields = []
+        self.source(inner.args["from_"].this)
+        fields, labels = [], []
         for output in inner.expressions:
-            named = self.column(output.unalias())
-            fields.append(Column(dataset=named.dataset, field=named.field))
-            self.derived[sub.alias.casefold(), output.alias_or_name.casefold()] = named
-        filters = [self.population(t) for t in parts(inner.args.get("where"))]
+            dataset, field = self.column(output.unalias())
+            bound = self.c.model.field(dataset, field)
+            name = output.alias_or_name
+            fields.append({"name": slug(name), "label": bound["label"], "expression": column_expression(name),
+                           "datatype": bound.get("datatype"), "value_mapping": bound.get("value_mapping")})
+            labels.append(bound["label"])
+        for term in parts(inner.args.get("where")):
+            self.site(term)  # only modelled comparisons are accepted inside the counted rows
+        if len({f["name"] for f in fields}) != len(fields):
+            raise Unsupported("The counted columns need distinct names")
         where = tree.args.get("where")
-        if not where or not isinstance(where.this, exp.Exists) or not isinstance(where.this.this, exp.Select):
+        if where is not None and not isinstance(where.this, exp.Exists):
             raise Unsupported("Expected an outer EXISTS eligibility predicate")
-        exists = where.this.this
-        only(exists, "expressions", "from_", "where")
-        if len(exists.expressions) != 1 or not (isinstance(exists.expressions[0], exp.Star)
-                                              or isinstance(exists.expressions[0], exp.Literal)):
-            raise Unsupported("The EXISTS projection requires SQL-backed evaluation")
-        self.aliases.clear()  # The inner SELECT source alias is out of scope.
-        if not exists.args.get("from_"):
-            raise Unsupported("The related-record predicate needs a bound source")
-        target = self.source(exists.args["from_"].this)
-        if target == base:
-            raise Unsupported("A self-correlated metric requires distinct source roles")
-        matches, eligibility = [], []
-        for term in parts(exists.args.get("where")):
-            if isinstance(term, exp.EQ) and isinstance(term.right, exp.Column):
-                matches.append(term)
-            else:
-                pred = self.population(term)
-                if self.c.model.get("rule", pred[5:])["contract"]["field"]["dataset"] != target:
-                    raise Unsupported("Eligibility uses a filter outside its related dataset")
-                eligibility.append(pred)
-        match = self.match(target, matches, {}, "qualify")
-        related = self.c.rule(Membership(match=match, target_filters=eligibility),
-                              "At least one matching " + self.c.model.dataset(target)["label"] + " record")
-        metric = self.c.rule(TupleMetric(dataset=base, fields=fields, population=filters, eligibility=related),
-                             question)
-        return CountMetric(metric=metric, alias=tree.expressions[0].alias or None)
+        # The counted rows are the query without its COUNT: a base query whose key is the distinct tuple.
+        rows = tree.copy()
+        rows.set("expressions", [exp.Column(this=exp.Star(), table=exp.to_identifier(sub.alias))])
+        for table in rows.find_all(exp.Table):
+            ds = self.tables.get(table.name.casefold())
+            if ds is not None:
+                table.set("db", None)
+                table.set("catalog", None)
+                table.set("this", exp.to_identifier(ds["source"].split(".")[-1]))
+        sql = rows.sql(dialect=dialect, pretty=True)
+        distinct = "Distinct " + ", ".join(v.lower() for v in labels)
+        base = self.c.base_query(distinct, sql, dialect, [{k: v for k, v in f.items() if v is not None} for f in fields],
+                                 "One distinct combination of " + ", ".join(labels))
+        metric = self.c.metric("Count of " + distinct[0].lower() + distinct[1:], base.split(":", 1)[1],
+                               "COUNT(*)", question)
+        return {"type": "metric", "metrics": [{"metric": metric.split(":", 1)[1], "alias": alias}]}, []
 
     def detail(self, tree):
         only(tree, "expressions", "from_", "joins", "where", "distinct")
         if tree.args.get("distinct") and any(tree.args["distinct"].args.values()):
             raise Unsupported("DISTINCT ON requires SQL-backed evaluation")
         base = self.source(tree.args["from_"].this)
-        joins, prior = [], {}
+        include: list[dict] = []
+        by_target: dict[str, dict] = {}
         for join in tree.args.get("joins", []):
             only(join, "this", "side", "kind", "on")
             if join.side not in ("", "LEFT") or join.kind not in ("", "OUTER", "INNER"):
                 raise Unsupported("This join type requires a SQL-backed recipe")
             target = self.source(join.this)
-            rule = self.match(target, _conjuncts(join.args.get("on")), prior, "expand")
-            joins.append(Join(**rule.model_dump(), join="left" if join.side == "LEFT" else "inner"))
-            prior[target] = rule.relationship
-        project = []
+            rel = self.join(target, _conjuncts(join.args.get("on")), join.side == "LEFT")
+            step = {"relationship": rel.split(":", 1)[1], "columns": [], "keep_unmatched": join.side == "LEFT"}
+            include.append(step)
+            by_target[target] = step
+        columns, order = [], []
         for output in tree.expressions:
             value = output.unalias()
             if value.is_star:
-                only(value if isinstance(value, exp.Star) else value.this)
-                star_ds = self.aliases[value.table.casefold()]["name"] if isinstance(value, exp.Column) else None
-                project.append(Projection(star_dataset=star_ds))
+                raise Unsupported("SELECT * is kept in the reviewed SQL")
+            dataset, field = self.column(value)
+            if dataset == base:
+                columns.append(field)
+                order.append(-1)
             else:
-                if not isinstance(value, exp.Column) and not output.alias:
-                    raise Unsupported("An expression projection needs an explicit output name")
-                project.append(Projection(column=self.operand(value), alias=output.alias or None))
-        return Detail(dataset=base, joins=joins, projection=project, distinct=bool(tree.args.get("distinct")),
-                      where=[self.population(t) for t in parts(tree.args.get("where"))])
+                by_target[dataset]["columns"].append(field)
+                order.append(include.index(by_target[dataset]))
+        if order != sorted(order):
+            raise Unsupported("Columns of joined datasets are interleaved with the base columns")
+        if any(not step["columns"] for step in include):
+            raise Unsupported("A join that only filters rows is kept in the reviewed SQL")
+        sites = [self.site(t) for t in parts(tree.args.get("where"))]
+        if any(s.dataset != base for s in sites):
+            raise Unsupported("A filter on a joined dataset is kept in the reviewed SQL")
+        query = {"type": "rows", "dataset": base, "columns": columns, "distinct": bool(tree.args.get("distinct")),
+                 "filters": [s.filter() for s in sites], "include": include}
+        return query, sites
 
 
 def lower(candidates: Candidates, analysis: Analysis, sql: str, question: str, metadata: list[dict]):
-    """Never publish partially lowered expressions as a complete implementation."""
+    """(mode, semantic query or None, filter sites, issues). Never publish a partially lowered query."""
     if analysis.errors or analysis.restrictions:
-        return "evidence_only", None, analysis.errors + analysis.restrictions
+        return "evidence_only", None, [], analysis.errors + analysis.restrictions
     assets = {t["name"].casefold(): t for t in metadata}
     try:
         datasets = {name.casefold(): candidates.dataset(assets[name.casefold()]) for name in analysis.tables}
     except Unsupported as exc:
-        return "evidence_only", None, [str(exc)]
-    # Incomplete lowering must leave no orphan rule or guessed partial relationship.
+        return "evidence_only", None, [], [str(exc)]
     work = Candidates(candidates.model.copy(), candidates.domain)
     lowering = Lowering(work, datasets)
     tree = parsed(sql, analysis.dialect)
@@ -306,40 +358,38 @@ def lower(candidates: Candidates, analysis: Analysis, sql: str, question: str, m
             raise Unsupported("This query needs an exact SQL implementation")
         if isinstance(tree.args["from_"].this, exp.Subquery) or (
                 len(tree.expressions) == 1 and isinstance(tree.expressions[0].unalias(), exp.Count)):
-            plan = lowering.metric(tree, question)
+            query, sites = lowering.metric(tree, question, analysis.dialect)
         else:
-            plan = lowering.detail(tree)
+            query, sites = lowering.detail(tree)
     except Unsupported as exc:
-        return "verified_sql_backed", None, [str(exc)]
+        return "verified_sql_backed", None, recipe_inputs(candidates, sql, analysis.dialect, analysis), [str(exc)]
     candidates.model, candidates.used = work.model, candidates.used | work.used
-    return "fully_modeled", plan, []
+    return "fully_modeled", query, sites, []
 
 
-def recipe_inputs(candidates: Candidates, sql: str, dialect: str, analysis: Analysis):
-    """Offer only direct literal equalities in a top-level, conjunctive WHERE over physical sources."""
+def recipe_inputs(candidates: Candidates, sql: str, dialect: str, analysis: Analysis) -> list[Site]:
+    """Literal equalities in a top-level, conjunctive WHERE over physical sources, as parameter candidates."""
     tree = parsed(sql, dialect)
-    sites = {}
     if not isinstance(tree, exp.Select) or not tree.args.get("where") or not tree.args.get("from_"):
-        return sites
-    lowering = Lowering(candidates, {})
+        return []
+    lowering = Lowering(Candidates(candidates.model, candidates.domain), {})
     bound_sources = analysis.scopes[-1].sources if analysis.scopes else {}
     for node in [tree.args["from_"].this, *(j.this for j in tree.args.get("joins", []))]:
         if not isinstance(node, exp.Table) or not isinstance(bound_sources.get(node.alias_or_name.casefold()), str):
-            return {}
+            return []
         ds = next((d for d in candidates.model.tables(candidates.domain)
                    if d["source"].split(".")[-1].casefold() == node.name.casefold()), None)
         if not ds:
-            return {}
+            return []
         lowering.aliases[node.alias_or_name.casefold()] = ds
+    sites = []
     for term in parts(tree.args.get("where")):
         if not isinstance(term, exp.EQ) or not isinstance(term.left, exp.Column) or not isinstance(term.right, exp.Literal):
             continue
-        literal = term.right
-        if not (literal.is_string or literal.this.isdigit()) or "start" not in literal.meta:
-            continue
         try:
-            ref = lowering.population(term)
+            site = lowering.site(term)
         except Unsupported:
             continue
-        sites.setdefault(ref, []).append((literal.meta["start"], literal.meta["end"] + 1))
+        if site.can_be_input:
+            sites.append(site)
     return sites

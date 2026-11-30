@@ -89,26 +89,39 @@ def card(model: Model, kind: str, body: dict) -> str:
         return "\n".join(lines + _ai(body))
     if kind == "test":
         return f"Test: {body['question']}\nExpects rows of {body['expects']['dataset']}"
-    if kind == "reference_query":
-        definition = body.get("definition") or {}
-        lines = [f"Query: {body.get('question') or body['id']}"]
-        for question in definition.get("questions", []):
-            if question != body.get("question"):
-                lines.append(f"Also answers: {question}")
-        for key in ("scope", "mode"):
-            if definition.get(key):
-                lines.append(f"{key.capitalize()}: {definition[key]}")
-        if definition.get("tags"):
-            lines.append("Tags: " + ", ".join(definition["tags"]))
-        if definition.get("dependencies"):
-            lines.append("Uses: " + ", ".join(definition["dependencies"]))
-        return "\n".join(lines)
-    lines = [f"{kind.replace('_', ' ').capitalize()} {body.get('label') or body.get('id')}"]
+    if kind == "verified_query":
+        lines = [f"Verified query: {body['question']}"]
+        lines += [f"Also answers: {q}" for q in body.get("questions", [])]
+        if body.get("label"):
+            lines.append(body["label"])
+        if body.get("description"):
+            lines.append(body["description"])
+        if body.get("scope"):
+            lines.append(f"Scope: {body['scope']}")
+        if body.get("parameters"):
+            lines.append("Inputs: " + ", ".join(p["name"] + (f" ({p['field']})" if p.get("field") else "")
+                                                for p in body["parameters"]))
+        if body.get("tags"):
+            lines.append("Tags: " + ", ".join(body["tags"]))
+        from .deps import dependencies
+        uses = [d for d in dependencies(model, kind, body) if not d.startswith("domain:")]
+        if uses:
+            lines.append("Uses: " + ", ".join(uses))
+        return "\n".join(lines + _ai(body))
+    if kind == "metric":
+        text = body["expression"].get("sql") or body["expression"]["dialects"][0]["expression"]
+        lines = [f"Metric {body['label']} ({body['name']})"]
+        if body.get("description"):
+            lines.append(body["description"])
+        home = model.dataset(body.get("dataset")) if body.get("dataset") else None
+        lines.append(f"Measures: {text}" + (f" over {home['label']}" if home else ""))
+        return "\n".join(lines + _ai(body))
+    lines = [f"{kind.replace('_', ' ').capitalize()} {body.get('label') or body.get('name')}"]
     if body.get("description"):
         lines.append(body["description"])
-    if body.get("aliases"):
-        lines.append("Also called: " + ", ".join(body["aliases"]))
-    return "\n".join(lines)
+    if body.get("bindings"):
+        lines.append("Implemented by: " + ", ".join(body["bindings"]))
+    return "\n".join(lines + _ai(body))
 
 
 def catalog_brief(model: Model, domain: str | None) -> str:
@@ -135,4 +148,8 @@ def catalog_brief(model: Model, domain: str | None) -> str:
             pairs = ", ".join(f"{rel['from']}.{a} = {rel['to']}.{b}"
                               for a, b in zip(rel["from_columns"], rel["to_columns"]))
             lines.append(f"RELATIONSHIP {rel['name']}: {pairs} ({rel['cardinality']})")
+    for m in model.all("metric"):
+        if not domain or m["domain"] == domain:
+            text = m["expression"].get("sql") or m["expression"]["dialects"][0]["expression"]
+            lines.append(f"METRIC {m['name']} ({m['label']}): {text}" + (f" over {m['dataset']}" if m.get("dataset") else ""))
     return "\n".join(lines)

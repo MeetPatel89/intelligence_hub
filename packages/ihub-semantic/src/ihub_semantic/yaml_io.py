@@ -42,8 +42,6 @@ Dumper.add_representer(str, _str_presenter)
 
 def _compact(kind: str, body: dict) -> dict:
     """Drop defaults so files only contain what an author decided."""
-    if kind == "rule" or (kind == "reference_query" and body.get("definition")):
-        return normalize(kind, body)  # Include nested contract discriminators.
     return KIND_MODELS[kind].model_validate(body).model_dump(mode="json", exclude_defaults=True, by_alias=True)
 
 
@@ -78,7 +76,7 @@ def _sql_slots(kind: str, doc: dict) -> list[tuple[dict, str, str]]:
             for v in expression.get("dialects") or []:
                 if isinstance(v, dict):
                     slots.append((v, "expression", f"{name}.{f.get('name', '')}.{str(v.get('dialect', '')).lower()}"))
-    elif kind == "reference_query":
+    elif kind == "verified_query":
         slots.append((doc, "sql", name))
     return slots
 
@@ -90,7 +88,7 @@ def externalize_sql(kind: str, doc: dict) -> tuple[dict, dict[str, str]]:
     for holder, key, stem in _sql_slots(kind, doc):
         sql = holder.get(key)
         if isinstance(sql, str) and "\n" in sql.strip():
-            files[f"sql/{stem}.sql"] = sql if doc.get("definition") else sql.rstrip("\n") + "\n"
+            files[f"sql/{stem}.sql"] = sql if kind == "verified_query" else sql.rstrip("\n") + "\n"
             holder[key] = f"../sql/{stem}.sql"
     return doc, files
 
@@ -116,7 +114,7 @@ def resolve_sql_files(kind: str, doc: dict, sql_files: dict[str, str] | None, fi
                            f"SQL file {name} is referenced but was not uploaded; upload a zip that includes it "
                            f"or inline the SQL"})
         else:
-            holder[key] = text if doc.get("definition") else text.rstrip("\n")
+            holder[key] = text if kind == "verified_query" else text.rstrip("\n")
     return errors
 
 

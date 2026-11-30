@@ -16,7 +16,7 @@ from sqlglot import exp
 from . import config
 from . import expressions as ex
 from .model import Model, value_groups
-from .semantic_query import Filter, RowsQuery
+from .semantic_query import Filter, MetricQuery, Related, RowsQuery, VerifiedCall
 
 MARK = "__p"
 
@@ -185,6 +185,39 @@ def _render(tree: exp.Expression, params: _Params, dialect: str | None) -> tuple
     return re.sub(marker, bind, sql), ordered
 
 
+def _across(model: Model, ds: dict, ctes: dict, dialect: str | None):
+    """Resolve a relationship from `ds`: (relationship, other dataset, join pairs seen from ds, element)."""
+    def across(name: str) -> tuple[dict, dict, list[tuple[str, str]], str]:
+        rel = model.relationship(name)
+        el = f"relationship:{name}"
+        if not rel:
+            raise PlanError(f"Unknown relationship '{name}'", el)
+        if ds["name"] not in (rel["from"], rel["to"]):
+            raise PlanError(f"Relationship '{rel['label']}' does not connect {ds['label']}", el)
+        other = model.dataset(rel["to"] if rel["from"] == ds["name"] else rel["from"])
+        if not other:
+            raise PlanError(f"Relationship '{rel['label']}' points to a missing dataset", el)
+        ctes.setdefault(other["name"], source_tree(other, dialect))
+        return rel, other, model.join_pairs(rel, ds["name"]), el
+    return across
+
+
+def _exists(model: Model, ds: dict, step: Related, alias: str, across, params: "_Params"):
+    rel, other, pairs, el = across(step.relationship)
+    conds: list[exp.Expression] = [_col(alias, theirs).eq(_col("b", mine)) for mine, theirs in pairs]
+    for flt in step.where:
+        _check_field(model, other, flt.field, "Related filter")
+        conds.append(_filter_tree(alias, flt, params))
+    sub = exp.select(exp.Literal.number(1)).from_(exp.table_(_ident("ds_" + other["name"])).as_(alias))
+    node = exp.Exists(this=sub.where(exp.and_(*conds)))
+    ftext = " and ".join(_filter_text(model, other, f) for f in step.where)
+    what = f"{other['label'].lower()} where {ftext}" if ftext else other["label"].lower()
+    has = "that have" if step.exists else "that have no"
+    text = {"kind": "relationship", "use": "qualify" if step.exists else "exclude",
+            "text": f"Keep only {ds['label'].lower()} {has} matching {what} — via “{rel['label']}”", "element": el}
+    return (node if step.exists else exp.not_(node)), text
+
+
 def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) -> dict:
     dialect = dialect or target_dialect()
     ds = model.dataset(query.dataset)
@@ -207,38 +240,14 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
         steps.append({"kind": "filter", "text": f"Where {_filter_text(model, ds, flt)}{note}",
                       "element": model.field_ref(ds["name"], flt.field)})
 
-    def across(name: str) -> tuple[dict, dict, list[tuple[str, str]], str]:
-        rel = model.relationship(name)
-        el = f"relationship:{name}"
-        if not rel:
-            raise PlanError(f"Unknown relationship '{name}'", el)
-        if ds["name"] not in (rel["from"], rel["to"]):
-            raise PlanError(f"Relationship '{rel['label']}' does not connect {ds['label']}", el)
-        other = model.dataset(rel["to"] if rel["from"] == ds["name"] else rel["from"])
-        if not other:
-            raise PlanError(f"Relationship '{rel['label']}' points to a missing dataset", el)
-        ctes.setdefault(other["name"], source_tree(other, dialect))
-        return rel, other, model.join_pairs(rel, ds["name"]), el
+    across = _across(model, ds, ctes, dialect)
 
     n = 0
     for step in query.related:
         n += 1
-        rel, other, pairs, el = across(step.relationship)
-        alias = f"r{n}"
-        conds: list[exp.Expression] = [_col(alias, theirs).eq(_col("b", mine)) for mine, theirs in pairs]
-        for flt in step.where:
-            _check_field(model, other, flt.field, "Related filter")
-            conds.append(_filter_tree(alias, flt, params))
-        sub = exp.select(exp.Literal.number(1)).from_(exp.table_(_ident("ds_" + other["name"])).as_(alias))
-        sub = sub.where(exp.and_(*conds))
-        node = exp.Exists(this=sub)
-        where.append(node if step.exists else exp.not_(node))
-        ftext = " and ".join(_filter_text(model, other, f) for f in step.where)
-        what = f"{other['label'].lower()} where {ftext}" if ftext else other["label"].lower()
-        has = "that have" if step.exists else "that have no"
-        steps.append({"kind": "relationship", "use": "qualify" if step.exists else "exclude",
-                      "text": f"Keep only {ds['label'].lower()} {has} matching {what} — via “{rel['label']}”",
-                      "element": el})
+        node, text = _exists(model, ds, step, f"r{n}", across, params)
+        where.append(node)
+        steps.append(text)
 
     for step in query.include:
         n += 1
@@ -276,7 +285,7 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
                           "text": f"Show each row with its matching {other['label'].lower()}{cond}{keep} "
                                   f"(one row per match) — {via}", "element": el})
 
-    tree = exp.select().from_(exp.table_(_ident("ds_" + ds["name"])).as_("b"))
+    tree = exp.select(distinct=query.distinct).from_(exp.table_(_ident("ds_" + ds["name"])).as_("b"))
     for name, select in ctes.items():
         tree = tree.with_(_ident("ds_" + name), as_=select)
     for table, side, cond in joins:
@@ -305,7 +314,8 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
             tree = tree.order_by(*(order or [exp.Literal.number(1)]))
         columns = [{"key": k, "label": lbl} for _, k, lbl in all_cols]
         src = "requested" if query.columns else "dataset defaults"
-        steps.append({"kind": "columns", "text": f"Show {', '.join(label for _, _, label in base_cols)} ({src})",
+        steps.append({"kind": "columns", "text": f"Show {'distinct ' if query.distinct else ''}"
+                                                 f"{', '.join(label for _, _, label in base_cols)} ({src})",
                       "element": ds_ref})
         grain = f"each row = {grain[:1].lower()}{grain[1:]}"
     for o in query.order_by:
@@ -316,3 +326,200 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
     tree = tree.limit(int(query.limit))
     sql, ordered = _render(tree, params, dialect)
     return {"sql": sql, "params": ordered, "steps": steps, "columns": columns, "grain": grain, "dialect": dialect}
+
+
+# ---------------------------------------------------------------- metrics
+
+GRAINS = {"day": "DAY", "week": "WEEK", "month": "MONTH", "quarter": "QUARTER", "year": "YEAR"}
+
+
+def metric_home(model: Model, metric: dict) -> str:
+    """The dataset or base query a metric aggregates."""
+    if metric.get("dataset"):
+        return metric["dataset"]
+    expression = metric["expression"]
+    if not expression.get("sql"):
+        raise PlanError(f"Metric {metric['label']}: set its dataset", f"metric:{metric['name']}")
+    try:
+        qualifiers = {q for q, _ in ex.columns(ex.parse(expression["sql"])) if q}
+    except ex.ExpressionError as e:
+        raise PlanError(f"Metric {metric['label']}: {e}", f"metric:{metric['name']}") from e
+    if len(qualifiers) != 1:
+        raise PlanError(f"Metric {metric['label']} must name exactly one dataset (dataset.field) or set its dataset",
+                        f"metric:{metric['name']}")
+    return qualifiers.pop()
+
+
+def compile_metric(query: MetricQuery, model: Model, dialect: str | None = None) -> dict:
+    dialect = dialect or target_dialect()
+    metrics = []
+    for ref in query.metrics:
+        m = model.get("metric", ref.metric)
+        if not m:
+            raise PlanError(f"Unknown metric '{ref.metric}'")
+        metrics.append((ref, m))
+    homes = {metric_home(model, m) for _, m in metrics}
+    if len(homes) != 1:
+        raise PlanError("These metrics have different home datasets; ask for them separately")
+    ds = model.dataset(homes.pop())
+    if not ds:
+        raise PlanError(f"Metric {metrics[0][1]['label']} refers to a missing dataset", f"metric:{metrics[0][1]['name']}")
+    ds_ref = model.ref(ds["name"])
+    params = _Params()
+    ctes: dict[str, exp.Select] = {ds["name"]: source_tree(ds, dialect)}
+    steps = [{"kind": "dataset", "text": f"Start from {ds['label']} — one row = "
+                                         f"{ds['row_meaning'] or '(row meaning not defined)'}", "element": ds_ref}]
+    where: list[exp.Expression] = []
+    for flt in query.filters:
+        _check_field(model, ds, flt.field, "Filter")
+        where.append(_filter_tree("b", flt, params))
+        steps.append({"kind": "filter", "text": f"Where {_filter_text(model, ds, flt)}",
+                      "element": model.field_ref(ds["name"], flt.field)})
+    across = _across(model, ds, ctes, dialect)
+    n = 0
+    for step in query.related:
+        n += 1
+        node, text = _exists(model, ds, step, f"r{n}", across, params)
+        where.append(node)
+        steps.append(text)
+
+    aliases: dict[str, str] = {ds["name"]: "b"}
+    joins: list[tuple[exp.Expression, exp.Expression]] = []
+    dims: list[tuple[exp.Expression, str, str]] = []
+    for dim in query.dimensions:
+        owner, _, fname = dim.field.rpartition(".")
+        owner = owner or ds["name"]
+        if owner not in aliases:
+            rel = next((r for r, other in model.relationships_of(ds["name"])
+                        if other == owner and model.keeps_grain(r, ds["name"])), None)
+            if not rel:
+                raise PlanError(f"Group by {dim.field}: {owner} is not reached from {ds['label']} along a "
+                                f"many-to-one relationship")
+            n += 1
+            _, other, pairs, _ = across(rel["name"])
+            aliases[owner] = f"r{n}"
+            on = exp.and_(*[_col(aliases[owner], theirs).eq(_col("b", mine)) for mine, theirs in pairs])
+            joins.append((exp.table_(_ident("ds_" + owner)).as_(aliases[owner]), on))
+            steps.append({"kind": "relationship", "use": "enrich", "element": f"relationship:{rel['name']}",
+                          "text": f"Add {other['label'].lower()} details to each row — via “{rel['label']}”"})
+        target = model.dataset(owner)
+        f = _check_field(model, target, fname, "Group by")
+        node: exp.Expression = _col(aliases[owner], fname)
+        if dim.grain:
+            node = exp.DateTrunc(this=node, unit=exp.var(GRAINS[dim.grain]))
+        key = dim.alias or (fname if not dim.grain else f"{fname}_{dim.grain}")
+        label = f["label"] + (f" ({dim.grain})" if dim.grain else "")
+        dims.append((node, key, label))
+
+    def resolver_for(m):
+        def resolve(qualifier, name):
+            owner = qualifier or ds["name"]
+            if owner not in aliases:
+                raise PlanError(f"Metric {m['label']} uses {owner}.{name}, which this query does not reach",
+                                f"metric:{m['name']}")
+            _check_field(model, model.dataset(owner), name, f"Metric {m['label']}")
+            return _col(aliases[owner], name)
+        return resolve
+
+    measures: list[tuple[exp.Expression, str, str]] = []
+    for ref, m in metrics:
+        try:
+            node = ex.tree(m["expression"], dialect, resolver_for(m))
+        except ex.ExpressionError as e:
+            raise PlanError(f"Metric {m['label']}: {e}", f"metric:{m['name']}") from e
+        if not ex.is_aggregate(node):
+            raise PlanError(f"Metric {m['label']} does not aggregate rows", f"metric:{m['name']}")
+        key = ref.alias or m["name"]
+        measures.append((node, key, m["label"]))
+        text = m["expression"].get("sql") or m["expression"]["dialects"][0]["expression"]
+        steps.append({"kind": "aggregate", "text": f"Measure {m['label']}: {text}", "element": f"metric:{m['name']}"})
+
+    tree = exp.select(*[e.as_(_ident(k)) for e, k, _ in dims + measures]).from_(
+        exp.table_(_ident("ds_" + ds["name"])).as_("b"))
+    for name, select in ctes.items():
+        tree = tree.with_(_ident("ds_" + name), as_=select)
+    for table, on in joins:
+        tree = tree.join(table, on=on, join_type="left")
+    if where:
+        tree = tree.where(exp.and_(*where))
+    if dims:
+        tree = tree.group_by(*[e for e, _, _ in dims])
+        by = ", ".join(lbl for _, _, lbl in dims)
+        steps.append({"kind": "aggregate", "text": f"Group by {by}", "element": ds_ref})
+    columns = [{"key": k, "label": lbl} for _, k, lbl in dims + measures]
+    known = {c["key"] for c in columns}
+    for o in query.order_by:
+        if o.by not in known:
+            raise PlanError(f"Order by '{o.by}' is not an output column")
+        tree = tree.order_by(exp.Ordered(this=exp.column(_ident(o.by)), desc=o.desc))
+    if not query.order_by and dims:
+        tree = tree.order_by(*[exp.column(_ident(k)) for _, k, _ in dims])
+    tree = tree.limit(int(query.limit))
+    sql, ordered = _render(tree, params, dialect)
+    grain = f"one row per {', '.join(lbl for _, _, lbl in dims)}" if dims else "a single row"
+    return {"sql": sql, "params": ordered, "steps": steps, "columns": columns, "grain": grain, "dialect": dialect}
+
+
+# ---------------------------------------------------------------- verified queries
+
+def bind_parameters(sql: str, dialect: str, values: dict[str, object]) -> tuple[str, list]:
+    """Replace :name placeholders with positional markers, in text order, and return the values."""
+    tokens = sqlglot.tokenize(sql, read=dialect)
+    sites = []
+    for colon, name in zip(tokens, tokens[1:]):
+        if colon.token_type.name == "COLON" and name.start == colon.end + 1 and name.token_type.name in ("VAR", "IDENTIFIER"):
+            sites.append((colon.start, name.end + 1, name.text))
+    missing = sorted({n for _, _, n in sites} - set(values))
+    if missing:
+        raise PlanError("Supply a value for " + ", ".join(missing))
+    out, bound, last = [], [], 0
+    for start, end, name in sites:
+        out += [sql[last:start], "?"]
+        bound.append(values[name])
+        last = end
+    return "".join(out) + sql[last:], bound
+
+
+def literal_sql(query: dict) -> str:
+    """The verified SQL with every parameter replaced by its default: the query as it was reviewed."""
+    defaults = {p["name"]: p.get("default") for p in query.get("parameters", [])}
+    tokens = sqlglot.tokenize(query["sql"], read=query["dialect"])
+    sql, out, last = query["sql"], [], 0
+    for colon, name in zip(tokens, tokens[1:]):
+        if colon.token_type.name == "COLON" and name.start == colon.end + 1 and name.text in defaults:
+            value = defaults[name.text]
+            text = (exp.Literal.string(value) if isinstance(value, str) else
+                    exp.Null() if value is None else exp.Literal.number(value)).sql(dialect=query["dialect"])
+            out += [sql[last:colon.start], text]
+            last = name.end + 1
+    return "".join(out) + sql[last:]
+
+
+def compile_verified(call: VerifiedCall, model: Model, dialect: str | None = None, *,
+                     use_defaults: bool = True) -> dict:
+    vq = model.get("verified_query", call.query)
+    el = f"verified_query:{call.query}"
+    if not vq:
+        raise PlanError(f"Unknown verified query '{call.query}'")
+    if vq["status"] in ("evidence", "retired"):
+        raise PlanError(f"“{vq['label'] or vq['question']}” is kept as {vq['status']} and cannot be run", el)
+    declared = {p["name"]: p for p in vq["parameters"]}
+    unknown = sorted(set(call.parameters) - set(declared))
+    if unknown:
+        raise PlanError(f"“{vq['question']}” has no parameter {', '.join(unknown)}", el)
+    values = {name: p["default"] for name, p in declared.items() if use_defaults and p.get("default") is not None}
+    values.update(call.parameters)
+    sql, params = bind_parameters(vq["sql"], vq["dialect"], values)
+    shown = ", ".join(f"{k} = {v}" for k, v in sorted(values.items()))
+    return {"sql": sql, "params": params, "dialect": vq["dialect"], "native": True, "columns": None,
+            "grain": "Rows of the verified query",
+            "steps": [{"kind": "recipe", "element": el,
+                       "text": f"Run the verified query “{vq['label'] or vq['question']}”" + (f" with {shown}" if shown else "")}]}
+
+
+def compile_semantic(query, model: Model, dialect: str | None = None) -> dict:
+    if isinstance(query, MetricQuery):
+        return compile_metric(query, model, dialect)
+    if isinstance(query, VerifiedCall):
+        return compile_verified(query, model, dialect)
+    return compile_query(query, model, dialect)

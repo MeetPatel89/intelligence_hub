@@ -2,7 +2,6 @@
 from .. import refs
 from ..db import catalog_conn
 from .analysis import fingerprint
-from .contracts import dependencies
 
 
 def schema_signature(metadata):
@@ -10,7 +9,11 @@ def schema_signature(metadata):
 
 
 def signature(model, query):
+    """Fingerprint of a verified query and everything it depends on, as published together."""
+    from ..deps import dependencies
+
     seen = {}
+
     def visit(ref):
         if ref in seen:
             return
@@ -21,9 +24,10 @@ def signature(model, query):
         kind, eid, section, _ = refs.parse(ref)
         if section:
             visit(f"{kind}:{eid}")
-        for dep in dependencies(kind, doc):
-            visit(dep)
-    visit("reference_query:" + query["id"])
+        for dep in dependencies(model, kind, doc):
+            if not dep.startswith("domain:"):
+                visit(dep)
+    visit("verified_query:" + query["name"])
     return fingerprint(seen)
 
 
@@ -31,4 +35,4 @@ def receipt(model, query):
     with catalog_conn() as c:
         return c.execute("""SELECT * FROM studio_releases WHERE query_id=? AND signature=? AND version<=?
                             ORDER BY version DESC LIMIT 1""",
-                         (query["id"], signature(model, query), model.version)).fetchone()
+                         (query["name"], signature(model, query), model.version)).fetchone()

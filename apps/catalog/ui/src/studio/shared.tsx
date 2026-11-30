@@ -2,6 +2,7 @@ import { Badge, Button, Card, DataTable, Disclosure, href, LoadState, Toolbar } 
 import { api, qs } from "../api";
 import { useLoad } from "../state";
 import { Dependencies } from "./Dependencies";
+import { expressionText } from "../model";
 
 export type Session = {
   id: string; domain: string; title: string; state: string; owner: string; updated_at: string;
@@ -43,19 +44,18 @@ export function ObjectDetail({ objectRef, sid, cs, path, detail }: { objectRef: 
   if (error || !data || data.ref !== objectRef) return <LoadState error={error} retry={retry}/>;
   const b = data.body;
   return <Card className="stack inspector" aria-label="Definition details">
-    <span className="muted small">{pretty(b.contract?.kind || objectRef.split(":")[0])}</span>
+    <span className="muted small">{pretty(objectRef.split(":")[0])}</span>
     <h2>{b.label || b.question || b.name || b.id}</h2>
     {b.description && <p>{b.description}</p>}
     {b.columns && objectRef.startsWith("technical:") && <Disclosure title={`Physical columns (${b.columns.length})`}>
       <DataTable><thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>Declared key</th></tr></thead>
       <tbody>{b.columns.map(c => <tr key={c.name}><td>{c.name}</td><td>{c.type}</td><td>{c.nullable ? "Yes" : "No"}</td><td>{c.pk ? "Primary key" : "—"}</td></tr>)}</tbody></DataTable></Disclosure>}
     {b.row_meaning && <p>{b.row_meaning}</p>}
-    {b.contract?.fields && <p>Count distinct combinations of {b.contract.fields.map((c: { field: string }) => c.field).join(", ")}. Retain null components.</p>}
-    {b.contract?.conditions && <p>Every one of the {b.contract.conditions.length} matching conditions must hold. Cardinality is {b.contract.cardinality}.</p>}
-    {b.contract?.members && <p>Source values {b.contract.members.map((v: {text: string}) => v.text).join(", ")}</p>}
-    {b.definition && <><p>{b.definition.scope} · {pretty(b.definition.mode)}</p>
-      <Disclosure title="Questions and approved inputs"><ul>{b.definition.questions.map((v: string) => <li key={v}>{v}</li>)}</ul>
-        <p>Inputs: {Object.values(b.definition.inputs || {}).join(", ") || "None"}</p></Disclosure></>}
+    {b.expression && objectRef.startsWith("metric:") && <p><span className="mono">{expressionText(b.expression)}</span>{b.dataset ? ` over ${b.dataset}` : ""}</p>}
+    {b.from_columns && <p>{b.from} → {b.to} on {b.from_columns.map((c: string, i: number) => `${c} = ${b.to_columns[i]}`).join(" and ")} · {pretty(b.cardinality)}</p>}
+    {b.sql && <><p>{b.scope} · {pretty(b.status)} · {b.semantic_query ? "modelled from the catalog" : "reviewed SQL only"}</p>
+      <Disclosure title="Questions and approved inputs"><ul>{[b.question, ...(b.questions || [])].map((v: string) => <li key={v}>{v}</li>)}</ul>
+        <p>Inputs: {(b.parameters || []).map((p: any) => `${p.name}${p.field ? ` (${p.field})` : ""}`).join(", ") || "None"}</p></Disclosure></>}
     {b.sql && <Disclosure title="Original SQL"><SqlBlock sql={b.sql}/></Disclosure>}
     {b.reporting_scope && <p>Reporting scope · {b.reporting_scope}</p>}
     {data.validation && <Disclosure title="Validation and compiled variant"><p>Reference execution · {pretty(data.validation.reference)}</p>

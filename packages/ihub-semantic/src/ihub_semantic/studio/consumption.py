@@ -1,15 +1,17 @@
-"""Publish-time receipts bind exact approved questions to the executable dependency closure."""
+"""Answer approved questions from published verified queries, bound to their release receipts."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
 
-from .. import refs
-from .provenance import receipt, schema_signature
+from ..compiler import PlanError, bind_parameters, compile_metric, literal_sql
 from ..retrieval import search
+from ..semantic_query import MetricQuery
 from ..sources import active_source
 from .analysis import inspect_query, parsed, physical_tables
-from .compiler import compile_query
+from .provenance import receipt, schema_signature
+
+STOP = {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
 
 
 def normalized(question):
@@ -24,47 +26,58 @@ class Selection:
     dimensions: dict[str, str] = field(default_factory=dict)
 
 
+def wordings(q):
+    return [q["question"], *q["questions"]]
+
+
 def select_recipe(question, model, domain, dimension=None) -> Selection:
-    queries = [q for q in model.all("reference_query") if q.get("definition") and (not domain or q["domain"] == domain)]
+    # A draft has not been reviewed yet, so the question is planned from the catalog as usual.
+    queries = [q for q in model.all("verified_query") if (not domain or q["domain"] == domain) and q["status"] != "draft"]
     if not queries:
         return Selection()
     text = normalized(question)
-    exact = [q for q in queries if text in {normalized(v) for v in q["definition"]["questions"]}]
+    exact = [q for q in queries if text in {normalized(v) for v in wordings(q)}]
     base, separator, grouping = text.rpartition(" by ")
     if not exact and separator:
-        grouped = [q for q in queries if base.rstrip("?") in {normalized(v) for v in q["definition"]["questions"]}]
+        grouped = [q for q in queries if base.rstrip("?") in {normalized(v) for v in wordings(q)}]
         if len(grouped) == 1:
             exact = grouped
             dimension = grouping
-    ranked = search(model, question, domain=domain, kinds=["reference_query"], limit=10, tables=[], published_recipes=True)["hits"]
+    ranked = search(model, question, domain=domain, kinds=["verified_query"], limit=10, tables=[], published_recipes=True)["hits"]
     if not exact:
         visible = {h["ref"] for h in ranked}
-        words = set(re.findall(r"\w+", text)) - {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
+        words = set(re.findall(r"\w+", text)) - STOP
         for q in queries:
-            if "reference_query:" + q["id"] not in visible:
+            if "verified_query:" + q["name"] not in visible:
                 continue
-            for v in q["definition"]["questions"]:
-                known = set(re.findall(r"\w+", normalized(v))) - {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show"}
+            for v in wordings(q):
+                known = set(re.findall(r"\w+", normalized(v))) - STOP
                 if len(known) >= 2 and known <= words:
                     return Selection(clarification="This variation is outside the approved reporting question. Clarify the requested scope.")
         return Selection()
     if len(exact) != 1:
         return Selection(clarification="Several query definitions match. Select a domain or clarify the reporting question.")
     q = exact[0]
-    definition = q["definition"]
-    if q.get("status") == "retired":
+    if q["status"] == "retired":
         return Selection(q, "This query definition has been retired from use.")
-    if definition["mode"] == "evidence_only":
+    if q["status"] == "evidence":
         return Selection(q, "This query is available as evidence only.")
-    impl = definition["implementation"] or {}
-    metric = refs.body_of(model, impl["metric"])["contract"] if impl.get("kind") == "metric" else {}
-    dimensions = {fid: model.field(metric["dataset"], fid)["label"] for fid in metric.get("compatible_dimensions", [])}
+    rows = None
+    metric = (q.get("semantic_query") or {}).get("metrics", [None])[0] if q.get("semantic_query") else None
+    if metric:
+        m = model.get("metric", metric["metric"] if isinstance(metric, dict) else metric)
+        rows = model.dataset(m["dataset"]) if m and m.get("dataset") else None
+    dimensions = {f["name"]: f["label"] for f in (rows or {}).get("fields", []) if f["name"] in q.get("dimensions", [])}
     if dimension:
         matches = [fid for fid, label in dimensions.items() if dimension.casefold() in (fid.casefold(), label.casefold())]
         if len(matches) != 1:
             return Selection(q, "This grouping is outside the approved reporting grain. Clarify the desired attribution.")
         dimension = matches[0]
     return Selection(q, dimension=dimension, dimensions=dimensions)
+
+
+def grouped_query(q, dimension: str) -> MetricQuery:
+    return MetricQuery.model_validate({**q["semantic_query"], "dimensions": [{"field": dimension}], "limit": 50_000})
 
 
 def answer(question, model, domain, parameters, overrides, dimension=None):
@@ -75,37 +88,52 @@ def answer(question, model, domain, parameters, overrides, dimension=None):
         return None
     q = selection.query
     dimension = selection.dimension
-    definition = q["definition"]
-    ref = "reference_query:" + q["id"]
+    ref = "verified_query:" + q["name"]
+
     def blocked(reason, **detail):
         return {"question": question, "error": reason, "element": ref, **detail}
-    if model.version is None or overrides or definition["mode"] == "evidence_only":
+    if model.version is None or overrides:
         return blocked("This question requires an approved published implementation within its reviewed scope.")
     release = receipt(model, q)
     if not release:
         return blocked("This definition or its dependencies need validation and approval in Knowledge Studio.")
-    if set(parameters) != set(definition.get("inputs", {}).values()):
+    declared = {p["name"]: p for p in q["parameters"]}
+    if set(parameters) != set(declared):
         inputs = []
-        for r, name in definition["inputs"].items():
-            pred = refs.body_of(model, r)["contract"]
-            inputs.append({"name": name, "label": model.field(pred["field"]["dataset"], pred["field"]["field"])["label"], "type": "text" if pred["members"][0]["string"] else "integer"})
+        for name, p in declared.items():
+            ds, _, fname = (p.get("field") or "").partition(".")
+            f = model.field(ds, fname) if p.get("field") else None
+            inputs.append({"name": name, "label": f["label"] if f else name,
+                           "type": "integer" if p["datatype"] in ("Integer", "Decimal", "Float") else "text"})
         return blocked("Supply the approved inputs for this question.", inputs=inputs)
+    for name, value in parameters.items():
+        expected = int if declared[name]["datatype"] == "Integer" else str
+        if type(value) is not expected:
+            return blocked(f"Parameter {name} has the wrong type")
     source = active_source()
-    meta = source.metadata({t.name for t in physical_tables(parsed(q["sql"], q["dialect"]))})
+    reviewed = literal_sql(q)
+    meta = source.metadata({t.name for t in physical_tables(parsed(reviewed, q["dialect"]))})
     if schema_signature(meta) != release["schema_hash"]:
         return blocked("The source schema has changed. Revalidate this recipe in Knowledge Studio.")
-    evidence = inspect_query(q["sql"], q["dialect"], source, meta)
+    evidence = inspect_query(reviewed, q["dialect"], source, meta)
     if evidence.errors or evidence.restrictions:
         return blocked("Source authorization or query coverage changed. Revalidate this recipe.")
-    sql, args = compile_query(model, q, parameters, dimension=dimension)
-    result = source.query(sql, args, dialect=q["dialect"], trace=True, preserve_native=True)
-    impl = definition["implementation"] or {}
+    if dimension:
+        try:
+            compiled = compile_metric(grouped_query(q, dimension), model)
+        except PlanError as e:
+            return blocked(str(e))
+        result = source.query(compiled["sql"], compiled["params"], dialect=compiled["dialect"], trace=True)
+        steps = [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"},
+                 *compiled["steps"]]
+    else:
+        sql, args = bind_parameters(q["sql"], q["dialect"], parameters)
+        result = source.query(sql, tuple(args), dialect=q["dialect"], trace=True, preserve_native=True)
+        steps = [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"}]
     grain = "Rows of the approved query"
-    if impl.get("kind") == "metric":
-        metric = refs.body_of(model, impl["metric"])["contract"]
-        grain = "Rows with a non-null counted field" if metric["kind"] == "count_non_null" else "Metric-specific reporting tuple"
-    return {**result, "question": question, "plan": {"query": q["id"]}, "planner": "published_recipe",
+    if (q.get("semantic_query") or {}).get("type") == "metric":
+        grain = "One reporting count" if not dimension else f"One row per {selection.dimensions[dimension]}"
+    return {**result, "question": question, "plan": {"query": q["name"]}, "planner": "published_recipe",
             "grain": grain, "row_count": len(result["rows"]), "overrides": [],
-            "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version, "notes": [definition["scope"]],
-            "columns": [{"key": col, "label": col} for col in result["columns"]],
-            "steps": [{"kind": "recipe", "element": ref, "text": f"Use the approved query from catalog v{release['version']}"}]}
+            "compatible_dimensions": selection.dimensions, "dimension": dimension, "model_version": model.version,
+            "notes": [q["scope"]], "columns": [{"key": col, "label": col} for col in result["columns"]], "steps": steps}

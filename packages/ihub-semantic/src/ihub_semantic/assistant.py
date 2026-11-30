@@ -26,7 +26,7 @@ from .diff import get_at, parse_dotted, set_at
 from .extract import apply_option, extract, humanize
 from .model import Model, field_column
 from .runtime import ask, execute_query, expected_operations
-from .semantic_query import Related, RowsQuery, schema_text
+from .semantic_query import Related, RowsQuery, parse_query, schema_text
 from .sources import active_source
 
 logger = logging.getLogger(__name__)
@@ -297,7 +297,7 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
             return {k: res.get(k) for k in ("error", "notes", "steps", "grain", "row_count")} | {
                 "rows": (res.get("rows") or [])[:5]}
         if name == "run_query":
-            res = execute_query(RowsQuery.model_validate(args["query"]), m)
+            res = execute_query(parse_query(args["query"]), m)
             return {k: res.get(k) for k in ("sql", "params", "steps", "grain", "columns", "row_count")} | {
                 "rows": res["rows"][:5]}
         if name == "propose_change":

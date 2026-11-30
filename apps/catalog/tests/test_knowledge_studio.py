@@ -80,8 +80,12 @@ def test_scoped_publication_and_incremental_reuse():
     s = action(ready(s), "approve", REVIEWER)
     published = action(s, "publish", REVIEWER)
     assert action(s, "publish", REVIEWER)["change_set"]["published_version"] == published["change_set"]["published_version"]
-    q = next(q for q in store.published_model().all("reference_query") if q.get("definition"))
-    assert q["sql"] == Q["sql"]
+    q = next(iter(store.published_model().all("verified_query")))
+    # The reviewed SQL keeps every condition; the approved input becomes a placeholder with its reviewed value.
+    assert q["sql"] == Q["sql"].replace("'GA'", ":state") and q["status"] == "verified"
+    assert q["parameters"] == [{"name": "state", "datatype": "String", "default": "GA",
+                                "field": "licenses.state", "description": ""}]
+    assert q["semantic_query"]["filters"] == [{"field": "state", "op": "eq", "values": ["GA"]}]
     missing = post("/api/ask", {"domain": "producer_licensing", "question": Q["question"]})
     param = missing["inputs"][0]["name"]
     answer = post("/api/ask", {"domain": "producer_licensing", "question": Q["question"], "parameters": {param: "GA"}})
@@ -95,19 +99,19 @@ def test_scoped_publication_and_incremental_reuse():
     for p in store.list_proposals(rollback["id"]):
         store.decide_proposal(p["id"], "accept", "steward", "reviewer")
     post(f"/api/changesets/{rollback['id']}/publish", {}, REVIEWER)
-    assert not any(q.get("definition") for q in store.published_model().all("reference_query"))
+    assert not store.published_model().all("verified_query")
 
 
 def test_retired_query_remains_evidence_and_its_historical_diff_remains_reviewable():
     s = action(action(ready(resolve(analyze(create()))), "approve", REVIEWER), "publish", REVIEWER)
-    query = next(q for q in store.published_model().all("reference_query") if q.get("definition"))
-    ref = "reference_query:" + query["id"]
+    query = next(iter(store.published_model().all("verified_query")))
+    ref = "verified_query:" + query["name"]
     params = {"session_id": s["id"], "ref": ref}
     original = http.get("/api/studio/object", params=params).json()
-    assert original["before"] is None and original["descriptions"][0].startswith("Add Reference query")
+    assert original["before"] is None and original["descriptions"][0].startswith("Add Verified query")
 
     cs = store.create_change_set("Retire legacy reporting", "steward")["id"]
-    p = store.add_proposal(cs, "reference_query", query["id"], after={**query, "status": "retired"},
+    p = store.add_proposal(cs, "verified_query", query["name"], after={**query, "status": "retired"},
                            channel="manual", author="steward")
     store.decide_proposal(p["id"], "accept", "steward", "reviewer")
     post(f"/api/changesets/{cs}/publish", {}, REVIEWER)
@@ -121,7 +125,7 @@ def test_retired_query_remains_evidence_and_its_historical_diff_remains_reviewab
     assert "retired" in post("/api/ask", task)["error"]
     historical = http.get("/api/studio/object", params=params).json()
     assert historical["changes"] == original["changes"]
-    assert historical["body"]["definition"]["mode"] == "fully_modeled"
+    assert historical["body"]["semantic_query"]["type"] == "rows"
 
 
 def test_concurrent_import_requires_reconciliation():
@@ -198,13 +202,14 @@ def test_sql_backed_inputs_and_business_expectations():
     r = s["report"]["queries"][0]
     assert (r["mode"], r["equivalence"], r["business_test"]) == ("verified_sql_backed", "passed", "passed")
     action(action(s, "approve", REVIEWER), "publish", REVIEWER)
-    query = next(q for q in store.published_model().all("reference_query") if q.get("definition"))
-    name = next(iter(query["definition"]["inputs"].values()))
+    query = next(iter(store.published_model().all("verified_query")))
+    name = query["parameters"][0]["name"]
     answer = post("/api/ask", {"question": Q["question"], "parameters": {name: "OH"}})
     assert answer["params"] == ["OH"] and answer["rows"] == run_source_query(
         "SELECT COUNT(*) FROM PRODUCER_LICENSES WHERE LIC_JURIS_ID_C=?", ["OH"])["rows"]
-    # Immutable SQL still contains the exact original reference value.
-    assert query["sql"] == q["sql"] and query["definition"]["result_columns"] == ["total"]
+    # The reviewed SQL is unchanged apart from the approved placeholder, and is not modelled.
+    assert query["sql"] == q["sql"].replace("'GA'", ":" + name) and query["result_columns"] == ["total"]
+    assert query["semantic_query"] is None and query["parameters"][0]["default"] == "GA"
 
 
 def test_business_mismatch_blocks_release():
@@ -298,13 +303,14 @@ def test_selective_staging_preserves_manual_edits_and_reviews():
     q = dict(Q, sql="-- Count Georgia licenses\nSELECT COUNT(AGENT_AGENCY_LIC_ID_C) FROM dbo.PRODUCER_LICENSES WHERE LIC_JURIS_ID_C IN ('GA')")
     s = analyze(create([q], cs_id=cs))
     assert s["cs_id"] == cs and not s["staged"] and len(store.list_proposals(cs)) == 1
-    metric = next(f["ref"] for f in s["findings"] if f["type"] == "count_non_null")
-    query = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+    metric = next(f["ref"] for f in s["findings"] if f["type"] == "metric")
+    query = next(f["ref"] for f in s["findings"] if f["type"] == "verified_query")
     url = f"/api/studio/sessions/{s['id']}/stage"
     def choose(s, selected, **extra):
         return {"refs": selected, "revision": s["revision"], "draft_revision": s["draft_revision"], **extra}
     preview = http.get("/api/studio/object", params={"ref": metric, "session_id": s["id"]}).json()
-    assert not preview["in_draft"] and preview["body"]["contract"]["field"]["field"] == "license_id"
+    assert not preview["in_draft"]
+    assert preview["body"]["expression"]["sql"] == "COUNT(licenses.license_id) FILTER (WHERE licenses.state IN ('GA'))"
     post(url, choose(s, [metric]), VIEWER, 403)
     post(url, choose(s, [metric], draft_revision="stale"), status=409)
     edited = {**preview["body"], "description": "Count each qualifying license row."}
@@ -313,7 +319,7 @@ def test_selective_staging_preserves_manual_edits_and_reviews():
     s = post(url, choose(s, [query]))
     n = len(store.list_proposals(cs))
     s = analyze(s)
-    assert len(store.list_proposals(cs)) == n and store.get_model(cs).get("rule", edited["id"]) == edited
+    assert len(store.list_proposals(cs)) == n and store.get_model(cs).get("metric", edited["name"]) == edited
     s = ready(resolve(s))
     assert s["report"]["queries"][0]["equivalence"] == "passed"
     s = action(s, "approve", REVIEWER)
@@ -321,14 +327,14 @@ def test_selective_staging_preserves_manual_edits_and_reviews():
     action(s, "publish", REVIEWER, 400)
     store.decide_proposal(manual["id"], "accept", "steward", "reviewer")
     s = action(s, "publish", REVIEWER)
-    assert s["state"] == "published" and store.published_model().get("rule", edited["id"]) == edited
+    assert s["state"] == "published" and store.published_model().get("metric", edited["name"]) == edited
     assert store.published_model().dataset("licenses")["description"] == "Hand-edited description"
 
 
 def test_selective_stage_detects_draft_changes_and_creates_one_change_set_on_first_save():
     s = analyze(create(staging="selective"))
     assert s["cs_id"] is None
-    ref = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+    ref = next(f["ref"] for f in s["findings"] if f["type"] == "verified_query")
     url = f"/api/studio/sessions/{s['id']}/stage"
     request = {"refs": [ref], "revision": s["revision"], "draft_revision": s["draft_revision"]}
     s = post(url, request)
@@ -349,27 +355,28 @@ def test_metric_editor_stages_its_actual_dependencies_and_rejects_overwritten_ar
                for state in ("GA", "OH")]
     s = analyze(create(queries, staging="selective"))
     model = http.get(f"/api/studio/sessions/{s['id']}/model").json()["elements"]
-    rules = {ref: model["rule"][ref[5:]] for f in s["findings"] if (ref := f["ref"]).startswith("rule:")}
-    filters = {r["contract"]["members"][0]["text"]: ref for ref, r in rules.items() if r["contract"]["kind"] == "value_set"}
-    ref, metric = next((ref, r) for ref, r in rules.items() if r["contract"].get("population") == [filters["GA"]])
-    after = {**metric, "label": "Ohio license count", "contract": {**metric["contract"], "population": [filters["OH"]]}}
+    metrics = {f["ref"]: model["metric"][f["ref"][7:]] for f in s["findings"] if f["type"] == "metric"}
+    ref, metric = next((ref, m) for ref, m in metrics.items() if "'GA'" in m["expression"]["sql"])
+    after = {**metric, "label": "Ohio license count",
+             "expression": {"sql": "COUNT(licenses.license_id) FILTER (WHERE licenses.state IN ('OH'))", "dialects": []}}
     url = f"/api/studio/sessions/{s['id']}/stage"
     s = post(url, {"revision": s["revision"], "draft_revision": s["draft_revision"], "refs": [ref], "after": after})
-    assert filters["OH"] in s["staged"] and filters["GA"] not in s["staged"]
+    assert ref in s["staged"] and "dataset:licenses" in s["staged"]
     assert next(f["label"] for f in s["findings"] if f["ref"] == ref) == after["label"]
     s = analyze(s)
-    assert filters["OH"] in s["staged"] and store.get_model(s["cs_id"]).get("rule", metric["id"]) == after
-    query_ref = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
-    query = model["reference_query"][query_ref.split(":")[1]]
+    assert ref in s["staged"] and store.get_model(s["cs_id"]).get("metric", metric["name"]) == after
+    query_ref = next(f["ref"] for f in s["findings"] if f["type"] == "verified_query")
+    query = model["verified_query"][query_ref.split(":")[1]]
     before = store.list_proposals(s["cs_id"])
-    post(url, {"revision": s["revision"], "draft_revision": s["draft_revision"], "refs": ["reference_query:" + query["id"]],
-               "after": {**query, "definition": {**query["definition"], "artifact": "other-artifact"}}}, status=400)
+    post(url, {"revision": s["revision"], "draft_revision": s["draft_revision"], "refs": [query_ref],
+               "after": {**query, "artifact": "other-artifact"}}, status=400)
+    post(url, {"revision": s["revision"], "draft_revision": s["draft_revision"], "refs": [query_ref],
+               "after": {**query, "sql": query["sql"] + " -- edited"}}, status=400)
     assert store.list_proposals(s["cs_id"]) == before
     closed = action(s, "control/cancel")
     assert closed["state"] == "cancelled" and not closed["staged"]
     retained = store.get_model(s["cs_id"])
-    assert retained.get("rule", after["id"]) == after
-    assert retained.get("rule", filters["OH"].split(":")[1])
+    assert retained.get("metric", after["name"]) == after  # a hand edit survives withdrawal
     assert store.get_change_set(s["cs_id"])["status"] == "open"
 
 
@@ -377,7 +384,7 @@ def test_two_studio_sessions_sharing_a_change_set_approve_the_same_snapshot():
     cs = store.create_change_set("Shared authoring", "editor")["id"]
     def contribute(q, key):
         s = analyze(create([q], key=key, cs_id=cs))
-        ref = next(f["ref"] for f in s["findings"] if f["type"] == "reference_query")
+        ref = next(f["ref"] for f in s["findings"] if f["type"] == "verified_query")
         return post(f"/api/studio/sessions/{s['id']}/stage", {
             "refs": [ref], "revision": s["revision"], "draft_revision": s["draft_revision"]})
     a = contribute(Q, "first-session")

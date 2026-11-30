@@ -874,11 +874,11 @@ class Extractor:
     def save_option(self, select: exp.Select) -> None:
         dom = self.domain
         base = slug(self.question)[:40] if self.question else f"query_{refs.digest(self.sql)[:6]}"
-        rq_id = f"rq_{base}"
-        rq = {"id": rq_id, "domain": dom, "question": self.question, "dialect": self.dialect, "sql": self.sql,
-              "parameters": self.parameters, "role": "evidence", "status": "reconciled"}
-        options = [{"label": "Save as reference query (evidence)", "needs_confirmation_by": None,
-                    "proposals": [{"kind": "reference_query", "element_id": rq_id, "base": None, "after": rq}]}]
+        rq_id = base
+        rq = {"name": rq_id, "domain": dom, "question": self.question or rq_id.replace("_", " "),
+              "connection": CONNECTION, "dialect": self.dialect, "sql": self.sql, "status": "draft"}
+        options = [{"label": "Save as a draft verified query", "needs_confirmation_by": None,
+                    "proposals": [{"kind": "verified_query", "element_id": rq_id, "base": None, "after": rq}]}]
         detail = ""
         try:
             promoted = self.build_promoted()
@@ -899,9 +899,8 @@ class Extractor:
                 "label": "Promote to a base query" + (" (question filters become columns)" if removed else ""),
                 "needs_confirmation_by": "developer",
                 "proposals": [{"kind": "base_query", "element_id": ds_id, "base": None, "after": bq},
-                              {"kind": "reference_query", "element_id": rq_id, "base": None,
-                               "after": {**rq, "role": "implementation", "implements": f"base_query:{ds_id}",
-                                         "status": "promoted"}}]})
+                              {"kind": "verified_query", "element_id": rq_id, "base": None,
+                               "after": {**rq, "description": f"Promoted to base query {ds_id}."}}]})
             owner = self.ds_for(self.base_alias)
             if owner and promoted["identity"]:
                 rel_id = slug(base)[:40]
@@ -928,9 +927,8 @@ class Extractor:
                         "proposals": [
                             {"kind": "base_query", "element_id": ds_id, "base": None, "after": bq},
                             {"kind": "relationship", "element_id": rel_id, "base": None, "after": rel},
-                            {"kind": "reference_query", "element_id": rq_id, "base": None,
-                             "after": {**rq, "role": "implementation", "status": "promoted",
-                                       "implements": f"relationship:{rel_id}"}}]})
+                            {"kind": "verified_query", "element_id": rq_id, "base": None,
+                             "after": {**rq, "description": f"Promoted to base query {ds_id} and relationship {rel_id}."}}]})
         params = ", ".join(f"{p['literal']} → {p['field']}" for p in self.parameters) or "none"
         self.add("save", "Save or promote this query", detail=f"Parameters detected: {params}.{detail}",
                  severity="warning" if self.composite else "info", options=options)

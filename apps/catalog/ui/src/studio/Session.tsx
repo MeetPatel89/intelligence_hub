@@ -69,7 +69,7 @@ function Findings({ s, selected, act, busy }: StageProps) {
   const pending = picked.filter(ref => choices.some(f => f.ref === ref));
   const ask = async (f: Workspace["findings"][number], queryId: string) => {
     try {
-      const detail = await api.get("/api/studio/object" + "?session_id=" + s.id + "&ref=" + encodeURIComponent("reference_query:" + queryId));
+      const detail = await api.get("/api/studio/object" + "?session_id=" + s.id + "&ref=" + encodeURIComponent("verified_query:" + queryId));
       const { sql, dialect, question } = detail.body;
       setStudioSource({ session: s.id, query: { sql, dialect, question } });
       openAssistant();
@@ -92,7 +92,7 @@ function Findings({ s, selected, act, busy }: StageProps) {
       {["create","update","reuse"].map(k => <option key={k} value={k}>{pretty(k)}</option>)}</select>
     <select aria-label="Review status" value={review} onChange={e => {setReview(e.target.value);setOffset(0);}}><option value="">All review states</option><option value="open">Needs review</option><option value="conflict">Conflicting evidence</option></select>
     <select aria-label="Source query" value={query} onChange={e => {setQuery(e.target.value);setOffset(0);}}><option value="">All source queries</option>
-      {s.findings.filter(f => f.type === "reference_query").map(q => <option key={q.ref} value={q.ref.slice(16)}>{q.label}</option>)}</select>
+      {s.findings.filter(f => f.type === "verified_query").map(q => <option key={q.ref} value={q.ref.slice("verified_query:".length)}>{q.label}</option>)}</select>
   </Toolbar>
   {s.staged && <Toolbar>
     <Button disabled={!writable || !choices.length} onClick={() => setPicked(choices.map(f=>f.ref))}>Select all findings</Button>
@@ -116,13 +116,13 @@ function Findings({ s, selected, act, busy }: StageProps) {
         {csId === s.cs_id && f.queries.length > 0 && (f.queries.length === 1
           ? <Button variant="text" size="small" onClick={()=>ask(f,f.queries[0])}>Ask assistant</Button>
           : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(f,e.target.value)}><option value="">Ask assistant…</option>
-            {f.queries.map(q=><option key={q} value={q}>{s.findings.find(v=>v.ref==="reference_query:"+q)?.label || q}</option>)}</select>)}
+            {f.queries.map(q=><option key={q} value={q}>{s.findings.find(v=>v.ref==="verified_query:"+q)?.label || q}</option>)}</select>)}
         </div></td></tr>)}</tbody></DataTable> :
     <EmptyState>{s.findings.length ? "No findings match these filters." : "Findings appear when analysis finishes."}</EmptyState>}
   <Pager offset={offset} total={rows.length} set={setOffset}/>
   {selected && <><Link path={objectPath(selected,route(selected),s.cs_id,s.id)}>Open object editor</Link><ObjectDetail key={selected} objectRef={selected} sid={s.id} path={route}/>
     {target && <Disclosure title="Supporting evidence"><p>{Object.entries(target.evidence).filter(([,v]) => v).map(([k]) => pretty(k)).join(" · ")}</p>
-      {target.queries.map(id => <p key={id}><Link path={route("reference_query:"+id)}>{s.findings.find(f => f.ref === "reference_query:"+id)?.label || id}</Link></p>)}
+      {target.queries.map(id => <p key={id}><Link path={route("verified_query:"+id)}>{s.findings.find(f => f.ref === "verified_query:"+id)?.label || id}</Link></p>)}
       {target.limitations?.map(v => <p key={v}>{v}</p>)}</Disclosure>}</>}
   </>;
 }
@@ -148,7 +148,7 @@ function DecisionCard({ s, d, act, busy }: {s: Workspace; d: Decision; act: Act;
         value={note} onChange={e => setNote(e.target.value)} required={["assign","correct"].includes(choice)}/></Field>
       <Button type="submit" variant="primary" disabled={!allowed}>{busy ? "Saving…" : "Save decision"}</Button></fieldset></form>
     <Disclosure title={`Evidence and affected definitions (${d.queries.length} source queries)`}>
-      {[...new Set([...d.queries.map(q => "reference_query:"+q),...d.affected])].map(r => <p key={r}><Link path={path(s,"findings",r)}>{s.findings.find(f => f.ref === r)?.label || r}</Link></p>)}
+      {[...new Set([...d.queries.map(q => "verified_query:"+q),...d.affected])].map(r => <p key={r}><Link path={path(s,"findings",r)}>{s.findings.find(f => f.ref === r)?.label || r}</Link></p>)}
     </Disclosure></Card>;
 }
 function Review({ s, selected, act, busy }: StageProps) {
@@ -170,7 +170,7 @@ function Validate({ s, act, busy, selected }: StageProps) {
     {!report ? <EmptyState role="status">{s.state === "validating" ? "Checking bindings, compiling queries and comparing source results…" : "Validation has not run for this revision."}</EmptyState> :
       <><p><Status value={report.passed ? "passed" : "failed"}/> · {date(report.at)}</p>
         <DataTable><thead><tr><th>Query</th><th>Structure</th><th>Reference</th><th>Equivalence</th><th>Business test</th></tr></thead>
-          <tbody>{report.queries.map(r => <tr key={r.query}><td><Link path={path(s,"validate",r.query)}>{s.findings.find(f => f.ref === "reference_query:"+r.query)?.label || r.query}</Link>
+          <tbody>{report.queries.map(r => <tr key={r.query}><td><Link path={path(s,"validate",r.query)}>{s.findings.find(f => f.ref === "verified_query:"+r.query)?.label || r.query}</Link>
             <small>{pretty(r.mode)}</small></td><td>{pretty(r.structural)}</td><td>{pretty(r.reference)}</td><td>{pretty(r.equivalence)}</td><td>{pretty(r.business_test || "not_run")}</td></tr>)}</tbody></DataTable>
         {query && <Card><h3>Reference comparison</h3><p>{query.snapshot || "No comparison snapshot"} · {query.rows ?? "—"} result rows</p>
           {query.snapshot && query.execution_dialect && query.reference_dialect !== query.execution_dialect &&

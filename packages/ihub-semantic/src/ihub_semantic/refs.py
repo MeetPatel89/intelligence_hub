@@ -21,6 +21,9 @@ REL_MEANING = {"label", "description", "ai_context", "domain"}
 REL_CONTRACT = {"cardinality", "join_type"}
 DS_MEANING = {"label", "description", "row_meaning", "settings", "domain", "ai_context"}
 DS_CONTRACT = {"primary_key", "unique_keys", "filter"}
+MEANING = {"label", "description", "ai_context", "domain", "question", "questions", "scope", "tags", "owner",
+           "use_as_onboarding_question", "category"}
+TWO_ASPECTS = ("metric", "verified_query")
 
 
 def parse(ref: str) -> tuple[str, str, str | None, str | None]:
@@ -48,6 +51,8 @@ def aspects(ref: str) -> tuple[str, ...]:
     kind, _, sub, _ = parse(ref)
     if kind == "relationship":
         return ALL
+    if kind in TWO_ASPECTS:
+        return ("meaning", "implementation")
     if kind not in TABULAR:
         return ("meaning",)
     if sub == "fields":
@@ -77,6 +82,8 @@ def change_targets(kind: str, element_id: str, path: list) -> tuple[str, tuple[s
         if head in REL_CONTRACT:
             return ref, ("contract",), False
         return ref, ("implementation",), False
+    if kind in TWO_ASPECTS:
+        return ref, (("meaning",) if head in MEANING else ("implementation",)), False
     if kind not in TABULAR:
         return ref, ("meaning",), False
     if head in SUB_KINDS:
@@ -141,10 +148,11 @@ def deps(model: Model, ref: str, aspect: str) -> dict[str, str]:
                     f = model.field(name, c)
                     out[f"Field {label} › {f['label'] if f else c}"] = _impl(f)
                 out[f"Source of {label}"] = _source(ds)
-    elif kind in ("rule", "concept", "reference_query"):
-        for dep in dependencies(model, kind, body):
-            if not dep.startswith("domain:"):
-                out[dep] = body_of(model, dep)
+    elif kind in ("concept", "metric", "verified_query"):
+        if kind == "concept" or aspect == "implementation":
+            for dep in dependencies(model, kind, body):
+                if not dep.startswith("domain:"):
+                    out[dep] = body_of(model, dep)
     elif kind == "test":
         ds = model.dataset(body["expects"]["dataset"])
         if ds:

@@ -254,7 +254,7 @@ def test_promotion_strips_question_filters_and_offers_a_relationship():
     res = extract(V1, store.published_model(), "tsql", "licenses with accident and health")
     save = next(f for f in res["findings"] if f["kind"] == "save")
     labels = [o["label"] for o in save["options"]]
-    assert labels[0].startswith("Save as reference query") and save["safe"]
+    assert labels[0] == "Save as a draft verified query" and save["safe"]
     promote = next(o for o in save["options"] if o["label"].startswith("Promote to a base query ("))
     bq = promote["proposals"][0]
     assert bq["kind"] == "base_query"

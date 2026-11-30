@@ -25,7 +25,7 @@ from .provenance import schema_signature, signature
 from .inference import infer
 from .consumption import normalized, select_recipe
 from .modeling import Candidates, lower
-from .reconcile import reconcile
+from .reconcile import query_mode, reconcile
 from .verification import profile_rules, verify
 
 
@@ -152,14 +152,12 @@ def required_decisions(s):
     return s["decisions"]
 
 
-COUNTED = {"dataset": "dataset", "concept": "concept", "metric": "rule", "query": "reference_query"}
-METRIC_KINDS = ("count_non_null", "count_distinct_tuples")
+COUNTED = {"dataset": "dataset", "concept": "concept", "metric": "metric", "query": "verified_query"}
 
 
 def _counted(model, domain):
-    """Element ids behind each overview headline, limited to `domain` when given."""
-    return {key: {i for i, d in model.elements.get(kind, {}).items() if (not domain or d.get("domain") == domain)
-                  and (key != "metric" or d.get("contract", {}).get("kind") in METRIC_KINDS)}
+    """Element names behind each overview headline, limited to `domain` when given."""
+    return {key: {i for i, d in model.elements.get(kind, {}).items() if not domain or d.get("domain") == domain}
             for key, kind in COUNTED.items()}
 
 
@@ -255,7 +253,7 @@ def analyze_item(s, item, source, metadata, model, token):
             candidates = Candidates(model.copy(), s["domain"])
             lower(candidates, analysis, item["sql"], item["questions"][0], selected)
             targets = {r: refs.body_of(candidates.model, r) for r in sorted(candidates.used)}
-            hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "base_query", "concept", "rule"],
+            hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "base_query", "concept", "metric"],
                           limit=6, tables=[])["hits"]
             approved = [{"ref": h["ref"], "summary": h["summary"]} for h in hits]
             for h in hits:
@@ -382,7 +380,7 @@ def decide(sid, did, body: db.DecisionInput, actor):
         cs = stage(s, model, findings, actor["name"], base)
         db.update(sid, "decision", actor["name"], {"decision": did, "choice": body.choice, "note": body.note.strip()},
                   state="awaiting_review", decisions=reviewed, cs_id=cs, findings=findings, approval=None, report=None)
-        store.add_decision(d["affected"][0] if d["affected"] else "reference_query:" + d["queries"][0],
+        store.add_decision(d["affected"][0] if d["affected"] else "verified_query:" + d["queries"][0],
                            "studio_review", d["title"] + " — " + (d["options"].get(body.choice) or body.choice)
                            + (" — " + body.note if body.note else ""), ref=sid, author=actor["name"])
     return details(sid)
@@ -409,15 +407,13 @@ def stage_findings(sid, body: db.StageInput, actor):
         if body.after is not None:
             ref = body.refs[0]
             kind, eid, section, _ = refs.parse(ref)
-            if len(body.refs) != 1 or section or ref not in selection.candidates or body.after.get("id") != eid:
-                raise ValueError("Edit one finding at a time, retaining its identifier.")
+            if len(body.refs) != 1 or section or ref not in selection.candidates or body.after.get("name") != eid:
+                raise ValueError("Edit one finding at a time, retaining its name.")
             prior = selection.preview(current).get(kind, eid)
             after = normalize(kind, body.after)
-            if kind == "reference_query":
-                immutable = ("sql", "dialect", "domain")
-                source = ("connection", "artifact")
-                if (any(after.get(k) != prior.get(k) for k in immutable) or
-                        any(after.get("definition", {}).get(k) != prior.get("definition", {}).get(k) for k in source)):
+            if kind == "verified_query":
+                immutable = ("sql", "dialect", "domain", "connection", "artifact", "parameters")
+                if any(after.get(k) != prior.get(k) for k in immutable):
                     raise ValueError("Reanalyze edited SQL or source bindings as a new input artifact.")
             if after != prior:
                 edited[ref] = after
@@ -470,36 +466,38 @@ def validate_session(sid, token, actor):
         profiling.append({"element": s["id"], "level": "error", "message": "Source profiling could not complete within the configured permissions and limits."})
     regression = [r for r in impact(store.published_model(), model) if r["after"] and not r["after"]["passed"]]
     reports = []
-    queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "reference_query"
+    queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "verified_query"
                and (not shared or f["ref"] in selection.staged)]
     for q in queries:
         check_token(sid, token)
-        if not q or not q.get("definition"):
+        if not q:
             raise Stale("A staged query was removed. Refresh and review the selected findings.")
-        item = next((i for i in records if i["artifact"] == q["definition"]["artifact"]), None)
-        if not item or (q["sql"], q["dialect"], q["definition"]["connection"]) != (item["sql"], item["dialect"], item["connection"]):
+        item = next((i for i in records if i["artifact"] == q["artifact"]), None)
+        if not item or (q["dialect"], q["connection"]) != (item["dialect"], item["connection"]) or (
+                not q["parameters"] and q["sql"] != item["sql"]):
             raise Stale("The query input changed. Import and analyze the new SQL before validation.")
         names = set(item["analysis"]["tables"])
         meta = source.metadata(names)
+        mode = query_mode(q)
         try:
-            if q["definition"]["mode"] != "evidence_only":
-                current = inspect_query(q["sql"], q["dialect"], source, meta)
+            if mode != "evidence_only":
+                current = inspect_query(item["sql"], q["dialect"], source, meta)
                 if current.errors or current.restrictions or schema_signature(meta) != schema_signature(item["metadata"]):
                     raise ValueError("Source bindings changed. Analyze the query again.")
-            report = verify(q, model, source, expected=item["expected"])
-            if q["definition"]["mode"] == "evidence_only" and (item["analysis"]["errors"] or item["analysis"]["restrictions"]):
+            report = verify(q, model, source, expected=item["expected"], reference=item["sql"])
+            if mode == "evidence_only" and (item["analysis"]["errors"] or item["analysis"]["restrictions"]):
                 report.update(structural="unsupported", limitation=" ".join(item["analysis"]["errors"] + item["analysis"]["restrictions"]))
         except (ValueError, SQLAlchemyError, SqlglotError) as exc:
             message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, SQLAlchemyError) else "Source comparison could not complete on a consistent read"
-            report = {"query": q["id"], "mode": q["definition"]["mode"], "structural": "failed",
+            report = {"query": q["name"], "mode": mode, "structural": "failed",
                       "reference": "inconclusive", "equivalence": "inconclusive", "limitation": message[:300]}
-        if report["reference"] == "passed" and report["equivalence"] in ("passed", "not_applicable"):
-            q.update(status="verified", role="implementation")
-            q["definition"]["result_columns"] = report["columns"]
+        if mode != "evidence_only" and report["reference"] == "passed" and report["equivalence"] in ("passed", "not_applicable"):
+            # No timestamp: an approval covers the exact draft, so validating again must not change it.
+            q.update(status="verified", result_columns=report["columns"], verified_by=actor)
         report["holdouts"] = []
         for case in item["holdouts"] or []:
             route = select_recipe(case["question"], model, s["domain"])
-            outcome = "clarify" if route.clarification else "select" if route.query and route.query["id"] == q["id"] else "other"
+            outcome = "clarify" if route.clarification else "select" if route.query and route.query["name"] == q["name"] else "other"
             report["holdouts"].append({**case, "outcome": outcome, "passed": case["expect"] == outcome})
         report["schema_hash"] = schema_signature(meta)
         reports.append(report)
@@ -510,7 +508,7 @@ def validate_session(sid, token, actor):
         and all(case["passed"] for case in r["holdouts"]) for r in reports)
     retrieval_mode = "not_run"
     if passed and queries:
-        search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["reference_query"],
+        search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["verified_query"],
                                tables=[], published_recipes=True)
         retrieval_mode = search_result["mode"]
     compared = {r["query"] for r in reports if r["equivalence"] == "passed"}
@@ -528,10 +526,9 @@ def validate_session(sid, token, actor):
             current = drafts.target(cs)
             selection.check(current)
             for q in queries:
-                drafts.propose(sid, cs, "reference_query", q["id"], actor, after=q)
-                generated = selection.staged["reference_query:" + q["id"]]["generated"]
-                generated.update(status=q["status"], role=q["role"])
-                generated["definition"]["result_columns"] = q["definition"]["result_columns"]
+                drafts.propose(sid, cs, "verified_query", q["name"], actor, after=q)
+                generated = selection.staged["verified_query:" + q["name"]]["generated"]
+                generated.update({k: q[k] for k in ("status", "result_columns", "verified_by")})
             selection.revision = refs.digest(store.get_model(cs).elements)
             selection.save(sid)
             results["draft_revision"] = selection.revision
@@ -617,7 +614,7 @@ def check_release(s, actor):
     records = {i["artifact"]: i for i in db.items(s["id"])}
     draft = store.get_model(s["cs_id"])
     reports = [r for r in s["report"]["queries"] if r["mode"] != "evidence_only"]
-    tables = {r["query"]: records[draft.get("reference_query", r["query"])["definition"]["artifact"]]["analysis"]["tables"] for r in reports}
+    tables = {r["query"]: records[draft.get("verified_query", r["query"])["artifact"]]["analysis"]["tables"] for r in reports}
     if not reports:
         return
     metadata = active_source().metadata({t for names in tables.values() for t in names})
@@ -666,10 +663,10 @@ def publish(sid, revision, actor):
         docs = {d["ref"] for d in documents(model, [])}
         for key, reviewed in checkpoints.items():
             for r in reviewed["report"]["queries"]:
-                q = model.get("reference_query", r["query"])
-                if "reference_query:" + q["id"] not in docs:
+                q = model.get("verified_query", r["query"])
+                if "verified_query:" + q["name"] not in docs:
                     raise ValueError("Published query is missing from retrieval projection")
                 c.execute("INSERT OR REPLACE INTO studio_releases VALUES(?,?,?,?,?)",
-                          (version, q["id"], signature(model, q), r["schema_hash"], key))
+                          (version, q["name"], signature(model, q), r["schema_hash"], key))
             db.update(key, "published", actor["name"], {"version": version, "changeset": cs}, state="published")
     return details(sid)

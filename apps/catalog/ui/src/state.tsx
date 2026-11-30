@@ -221,10 +221,10 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     }
     if (kind === "value_mapping") return "domain";
     if (kind === "test") return "verify";
-    if (kind === "concept" || kind === "rule" || (kind === "reference_query" && model?.elements?.reference_query?.[id]?.definition)) {
+    if (kind === "concept" || kind === "metric" || kind === "verified_query") {
       return "studio/library/" + encodeURIComponent(ref);
     }
-    return kind === "reference_query" ? "studio/import?resume=1" : "domain";
+    return "domain";
   };
 
   const openRef = (ref: string, tab?: string) => {
@@ -234,9 +234,6 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     if (owner && owner !== domain && model?.elements?.domain?.[owner]) setDomain(owner);
     if (kind === "dataset" || kind === "base_query" || kind === "relationship") {
       setSelection({ kind, id, sub: section && subId ? `${section}/${subId}` : undefined });
-    } else if (kind === "reference_query") {
-      const saved = model?.elements?.reference_query?.[id];
-      if (saved && !saved.definition) setWorkbench(newWorkbench(saved));
     }
     go(refPath(ref, tab));
   };

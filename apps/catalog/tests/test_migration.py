@@ -44,7 +44,7 @@ def migrated():
     with pytest.raises(store.OutdatedCatalog, match="catalog migrate"):
         store.require_current()
     report = migrate()
-    assert report["migrated"] and store.schema_version() == 2
+    assert report["migrated"] and store.schema_version() == 3
     assert Path(report["backup"]).exists()
     yield report
     Path(report["backup"]).unlink()
@@ -65,8 +65,8 @@ def test_published_answers_and_history_survive(migrated):
     assert all(r["passed"] for r in run_examples(model))
 
     # The release receipt was re-signed for the migrated dependency closure, so the recipe still answers.
-    query = model.get("reference_query", "query_a898f789e47d86b037bec649")
-    assert receipt(model, query)
+    query = model.get("verified_query", "query_a898f789e47d86b037bec649")
+    assert query["semantic_query"]["type"] == "metric" and receipt(model, query)
     # The fixture was frozen against another copy of the source; record this copy's schema signature.
     with sqlite3.connect(CATALOG_DB) as con:
         con.execute("UPDATE studio_releases SET schema_hash = ?",
@@ -77,7 +77,7 @@ def test_published_answers_and_history_survive(migrated):
     for version in (1, 2):
         old = store.model_at_version(version)
         assert not [i for i in validate(old, data=False) if i["level"] == "error"], version
-    assert store.model_at_version(1).get("reference_query", "query_a898f789e47d86b037bec649") is None
+    assert store.model_at_version(1).get("verified_query", "query_a898f789e47d86b037bec649") is None
     history = store.element_history("relationship", "licenses_held_by")
     assert [h["version"] for h in history] == [1]
 
@@ -94,7 +94,20 @@ def test_objects_are_renamed_and_relationships_follow_ossie(migrated):
             "vocabulary:us_states": "value_mapping:us_states"}.items() <= migrated["renamed"].items()
     with sqlite3.connect(CATALOG_DB) as con:
         elements = [r[0] for r in con.execute("SELECT element FROM decisions")]
-    assert not any(e.startswith("vocabulary:") or "/relationships/" in e for e in elements)
+    assert not any(e.startswith(("vocabulary:", "rule:", "reference_query:")) or "/relationships/" in e
+                   for e in elements)
+
+
+def test_studio_contracts_become_metrics_and_verified_queries(migrated):
+    model = store.published_model()
+    count = model.get("verified_query", "query_a898f789e47d86b037bec649")
+    metric = model.get("metric", count["semantic_query"]["metrics"][0]["metric"])
+    assert metric["expression"]["sql"] == "COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'T')"
+    georgia = model.get("verified_query", "query_92b35c869963459831cd182f")
+    assert georgia["sql"] == "SELECT a.LICENSE_NUMBER FROM dbo.PRODUCER_LICENSES a WHERE a.LIC_JURIS_ID_C = :state"
+    assert georgia["parameters"][0]["default"] == "GA" and georgia["semantic_query"]["dataset"] == "licenses"
+    assert not model.elements.get("rule") and not model.elements.get("reference_query")
+    assert migrated["renamed"]["rule:count_non_null_853e53636fa417da8aee"] == f"metric:{metric['name']}"
 
 
 def test_certifications_and_open_change_sets_carry_over(migrated):

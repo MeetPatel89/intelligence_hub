@@ -15,9 +15,9 @@ from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
 from . import accounting, ai
 from .budgets import BudgetStop
-from .compiler import PlanError, compile_query
+from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
-from .semantic_query import Filter, Related, RowCount, RowsQuery, schema_text
+from .semantic_query import Filter, MetricQuery, Related, RowCount, RowsQuery, parse_query, schema_text
 
 NEGATION = re.compile(r"\b(without|no|not|excluding|except)\b[\w\s]{0,20}$", re.I)
 COUNT = re.compile(r"\b(how many|count|number of)\b", re.I)
@@ -174,10 +174,11 @@ def _catalog_brief(model: Model, domain_id: str | None) -> str:
 def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[dict]) -> dict:
     system = (
         "You convert business questions into a typed semantic query over a catalog. Never write SQL. "
-        "Use only the dataset, field and relationship names and the stored codes listed. Use `related` to keep "
-        "rows that have (exists: true) or have no (exists: false) a match across a relationship, and `include` "
-        "only to show the related rows' columns. Filters on a related dataset go in that step's `where`. "
-        f"Schema: {schema_text()}. Respond with the JSON object only."
+        "Use only the dataset, field, relationship and metric names and the stored codes listed. Use `related` "
+        "to keep rows that have (exists: true) or have no (exists: false) a match across a relationship, and "
+        "`include` only to show the related rows' columns. Filters on a related dataset go in that step's "
+        "`where`. Use a metric query when a listed metric measures what is asked. "
+        f"Schema: {schema_text(metrics=bool(model.all('metric')))}. Respond with the JSON object only."
     )
     shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
     user = f"Catalog:\n{_catalog_brief(model, domain_id)}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"
@@ -190,14 +191,20 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
         messages = (Message.from_text("user", system + "\n\n" + user),)
     with accounting.run("planner", domain=domain_id) as meter:
         text = meter.complete(ChatRequest(messages, json_output=True)).message.text
-    query = RowsQuery.model_validate(json.loads(text))
-    base = model.dataset(query.dataset)
+    query = parse_query(json.loads(text))
+    if not isinstance(query, (RowsQuery, MetricQuery)):
+        raise ValueError("The planner proposes rows or metric queries")
+    if isinstance(query, MetricQuery):
+        metric = model.get("metric", query.metrics[0].metric)
+        base = model.dataset(metric_home(model, metric)) if metric else None
+    else:
+        base = model.dataset(query.dataset)
     if base:
         # The catalog decides which raw codes a named value covers, including
         # case-sensitive raw literals. Keep other LLM-inferred constraints.
         matches = list(_vocabulary_matches(question, model, base, []))
         scopes = [(None, False, query.filters)] + [(r.relationship, not r.exists, r.where) for r in query.related] + [
-            (i.relationship, False, i.where) for i in query.include]
+            (i.relationship, False, i.where) for i in getattr(query, "include", [])]
         for scope, excluded, filters in scopes:
             for f in filters:
                 if f.op not in ("in", "not_in"):
@@ -211,7 +218,7 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
                     covered = {v for _, group in replacements for v in group}
                     codes = [v for literals, _ in replacements for v in literals]
                     f.values = list(dict.fromkeys(codes + [v for v in values if v not in covered]))
-    compile_query(query, model)
+    compile_semantic(query, model)
     return {"query": query, "notes": ["Planned by LLM; validated by the compiler."], "planner": "llm"}
 
 

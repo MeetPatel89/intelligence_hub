@@ -191,7 +191,7 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
     : section ? [["description", "the description"]]
     : q.about.startsWith("dataset:") ? [["row_meaning", "the row meaning"], ["description", "the description"]]
     : [];
-  const becomes = q.action?.type === "value_set" ? "a value set (write: CODE = business name, CODE = business name)"
+  const becomes = ["value_set", "value_mapping"].includes(q.action?.type) ? "a value mapping (write: CODE = business name, CODE = business name)"
     : q.action?.path ? `the ${q.action.path.replaceAll("_", " ")}` : null;
   const close = async () => {
     const reason = await prompt({ title: "Close question", label: "Why is this question no longer needed?", multiline: true, action: "Close question" });

@@ -10,6 +10,7 @@ from ihub_semantic import ai, config, refs, store
 from ihub_semantic.describe import describe_change
 from ihub_semantic.diff import diff
 from ihub_semantic.studio import drafts, persistence as db, workflow
+from ihub_semantic.studio.reconcile import query_mode
 from ihub_semantic.deps import dependencies
 from .auth import editor
 
@@ -177,7 +178,7 @@ def describe_object(model, ref, base, current, session=None):
     before = doc if kind == "technical" else refs.body_of(base, ref)
     changes = diff(before, doc)
     validation = None
-    if kind == "reference_query" and doc.get("definition"):
+    if kind == "verified_query":
         if session_id:
             verification = db.session(session_id)["report"]
         else:
@@ -187,8 +188,8 @@ def describe_object(model, ref, base, current, session=None):
         validation = next((r for r in (verification or {}).get("queries", []) if r["query"] == eid), None)
     evidence = next((f["queries"] for f in session["findings"] if f["ref"] == ref), []) if session else []
     return {"ref": ref, "body": doc, "in_draft": current is not None, "validation": validation, "changes": changes, "before": before,
-            "source_queries": [{k: q[k] for k in ("id", "question", "sql", "dialect")} for qid in evidence
-                               if (q := model.get("reference_query", qid))],
+            "source_queries": [{"id": q["name"], **{k: q[k] for k in ("question", "sql", "dialect")}} for qid in evidence
+                               if (q := model.get("verified_query", qid))],
             "descriptions": [describe_change(kind, before, doc, change) for change in changes],
             "upstream": [label(r) for r in neighborhood(model, ref)],
             "downstream": [label(r) for r in refs.all_refs(model) if ref in neighborhood(model, r)],
@@ -200,25 +201,26 @@ def library(q: str = "", domain: str | None = None, kind: str | None = None, mod
             offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100)):
     model = store.get_model(cs_id)
     rows = []
-    for k in ("reference_query", "concept", "rule", "dataset", "base_query", "relationship", "value_mapping"):
+    for k in ("verified_query", "metric", "concept", "dataset", "base_query", "relationship", "value_mapping"):
         if kind and k != kind:
             continue
         for body in model.all(k):
             if domain and body.get("domain") and body["domain"] != domain:
                 continue
-            d = body.get("definition") or {}
-            if mode and d.get("mode", "evidence_only") != mode:
+            query_kind = k == "verified_query"
+            if mode and (not query_kind or query_mode(body) != mode):
                 continue
-            eid = body.get("name") or body["id"]
+            eid = body["name"]
             label = body.get("label") or body.get("question") or eid
-            text = [label, eid, body.get("description", ""), *d.get("questions", []), *d.get("dependencies", []),
-                    d.get("scope", ""), d.get("connection", ""), *body.get("aliases", []),
+            uses = [d for d in dependencies(model, k, body) if not d.startswith("domain:")]
+            text = [label, eid, body.get("description", ""), *body.get("questions", []), *uses,
+                    body.get("scope", ""), body.get("connection", ""),
                     *((body.get("ai_context") or {}).get("synonyms", [])),
-                    *((refs.body_of(model, r) or {}).get("label", "") for r in d.get("dependencies", []))]
+                    *((refs.body_of(model, r) or {}).get("label", "") for r in uses)]
             if q and q.casefold() not in " ".join(text).casefold():
                 continue
-            rows.append({"ref": f"{k}:{eid}", "type": (body.get("contract") or {}).get("kind", k), "label": label,
-                         "mode": d.get("mode", "evidence_only") if k == "reference_query" else None})
+            rows.append({"ref": f"{k}:{eid}", "type": k, "label": label,
+                         "mode": query_mode(body) if query_kind else None})
     rows.sort(key=lambda r: (r["label"].casefold(), r["ref"]))
     return {"total": len(rows), "rows": rows[offset:offset+limit]}
 

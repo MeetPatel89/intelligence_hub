@@ -4,11 +4,14 @@ import sqlite3
 import pytest
 
 from ihub_semantic import config
+from ihub_semantic.compiler import PlanError, bind_parameters, compile_metric
 from ihub_semantic.model import Model
+from ihub_semantic.models import normalize
 from ihub_semantic.sources import AzureSqlSource, QueryRejected, SQLiteSource
 from ihub_semantic.studio.analysis import inspect_query
-from ihub_semantic.studio.compiler import compile_query
+from ihub_semantic.studio.consumption import grouped_query
 from ihub_semantic.studio.modeling import Candidates, lower
+from ihub_semantic.studio.reconcile import parameterize
 from ihub_semantic.studio.verification import verify
 
 COUNT = """SELECT COUNT(*)
@@ -48,16 +51,22 @@ def source(tmp_path):
     return SQLiteSource(path, "licensing")
 
 
-def model_query(source, sql, candidates=None):
+def verified(sql, semantic=None, **extra):
+    return normalize("verified_query", {"name": "q", "domain": "licensing", "question": "Report", "sql": sql,
+                                        "dialect": "tsql", "connection": config.CONNECTION, "semantic_query": semantic,
+                                        **extra})
+
+
+def model_query(source, sql, candidates=None, expected_mode="fully_modeled"):
     meta = source.metadata({"producer_licenses", "producer_key", "producer_loa", "reged_loa_codes_licenses"})
     analysis = inspect_query(sql, "tsql", source, meta)
     assert not analysis.errors and not analysis.restrictions, analysis
     candidates = candidates or Candidates(Model(), "licensing")
-    mode, implementation, issues = lower(candidates, analysis, sql, "Licensing report", meta)
-    assert mode == "fully_modeled", issues
-    return candidates, {"id": "q", "sql": sql, "dialect": "tsql", "definition": {
-        "artifact": "fixture", "connection": config.CONNECTION, "questions": ["Report"], "scope": "fixture",
-        "mode": mode, "implementation": implementation.model_dump()}}
+    mode, semantic, sites, issues = lower(candidates, analysis, sql, "Licensing report", meta)
+    assert mode == expected_mode, issues
+    query = verified(sql, semantic)
+    query["_sites"], query["_issues"] = sites, issues
+    return candidates, query
 
 
 @pytest.mark.parametrize(("change", "roles", "expected"), [
@@ -80,6 +89,12 @@ def test_count(source, change, roles, expected):
     assert report["equivalence"] == "passed"
     assert report["reference_count"] == report["compiled_count"] == expected
     assert candidates.model.dataset("producer_licenses")["primary_key"] == []
+    # A distinct-tuple count is a COUNT(*) metric over a base query that holds the counted rows.
+    metric = candidates.model.get("metric", query["semantic_query"]["metrics"][0]["metric"])
+    rows = candidates.model.get("base_query", metric["dataset"])
+    assert metric["expression"] == {"sql": "COUNT(*)", "dialects": []}
+    assert rows["primary_key"] == [f["name"] for f in rows["fields"]] and len(rows["fields"]) == 6
+    assert "EXISTS" in rows["source"] and "dbo." not in rows["source"]
 
 
 @pytest.mark.parametrize("alias", ["", " AS terminated"])
@@ -98,22 +113,21 @@ def test_terminated_license_count(source, alias):
     assert report["equivalence"] == "passed" and report["reference_count"] == report["compiled_count"] == 2
     if alias:
         assert report["columns"] == ["terminated"]
-    spec = model.get("rule", query["definition"]["implementation"]["metric"][5:])["contract"]
-    assert spec["kind"] == "count_non_null"
-    assert model.get("rule", spec["population"][0][5:])["contract"]["members"] == [{"text": "7011", "string": True}]
+    metric = model.get("metric", query["semantic_query"]["metrics"][0]["metric"])
+    assert metric["expression"]["sql"] == ("COUNT(producer_licenses.agent_agency_lic_id_c) FILTER "
+                                           "(WHERE producer_licenses.lic_status_c IN ('7011'))")
+    # Named for what it counts; the question it came from is kept as its description.
+    assert metric["dataset"] == "producer_licenses"
+    assert metric["label"] == "Count of agent agency lic id where lic status in 7011"
+    assert metric["name"] == "count_of_agent_agency_lic_id_where_lic_status_in"
     assert not model.dataset("producer_licenses")["filter"]
 
 
-def test_contextual_lookup_and_shared_relationship(source):
+def test_contextual_lookup_stays_reviewed_sql_with_parameters(source):
     candidates, _ = model_query(source, COUNT)
-    candidates, query = model_query(source, DETAIL, candidates)
-    plan = query["definition"]["implementation"]
-    context = candidates.model.get("rule", plan["joins"][-1]["relationship"][5:])["contract"]
-    assert context["prerequisites"] == [plan["joins"][1]["relationship"], plan["joins"][0]["relationship"]]
-    assert len(context["conditions"]) == 3 and context["cardinality"] == "unverified"
-    membership = next(r for r in candidates.model.all("rule") if r["contract"]["kind"] == "exists_related")
-    assert membership["contract"]["match"]["relationship"] == plan["joins"][0]["relationship"]
-    assert len(candidates.model.datasets()) == 4
+    candidates, query = model_query(source, DETAIL, candidates, expected_mode="verified_sql_backed")
+    assert query["_issues"] and query["semantic_query"] is None  # the CASE lookup stays in the reviewed SQL
+    assert len(candidates.model.datasets()) == 5  # four tables and the counted rows of COUNT
     with sqlite3.connect(source.path) as db:
         db.executemany("INSERT INTO PRODUCER_LICENSES VALUES(?,?,?,?,?,?,?,?)",
                        [LICENSE, (LICENSE[0], "FL", *LICENSE[2:])])
@@ -123,16 +137,20 @@ def test_contextual_lookup_and_shared_relationship(source):
                        [("GA", "Agent", "AH", "ga-one"), ("GA", "Agent", "AH", "ga-one"),
                         ("GA", "Agency", "AH", "ga-two"), ("GA", "Agent", "other", "filtered"),
                         ("FL", "Agent", "AH", "fl-one"), ("GA", None, "AH", "unmapped")])
-    assert verify(query, candidates.model, source)["equivalence"] == "passed"
-    jurisdiction = next(r for r in plan["where"] if candidates.model.get("rule", r[5:])["contract"]["field"]["field"] == "lic_juris_id_c")
-    query["definition"]["inputs"] = {jurisdiction: "jurisdiction"}
+    jurisdiction = next(site for site in query["_sites"] if site.field == "lic_juris_id_c")
+    sql = parameterize(DETAIL, [(jurisdiction, "jurisdiction")])
+    params = [{"name": "jurisdiction", "default": "GA", "field": "producer_licenses.lic_juris_id_c"}]
+    parameterized = verified(sql, parameters=params)
+    report = verify(parameterized, candidates.model, source, reference=DETAIL)
+    assert report["mode"] == "verified_sql_backed" and report["equivalence"] == "passed"
     for state, expected in [("GA", ["ga-one", "ga-one", "ga-two"]), ("FL", ["fl-one"])]:
-        sql, args = compile_query(candidates.model, query, {"jurisdiction": state})
-        rows = source.query(sql, args, dialect="tsql")["rows"]
+        bound, args = bind_parameters(sql, "tsql", {"jurisdiction": state})
+        rows = source.query(bound, tuple(args), dialect="tsql")["rows"]
         assert sorted(r[-1] for r in rows) == expected
-    del plan["joins"][0]
-    with pytest.raises(ValueError, match="prerequisite"):
-        compile_query(candidates.model, query, {"jurisdiction": "GA"})
+    broken = verified(sql.replace(":jurisdiction", "'FL'"), parameters=params)
+    with pytest.raises(PlanError):
+        bind_parameters(broken["sql"] + " AND x = :missing", "tsql", {"jurisdiction": "GA"})
+    assert verify(broken, candidates.model, source, reference=DETAIL)["equivalence"] == "failed"
 
 
 @pytest.mark.parametrize("sql", ["SELECT a.unknown FROM PRODUCER_LICENSES a", "DELETE FROM PRODUCER_KEY",
@@ -143,23 +161,20 @@ def test_unbound_input_is_evidence(source, sql):
     assert lower(Candidates(Model(), "example"), analysis, sql, "Question", [])[0] == "evidence_only"
 
 
-def test_grouping_requires_an_approved_grain_field_and_passes_reference_test(source):
+def test_grouping_by_an_approved_grain_field_passes_the_reference_test(source):
     with sqlite3.connect(source.path) as db:
         db.executemany("INSERT INTO PRODUCER_LICENSES VALUES(?,?,?,?,?,?,?,?)",
                        [LICENSE, LICENSE, (LICENSE[0], "FL", *LICENSE[2:]), (LICENSE[0], None, *LICENSE[2:])])
         db.executemany("INSERT INTO PRODUCER_KEY VALUES(?,?)", [(LICENSE[0], "1001")] * 2)
     candidates, query = model_query(source, COUNT)
     model = candidates.model
-    metric = model.get("rule", query["definition"]["implementation"]["metric"][5:])["contract"]
-    with pytest.raises(ValueError, match="grouping"):
-        compile_query(model, query, dimension="lic_juris_id_c")
-    metric["compatible_dimensions"] = ["lic_juris_id_c"]
+    query["dimensions"] = ["lic_juris_id_c"]
     report = verify(query, model, source)
     assert report["group_tests"] == {"lic_juris_id_c": "passed"} and report["reference_count"] == 3
-    sql, args = compile_query(model, query, dimension="lic_juris_id_c")
-    assert dict(source.query(sql, args, dialect="tsql")["rows"]) == {"GA": 1, "FL": 1, None: 1}
-    with pytest.raises(ValueError, match="grouping"):
-        compile_query(model, query, dimension="license_type")
+    compiled = compile_metric(grouped_query(query, "lic_juris_id_c"), model, "sqlite")
+    assert dict(source.query(compiled["sql"], compiled["params"])["rows"]) == {"GA": 1, "FL": 1, None: 1}
+    with pytest.raises(PlanError, match="does not exist"):
+        compile_metric(grouped_query(query, "license_type"), model, "sqlite")
 
 
 def test_analysis_keeps_scopes_and_checks_complete_results(source):

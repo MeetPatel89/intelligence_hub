@@ -5,28 +5,39 @@ from __future__ import annotations
 from collections import Counter
 import re
 
-from .compiler import PlanError, compile_query
+from .compiler import PlanError, compile_semantic
 from .db import QueryRejected, run_source_query
 from .model import Model
 from .planner import plan_question
-from .semantic_query import Include, Related, RowsQuery
+from .semantic_query import Include, MetricQuery, Related, RowsQuery, VerifiedCall, parse_query
 
 USE_LABEL = {"qualify": "keep rows that have a match", "exclude": "keep rows that have no match",
              "enrich": "add related columns", "expand": "show each related row"}
 
 
-def execute_query(query: RowsQuery, model: Model) -> dict:
-    compiled = compile_query(query, model)
-    res = run_source_query(compiled["sql"], compiled["params"], max_rows=query.limit, trace=True,
-                           dialect=compiled["dialect"])
+def execute_query(query: RowsQuery | MetricQuery | VerifiedCall, model: Model) -> dict:
+    """Compile a typed semantic query and run it on the source."""
+    from .sources import active_source
+    compiled = compile_semantic(query, model)
+    limit = getattr(query, "limit", 1000)
+    if compiled.get("native"):
+        # A verified query runs as reviewed, in its own dialect.
+        res = active_source().query(compiled["sql"], tuple(compiled["params"]), max_rows=limit, trace=True,
+                                    dialect=compiled["dialect"], preserve_native=True)
+        compiled["columns"] = [{"key": c, "label": c} for c in res["columns"]]
+    else:
+        res = run_source_query(compiled["sql"], compiled["params"], max_rows=limit, trace=True,
+                               dialect=compiled["dialect"])
     return {**compiled, "sql": res["sql"], "params": res["params"], "rows": res["rows"], "truncated": res["truncated"],
             "row_count": len(res["rows"])}
 
 
-def apply_overrides(query: RowsQuery, model: Model, overrides: list[dict]) -> list[str]:
+def apply_overrides(query, model: Model, overrides: list[dict]) -> list[str]:
     """Session overrides change how one answer uses a relationship. They are never saved; the notes say so.
     Each override: {element: "relationship:<name>", use?: qualify|exclude|enrich|expand, keep_unmatched?}."""
     notes = []
+    if not isinstance(query, RowsQuery):
+        return notes
     for o in overrides or []:
         name = o.get("element", "").removeprefix("relationship:")
         rel = model.relationship(name)
@@ -91,7 +102,7 @@ def ask_query(query: dict, model: Model, question: str = "", overrides: list[dic
     """Run a typed semantic query as given (no planner). The compiler still checks every name."""
     from pydantic import ValidationError
     try:
-        typed = RowsQuery.model_validate(query)
+        typed = parse_query(query)
         notes = apply_overrides(typed, model, overrides or [])
         result = execute_query(typed, model)
     except ValidationError as e:
@@ -102,15 +113,15 @@ def ask_query(query: dict, model: Model, question: str = "", overrides: list[dic
             "overrides": list(overrides or []) if notes else [], "model_version": model.version, **result}
 
 
-def expected_operations(query: RowsQuery) -> list[dict]:
+def expected_operations(query) -> list[dict]:
     def filter_spec(f):
         return {"field": f.field, "op": f.op, "values": [str(v) for v in f.values]}
 
     ops = [{"filter": filter_spec(f)} for f in query.filters]
-    for r in query.related:
+    for r in getattr(query, "related", []):
         ops.append({"related": {"relationship": r.relationship, "exists": r.exists,
                                 "where": [filter_spec(f) for f in r.where]}})
-    for i in query.include:
+    for i in getattr(query, "include", []):
         ops.append({"include": {"relationship": i.relationship, "where": [filter_spec(f) for f in i.where]}})
     return ops
 
@@ -129,7 +140,9 @@ def example_from_answer(question: str, model: Model, origin: str, note: str = ""
         raise ValueError(res["error"])
     if res["planner"] == "published_recipe":
         raise ValueError("Review the reference execution and expected results in Knowledge Studio")
-    query = RowsQuery.model_validate(res["query"])
+    query = parse_query(res["query"])
+    if not isinstance(query, RowsQuery):
+        raise ValueError("Tests check row answers; save a verified query for this question instead")
     ops = expected_operations(query)
     ds = model.dataset(query.dataset)
     counts = identity_counts(ds, res) if not query.count else None
@@ -164,6 +177,10 @@ def run_example(example: dict, model: Model) -> dict:
         out.update(passed=False, failures=[f"Could not answer: {e}"], row_count=None, query=None)
         return out
     f = out["failures"]
+    if not isinstance(query, RowsQuery):
+        out.update(passed=False, failures=["The planner answered with a metric query; tests check row answers"],
+                   row_count=result["row_count"], query=query.model_dump())
+        return out
     if query.dataset != exp["dataset"]:
         f.append(f"Expected dataset {exp['dataset']}, planner chose {query.dataset}")
     for op in exp.get("operations", []):

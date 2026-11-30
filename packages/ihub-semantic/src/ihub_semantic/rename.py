@@ -12,7 +12,9 @@ import re
 from . import refs
 from .model import Model
 from .models import TABULAR
-RENAMEABLE = (*TABULAR, "value_mapping", "relationship")
+from . import expressions as ex
+
+RENAMEABLE = (*TABULAR, "value_mapping", "relationship", "metric", "verified_query")
 
 
 def renamed_ref(ref: str, old_ref: str, new_ref: str) -> str:
@@ -44,17 +46,100 @@ def _sig(kind: str, body: dict) -> str:
         return refs.digest([body["from"], body["to"], body["from_columns"], body["to_columns"]])
     if kind in TABULAR:
         return refs.digest(body["source"])
+    if kind == "metric":
+        return refs.digest([body.get("dataset"), body["expression"]])
+    if kind == "verified_query":
+        return refs.digest([body["sql"], body["dialect"]])
     return refs.digest(sorted(str(v["value"]) for v in body["values"]))
 
 
-def _studio_refs(model: Model, ref: str) -> list[str]:
+def _semantic_refs(model: Model, ref: str) -> list[str]:
     from .deps import dependencies
     out = []
-    for kind in ("rule", "concept", "reference_query"):
+    for kind in ("concept", "metric", "verified_query"):
         for body in model.all(kind):
             if any(renamed_ref(d, ref, "\0") != d for d in dependencies(model, kind, body)):
-                out.append(f"{kind.replace('_', ' ')} {body.get('label') or body['id']}")
+                out.append(f"{kind.replace('_', ' ')} {body.get('label') or body.get('question') or body['name']}")
     return out
+
+
+def _rewrite_query(query: dict | None, model: Model, kind: str, eid: str, sub: str | None, old: str | None,
+                   new_id: str) -> dict | None:
+    """A typed semantic query with one name changed."""
+    if not query:
+        return query
+    q = copy.deepcopy(query)
+    qtype = q.get("type", "rows")
+    if kind == "metric":
+        for m in q.get("metrics", []):
+            if isinstance(m, dict) and m["metric"] == eid:
+                m["metric"] = new_id
+        return q
+    if kind == "relationship":
+        for step in q.get("related", []) + q.get("include", []):
+            if step["relationship"] == eid:
+                step["relationship"] = new_id
+        return q
+    if kind not in TABULAR:
+        return q
+    home = q.get("dataset")
+    if qtype == "metric" and q.get("metrics"):
+        from .compiler import PlanError, metric_home
+        m = model.get("metric", q["metrics"][0]["metric"] if isinstance(q["metrics"][0], dict) else q["metrics"][0])
+        try:
+            home = metric_home(model, m) if m else None
+        except PlanError:
+            home = None
+    if not sub:
+        if q.get("dataset") == eid:
+            q["dataset"] = new_id
+        for d in q.get("dimensions", []):
+            if isinstance(d, dict) and d["field"].startswith(eid + "."):
+                d["field"] = new_id + d["field"][len(eid):]
+        return q
+    if home == eid:
+        q["columns"] = [new_id if c == old else c for c in q.get("columns", [])]
+        for f in q.get("filters", []):
+            if f["field"] == old:
+                f["field"] = new_id
+        for d in q.get("dimensions", []):
+            if isinstance(d, dict) and d["field"] in (old, f"{eid}.{old}"):
+                d["field"] = new_id if d["field"] == old else f"{eid}.{new_id}"
+    for step in q.get("related", []) + q.get("include", []):
+        rel = model.relationship(step["relationship"])
+        other = rel and (rel["to"] if rel["from"] == home else rel["from"])
+        if other == eid:
+            step["columns"] = [new_id if c == old else c for c in step.get("columns", [])]
+            for f in step.get("where", []):
+                if f["field"] == old:
+                    f["field"] = new_id
+    return q
+
+
+def _rewrite_metric(metric: dict, model: Model, eid: str, sub: str | None, old: str | None, new_id: str) -> dict:
+    from .compiler import PlanError, metric_home
+    m = copy.deepcopy(metric)
+    try:
+        home = metric_home(model, metric)
+    except PlanError:
+        return m
+    if not sub:
+        if m.get("dataset") == eid:
+            m["dataset"] = new_id
+        if m["expression"].get("sql"):
+            node = ex.parse(m["expression"]["sql"])
+            for qualifier, name in ex.columns(node):
+                if qualifier == eid:
+                    m["expression"]["sql"] = ex.rename_reference(m["expression"]["sql"], (eid, name), (new_id, name))
+        return m
+    if home != eid or not m["expression"].get("sql"):
+        return m
+    text = m["expression"]["sql"]
+    text = ex.rename_reference(text, (eid, old), (eid, new_id))
+    if m.get("dataset") == eid:
+        text = ex.rename_reference(text, (None, old), (None, new_id))
+    m["expression"]["sql"] = text
+    return m
 
 
 def references(model: Model, ref: str) -> list[str]:
@@ -88,12 +173,7 @@ def references(model: Model, ref: str) -> list[str]:
         if (kind in TABULAR and not sub and expects["dataset"] == eid) or any(
                 d == ref for d, _ in model.expected_refs(expects)):
             out.append(f"test “{t['question']}”")
-    for rq in model.all("reference_query"):
-        if kind in TABULAR and any(
-                p["field"] == f"{eid}.{sub_id}" if sub == "fields" else not sub and p["field"].startswith(eid + ".")
-                for p in rq["parameters"]):
-            out.append(f"reference query {rq['id']}")
-    out += _studio_refs(model, ref)
+    out += _semantic_refs(model, ref)
     return list(dict.fromkeys(out))
 
 
@@ -148,9 +228,19 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
         raise ValueError(f"Unknown element {ref}")
     if ref == new_ref:
         return m
-    for k in ("rule", "concept", "reference_query"):
-        for body_id, body in list(m.elements[k].items()):
-            m.put(k, body_id, _rewrite_refs(body, ref, new_ref))
+    for body_id, body in list(m.elements["concept"].items()):
+        m.put("concept", body_id, _rewrite_refs(body, ref, new_ref))
+    if kind in TABULAR:
+        for body_id, body in list(m.elements["metric"].items()):
+            m.put("metric", body_id, _rewrite_metric(body, model, eid, sub, old, new_id))
+    for body_id, body in list(m.elements["verified_query"].items()):
+        body = {**body, "semantic_query": _rewrite_query(body.get("semantic_query"), model, kind, eid, sub, old, new_id)}
+        for p in body["parameters"]:
+            if kind in TABULAR and p.get("field"):
+                ds, _, fid = p["field"].partition(".")
+                if ds == eid and (not sub or fid == old):
+                    p["field"] = f"{new_id if not sub else eid}.{new_id if sub else fid}"
+        m.put("verified_query", body_id, body)
 
     if sub:
         ds = m.dataset(eid)
@@ -175,10 +265,6 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
             ident = dom.get("identifier_default")
             if ident and ident["field"] == f"{eid}.{old}":
                 ident["field"] = f"{eid}.{new_id}"
-        for rq in m.all("reference_query"):
-            for p in rq["parameters"]:
-                if p["field"] == f"{eid}.{old}":
-                    p["field"] = f"{eid}.{new_id}"
 
         def in_test(expects, op_kind, spec):
             if op_kind == "filter":
@@ -211,6 +297,8 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
                 spec["relationship"] = new_id
         _rename_in_tests(m, in_test)
         return m
+    if kind in ("metric", "verified_query"):
+        return m
     for r in m.all("relationship"):
         for side in ("from", "to"):
             if r[side] == eid:
@@ -222,10 +310,6 @@ def rewrite(model: Model, ref: str, new_id: str) -> Model:
     for t in m.all("test"):
         if t["expects"]["dataset"] == eid:
             t["expects"]["dataset"] = new_id
-    for rq in m.all("reference_query"):
-        for p in rq["parameters"]:
-            if p["field"].startswith(eid + "."):
-                p["field"] = new_id + p["field"][len(eid):]
     return m
 
 

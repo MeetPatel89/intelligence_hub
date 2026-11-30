@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS proposal_outcomes (
 """
 
 ROLES = ("business_owner", "developer", "reviewer")
-SCHEMA_VERSION = 2  # format of the element bodies stored in this database; migrate.py upgrades older ones
+SCHEMA_VERSION = 3  # format of the element bodies stored in this database; migrate.py upgrades older ones
 
 
 class ConflictError(Exception):

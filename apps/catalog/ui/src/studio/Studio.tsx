@@ -14,16 +14,16 @@ function Library({ selected }: { selected: string }) {
   const selection = selectionFromRef(selected);
   const selectedObject = selection && model.elements[selection.kind]?.[selection.id];
   useStudioFocus(selectedObject ? { label: selectedObject.label || selectedObject.question, domain: selectedObject.domain,
-    ref: selected, query: selection.kind === "reference_query" ? selectedObject : undefined } : undefined);
-  const [q,setQ] = useState(""), [kind,setKind] = useState("reference_query");
+    ref: selected, query: selection.kind === "verified_query" ? selectedObject : undefined } : undefined);
+  const [q,setQ] = useState(""), [kind,setKind] = useState("verified_query");
   const [mode,setMode] = useState(""), [offset,setOffset] = useState(0);
   const [data, reload, , err] = useLoad(() => api.get("/api/studio/library" + qs({ q, kind, domain, mode, offset, cs_id:csId, limit:30 })), [q,kind,domain,mode,offset,csId]);
   const route = (ref: string) => "studio/library/" + encodeURIComponent(ref);
   return <Page className="studio"><PageHeader title="Query library and catalog" back={<Link path="studio">Knowledge Studio</Link>} meta={csId ? "Catalog and changes in " + csId : "Published catalog"} />
     <Toolbar><input placeholder="Search catalog definitions…" aria-label="Search catalog definitions" value={q} onChange={e => {setQ(e.target.value);setOffset(0);}}/>
       <select aria-label="Object type" value={kind} onChange={e => {setKind(e.target.value);setOffset(0);setMode("");}}>
-        <option value="">All objects</option>{["reference_query","dataset","base_query","relationship","rule","concept","value_mapping"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>
-      {kind === "reference_query" && <select aria-label="Implementation mode" value={mode} onChange={e => {setMode(e.target.value);setOffset(0);}}>
+        <option value="">All objects</option>{["verified_query","metric","dataset","base_query","relationship","concept","value_mapping"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>
+      {kind === "verified_query" && <select aria-label="Implementation mode" value={mode} onChange={e => {setMode(e.target.value);setOffset(0);}}>
         <option value="">All implementations</option>{["fully_modeled","verified_sql_backed","evidence_only"].map(v => <option key={v} value={v}>{pretty(v)}</option>)}</select>}</Toolbar>
     {err || !data ? <LoadState error={err} retry={reload}/> : <><Card as="div" className="flush">{data.rows.length ? data.rows.map(row =>
       <ListRow key={row.ref}><div><Link path={route(row.ref)}>{row.label}</Link><small>{pretty(row.type)}</small></div>
