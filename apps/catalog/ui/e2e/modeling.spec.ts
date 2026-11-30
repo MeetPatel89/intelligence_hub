@@ -7,6 +7,47 @@ async function json(response: APIResponse) {
   return response.json();
 }
 
+test("edits domain example questions on separate lines and saves only nonblank questions", async ({ page, request }) => {
+  const domain = "domain_questions";
+  const title = "Domain questions";
+  const first = "Fetch licenses for 10000049";
+  const second = "Which licenses are active?";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title } }));
+  await json(await request.post("/api/edit", { headers: developer, data: {
+    kind: "domain", cs_id: cs, element_id: domain, after: { name: domain, label: title, ai_context: { examples: [first] } },
+  } }));
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+
+  await page.goto("/#/domain");
+  const main = page.getByRole("main");
+  const questions = main.getByRole("textbox", { name: "Example questions (one per line)" });
+  const save = main.getByRole("button", { name: "Save to change set" });
+  await expect(questions).toHaveValue(first);
+  await questions.press("End");
+  await questions.press("Enter");
+  await expect(questions).toHaveValue(`${first}\n`);
+  await page.keyboard.insertText("  ");
+  await questions.press("Enter");
+  await page.keyboard.insertText(second);
+  await questions.press("Enter");
+  await expect(questions).toHaveValue(`${first}\n  \n${second}\n`);
+
+  await save.click();
+  const saved = `${first}\n${second}`;
+  await expect(questions).toHaveValue(saved);
+  await expect(save).toBeHidden();
+  await page.reload();
+  await expect(questions).toHaveValue(saved);
+
+  await questions.fill("");
+  await main.getByRole("button", { name: "Discard" }).click();
+  await expect(questions).toHaveValue(saved);
+  await expect(save).toBeHidden();
+});
+
 test("model on the canvas, then edit an object as YAML and review the diff", async ({ page, request }) => {
   const domain = "modeling_canvas";
   const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Canvas modeling" } }));

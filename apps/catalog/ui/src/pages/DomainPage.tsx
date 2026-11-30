@@ -11,8 +11,22 @@ export function DomainPage() {
   const uploadInput = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState<any>(null);
   const [d, setD] = useState<any>(domain);
-  useEffect(() => { setD(domain); }, [JSON.stringify(domain)]);
-  const dirty = JSON.stringify(d) !== JSON.stringify(domain);
+  const [exampleQuestions, setExampleQuestions] = useState<string | null>(null);
+  const resetDraft = () => {
+    setD(domain);
+    setExampleQuestions(null);
+  };
+  useEffect(resetDraft, [JSON.stringify(domain)]);
+  const ai = d?.ai_context || {};
+  const savedExamples: string[] = ai.examples ?? [];
+  const savedExamplesText = savedExamples.join("\n");
+  const draftExamples = exampleQuestions !== null && exampleQuestions !== savedExamplesText
+    ? exampleQuestions.split("\n").filter(question => question.trim())
+    : savedExamples;
+  const draft = JSON.stringify(draftExamples) === JSON.stringify(savedExamples)
+    ? d
+    : { ...d, ai_context: { ...ai, examples: draftExamples } };
+  const dirty = JSON.stringify(draft) !== JSON.stringify(domain);
   const datasets: any[] = datasetsOf(model, domainId);
   const fields = datasets.flatMap((ds: any) => ds.fields.map((f: any) => ({ ref: `${ds.name}.${f.name}`, label: `${ds.label} › ${f.label}` })));
   // Value mappings belong to a domain. Show this domain's and any other domain's mapping its fields use.
@@ -20,7 +34,6 @@ export function DomainPage() {
   const mappings: any[] = Object.values(model.elements.value_mapping || {});
   const vocabIds = mappings.filter((v: any) => v.domain === domainId || usedVocabs.has(v.name)).map((v: any) => v.name);
   const otherIds = mappings.filter((v: any) => !vocabIds.includes(v.name)).map((v: any) => v.name);
-  const ai = d?.ai_context || {};
   const setAi = (patch: any) => setD({ ...d, ai_context: { instructions: "", synonyms: [], examples: [], ...ai, ...patch } });
 
   const upload = async (file: File) => {
@@ -38,7 +51,7 @@ export function DomainPage() {
     }
   };
 
-  if (!domain) return <Page><EmptyState>No domain.</EmptyState></Page>;
+  if (!domain || !d) return <Page><EmptyState>No domain.</EmptyState></Page>;
   return (
     <Page>
       <PageHeader title={domain.label} actions={<CertBadges refKey={`domain:${domain.name}`} />} />
@@ -47,29 +60,30 @@ export function DomainPage() {
         <div className="small">
           Owners — business: <b>{d.owners.business.join(", ")}</b> · developer: <b>{d.owners.developer.join(", ")}</b> · reviewer: <b>{d.owners.reviewer.join(", ")}</b>
         </div>
-        <div className="cluster">
-          <Field label="Default field for a bare identifier" hint="The answer shows when this default applies. A question that names an identifier field uses that field.">
-            {hintId => <select aria-describedby={hintId} value={d.identifier_default?.field || ""}
-              onChange={e => setD({ ...d, identifier_default: e.target.value ? { ...(d.identifier_default || { pattern: "", example: "" }), field: e.target.value } : null })}>
-              <option value="">(no default — always ask)</option>
-              {fields.map(f => <option key={f.ref} value={f.ref}>{f.label}</option>)}
-            </select>}
-          </Field>
-          <Field label="When it matches" hint={d.identifier_default?.example && `e.g. “${d.identifier_default.example}”`}>
-            {hintId => <input aria-describedby={d.identifier_default?.example ? hintId : undefined} className="mono" disabled={!d.identifier_default}
-              value={d.identifier_default?.pattern || ""} onChange={e => setD({ ...d, identifier_default: { ...d.identifier_default, pattern: e.target.value } })} />}
-          </Field>
-        </div>
+        <Field label="Default field for IDs in questions" hint="Choose which field to look up when a question gives an ID without naming its field, as in “Fetch licenses for 10000049.”">
+          {hintId => <select aria-describedby={hintId} value={d.identifier_default?.field || ""}
+            onChange={e => setD({ ...d, identifier_default: e.target.value ? { ...(d.identifier_default || { pattern: "", example: "" }), field: e.target.value } : null })}>
+            <option value="">No default field</option>
+            {fields.map(f => <option key={f.ref} value={f.ref}>{f.label}</option>)}
+          </select>}
+        </Field>
+        <Field label="ID pattern (regular expression)" hint={<>
+          The whole ID must match for the default to apply. For example, <code>{"\\d{8}"}</code> matches <code>10000049</code>.
+          {d.identifier_default?.example && <> This domain’s example ID is <code>{d.identifier_default.example}</code>.</>}
+        </>}>
+          {hintId => <input aria-describedby={hintId} className="mono" disabled={!d.identifier_default}
+            value={d.identifier_default?.pattern || ""} onChange={e => setD({ ...d, identifier_default: { ...d.identifier_default, pattern: e.target.value } })} />}
+        </Field>
         <Field label="Example questions (one per line)" hint="AI context: questions people ask in this domain.">
-          {hintId => <textarea aria-describedby={hintId} rows={4} value={(ai.examples || []).join("\n")}
-            onChange={(e) => setAi({ examples: e.target.value.split("\n").filter(Boolean) })} />}
+          {hintId => <textarea aria-describedby={hintId} rows={4} value={exampleQuestions ?? savedExamplesText}
+            onChange={e => setExampleQuestions(e.target.value)} />}
         </Field>
         <Field label="Instructions for agents" hint="AI context: reviewed guidance agents follow when they answer questions in this domain.">
           {hintId => <textarea aria-describedby={hintId} rows={4} value={ai.instructions || ""}
             onChange={(e) => setAi({ instructions: e.target.value })} />}
         </Field>
-        {dirty && <SaveBar message="Unsaved edits"><Button size="small" onClick={() => setD(domain)}>Discard</Button>
-          <Button variant="primary" size="small" onClick={() => edit("domain", domain.name, d, undefined, { needs_confirmation_by: "reviewer" })}>Save to change set</Button></SaveBar>}
+        {dirty && <SaveBar message="Unsaved edits"><Button size="small" onClick={resetDraft}>Discard</Button>
+          <Button variant="primary" size="small" onClick={() => edit("domain", domain.name, draft, undefined, { needs_confirmation_by: "reviewer" })}>Save to change set</Button></SaveBar>}
       </div>
 
       <div className="section-heading"><h3>Value mappings</h3>

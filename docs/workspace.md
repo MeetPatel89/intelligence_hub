@@ -237,6 +237,8 @@ The Playwright suite visits catalog and Studio routes at desktop and mobile
 widths and checks for page errors, horizontal overflow and text contrast.
 It also checks that opening **Datasets** for an empty domain uses the catalog
 model and leaves source discovery to the **Technical catalog** link.
+The domain editor check exercises Enter in **Example questions** and verifies
+that saving keeps each question and skips blank lines.
 [Catalog UI development](../apps/catalog/README.md#react-ui)
 
 The Python check verifies the lockfile, runs Ruff and checks imports against

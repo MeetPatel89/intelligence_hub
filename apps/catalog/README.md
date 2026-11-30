@@ -54,6 +54,12 @@ pages for **Relationships**, **Metrics**, **Value mappings** and **Verified
 queries** (`#/relationships/<name>` and so on). **Technical** holds the source
 tables.
 
+In **Domains & concepts**, **Default field for IDs in questions** chooses where
+to look up an ID when the question leaves out its field name. The **ID pattern
+(regular expression)** must match the whole ID for the default to apply. For
+example, `\d{8}` matches `10000049` in “Fetch licenses for 10000049.” Enter one
+example question per line. Saving to the change set skips blank lines.
+
 The **Model view** is the main modelling surface. Drag between two fields to
 relate their datasets. Edges use crow's-foot ends. The `from` side, which is the
 many side in Apache Ossie, gets a fork. The other side gets a bar, or a circle
