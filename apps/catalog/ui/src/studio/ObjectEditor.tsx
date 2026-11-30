@@ -7,19 +7,25 @@ import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
 import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
+import { BaseQueryForm } from "./BaseQueryForm";
+import { peekBaseQuery } from "./handoff";
 import { datasetsOf, refOf } from "../model";
 import { ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
 
 const labels = {metric:"Metric", concept:"Business concept", value_mapping:"Value mapping",
-  verified_query:"Verified query (reviewed SQL)", dataset:"Dataset from a source table", field:"Dataset field",
+  verified_query:"Verified query (reviewed SQL)", dataset:"Dataset from a source table",
+  base_query:"Base query (a SELECT agents can filter)", field:"Dataset field",
   relationship:"Relationship", domain:"Domain"} as const;
 type ObjectType = keyof typeof labels;
 const slug = (label:string) => label.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_+|_+$/g,"");
 const objectKind = (type:string) => type;
 
 export function CreateObject() {
-  const { model, domain, csId, go, user } = useApp();
-  const [type,setType] = useState<ObjectType>("concept"), [name,setName] = useState(""), [dataset,setDataset] = useState("");
+  const { model, domain, csId, go, user, route } = useApp();
+  const requested = route.query.get("type") as ObjectType | null;
+  const [type,setType] = useState<ObjectType>(requested && requested in labels ? requested : "concept");
+  const [name,setName] = useState(""), [dataset,setDataset] = useState("");
+  const seed = type==="base_query" ? peekBaseQuery() : null;
   const [issue,setIssue] = useState("");
   const datasets = datasetsOf(model, domain);
   const nested = type==="field" || type==="relationship";
@@ -28,7 +34,8 @@ export function CreateObject() {
     if (type==="dataset") return go("studio/source");
     if (nested) return go(objectPath(refOf(model, dataset),"studio/create",csId)+"&tab="+(type==="field"?"Fields":"Relationships"));
     const id=slug(name);
-    if (!id || model.elements[objectKind(type)]?.[id]) {setIssue("Choose a name with an unused identifier.");return;}
+    // Datasets and base queries share one namespace: relationships and metrics name either.
+    if (!id || model.elements[objectKind(type)]?.[id] || (type==="base_query" && model.elements.dataset?.[id])) {setIssue("Choose a name with an unused identifier.");return;}
     go("studio/create/"+type+qs({name,cs:csId}));
   };
   return <Page className="studio"><PageHeader title="Create object" back={<Link path="studio">Knowledge Studio</Link>} />
@@ -39,6 +46,7 @@ export function CreateObject() {
       {nested ? <Field>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
         {datasets.map(ds=><option key={ds.name} value={ds.name}>{ds.label}</option>)}</select></Field> :
         type!=="dataset" && <Field>{type==="verified_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></Field>}
+      {seed && <p>The editor will start with the SQL {seed.from ? <>from {seed.from}</> : "you chose"}.</p>}
       {issue && <p role="alert">{issue}</p>}
       <Button type="submit" variant="primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</Button>
     </fieldset></form></Page>;
@@ -56,6 +64,8 @@ function initialObject(type:string,name:string,domain:string,dialect:string) {
   if(type==="value_mapping") return {name:id,domain,label:name,description:"",values:[]};
   if(type==="verified_query") return {name:id,domain,question:name,questions:[],sql:"",dialect,parameters:[],status:"draft"};
   if(type==="concept") return {name:id,domain,label:name,description:"",category:"concept",bindings:[]};
+  if(type==="base_query") return {name:id,domain,label:name,description:"",row_meaning:"",source:"",dialect,
+    primary_key:[],unique_keys:[],fields:[],settings:{default_columns:[]}};
   return {name:id,domain,label:name,description:"",dataset:null,expression:{sql:"COUNT(*)"},datatype:"Integer"};
 }
 
@@ -185,6 +195,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
         {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
+         kind==="base_query" && createType ? <BaseQueryForm initial={doc} stageLabel={stageLabel} save={body=>save(kind,id,body)}/> :
          kind==="base_query" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
          kind==="value_mapping" ? <VocabEditor vocabId={id} standalone/> :
          <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}

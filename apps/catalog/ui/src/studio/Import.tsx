@@ -5,6 +5,7 @@ import { ResultTable } from "../components";
 import { LICENSING_SAMPLES, newWorkbench, type Sample } from "../workbench";
 import { useApp, useLoad, useStudioFocus } from "../state";
 import { type Overview, type Workspace } from "./shared";
+import { offerBaseQuery } from "./handoff";
 
 type Pair = { question: string; sql: string; dialect: string; connection: string };
 const commentQuestion = (sql: string) => (sql.match(/^\s*--[ \t]*([^\r\n]+)/)?.[1].trim() || "").slice(0,2000);
@@ -151,6 +152,10 @@ export function Import({ session, onSaved }: { session?: Workspace; onSaved?: ()
             catch(e:any) {setIssue(e.message);} finally {setBusy(false);}
           }}>Preview rows</Button>
           <Button variant="text" type="button" disabled={!r.sql.trim() || !domain} onClick={()=>inspectQuery(r)}>Inspect SQL evidence</Button>
+          <Button variant="text" type="button" disabled={!r.sql.trim() || !["tsql","sqlite"].includes(r.dialect)} onClick={() => {
+            offerBaseQuery({sql:r.sql, dialect:r.dialect, from: r.question.trim() ? `“${r.question.trim()}”` : "Add queries"});
+            go("studio/create"+qs({type:"base_query", cs:targetCs || csId}));
+          }}>Save as base query</Button>
           <Button variant="text" type="button" onClick={() => { setActiveRow(i); openAssistant(); }}>Ask assistant</Button>
           {rows.length > 1 && <Button variant="text" type="button" onClick={() => {
             setRows(rows.filter((_, n) => n !== i));

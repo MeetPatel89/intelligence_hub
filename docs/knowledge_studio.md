@@ -140,6 +140,13 @@ Studio writes ordinary catalog objects (see the
 | Concept | A reviewed business concept or property with explicit bindings. |
 | VerifiedQuery | One per reviewed query. The submitted SQL runs as written, apart from approved literal inputs, which become `:name` parameters with the reviewed value as default. When lowering succeeds, `semantic_query` holds the typed equivalent. Validation checks it against the reference result, and consumption uses it for approved grouping. `artifact`, `sql`, `dialect`, `connection` and `parameters` cannot be edited in the object editor. Evidence-only queries keep `status: evidence` and never execute. |
 
+When agents should filter the rows of a query their own way, rather than only
+supplying its declared parameters, use **Save as base query**. It is on the
+verified query editor and on each row of **Add queries**. The SQL opens in the
+base query form, with parameters replaced by their reviewed values. Its output
+columns become fields. A base query takes no parameters and no ORDER BY, and
+every output column needs a name.
+
 Catalog migration converts sessions published before this format. Rules become
 metrics, relationships or field references, reference queries become verified
 queries, and release receipts that matched before are signed again.

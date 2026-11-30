@@ -71,6 +71,17 @@ Change-set review shows each object's published and draft text side by side,
 since `GET /api/changesets/{id}` returns `before` and `after` with each
 `yaml_diff` entry.
 
+To create a base query, choose **+ Base query** on the Datasets page or
+**Base query** in Knowledge Studio's **Create object**. **Save as base query**
+on a verified query, or on a row of **Add queries**, opens the same form with
+that SQL. `POST /api/base_query/columns` reads the SELECT's output columns
+without saving anything. It runs the query as a subquery, the way validation
+and the compiler will, and infers datatypes from up to 100 sample rows. It
+returns one proposed field per column. It reports what must change first:
+unnamed output columns, duplicate names, ORDER BY, `:name` parameters, or an
+error from the source. A verified query's parameters take their reviewed
+defaults. Saving creates the base query in the change set.
+
 Knowledge Studio's **Published knowledge** counts come from the published
 catalog only. With a change set selected, `GET /api/studio?cs_id=` also returns
 `pending`, the objects the change set adds in the domain, and the page notes

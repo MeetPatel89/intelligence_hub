@@ -33,6 +33,13 @@ Keys Ossie does not define are plain extra keys. Documents carry
 | Logical | `VerifiedQuery` | A vetted question and SQL that runs as written, in the shape of Snowflake's `verified_queries`. `parameters` declare `:name` placeholders with a reviewed default. An optional `semantic_query` is the typed equivalent, which validation compiles and compares but never executes. `status` is `draft`, `evidence`, `verified` or `retired`. |
 | Logical | `Test` | A question with the answer the catalog must keep giving. |
 
+`base_query.draft(sql, dialect, parameters)` prepares a new base query. It
+reads the SELECT's output columns by running it as a subquery against the
+active source, then proposes fields with `extract.discovered_field` and
+datatypes inferred from sample values. It lists what stops the SQL being a base
+query. Given a verified query's parameter declarations, it inlines their
+defaults with `compiler.literal_sql`.
+
 `ai_context` holds `synonyms`, `instructions` and `examples`. Label and
 description stay the primary display and agent text, and `cards.py` builds the
 text retrieval and the planner see from both. `expressions.py` parses Ossie

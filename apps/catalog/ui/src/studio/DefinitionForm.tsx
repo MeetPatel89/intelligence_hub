@@ -3,6 +3,8 @@ import { X } from "../ui/icons";
 import { useState, type FormEvent } from "react";
 import { useApp } from "../state";
 import { datasetsOf, refOf } from "../model";
+import { qs } from "../api";
+import { offerBaseQuery } from "./handoff";
 
 const DATATYPES = ["String", "Integer", "Decimal", "Float", "Boolean", "Date", "Time", "DateTime", "DateTimeTz", "Opaque"];
 const lines = (text: string) => text.split("\n").map(x => x.trim()).filter(Boolean);
@@ -43,7 +45,12 @@ function MetricFields({ d, patch }: { d: any; patch: (v: any) => void }) {
 
 /** A verified query: a vetted question and the SQL that answers it, run as written. */
 function VerifiedQueryFields({ d, patch }: { d: any; patch: (v: any) => void }) {
-  const { status } = useApp();
+  const { status, go, csId } = useApp();
+  // The same SQL as a base query lets agents choose their own filters instead of only the declared parameters.
+  const asBaseQuery = () => {
+    offerBaseQuery({ sql: d.sql, dialect: d.dialect, parameters: d.parameters, from: `the verified query “${d.question}”` });
+    go("studio/create" + qs({ type: "base_query", cs: csId }));
+  };
   const setParam = (i: number, v: any) => patch({ parameters: d.parameters.map((p: any, j: number) => j === i ? { ...p, ...v } : p) });
   return <>
     <Field>Business question<input required value={d.question} onChange={e => patch({ question: e.target.value })} /></Field>
@@ -58,6 +65,8 @@ function VerifiedQueryFields({ d, patch }: { d: any; patch: (v: any) => void }) 
     <Field label="SQL" hint="Runs as written. Write :name where a declared parameter supplies a value.">
       {hintId => <textarea aria-describedby={hintId} required rows={7} spellCheck={false} className="mono" value={d.sql} onChange={e => patch({ sql: e.target.value })} />}
     </Field>
+    <p className="small">Should agents filter these rows their own way?{" "}
+      <Button variant="text" disabled={!d.sql.trim()} onClick={asBaseQuery}>Save as base query</Button></p>
     <div>
       <b>Parameters</b>
       {d.parameters?.length > 0 && <DataTable editable dense>
