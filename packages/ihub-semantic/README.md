@@ -25,13 +25,20 @@ Keys Ossie does not define are plain extra keys. Documents carry
 | Layer | Kind | Notes |
 |---|---|---|
 | Business | `Domain`, `Concept` | A concept binds business meaning to catalog objects. |
-| Logical | `Dataset` | Fields over one physical table. |
+| Logical | `Dataset` | Fields over one physical table. `filter` keeps some source rows. `distinct: true` keeps one row per distinct combination of the fields, after the filter, as in `SELECT DISTINCT`; counts, metrics, joins and key checks then see those rows. |
 | Logical | `BaseQuery` | An Ossie dataset whose `source` is a reviewed SELECT. Its output columns are its fields, so it can be filtered, related and measured like a dataset. |
 | Logical | `Relationship` | `cardinality` (`many_to_one`, `one_to_one`, `many_to_many`) and `join_type` (`left_outer`, `inner`) are extra keys. Grain behaviour follows from them. |
 | Logical | `Metric` | An Ossie expression such as `COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A')`. `dataset` names its home dataset or base query. |
 | Logical | `ValueMapping` | Business labels for stored codes. A field links to it by `value_mapping`. |
 | Logical | `VerifiedQuery` | A vetted question and SQL that runs as written, in the shape of Snowflake's `verified_queries`. `parameters` declare `:name` placeholders with a reviewed default. An optional `semantic_query` is the typed equivalent, which validation compiles and compares but never executes. `status` is `draft`, `evidence`, `verified` or `retired`. |
 | Logical | `Test` | A question with the answer the catalog must keep giving. |
+
+`compiler.source_tree` is the single reading of a dataset or base query, so a
+distinct dataset is de-duplicated everywhere. `RowsQuery.distinct` de-duplicates a
+listing, and with `count` it counts distinct combinations of the chosen columns. An
+aggregate over several distinct fields, such as `COUNT(DISTINCT a, b)`, is rejected
+because SQL Server and SQLite cannot run it. `technical.key_check(dataset, fields)`
+counts a dataset's rows and repeated key values.
 
 `base_query.draft(sql, dialect, parameters)` prepares a new base query. It
 reads the SELECT's output columns by running it as a subquery against the

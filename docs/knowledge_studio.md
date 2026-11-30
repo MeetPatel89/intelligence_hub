@@ -147,6 +147,12 @@ base query form, with parameters replaced by their reviewed values. Its output
 columns become fields. A base query takes no parameters and no ORDER BY, and
 every output column needs a name.
 
+Knowledge Studio is where reviewed SQL becomes knowledge. Objects that already exist
+are also edited where they are listed: a dataset on its own page, and metrics,
+relationships, value mappings and verified queries in the panel of their list page.
+A value mapping is quickest to make from a field's values, on the dataset's **Fields**
+tab.
+
 Catalog migration converts sessions published before this format. Rules become
 metrics, relationships or field references, reference queries become verified
 queries, and release receipts that matched before are signed again.

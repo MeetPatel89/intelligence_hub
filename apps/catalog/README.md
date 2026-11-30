@@ -31,7 +31,11 @@ The Catalog and Knowledge Studio share the shell, page layouts and components in
 `ui/src/shell` and `ui/src/ui`. Compose new screens with `Page`, `PageHeader`,
 `Card`, `DataTable` and `Field`. Use `Link` for routes, `Button` for actions
 and `useDialogs()` for prompts and confirmations. Keep selects native and attach
-field hints as descriptions with `aria-describedby`.
+field hints as descriptions with `aria-describedby`. Pick short lists (key fields,
+answer columns, synonyms) with `Tokens` (`ui/src/ui/Tokens.tsx`): chips added from
+a native select or by typing, reorderable by drag or Alt+arrow keys. An editor page
+keeps one draft and one save bar for the whole object, so moving between its tabs
+never loses an edit.
 
 **Datasets** lists the semantic datasets for the selected domain and change set.
 Use **Technical catalog** to discover source tables and add them to a draft.
@@ -60,7 +64,13 @@ semantic objects (`GET` and `PUT /api/layout/{domain}`). Viewers can rearrange
 the diagram, but their changes are not saved.
 
 Selecting a node or edge, or a row on a list page, opens `ObjectPanel` with
-**Properties**, **YAML** and **JSON** views. The text views show exactly what
+**Properties**, **YAML** and **JSON** views. **Properties** is the object's editor:
+metrics, verified queries and concepts use the definition form, relationships the
+relationship form and value mappings their code table. Changed SQL, question or
+dialect on a verified query still goes through Knowledge Studio analysis. Viewers
+see a read-only summary. **+ Metric**, **+ Value mapping** and **+ Relationship**
+on the list pages create the object in place, and `#/values?new=1` opens the value
+mapping flow from other pages. The text views show exactly what
 `catalog export` writes. Every code surface uses the one `CodeEditor`
 (`ui/src/ui/CodeEditor.tsx`, CodeMirror 6), which is loaded on first use.
 As you type, `POST /api/yaml/validate` dry-runs the edit and returns parse
@@ -70,6 +80,23 @@ Nothing is proposed. **Save as proposals** sends the text to `PUT /api/yaml`.
 Change-set review shows each object's published and draft text side by side,
 since `GET /api/changesets/{id}` returns `before` and `after` with each
 `yaml_diff` entry.
+
+A dataset page has one meta line (row meaning, source, domain) and the tabs
+**Overview**, **Fields**, **Relationships**, **Values**, **Checks** and **Code**.
+**Overview** shows a readiness line, the meaning and grain, the key fields with a
+uniqueness check against the unsaved draft, the answer columns and the source.
+`POST /api/technical/key_check {dataset | body+kind, fields, cs_id}` returns the
+dataset's rows, the number of distinct key values and how many repeat. **Fields** is a
+searchable list beside the selected field: its definition, its values in the data
+(`POST /api/technical/profile` takes `top` up to 200 and an unsaved `body`), and its
+value mapping. **Create from this field's values** makes a value mapping whose codes
+are the field's values, keeps their types, and attaches it in the draft. **Values**
+shows every mapped field with rows per code and the codes the mapping misses.
+
+When the source repeats rows and the business counts each combination once, set
+**Rows** to **Distinct combinations of the fields** (`distinct: true`), or choose
+**New dataset of distinct rows** on a dataset page to create a second dataset over the
+same table from picked fields, without writing SQL.
 
 To create a base query, choose **+ Base query** on the Datasets page or
 **Base query** in Knowledge Studio's **Create object**. **Save as base query**

@@ -205,26 +205,27 @@ Modeled on the Power BI / Tabular model view, with two important differences: ed
 
 ```text
 +--------------------------------------------------------------------------------+
-| Licenses  ✓ certified      Domain: Producer Licensing   Owner: A. Patel        |
-| One published license record.  Source: dbo.PRODUCER_LICENSES (Azure SQL)        |
-| [Overview] [Fields] [Relationships] [Values] [Checks] [Code]                    |
+| Licenses                               Draft   [New dataset of distinct rows]  |
+| One published license record · dbo.PRODUCER_LICENSES · Producer Licensing       |
+| Overview   Fields 8   Relationships 2   Values 2   Checks 1   Code             |
 +--------------------------------------------------------------------------------+
-| Fields                                            [+ Field] [Show technical]   |
-| Default | Label            | Description                 | Source         | ✓ |
-| --------+------------------+-----------------------------+----------------+---|
-|   1     | License ID       | Identifier of the license   | AGENT_AGENCY_..| ✓ |
-|   2     | License state    | Jurisdiction of the license | LIC_JURIS_ID_C | ✓ |
-|   3     | Status           | Current license status      | LIC_STATUS  [v]| ! |
-|   -     | Holder type      | Individual or Agency        | calculated  [ƒ]| ✓ |
-|   -     | Holder key       | Holder profile key          | PRODUCER_US... | ✓ |
+| Find a field…        [Business|Technical] | Status                 lic_status  |
+| License ID                        key     | Label / Description / Synonyms     |
+|   Identifier of the license               | VALUE MAPPING                      |
+| Status                         values     |   7011  Terminated   ended    312  |
+|   Current license status                  |   + map "7020" 18 rows             |
+| Holder type                          ƒ    | IN THE DATA  7010 · 7011 · 7013    |
+|   No description yet                      | TECHNICAL  type, time, expression  |
 +--------------------------------------------------------------------------------+
 ```
 
-- **Overview:** label, description, domain, owners, **row meaning**, **identity** (with the latest uniqueness check result inline), population (any always-applied filter, stated in words with its SQL), example questions.
-- **Fields:** a grid that edits like a spreadsheet: inline label/description edits, drag to reorder default columns, column picker from the technical catalog for new direct fields. `[v]` opens the field's Values panel; `[ƒ]` opens the calculation (plain-language summary + reviewed SQL). "Show technical" adds columns for type, nullability, source expression, and internal ID.
-- **Relationships:** list of relationships where this dataset participates, each with a one-line plain-language summary, use, cardinality, and certification. Same panel as clicking the edge in Model view.
-- **Values:** all value mappings on this dataset's fields, in one place. A mapping is a small table: canonical value, source literal(s), aliases, scope (only shown if scoped). Business owners spend most of their time here and on Overview.
-- **Checks:** identity uniqueness, expected cardinalities, data-quality assertions (e.g., exactly one 1001/1002 key per holder), verified examples involving this dataset, last run and result.
+The page keeps one draft and one save bar for the object; tabs only change the view.
+
+- **Overview:** a readiness line (row meaning, key, fields described, unmapped codes, failing checks, each a link to the fix), name, description, **one row is…**, **Rows** (every source row, or distinct combinations of the fields, with the counts), **Identified by** (key fields as chips with a uniqueness check against the draft), the row filter, **Answer columns** (ordered chips), and the source.
+- **Fields:** a searchable list (label, description or "No description yet", markers for key, values, time, calculated) beside the selected field: label, description, synonyms, its value mapping (choose one, or create it from the field's values), its values in the data, and the technical definition. "Technical" in the list shows names, types and source columns.
+- **Relationships:** list of relationships where this dataset participates, each with a one-line plain-language summary and certification.
+- **Values:** all value mappings on this dataset's fields, in one place, with rows per code from the data and the codes the mapping misses. Another field can be mapped from here.
+- **Checks:** validation issues for the dataset and its fields, and the tests that use it.
 - **Code:** the dataset's YAML (Section 4), editable.
 
 ### 3.5 Verify playground
