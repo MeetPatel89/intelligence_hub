@@ -1,24 +1,120 @@
-"""Serve a catalog workspace, sign in to Azure SQL, check a connection, or load a sample."""
+"""Serve a catalog workspace, work with a catalog directory, sign in to Azure SQL, or load a sample.
+
+Catalog directories hold one YAML file per semantic object, so a catalog can live in git:
+
+    catalog export ./catalog            write the published model (or --cs ID) as files
+    catalog validate ./catalog          check files without a database or source connection
+    catalog diff ./catalog              show what the files would change
+    catalog apply ./catalog             turn the files into proposals in a change set for review
+"""
 
 import argparse
 import json
+import sys
+
+
+def _parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--reset", action="store_true", help="Reseed the catalog before serving")
+    parser.add_argument("--reload", action="store_true", help="Reload the server when code changes")
+    sub = parser.add_subparsers(dest="command", metavar="command")
+
+    serve = sub.add_parser("serve", help="Run the API and UI (the default)")
+    serve.add_argument("--reset", action="store_true", default=argparse.SUPPRESS, help="Reseed the catalog first")
+    serve.add_argument("--reload", action="store_true", default=argparse.SUPPRESS, help="Reload on code changes")
+    sub.add_parser("load-sample", help="Load the ClinVar sample into the configured source")
+    login = sub.add_parser("login", help="Sign in to Azure SQL")
+    login.add_argument("--device-code", action="store_true", help="Use device-code sign-in")
+    sub.add_parser("check-source", help="Check the Azure SQL connection")
+
+    export = sub.add_parser("export", help="Write the catalog as one YAML file per object")
+    export.add_argument("directory")
+    export.add_argument("--cs", help="Export the draft of this change set instead of the published model")
+    export.add_argument("--prune", action="store_true", help="Remove files for objects that no longer exist")
+
+    validate = sub.add_parser("validate", help="Check a catalog directory")
+    validate.add_argument("directory")
+    validate.add_argument("--physical", action="store_true",
+                          help="Also check tables and columns against the configured source")
+
+    diff = sub.add_parser("diff", help="Show what a catalog directory would change")
+    diff.add_argument("directory")
+    diff.add_argument("--cs", help="Compare with the draft of this change set")
+    diff.add_argument("--prune", action="store_true", help="Treat objects missing from the files as deleted")
+    diff.add_argument("--exit-code", action="store_true", help="Exit with status 1 when there are changes")
+
+    apply = sub.add_parser("apply", help="Turn a catalog directory into proposals in a change set")
+    apply.add_argument("directory")
+    apply.add_argument("--cs", help="Add the proposals to this open change set")
+    apply.add_argument("--title", help="Title of the new change set")
+    apply.add_argument("--author", default="cli", help="Author recorded on the proposals")
+    apply.add_argument("--prune", action="store_true", help="Propose deleting objects missing from the files")
+    return parser
+
+
+def _print_issues(errors):
+    for e in errors:
+        where = ":".join(str(x) for x in (e.get("file") or e.get("element"), e.get("line")) if x)
+        print(f"{where}: {e['message']}" if where else e["message"], file=sys.stderr)
+
+
+def _files_command(args, parser):
+    from ihub_semantic import files, seed, store
+    from ihub_semantic.describe import describe_change
+    from ihub_semantic.yaml_io import ParseIssue
+
+    if args.command == "validate":
+        from ihub_semantic.validation import validate_structure
+        try:
+            docs = files.read_tree(args.directory)
+        except ParseIssue as e:
+            _print_issues(e.errors)
+            parser.exit(1)
+        issues = validate_structure(files.model_from(docs), physical=args.physical)
+        for i in issues:
+            print(f"{i['level']}: {i['element']}: {i['message']}", file=sys.stderr)
+        errors = [i for i in issues if i["level"] == "error"]
+        print(f"{len(docs)} objects, {len(errors)} errors, {len(issues) - len(errors)} warnings")
+        parser.exit(1 if errors else 0)
+
+    seed.ensure_seeded()
+    if args.command == "export":
+        out = files.write_tree(store.get_model(args.cs), args.directory, prune=args.prune)
+        print(json.dumps({k: len(v) for k, v in out.items()}))
+        return
+    try:
+        if args.command == "diff":
+            model = store.get_model(args.cs)
+            planned = files.plan_apply(files.read_tree(args.directory), model, prune=args.prune)
+            for p in planned:
+                print(f"{p['action']:<7} {p['kind']}:{p['id']}")
+                before = model.get(p["kind"], p["id"])
+                for ch in p["changes"] if p["action"] == "update" else []:
+                    print(f"        {describe_change(p['kind'], before, None, ch)}")
+            parser.exit(1 if planned and args.exit_code else 0)
+        result = files.apply(args.directory, args.author, cs_id=args.cs, title=args.title, prune=args.prune)
+    except ParseIssue as e:
+        _print_issues(e.errors)
+        parser.exit(1)
+    print(json.dumps({"change_set_id": result["change_set_id"], "proposals": len(result["proposals"]),
+                      "conflicts": len(result["conflicts"])}))
+
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["serve", "load-sample", "login", "check-source"], default="serve", nargs="?")
-    parser.add_argument("--device-code", action="store_true", help="Use device-code sign-in with the login command")
-    parser.add_argument("--reset", action="store_true")
-    parser.add_argument("--reload", action="store_true")
+    parser = _parser()
     args = parser.parse_args()
+    command = args.command or "serve"
+    if command in ("export", "validate", "diff", "apply"):
+        return _files_command(args, parser)
     from ihub_semantic import config, seed
 
-    if args.command in ("login", "check-source"):
+    if command in ("login", "check-source"):
         from sqlalchemy.exc import SQLAlchemyError
         from ihub_semantic.sources import active_source
         try:
             if config.VENDOR != "azure-sql":
                 raise ValueError("Set CATALOG_SOURCE=azure-sql in .env or the environment.")
-            if args.command == "login":
+            if command == "login":
                 from ihub_semantic.azure_auth import login
                 login(device_code=args.device_code)
             else:
@@ -30,7 +126,7 @@ def main():
             parser.exit(1, f"{exc}\n")
         return
 
-    if args.command == "load-sample":
+    if command == "load-sample":
         from sqlalchemy.exc import SQLAlchemyError
         from ihub_semantic.clinvar_fixture import load_sample
         from ihub_semantic.sources import active_source

@@ -184,9 +184,10 @@ def test_export_puts_sql_in_files_and_import_reads_them_back():
     model = store.published_model()
     data = export_zip(model)
     names = zipfile.ZipFile(io.BytesIO(data)).namelist()
-    assert "catalog/sql/license_product_lines.sql" in names
-    assert "catalog/sql/licenses.holder_type.sql" in names
-    ds_yaml = zipfile.ZipFile(io.BytesIO(data)).read("catalog/datasets/license_product_lines.yaml").decode()
+    assert "catalog/producer_licensing/sql/license_product_lines.sql" in names
+    assert "catalog/producer_licensing/sql/licenses.holder_type.sql" in names
+    ds_yaml = zipfile.ZipFile(io.BytesIO(data)).read(
+        "catalog/producer_licensing/datasets/license_product_lines.yaml").decode()
     assert "sql: ../sql/license_product_lines.sql" in ds_yaml and "SELECT" not in ds_yaml
 
     files, sql_files = read_upload("catalog.zip", data)

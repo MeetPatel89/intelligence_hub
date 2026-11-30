@@ -1,11 +1,12 @@
 """Structural diff and patch for catalog elements.
 
-Lists of dicts that all carry an "id" are compared by id, so a change to one field or
-relationship is an atomic change that can be applied onto a draft that has since changed
-elsewhere. Every change records its expected "before" value, which is how conflicts are detected.
+Lists of dicts that all carry the same identifying key ("id", "name", "value" or "dialect") are
+compared by that key, so a change to one field or mapped value is an atomic change that can be applied
+onto a draft that has since changed elsewhere. Every change records its expected "before" value, which
+is how conflicts are detected.
 
-A path is a list of segments: a str is a dict key, {"id": x} selects an item of a keyed list,
-and "__order__" addresses the id order of a keyed list.
+A path is a list of segments: a str is a dict key, {"id": x} selects the item of a keyed list whose
+identifying key is x (whatever that key is called), and "__order__" addresses the order of a keyed list.
 """
 
 from __future__ import annotations
@@ -14,17 +15,37 @@ import copy
 from typing import Any
 
 ORDER = "__order__"
+KEYS = ("id", "name", "value", "dialect")
+
+
+def list_key(v: Any) -> str | None:
+    """The key that identifies every item of a list of dicts, if there is one."""
+    if not isinstance(v, list) or not v or not all(isinstance(x, dict) for x in v):
+        return None
+    return next((k for k in KEYS if all(k in x and isinstance(x[k], (str, int)) for x in v)), None)
 
 
 def is_keyed_list(v: Any) -> bool:
-    return isinstance(v, list) and len(v) > 0 and all(isinstance(x, dict) and "id" in x for x in v)
+    return list_key(v) is not None
+
+
+def item_key(x: dict) -> Any:
+    return next((x[k] for k in KEYS if k in x), None)
+
+
+def _is(x: Any, key: Any) -> bool:
+    """Whether item x is the one a path selector names. Dotted paths carry keys as text."""
+    k = item_key(x) if isinstance(x, dict) else None
+    return k == key or (k is not None and str(k) == str(key))
 
 
 def _keyed(a: Any, b: Any) -> bool:
     if not (isinstance(a, list) or a is None) or not (isinstance(b, list) or b is None):
         return False
     a, b = a or [], b or []
-    return (is_keyed_list(a) or not a) and (is_keyed_list(b) or not b) and (a or b) != []
+    if not (is_keyed_list(a) or not a) or not (is_keyed_list(b) or not b) or (a or b) == []:
+        return False
+    return not a or not b or list_key(a) == list_key(b)
 
 
 def diff(before: Any, after: Any, path: list | None = None) -> list[dict]:
@@ -39,16 +60,17 @@ def diff(before: Any, after: Any, path: list | None = None) -> list[dict]:
         return out
     if path and _keyed(before, after):
         before, after = before or [], after or []
-        bmap = {x["id"]: x for x in before}
-        amap = {x["id"]: x for x in after}
+        key = list_key(before) or list_key(after)
+        bmap = {x[key]: x for x in before}
+        amap = {x[key]: x for x in after}
         out = []
         for x in before:
-            out += diff(x, amap.get(x["id"]), path + [{"id": x["id"]}])
+            out += diff(x, amap.get(x[key]), path + [{"id": x[key]}])
         for x in after:
-            if x["id"] not in bmap:
-                out.append({"path": path + [{"id": x["id"]}], "before": None, "after": x})
-        common_b = [x["id"] for x in before if x["id"] in amap]
-        common_a = [x["id"] for x in after if x["id"] in bmap]
+            if x[key] not in bmap:
+                out.append({"path": path + [{"id": x[key]}], "before": None, "after": x})
+        common_b = [x[key] for x in before if x[key] in amap]
+        common_a = [x[key] for x in after if x[key] in bmap]
         if common_b != common_a:
             out.append({"path": path + [ORDER], "before": common_b, "after": common_a})
         return out
@@ -61,9 +83,9 @@ def get_at(doc: Any, path: list) -> Any:
         if cur is None:
             return None
         if seg == ORDER:
-            return [x["id"] for x in cur or []]
+            return [item_key(x) for x in cur or []]
         if isinstance(seg, dict):
-            cur = next((x for x in cur or [] if x.get("id") == seg["id"]), None)
+            cur = next((x for x in cur or [] if _is(x, seg["id"])), None)
         else:
             cur = cur.get(seg) if isinstance(cur, dict) else None
     return cur
@@ -80,10 +102,10 @@ def _set_at(doc: Any, path: list, value: Any) -> Any:
     seg, rest = path[0], path[1:]
     if seg == ORDER:
         order = {i: n for n, i in enumerate(value)}
-        return sorted(doc or [], key=lambda x: order.get(x["id"], len(order)))
+        return sorted(doc or [], key=lambda x: order.get(item_key(x), len(order)))
     if isinstance(seg, dict):
         items = list(doc or [])
-        idx = next((n for n, x in enumerate(items) if x.get("id") == seg["id"]), None)
+        idx = next((n for n, x in enumerate(items) if _is(x, seg["id"])), None)
         if idx is None:
             if not rest and value is not None:
                 items.append(copy.deepcopy(value))
@@ -136,4 +158,4 @@ def parse_dotted(doc: Any, dotted: str) -> list:
 
 
 def path_str(path: list) -> str:
-    return ".".join(s["id"] if isinstance(s, dict) else str(s) for s in path)
+    return ".".join(str(s["id"]) if isinstance(s, dict) else str(s) for s in path)

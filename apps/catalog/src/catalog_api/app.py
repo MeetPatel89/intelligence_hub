@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import DBAPIError
 
-from ihub_semantic import accounting, ai, assistant, refs, rename, seed, store, technical, usage_ledger
+from ihub_semantic import accounting, ai, assistant, files, refs, rename, seed, store, technical, usage_ledger
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
@@ -541,25 +541,11 @@ class YamlIn(BaseModel):
     filename: str = "edit.yaml"
 
 
-def _docs_to_proposals(docs: list[dict], cs_id: str, user: dict, channel: str, base_model: Model | None = None):
-    """Three-way merge of each document onto the draft. Returns (clean proposals, conflict proposals)."""
-    created, conflicts = [], []
-    for d in docs:
-        kwargs = dict(after=d["body"], channel=channel, author=user["name"])
-        if base_model is not None:
-            kwargs |= dict(base=base_model.get(d["kind"], d["id"]), use_base=True)
-        p, conf = store.merge_proposal(cs_id, d["kind"], d["id"], **kwargs)
-        if p:
-            created.append(p)
-        conflicts += conf
-    return created, conflicts
-
-
 @app.put("/api/yaml")
 def put_yaml(body: YamlIn, user=Depends(editor)):
     docs = parse_documents(body.text, body.filename)
     cs_id = body.cs_id or store.create_change_set("YAML edit", user["name"])["id"]
-    created, conflicts = _docs_to_proposals(docs, cs_id, user, "yaml")
+    created, conflicts = files.propose(docs, cs_id, user["name"], "yaml")
     renames = _renames(cs_id, store.published_model(), store.get_model(cs_id))
     return {"change_set_id": cs_id, "proposals": created, "conflicts": conflicts, "renames": renames}
 
@@ -586,7 +572,7 @@ async def import_files(file: UploadFile = File(...), base_version: int | None = 
     cs = store.create_change_set(f"Upload {file.filename}", user["name"])
     current_version = store.published_version()
     base = store.model_at_version(base_version) if base_version and base_version < current_version else None
-    created, conflicts = _docs_to_proposals(docs, cs["id"], user, "upload", base)
+    created, conflicts = files.propose(docs, cs["id"], user["name"], "upload", base)
     if base is not None:
         store.update_change_set(cs["id"], base_version=base_version)
     return {"change_set_id": cs["id"], "proposals": created, "conflicts": conflicts,

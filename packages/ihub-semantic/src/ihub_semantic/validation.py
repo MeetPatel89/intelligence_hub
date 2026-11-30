@@ -21,13 +21,18 @@ def _issue(level: str, element: str, message: str, check: str) -> dict:
     return {"level": level, "element": element, "message": message, "check": check}
 
 
-def validate_structure(model: Model, physical_schema: list[dict] | None = None) -> list[dict]:
+def validate_structure(model: Model, physical_schema: list[dict] | None = None, physical: bool = True) -> list[dict]:
+    """Schema, reference and completeness checks. With physical=False nothing reads the source, so a
+    catalog directory can be checked in CI without a database connection."""
     issues = []
-    tables = source_schema() if physical_schema is None else physical_schema
-    schema = {t["name"]: {c["name"] for c in t["columns"]} for t in tables}
-    missing = {ds["source"]["table"] for ds in model.datasets() if ds["source"].get("table") and ds["source"]["table"] not in schema}
-    if missing and physical_schema is None:
-        schema.update({t["name"]: {c["name"] for c in t["columns"]} for t in active_source().metadata(missing)})
+    schema: dict[str, set[str]] = {}
+    if physical:
+        tables = source_schema() if physical_schema is None else physical_schema
+        schema = {t["name"]: {c["name"] for c in t["columns"]} for t in tables}
+        missing = {ds["source"]["table"] for ds in model.datasets()
+                   if ds["source"].get("table") and ds["source"]["table"] not in schema}
+        if missing and physical_schema is None:
+            schema.update({t["name"]: {c["name"] for c in t["columns"]} for t in active_source().metadata(missing)})
     governed = {}
     for kind, items in model.elements.items():
         for eid, body in items.items():
@@ -66,11 +71,14 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None) 
         if not model.get("domain", ds["domain"]):
             issues.append(_issue("error", ref, f"Unknown domain '{ds['domain']}'", "references"))
         src = ds["source"]
-        if src.get("connection", "demo") != config.CONNECTION:
+        if physical and src.get("connection", "demo") != config.CONNECTION:
             issues.append(_issue("error", ref, f"Unknown source connection {src.get('connection')!r}", "references"))
             continue
         cols: set[str] | None = None
-        if src.get("table"):
+        if not physical:
+            if not src.get("table") and not src.get("sql"):
+                issues.append(_issue("error", ref, "Dataset needs a source table or SQL", "references"))
+        elif src.get("table"):
             if src["table"] not in schema:
                 issues.append(_issue("error", ref, f"Source table {src['table']} does not exist", "references"))
             else:

@@ -13,11 +13,15 @@ import yaml
 from pydantic import ValidationError
 
 from .model import Model
-from .models import KIND_FOLDERS, KIND_MODELS, KIND_YAML_NAMES, YAML_NAME_KINDS, normalize
+from .models import KIND_MODELS, KIND_YAML_NAMES, YAML_NAME_KINDS, normalize
 
 
-class _Dumper(yaml.SafeDumper):
+API_VERSION = "catalog/v1"
+
+
+class Dumper(yaml.SafeDumper):
     pass
+
 
 
 def _str_presenter(dumper, data):
@@ -26,7 +30,7 @@ def _str_presenter(dumper, data):
     return dumper.represent_scalar("tag:yaml.org,2002:str", data)
 
 
-_Dumper.add_representer(str, _str_presenter)
+Dumper.add_representer(str, _str_presenter)
 
 
 def _compact(kind: str, body: dict) -> dict:
@@ -37,11 +41,11 @@ def _compact(kind: str, body: dict) -> dict:
 
 
 def element_doc(kind: str, body: dict) -> dict:
-    return {"apiVersion": "catalog/v1", "kind": KIND_YAML_NAMES[kind], **_compact(kind, body)}
+    return {"apiVersion": API_VERSION, "kind": KIND_YAML_NAMES[kind], **_compact(kind, body)}
 
 
 def to_yaml(kind: str, body: dict) -> str:
-    return yaml.dump(element_doc(kind, body), Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=110)
+    return yaml.dump(element_doc(kind, body), Dumper=Dumper, sort_keys=False, allow_unicode=True, width=110)
 
 
 def to_json(kind: str, body: dict) -> str:
@@ -78,14 +82,21 @@ def externalize_sql(kind: str, doc: dict) -> tuple[dict, dict[str, str]]:
 
 
 def resolve_sql_files(kind: str, doc: dict, sql_files: dict[str, str] | None, filename: str) -> list[dict]:
-    """Replace `sql: ../sql/x.sql` references with the file's text. Returns errors for missing files."""
+    """Replace `sql: ../sql/x.sql` references with the file's text. Returns errors for missing files.
+
+    A reference is resolved against the directory of the document that names it, so `../sql/x.sql` in
+    `catalog/producer_licensing/datasets/x.yaml` reads `catalog/producer_licensing/sql/x.sql`.
+    """
     errors = []
     for holder, _ in _sql_slots(kind, doc):
         sql = holder.get("sql")
         if not isinstance(sql, str) or not SQL_FILE.match(sql.strip()):
             continue
-        name = posixpath.normpath(sql.strip()).lstrip("./")
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(filename), sql.strip()))
         text = (sql_files or {}).get(name)
+        if text is None:
+            name = posixpath.normpath(sql.strip()).lstrip("./")
+            text = (sql_files or {}).get(name)
         if text is None:
             errors.append({"file": filename, "path": "sql", "message":
                            f"SQL file {name} is referenced but was not uploaded; upload a zip that includes it "
@@ -120,8 +131,12 @@ def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str
             errors.append({"file": filename, "doc": n, "message": "Each document must be a mapping"})
             continue
         d = dict(d)
-        d.pop("apiVersion", None)
+        api_version = d.pop("apiVersion", None)
         d.pop("_meta", None)
+        if api_version is not None and api_version != API_VERSION:
+            errors.append({"file": filename, "doc": n, "line": _line_of(text, ("apiVersion",)),
+                           "message": f"Unsupported apiVersion '{api_version}' (expected {API_VERSION})"})
+            continue
         kind_name = d.pop("kind", None)
         kind = YAML_NAME_KINDS.get(kind_name)
         if not kind:
@@ -129,7 +144,7 @@ def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str
                            "message": f"Unknown or missing kind '{kind_name}' (expected one of {', '.join(YAML_NAME_KINDS)})"})
             continue
         if d.pop("deleted", False):
-            out.append({"kind": kind, "id": d.get("id"), "body": None})
+            out.append({"kind": kind, "id": d.get("id"), "body": None, "file": filename})
             continue
         d = copy.deepcopy(d)
         missing = resolve_sql_files(kind, d, sql_files, filename)
@@ -144,7 +159,7 @@ def parse_documents(text: str, filename: str = "input", sql_files: dict[str, str
                 errors.append({"file": filename, "doc": n, "path": loc, "kind": kind,
                                "line": _line_of(text, err["loc"]), "message": f"{loc}: {err['msg']}"})
             continue
-        out.append({"kind": kind, "id": body["id"], "body": body})
+        out.append({"kind": kind, "id": body["id"], "body": body, "file": filename})
     if errors:
         raise ParseIssue(errors)
     return out
@@ -160,29 +175,24 @@ def _line_of(text: str, loc: tuple) -> int | None:
 
 
 def export_zip(model: Model) -> bytes:
+    """The catalog directory layout (see files.py) under catalog/ in a zip."""
+    from .files import tree
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("catalog/catalog.yaml", yaml.dump(
-            {"apiVersion": "catalog/v1", "kind": "Catalog", "_meta": {"base_version": model.version}},
-            Dumper=_Dumper, sort_keys=False))
-        for kind, items in model.elements.items():
-            for eid, body in sorted(items.items()):
-                doc, sql_files = externalize_sql(kind, element_doc(kind, body))
-                z.writestr(f"catalog/{KIND_FOLDERS[kind]}/{eid}.yaml",
-                           yaml.dump(doc, Dumper=_Dumper, sort_keys=False, allow_unicode=True, width=110))
-                for name, sql in sql_files.items():
-                    z.writestr(f"catalog/{name}", sql)
+        for rel, text in tree(model).items():
+            z.writestr(f"catalog/{rel}", text)
     return buf.getvalue()
 
 
 def read_upload(filename: str, data: bytes) -> tuple[list[tuple[str, str]], dict[str, str]]:
-    """Expand a zip or single file into (name, text) pairs of YAML/JSON files plus {sql/<name>.sql: text}."""
+    """Expand a zip or single file into (name, text) pairs of YAML/JSON files plus {path: SQL text}."""
     if filename.endswith(".zip"):
         docs, sql_files = [], {}
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for n in z.namelist():
                 if n.endswith(".sql") and "sql/" in n:
-                    sql_files["sql/" + n.split("sql/", 1)[1]] = z.read(n).decode("utf-8")
+                    sql_files[posixpath.normpath(n)] = z.read(n).decode("utf-8")
                 elif n.endswith((".yaml", ".yml", ".json")) and not n.endswith("catalog.yaml"):
                     docs.append((n, z.read(n).decode("utf-8")))
         return docs, sql_files

@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS proposal_outcomes (
 """
 
 ROLES = ("business_owner", "developer", "reviewer")
+SCHEMA_VERSION = 1  # format of the element bodies stored in this database
 
 
 class ConflictError(Exception):
@@ -79,6 +80,13 @@ def new_id(prefix: str) -> str:
 def init() -> None:
     with catalog_conn() as c:
         c.executescript(SCHEMA + studio_store.SCHEMA + usage_ledger.SCHEMA)
+        c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+
+
+def schema_version() -> int:
+    with catalog_conn() as c:
+        row = c.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    return int(row[0]) if row else SCHEMA_VERSION
 
 
 def _j(v):
