@@ -4,9 +4,7 @@ import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
 import { useApp } from "./state";
-import { datasetOf, datasetsOf } from "./model";
-
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+import { datasetOf, datasetsOf, slug } from "./model";
 
 /** A relationship in plain words: how rows of the two datasets match and what the cardinality means. */
 export function relationshipSentence(model: any, r: any): string {
@@ -21,12 +19,24 @@ export function relationshipSentence(model: any, r: any): string {
   return `${how}, when ${pairs}. When columns are added across it, ${unmatched}.`;
 }
 
+type FormProps = { dsId?: string; relName?: string; initial?: any; onDone: () => void; onCancel?: () => void };
+
+export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?: string; relName?: string; initial?: any; onClose: () => void }) {
+  const { model } = useApp();
+  const existing = relName ? model.elements.relationship?.[relName] : null;
+  const ds = datasetOf(model, existing ? existing.from : dsId);
+  return <Dialog title={existing ? `Relationship: ${existing.label}` : ds ? `New relationship from ${ds.label}` : "New relationship"} onClose={onClose} wide>
+    <RelationshipForm dsId={dsId} relName={relName} initial={initial} onDone={onClose} onCancel={onClose} />
+  </Dialog>;
+}
+
 /** Create or edit a relationship. In Apache Ossie `from` is the many side, so the answers to the two
  *  cardinality questions decide which dataset is `from`. */
-export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?: string; relName?: string; initial?: any; onClose: () => void }) {
-  const { model, edit, csId, toast } = useApp();
+export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: FormProps) {
+  const { model, edit, csId, toast, domain, proposed } = useApp();
   const existing = relName ? model.elements.relationship?.[relName] : null;
-  const baseName = existing ? existing.from : dsId!;
+  const [chosen, setChosen] = useState(dsId || "");
+  const baseName = existing ? existing.from : chosen;
   const ds = datasetOf(model, baseName);
   const [other, setOther] = useState<string>(existing ? existing.to : initial?.to || "");
   const [pairs, setPairs] = useState<[string, string][]>(existing
@@ -41,7 +51,13 @@ export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?:
   const [stats, setStats] = useState<any>(null);
   const target = datasetOf(model, other);
   const t = (s: string) => s.replaceAll("{base}", (ds?.label || baseName).toLowerCase()).replaceAll("{target}", (target?.label || "related rows").toLowerCase());
-  if (!ds) return null;
+  if (!ds) return <div className="stack">
+    <Field>From dataset<select data-dialog-focus value={chosen} onChange={e => setChosen(e.target.value)}>
+      <option value="">choose…</option>
+      {datasetsOf(model, domain).map((d: any) => <option key={d.name} value={d.name}>{d.label}</option>)}
+    </select></Field>
+    {onCancel && <Toolbar><Button onClick={onCancel}>Cancel</Button></Toolbar>}
+  </div>;
 
   // Ossie shape from the answers: many base rows to one other row keeps the base as `from`;
   // one base row to many others puts the other dataset in `from`.
@@ -69,17 +85,16 @@ export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?:
     const body = { ...(existing || {}), name, domain: existing?.domain || ds.domain, ...s,
       label: label || `${fromDs?.label} to ${toDs?.label}`, description, join_type: keep ? "left_outer" : "inner" };
     await edit("relationship", name, body, undefined, { needs_confirmation_by: "reviewer" });
-    onClose();
+    onDone();
   };
   const remove = async () => {
     await edit("relationship", existing.name, null);
-    onClose();
+    onDone();
   };
   const complete = !!other && pairs.length > 0 && pairs.every(p => p[0] && p[1]);
 
   return (
-    <Dialog title={existing ? `Relationship: ${existing.label}` : `New relationship from ${ds.label}`} onClose={onClose} wide>
-      <div className="stack">
+      <div className="stack relationship-form">
         <Field>
           Related dataset
           <select value={other} onChange={(e) => setOther(e.target.value)} disabled={!!existing}>
@@ -108,7 +123,7 @@ export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?:
           <Button variant="text" onClick={() => setPairs([...pairs, ["", ""]])}>+ Add condition</Button>
           <div className="muted small">
             A relationship matches equal fields, as in Apache Ossie. Logic involving a third dataset, a filter, or a non-equality rule?{" "}
-            <Link path="studio/import" onClick={onClose}>Write it as a base query (reviewed SQL)</Link> instead.
+            <Link path="studio/import" onClick={onCancel}>Write it as a base query (reviewed SQL)</Link> instead.
           </div>
         </div>
         <div>
@@ -151,11 +166,10 @@ export function RelationshipDialog({ dsId, relName, initial, onClose }: { dsId?:
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
         </Field>
         <Toolbar>
-          <Button variant="primary" onClick={save} disabled={!complete}>Add to change set</Button>
+          <Button variant="primary" onClick={save} disabled={!complete}>{proposed || (existing ? "Save to change set" : "Add to change set")}</Button>
           {existing && <Button onClick={remove}>Remove relationship</Button>}
-          <Button onClick={onClose}>Cancel</Button>
+          {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         </Toolbar>
       </div>
-    </Dialog>
   );
 }

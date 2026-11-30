@@ -85,3 +85,15 @@ export function freeName(base: string, taken: (name: string) => boolean): string
   for (let i = 2; taken(name); i++) name = `${base}_${i}`;
   return name;
 }
+
+/** The body a new object of this type starts from, before the author fills it in. */
+export function initialObject(type: string, name: string, domain: string, dialect: string): any {
+  const id = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if(type==="domain") return {name:id,label:name,description:"",owners:{business:[],developer:[],reviewer:[]},identifier_default:null};
+  if(type==="value_mapping") return {name:id,domain,label:name,description:"",values:[]};
+  if(type==="verified_query") return {name:id,domain,question:name,questions:[],sql:"",dialect,parameters:[],status:"draft"};
+  if(type==="concept") return {name:id,domain,label:name,description:"",category:"concept",bindings:[]};
+  if(type==="base_query") return {name:id,domain,label:name,description:"",row_meaning:"",source:"",dialect,
+    primary_key:[],unique_keys:[],fields:[],settings:{default_columns:[]}};
+  return {name:id,domain,label:name,description:"",dataset:null,expression:{sql:"COUNT(*)"},datatype:"Integer"};
+}

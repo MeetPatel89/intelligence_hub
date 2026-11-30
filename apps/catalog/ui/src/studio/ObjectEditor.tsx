@@ -1,5 +1,5 @@
 import { Alert, Button, Card, Disclosure, Field, Link, LoadState, Page, PageHeader } from "../ui";
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { api, qs } from "../api";
 import { EditorScope, useApp, useLoad, useStudioFocus } from "../state";
 import { DatasetEditor } from "../pages/DatasetEditor";
@@ -9,8 +9,8 @@ import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
 import { BaseQueryForm } from "./BaseQueryForm";
 import { peekBaseQuery } from "./handoff";
-import { datasetsOf, refOf } from "../model";
-import { ObjectDetail, objectPath, pretty, SqlBlock, type Workspace } from "./shared";
+import { datasetsOf, initialObject, refOf } from "../model";
+import { ObjectDetail, objectPath, pretty, SqlBlock, useAnalyzeQuery, type Workspace } from "./shared";
 
 const labels = {metric:"Metric", concept:"Business concept", value_mapping:"Value mapping",
   verified_query:"Verified query (reviewed SQL)", dataset:"Dataset from a source table",
@@ -58,17 +58,6 @@ export function SourcePicker() {
     <Technical onCreated={(id,cs)=>go(objectPath("dataset:"+id,"studio",cs))}/></Page>;
 }
 
-function initialObject(type:string,name:string,domain:string,dialect:string) {
-  const id=slug(name);
-  if(type==="domain") return {name:id,label:name,description:"",owners:{business:[],developer:[],reviewer:[]},identifier_default:null};
-  if(type==="value_mapping") return {name:id,domain,label:name,description:"",values:[]};
-  if(type==="verified_query") return {name:id,domain,question:name,questions:[],sql:"",dialect,parameters:[],status:"draft"};
-  if(type==="concept") return {name:id,domain,label:name,description:"",category:"concept",bindings:[]};
-  if(type==="base_query") return {name:id,domain,label:name,description:"",row_meaning:"",source:"",dialect,
-    primary_key:[],unique_keys:[],fields:[],settings:{default_columns:[]}};
-  return {name:id,domain,label:name,description:"",dataset:null,expression:{sql:"COUNT(*)"},datatype:"Integer"};
-}
-
 export function ObjectEditor({objectRef,createType}: {objectRef?:string;createType?:string}) {
   const app = useApp();
   const {route,csId,model,go,user,status,domain} = app;
@@ -81,7 +70,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const requestedCs=route.query.get("cs");
   const evidence=route.query.get("evidence"), optionIndex=Number(route.query.get("option"));
   const expectedRevision=route.query.get("revision");
-  const requestKey=useRef(crypto.randomUUID());
+  const analyzeQuery=useAnalyzeQuery();
   const [issue,setIssue]=useState(""), [busy,setBusy]=useState(false);
   const [data,reload,,error]=useLoad(async()=>{
     const session: Workspace | null=sid?await api.get("/api/studio/sessions/"+sid):null;
@@ -162,18 +151,6 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     } catch(e:any){setIssue(e.message);}
     finally{setBusy(false);}
   };
-  const analyze=async(body:any)=>{
-    const query={connection:body.connection || status.connection,
-      dialect:body.dialect,sql:body.sql,question:body.question};
-    const session=await api.post("/api/studio/sessions",{staging:"selective",cs_id:targetCs,title:body.question.slice(0,180),
-      domain:body.domain,domain_label:scopeModel.elements.domain[body.domain]?.label || body.domain,scope:body.scope || "",
-      request_key:requestKey.current,queries:[query]});
-    go("studio/"+session.id+"/queries");
-    if(session.state==="draft") {
-      try {await api.post(`/api/studio/sessions/${session.id}/analyze`,{revision:session.revision});app.refreshAll();}
-      catch(e:any){app.toast("Query saved. "+e.message,"err");}
-    }
-  };
   const tab=route.query.get("tab") || (parts[0]==="fields"?"Fields":parts[0]==="relationships"?"Relationships":"Overview");
   const routePath=(path:string)=>{
     if(path.startsWith("datasets/")) {
@@ -199,7 +176,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
          kind==="base_query" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
          kind==="value_mapping" ? <VocabEditor vocabId={id} standalone/> :
          <DefinitionForm key={targetRef+JSON.stringify(doc)} kind={kind} initial={doc} create={!!createType} stageLabel={stageLabel}
-           save={body=>save(kind,id,body)} analyze={analyze}/>}
+           save={body=>save(kind,id,body)} analyze={body=>analyzeQuery(body,targetCs)}/>}
       </fieldset></EditorScope>}
     {detail && <><Card className="stack"><h2>Related objects</h2>
       <div className="cluster">{detail.upstream.length ? detail.upstream.map(v=><Link key={v.ref} path={destination(v.ref)}>{v.label}</Link>) : <small>No upstream definitions.</small>}</div>

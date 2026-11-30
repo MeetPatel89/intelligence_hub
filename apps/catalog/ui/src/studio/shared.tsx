@@ -1,6 +1,7 @@
 import { Badge, Button, Card, DataTable, Disclosure, href, LoadState, Toolbar } from "../ui";
+import { useRef } from "react";
 import { api, qs } from "../api";
-import { useLoad } from "../state";
+import { useApp, useLoad } from "../state";
 import { Dependencies } from "./Dependencies";
 import { expressionText } from "../model";
 
@@ -78,4 +79,21 @@ export function ObjectDetail({ objectRef, sid, cs, path, detail }: { objectRef: 
 
 export function objectPath(ref: string, origin: string, cs: string | null, session?: string) {
   return "studio/object/" + encodeURIComponent(ref) + qs({from:origin, cs, session});
+}
+
+/** New or changed reviewed SQL goes through Knowledge Studio: open a session for it and start the analysis. */
+export function useAnalyzeQuery() {
+  const { status, model, go, refreshAll, toast } = useApp();
+  const requestKey = useRef(crypto.randomUUID());
+  return async (body: any, targetCs: string | null) => {
+    const query = { connection: body.connection || status.connection, dialect: body.dialect, sql: body.sql, question: body.question };
+    const session = await api.post("/api/studio/sessions", { staging: "selective", cs_id: targetCs, title: body.question.slice(0, 180),
+      domain: body.domain, domain_label: model.elements.domain[body.domain]?.label || body.domain, scope: body.scope || "",
+      request_key: requestKey.current, queries: [query] });
+    go("studio/" + session.id + "/queries");
+    if (session.state === "draft") {
+      try { await api.post(`/api/studio/sessions/${session.id}/analyze`, { revision: session.revision }); refreshAll(); }
+      catch (e: any) { toast("Query saved. " + e.message, "err"); }
+    }
+  };
 }
