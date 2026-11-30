@@ -2,19 +2,48 @@
 
 from __future__ import annotations
 
+import re
+
 from .compiler import dataset_select, q
 from .db import run_source_query, source_schema
+from .sources import active_source
 from .model import Model
 
 
+TYPE_PATTERNS = [(r"bool|bit\b", "Boolean"), (r"datetimeoffset|timestamptz|with time zone", "DateTimeTz"),
+                 (r"datetime|timestamp", "DateTime"), (r"^date$", "Date"), (r"^time", "Time"),
+                 (r"int\b|integer|bigint|smallint|tinyint", "Integer"), (r"decimal|numeric|money", "Decimal"),
+                 (r"float|real|double", "Float"), (r"char|text|string|clob|uniqueidentifier", "String")]
+
+
+def datatype(sql_type: str | None) -> str | None:
+    """Ossie datatype for a discovered column type, when it is clear."""
+    t = (sql_type or "").lower().strip()
+    return next((name for pattern, name in TYPE_PATTERNS if re.search(pattern, t)), None)
+
+
 def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
-    """Source tables, each with the dataset that publishes it in `domain` (any domain when omitted)."""
+    """Source tables, each with the dataset that publishes it in `domain` (any domain when omitted).
+
+    Each column carries its source `type` and the Ossie `datatype` it reads as, the default for fields bound to it."""
     out = source_schema()
+    for t in out:
+        for c in t["columns"]:
+            c["datatype"] = datatype(c.get("type"))
     if model:
         for t in out:
             ds = model.dataset_for_table(t["name"], domain)
             t["dataset"] = ds["name"] if ds else None
     return out
+
+
+def columns(table: str) -> list[dict]:
+    """One table's columns with their source type and Ossie `datatype`, read from metadata only: no rows are counted
+    or read, so a dataset page can show its fields' default types cheaply. `table` may be schema-qualified."""
+    found = active_source().metadata({table.split(".")[-1]})
+    if not found:
+        raise ValueError(f"Unknown table {table}")
+    return [{**c, "datatype": datatype(c.get("type"))} for c in found[0]["columns"]]
 
 
 def sample(table: str, n: int = 20) -> dict:
@@ -52,22 +81,38 @@ def profile(column: str, table: str | None = None, dataset: dict | None = None, 
     }
 
 
-def key_check(dataset: dict, fields: list[str]) -> dict:
+def key_check(dataset: dict, fields: list[str], examples: int = 3) -> dict:
     """How many rows the dataset has, and how many of them share their values of `fields` with another row.
 
     Counts follow the dataset as defined (its filter, and its de-duplication when rows are distinct combinations).
+    `source_rows` counts rows before de-duplication. When values repeat, `identical` counts the distinct rows across
+    all fields (equal to `keys` when every repeat is an identical copy) and `examples` shows the most repeated values.
     NULLs compare equal, as in the validation check of the primary key."""
     for f in fields:
         _check_column(f, None, dataset)
     src = _from_for(dataset=dataset)
     total = run_source_query(f"SELECT COUNT(*) FROM {src} AS s")["rows"][0][0]
+    source_rows = total
+    if dataset.get("distinct"):
+        every = {k: v for k, v in dataset.items() if k != "distinct"}
+        source_rows = run_source_query(f"SELECT COUNT(*) FROM {_from_for(dataset=every)} AS s")["rows"][0][0]
+    out = {"rows": total, "source_rows": source_rows, "fields": fields, "keys": None, "repeated": None, "unique": None,
+           "identical": None, "examples": []}
     if not fields:
-        return {"rows": total, "fields": [], "keys": None, "repeated": None, "unique": None}
+        return out
     cols = ", ".join(q(f) for f in fields)
     keys, repeated = run_source_query(
         f"SELECT COUNT(*), SUM(CASE WHEN n > 1 THEN 1 ELSE 0 END) FROM "
         f"(SELECT COUNT(*) AS n FROM {src} AS s GROUP BY {cols}) AS k")["rows"][0]
-    return {"rows": total, "fields": fields, "keys": keys, "repeated": repeated or 0, "unique": not repeated}
+    out.update(keys=keys, repeated=repeated or 0, unique=not repeated)
+    if repeated:
+        every_field = ", ".join(q(f["name"]) for f in dataset["fields"])
+        out["identical"] = run_source_query(
+            f"SELECT COUNT(*) FROM (SELECT DISTINCT {every_field} FROM {src} AS s) AS d")["rows"][0][0]
+        top = run_source_query(f"SELECT {cols}, COUNT(*) AS n FROM {src} AS s GROUP BY {cols} HAVING COUNT(*) > 1 "
+                               f"ORDER BY n DESC LIMIT {max(1, min(int(examples), 20))}")["rows"]
+        out["examples"] = [{"values": list(r[:-1]), "rows": r[-1]} for r in top]
+    return out
 
 
 def _check_column(column: str, table: str | None, dataset: dict | None):

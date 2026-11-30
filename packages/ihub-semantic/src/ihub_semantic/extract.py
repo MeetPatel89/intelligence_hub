@@ -21,7 +21,7 @@ from .db import QueryRejected, catalog_transaction, run_source_query, source_sch
 from .diff import diff, item_key
 from .model import Model, field_column, value_groups
 from .studio.analysis import fingerprint
-from .technical import dataset_match_stats
+from .technical import dataset_match_stats, datatype
 from .upgrade import column_expression
 
 
@@ -65,18 +65,6 @@ def _literal(node) -> str | None:
 
 def _sql_literal(v: str) -> str:
     return "'" + v.replace("'", "''") + "'"
-
-
-TYPE_PATTERNS = [(r"bool|bit\b", "Boolean"), (r"datetimeoffset|timestamptz|with time zone", "DateTimeTz"),
-                 (r"datetime|timestamp", "DateTime"), (r"^date$", "Date"), (r"^time", "Time"),
-                 (r"int\b|integer|bigint|smallint|tinyint", "Integer"), (r"decimal|numeric|money", "Decimal"),
-                 (r"float|real|double", "Float"), (r"char|text|string|clob|uniqueidentifier", "String")]
-
-
-def datatype(sql_type: str | None) -> str | None:
-    """Ossie datatype for a discovered column type, when it is clear."""
-    t = (sql_type or "").lower().strip()
-    return next((name for pattern, name in TYPE_PATTERNS if re.search(pattern, t)), None)
 
 
 def discovered_field(column: dict) -> dict:

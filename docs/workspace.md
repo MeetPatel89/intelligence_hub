@@ -115,7 +115,8 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    through `POST /api/yaml/validate`, which reports parse errors and model
    issues by line without proposing anything. Editor pages ask the source for live
    feedback without proposing anything either: `POST /api/technical/key_check` counts a
-   draft dataset's rows and repeated key values, and `POST /api/technical/profile`
+   draft dataset's rows and repeated key values, `GET /api/technical/tables/{name}/columns`
+   returns column types from metadata, and `POST /api/technical/profile`
    returns a field's values. Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
    version and updates certification and decision history.

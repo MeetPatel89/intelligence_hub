@@ -687,6 +687,15 @@ def tables(cs: str | None = None, domain: str | None = None):
     return rows
 
 
+@app.get("/api/technical/tables/{name}/columns")
+def table_columns(name: str):
+    """A table's columns and the type fields bound to them read as, without counting rows."""
+    try:
+        return technical.columns(name)
+    except ValueError as e:
+        raise HTTPException(404, str(e)) from e
+
+
 @app.get("/api/technical/tables/{name}/sample")
 def sample(name: str):
     return technical.sample(name)

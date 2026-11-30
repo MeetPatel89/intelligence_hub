@@ -17,10 +17,17 @@ def test_key_check_counts_repeats_of_the_chosen_fields():
     with TestClient(app) as client:
         total = run_source_query("SELECT COUNT(*) FROM PRODUCER_LICENSES")["rows"][0][0]
         ok = post(client, "/api/technical/key_check", dataset="licenses", fields=["license_id"])
-        assert ok == {"rows": total, "fields": ["license_id"], "keys": total, "repeated": 0, "unique": True}
+        assert ok == {"rows": total, "source_rows": total, "fields": ["license_id"], "keys": total, "repeated": 0,
+                      "unique": True, "identical": None, "examples": []}
         pairs = run_source_query("SELECT COUNT(*) FROM (SELECT DISTINCT LIC_JURIS_ID_C, LIC_STATUS FROM PRODUCER_LICENSES) d")
         repeats = post(client, "/api/technical/key_check", dataset="licenses", fields=["state", "status"])
         assert repeats["keys"] == pairs["rows"][0][0] and repeats["repeated"] > 0 and repeats["unique"] is False
+        # The rows sharing a state and status differ elsewhere, so they are not identical copies.
+        assert repeats["identical"] == total > repeats["keys"]
+        top = run_source_query("SELECT LIC_JURIS_ID_C, LIC_STATUS, COUNT(*) FROM PRODUCER_LICENSES "
+                               "GROUP BY LIC_JURIS_ID_C, LIC_STATUS ORDER BY 3 DESC LIMIT 1")["rows"][0]
+        assert len(repeats["examples"]) == min(3, repeats["repeated"])
+        assert repeats["examples"][0] == {"values": list(top[:2]), "rows": top[2]}
         assert post(client, "/api/technical/key_check", dataset="licenses")["unique"] is None
 
 
@@ -32,6 +39,10 @@ def test_key_check_follows_an_unsaved_draft_and_its_distinct_rows():
         pairs = run_source_query("SELECT COUNT(*) FROM (SELECT DISTINCT LIC_JURIS_ID_C, LIC_STATUS FROM PRODUCER_LICENSES) d")
         result = post(client, "/api/technical/key_check", body=draft, fields=["state", "status"])
         assert result["rows"] == pairs["rows"][0][0] and result["unique"] is True
+        assert result["source_rows"] == run_source_query("SELECT COUNT(*) FROM PRODUCER_LICENSES")["rows"][0][0]
+        # Without de-duplication the same draft repeats, and every repeat is an identical copy of its two fields.
+        plain = post(client, "/api/technical/key_check", body={**draft, "distinct": False}, fields=["state", "status"])
+        assert plain["unique"] is False and plain["identical"] == plain["keys"] == result["rows"]
         bad = client.post("/api/technical/key_check", json={"body": {**draft, "fields": "nope"}})
         assert bad.status_code == 400
         assert client.post("/api/technical/key_check", json={"dataset": "missing"}).status_code == 404
@@ -47,3 +58,16 @@ def test_profile_returns_more_top_values_on_request_and_profiles_drafts():
         draft["fields"].append({"name": "number_again", "label": "Number", "expression": {"sql": "LICENSE_NUMBER"}})
         assert post(client, "/api/technical/profile", body=draft, column="number_again")["rows"] == few["rows"]
         assert client.post("/api/technical/profile", json={"dataset": "licenses", "column": "state", "top": 500}).status_code == 422
+
+
+def test_source_columns_carry_the_datatype_fields_read_as():
+    with TestClient(app) as client:
+        tables = client.get("/api/technical/tables").json()
+        columns = {c["name"]: c for t in tables if t["name"] == "PRODUCER_LICENSES" for c in t["columns"]}
+        assert columns and all("datatype" in c for c in columns.values())
+        typed = [c for c in columns.values() if "char" in c["type"].lower() or "text" in c["type"].lower()]
+        assert typed and all(c["datatype"] == "String" for c in typed)
+        one = client.get("/api/technical/tables/PRODUCER_LICENSES/columns").json()
+        assert {c["name"]: c["datatype"] for c in one} == {n: c["datatype"] for n, c in columns.items()}
+        assert client.get("/api/technical/tables/dbo.PRODUCER_LICENSES/columns").json() == one
+        assert client.get("/api/technical/tables/NOPE/columns").status_code == 404

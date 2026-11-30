@@ -38,7 +38,10 @@ distinct dataset is de-duplicated everywhere. `RowsQuery.distinct` de-duplicates
 listing, and with `count` it counts distinct combinations of the chosen columns. An
 aggregate over several distinct fields, such as `COUNT(DISTINCT a, b)`, is rejected
 because SQL Server and SQLite cannot run it. `technical.key_check(dataset, fields)`
-counts a dataset's rows and repeated key values.
+counts a dataset's rows and repeated key values, says whether the repeats are identical
+copies and returns the most repeated values. `technical.datatype(sql_type)` maps a
+source column type to an Ossie datatype. `technical.tables()` and
+`technical.columns(table)` attach it to each column; `columns` reads metadata only.
 
 `base_query.draft(sql, dialect, parameters)` prepares a new base query. It
 reads the SELECT's output columns by running it as a subquery against the
