@@ -52,3 +52,7 @@ def source_scalar(sql, params=()):
 
 def source_schema():
     return active_source().discover()
+
+
+def source_foreign_keys():
+    return active_source().foreign_keys()

@@ -17,7 +17,7 @@ from . import expressions as ex, refs, store
 from .compiler import PlanError, field_tree, q, source_tree
 from .config import CONNECTION
 from .sources import active_source, read_tree
-from .db import QueryRejected, catalog_transaction, run_source_query, source_schema
+from .db import QueryRejected, catalog_transaction, run_source_query, source_foreign_keys, source_schema
 from .diff import diff, item_key
 from .model import Model, field_column, is_raw, value_groups
 from .studio.analysis import fingerprint
@@ -88,6 +88,101 @@ def discovered_dataset(t: dict, domain: str, model: Model | None = None) -> dict
         "fields": [discovered_field(c) for c in t["columns"]],
         "settings": {"default_columns": [slug(c["name"]) for c in t["columns"][:5]]},
     }
+
+
+def _bound_dataset(model: Model, table: str, domain: str, prefer: dict) -> dict | None:
+    """The raw dataset of `domain` that reads `table` on this connection, preferring `prefer`."""
+    t = table.casefold()
+    bound = [d for d in model.datasets(domain) if d["connection"] == CONNECTION and is_raw(d)
+             and d["source"].split(".")[-1].casefold() == t]
+    return next((d for d in bound if d["name"] == prefer["name"]), next(iter(bound), None))
+
+
+def _fields_for(ds: dict, columns: list[str]) -> list[dict] | None:
+    """The fields that read each column unchanged, in order, or None when a column has no such field."""
+    found = []
+    for column in columns:
+        field = next((f for f in ds["fields"] if (field_column(f) or "").casefold() == column.casefold()), None)
+        if not field:
+            return None
+        found.append(field)
+    return found
+
+
+def _key_text(table: str, columns: list[str]) -> str:
+    return f"{table}.{columns[0]}" if len(columns) == 1 else f"{table} ({', '.join(columns)})"
+
+
+def discovered_relationships(model: Model, dataset: str, constraints: list[dict]) -> list[dict]:
+    """Relationships the source declares for `dataset` as foreign keys, with the datasets already in its domain.
+
+    Each result is {"body", "evidence"}. A constraint becomes a relationship when both of its tables have a raw
+    dataset in the domain on this connection, one of them is `dataset`, and every key column still has a field that
+    reads it unchanged. The table holding the key is `from`; the relationship is one-to-one when the key's fields are
+    that dataset's whole primary key, and many-to-one otherwise. Constraints the model already expresses (a
+    relationship between the same datasets on the same fields) and keys of a table to itself are skipped."""
+    ds = model.dataset(dataset)
+    if not ds:
+        return []
+    domain = ds["domain"]
+    resolved = []
+    for fk in constraints:
+        frm = _bound_dataset(model, fk["table"], domain, ds)
+        to = _bound_dataset(model, fk["ref_table"], domain, ds)
+        if not frm or not to or frm["name"] == to["name"] or ds["name"] not in (frm["name"], to["name"]):
+            continue
+        from_fields, to_fields = _fields_for(frm, fk["columns"]), _fields_for(to, fk["ref_columns"])
+        if from_fields is None or to_fields is None:
+            continue
+        resolved.append((fk, frm, to, from_fields, to_fields))
+    per_pair: dict[tuple[str, str], int] = {}
+    for _, frm, to, _, _ in resolved:
+        per_pair[frm["name"], to["name"]] = per_pair.get((frm["name"], to["name"]), 0) + 1
+    taken = {r["name"] for r in model.all("relationship")}
+    seen = set()
+    out = []
+    for fk, frm, to, from_fields, to_fields in resolved:
+        pairs = [(a["name"], b["name"]) for a, b in zip(from_fields, to_fields)]
+        expressed = {frozenset(Model.join_pairs(r, frm["name"])) for r in model.relationships_between(frm["name"], to["name"])}
+        key = (frm["name"], to["name"], frozenset(pairs))
+        if frozenset(pairs) in expressed or key in seen:
+            continue
+        seen.add(key)
+        label, base = f"{frm['label']} to {to['label']}", f"{frm['name']}_to_{to['name']}"
+        if per_pair[frm["name"], to["name"]] > 1:  # several keys to one table: name each by its fields
+            label += f" ({', '.join(f['label'] for f in from_fields)})"
+            base = f"{frm['name']}_{'_'.join(a for a, _ in pairs)}_to_{to['name']}"
+        name, n = slug(base), 2
+        while name in taken:
+            name, n = f"{slug(base)}_{n}", n + 1
+        taken.add(name)
+        whole_key = bool(frm["primary_key"]) and {a for a, _ in pairs} == set(frm["primary_key"])
+        body = {"name": name, "domain": domain, "label": label, "from": frm["name"], "to": to["name"],
+                "from_columns": [a for a, _ in pairs], "to_columns": [b for _, b in pairs],
+                "cardinality": "one_to_one" if whole_key else "many_to_one"}
+        title = f"Foreign key {fk['name']}" if fk["name"] else "Foreign key"
+        out.append({"body": body, "evidence": [f"{title}: {_key_text(fk['table'], fk['columns'])} → "
+                                               f"{_key_text(fk['ref_table'], fk['ref_columns'])}"]})
+    return out
+
+
+def seed_relationships(cs_id: str, dataset: str, constraints: list[dict], *, author: str, channel: str = "ui",
+                       needs_confirmation_by: str | None = None) -> list[dict]:
+    """Stage the relationships the source's foreign keys declare for a newly added dataset.
+
+    Called once, when a table becomes a dataset; nothing re-applies them later, so a person's edit or deletion of a
+    seeded relationship stands. Returns the proposals."""
+    created = []
+    with catalog_transaction():
+        for found in discovered_relationships(store.get_model(cs_id), dataset, constraints):
+            body = found["body"]
+            proposal = store.add_proposal(cs_id, "relationship", body["name"], after=body, channel=channel,
+                                          author=author, evidence=found["evidence"],
+                                          needs_confirmation_by=needs_confirmation_by,
+                                          summary=f"Add relationship “{body['label']}” from the source's foreign key")
+            if proposal:
+                created.append(proposal)
+    return created
 
 
 class Extractor:
@@ -850,14 +945,21 @@ def extract(sql: str, model: Model, dialect: str = "sqlite", question: str = "",
 def apply_option(cs_id: str | None, option: dict, evidence: list, user: str, *, as_assistant: bool = False) -> dict:
     """Stage every part of a finding together, including the first change set if needed."""
     confirmation = option.get("needs_confirmation_by") or ("developer" if as_assistant else None)
+    channel = "assistant" if as_assistant else "reference_query"
+    author = f"assistant (for {user})" if as_assistant else user
+    # A new dataset brings the relationships its table's foreign keys declare; read them before taking the lock.
+    adds_dataset = any(p["kind"] == "dataset" and p.get("base") is None for p in option["proposals"])
+    constraints = source_foreign_keys() if adds_dataset else []
     created = []
     with catalog_transaction():
         cs_id = cs_id or store.create_change_set("Reference query extraction", user)["id"]
         for prop in option["proposals"]:
             proposal = store.add_proposal(cs_id, prop["kind"], prop["element_id"], after=prop["after"],
-                base=prop.get("base"), use_base=True, channel="assistant" if as_assistant else "reference_query",
-                author=f"assistant (for {user})" if as_assistant else user,
+                base=prop.get("base"), use_base=True, channel=channel, author=author,
                 evidence=evidence, needs_confirmation_by=confirmation)
             if proposal:
                 created.append(proposal)
+                if prop["kind"] == "dataset" and prop.get("base") is None:
+                    created += seed_relationships(cs_id, prop["element_id"], constraints, author=author,
+                                                  channel=channel, needs_confirmation_by=confirmation)
     return {"change_set_id": cs_id, "proposals": created}

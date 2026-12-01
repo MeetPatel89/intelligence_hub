@@ -194,6 +194,22 @@ class SqlSource:
         """Inspect only named tables or views, without reading source records."""
         return self._discover({n.casefold() for n in names}, count=False) if names else []
 
+    def foreign_keys(self) -> list[dict]:
+        """Declared foreign key constraints between tables of the source schema, one entry per constraint.
+
+        `discover` lists the same keys flattened to column pairs; here a composite key stays one entry, with its
+        columns in constraint order. Keys that refer to a table in another schema are left out."""
+        with self.reader.connect() as conn:
+            self.prepare_read(conn, DEFAULT_TIMEOUT_S)
+            reflected = sa.inspect(conn).get_multi_foreign_keys(schema=self.schema)
+        local = {"", (self.schema or "").casefold()}
+        out = [{"name": fk.get("name") or "", "table": table, "columns": list(fk["constrained_columns"]),
+                "ref_table": fk["referred_table"], "ref_columns": list(fk["referred_columns"])}
+               for (_, table), fks in reflected.items() for fk in fks
+               if fk["constrained_columns"] and len(fk["constrained_columns"]) == len(fk["referred_columns"])
+               and (fk.get("referred_schema") or "").casefold() in local]
+        return sorted(out, key=lambda k: (k["table"], k["ref_table"], k["columns"], k["name"]))
+
     def _discover(self, names: set[str] | None, *, count: bool):
         with self.reader.connect() as conn:
             self.prepare_read(conn, DEFAULT_TIMEOUT_S)

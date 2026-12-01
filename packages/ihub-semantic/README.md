@@ -43,6 +43,20 @@ names the other fields that tell them apart, and whether one alone completes the
 source column type to an Ossie datatype. `technical.tables()` and
 `technical.columns(table)` attach it to each column; `columns` reads metadata only.
 
+The source adapter's `foreign_keys()` (or `db.source_foreign_keys()`) lists
+declared foreign keys with one entry per constraint:
+`{name, table, columns, ref_table, ref_columns}`, with columns in constraint
+order. Keys to other schemas are left out. `discover()` keeps its flattened
+`foreign_keys` pairs unchanged, because release receipts fingerprint that
+output. `extract.discovered_relationships(model, dataset, constraints)` turns
+the constraints that link a dataset to other raw datasets in its domain into
+relationship bodies. The holder of the key is `from`, and cardinality is
+`one_to_one` when the key fields are its whole `primary_key`, else
+`many_to_one`. It skips self-references, keys whose columns no longer have a
+field reading them unchanged, and pairs the model already relates on the same
+fields. `extract.seed_relationships` stages them. The publish route and
+`apply_option` call it once, when a table becomes a dataset.
+
 `ai_context` holds `synonyms`, `instructions` and `examples`. Label and
 description stay the primary display and agent text, and `cards.py` builds the
 text retrieval sees from both; `cards.planner_context` builds what the LLM planner
