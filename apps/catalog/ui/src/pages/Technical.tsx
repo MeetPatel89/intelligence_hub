@@ -54,7 +54,9 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
     try {
       const r = await api.post("/api/technical/publish", { table: sel, cs_id: csId, domain });
       setCsId(r.change_set_id);
-      toast(`Draft dataset ${r.dataset_id} added to ${r.change_set_id}`);
+      const related = r.relationships?.length || 0;
+      toast(`Draft dataset ${r.dataset_id} added to ${r.change_set_id}` + (related
+        ? ` with ${related} relationship${related === 1 ? "" : "s"} from the source's foreign keys` : ""));
       refreshAll();
       if (onCreated) { onCreated(r.dataset_id, r.change_set_id); return; }
       go(`datasets/${r.dataset_id}`);
