@@ -20,10 +20,10 @@ from ihub_semantic import config
 from ihub_semantic.sources import active_source
 from ihub_semantic.compiler import q
 from ihub_semantic.compare import compare
-from ihub_semantic.db import QueryRejected, catalog_transaction, run_source_query
+from ihub_semantic.db import QueryRejected, catalog_transaction, run_source_query, source_foreign_keys
 from ihub_semantic.describe import KIND_LABELS
 from ihub_semantic.diff import apply as apply_changes
-from ihub_semantic.extract import apply_option, extract, Extractor
+from ihub_semantic.extract import apply_option, extract, Extractor, seed_relationships
 from ihub_semantic.model import Model
 from ihub_semantic.models import json_schema, normalize
 from ihub_semantic.runtime import ask, ask_query, example_from_answer, impact, run_examples
@@ -866,10 +866,14 @@ def publish_table(body: PublishTableIn, user=Depends(editor)):
     if not finding:
         raise ValueError(f"{body.table} is already published or unknown")
     prop = finding["options"][0]["proposals"][0]
-    cs_id = body.cs_id or store.create_change_set(f"Onboard {body.table}", user["name"])["id"]
-    p = store.add_proposal(cs_id, "dataset", prop["element_id"], after=prop["after"], channel="ui",
-                           author=user["name"], summary=f"Publish {body.table} as draft dataset")
-    return {"change_set_id": cs_id, "dataset_id": prop["element_id"], "proposal": p}
+    constraints = source_foreign_keys()
+    with catalog_transaction():
+        cs_id = body.cs_id or store.create_change_set(f"Onboard {body.table}", user["name"])["id"]
+        p = store.add_proposal(cs_id, "dataset", prop["element_id"], after=prop["after"], channel="ui",
+                               author=user["name"], summary=f"Publish {body.table} as draft dataset")
+        related = seed_relationships(cs_id, prop["element_id"], constraints, author=user["name"])
+    return {"change_set_id": cs_id, "dataset_id": prop["element_id"], "proposal": p,
+            "relationships": [r["element_id"] for r in related]}
 
 
 # ---------------------------------------------------------------- reference queries

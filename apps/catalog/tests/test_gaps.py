@@ -8,7 +8,7 @@ import zipfile
 from fastapi.testclient import TestClient
 
 from ihub_semantic import refs, rename, store
-from ihub_semantic.extract import extract
+from ihub_semantic.extract import apply_option, extract
 from catalog_api.app import app
 from ihub_semantic.runtime import ask, run_examples
 from ihub_semantic.validation import validate
@@ -371,6 +371,62 @@ def test_technical_catalog_reports_publication_per_domain():
         assert overview["pending"]["dataset"] == 1
         assert client.get("/api/studio", params={"domain": "contracting"}, headers=DEV).json()["counts"] == {
             k: overview["counts"][k] for k in overview["counts"]}
+
+
+LICENSING_KEYS = [
+    {"name": "fk_license_holder", "table": "PRODUCER_LICENSES", "columns": ["PRODUCER_USERID_C"],
+     "ref_table": "PRODUCERS", "ref_columns": ["PRODUCER_USERID_C"]},
+    {"name": "", "table": "PRODUCER_LOA", "columns": ["AGENT_AGENCY_LIC_ID_C"],
+     "ref_table": "PRODUCER_LICENSES", "ref_columns": ["AGENT_AGENCY_LIC_ID_C"]},
+]
+
+
+def test_publishing_tables_adds_the_relationships_their_foreign_keys_declare(monkeypatch):
+    monkeypatch.setattr("catalog_api.app.source_foreign_keys", lambda: LICENSING_KEYS)
+    with TestClient(app) as client:
+        def publish(table, cs=None):
+            return client.post("/api/technical/publish", headers=DEV,
+                               json={"table": table, "domain": "contracting", "cs_id": cs}).json()
+
+        def relationships(cs):
+            return client.get("/api/model", params={"cs": cs}, headers=DEV).json()["elements"]["relationship"]
+
+        first = publish("PRODUCERS")
+        cs_id, producers = first["change_set_id"], first["dataset_id"]
+        assert first["relationships"] == []  # the licenses table is not a dataset of this domain yet
+        second = publish("PRODUCER_LICENSES", cs_id)
+        licenses = second["dataset_id"]
+        rel_id, = second["relationships"]
+        rel = relationships(cs_id)[rel_id]
+        assert (rel["domain"], rel["from"], rel["to"], rel["cardinality"], rel["join_type"]) == (
+            "contracting", licenses, producers, "many_to_one", "left_outer")
+        assert (rel["from_columns"], rel["to_columns"]) == (["producer_userid_c"], ["producer_userid_c"])
+        proposal = next(p for p in store.list_proposals(cs_id) if p["element_id"] == rel_id)
+        assert proposal["evidence"] == ["Foreign key fk_license_holder: PRODUCER_LICENSES.PRODUCER_USERID_C → "
+                                        "PRODUCERS.PRODUCER_USERID_C"]
+        assert proposal["needs_confirmation_by"] is None
+        # A person's deletion stands: later publishes seed only the new table's keys.
+        assert client.post("/api/remove", headers=DEV,
+                           json={"cs_id": cs_id, "kind": "relationship", "element_id": rel_id}).status_code == 200
+        third = publish("PRODUCER_LOA", cs_id)
+        rels = relationships(cs_id)
+        assert rel_id not in rels and len(third["relationships"]) == 1
+        assert rels[third["relationships"][0]]["to"] == licenses
+    # The home domain already relates licenses to producers on these fields, so nothing is added there.
+    assert store.published_model().relationships_between("licenses", "producers")
+
+
+def test_dataset_added_by_extraction_brings_its_foreign_key_relationships(monkeypatch):
+    monkeypatch.setattr("ihub_semantic.extract.source_foreign_keys", lambda: LICENSING_KEYS)
+    model = store.published_model()
+    option = extract('SELECT * FROM "PRODUCERS"', model, domain="contracting")["findings"][0]["options"][0]
+    out = apply_option(None, option, [], "j.doe")
+    assert [p["kind"] for p in out["proposals"]] == ["dataset"]
+    option = extract('SELECT * FROM "PRODUCER_LICENSES"', store.get_model(out["change_set_id"]),
+                     domain="contracting")["findings"][0]["options"][0]
+    out = apply_option(out["change_set_id"], option, [], "j.doe")
+    assert [p["kind"] for p in out["proposals"]] == ["dataset", "relationship"]
+    assert out["proposals"][1]["channel"] == "reference_query"
 
 
 # ---------------------------------------------------------------- memory and review

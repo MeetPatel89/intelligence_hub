@@ -48,6 +48,18 @@ domain's own dataset (`GET /api/technical/tables?domain=`). With a change set
 selected, each row's `draft` flag marks a dataset that exists only in that
 change set; the page shows it as a draft until the change set merges.
 
+Publishing a table carries over what the database declares. The table's primary
+key becomes the dataset's key fields, so the **Model view** marks them `ID`. Each
+foreign key between the new table and a table already published in the domain
+becomes a relationship in the same change set, in either publish order. The
+table that holds the key is the many side, and the relationship is one-to-one
+when the key is that dataset's whole primary key. A composite key becomes one
+relationship. `POST /api/technical/publish` returns the new relationship IDs in
+`relationships`, and each proposal cites its constraint as evidence. Keys are
+read once, at publish: editing or deleting a seeded key or relationship is never
+undone by a later publish. Datasets published before this behavior keep their
+relationships as they are.
+
 The sidebar groups pages by layer. **Business** holds the domain and its
 concepts. **Logical model** holds the **Model view**, **Datasets** and the list
 pages for **Relationships**, **Metrics**, **Value mappings** and **Verified

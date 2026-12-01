@@ -117,7 +117,11 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    feedback without proposing anything either: `POST /api/technical/key_check` counts a
    draft dataset's rows and repeated key values, `GET /api/technical/tables/{name}/columns`
    returns column types from metadata, and `POST /api/technical/profile`
-   returns a field's values. Validation checks schema and references. A reviewer
+   returns a field's values. Publishing a source table (`POST /api/technical/publish`,
+   or a "Publish as draft dataset" extraction option) stages the dataset with the
+   table's primary key and one relationship per declared foreign key to a dataset
+   already in the domain. This happens once, so later edits stand.
+   Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
    version and updates certification and decision history.
 5. For a business question, `runtime.ask` first looks for a verified query: an
