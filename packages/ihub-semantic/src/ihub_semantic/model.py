@@ -133,6 +133,21 @@ class Model:
         return pairs if rel["from"] == base else [(b, a) for a, b in pairs]
 
     @staticmethod
+    def join_signature(rel: dict) -> tuple[str, str, frozenset]:
+        """The two datasets and the fields a relationship matches, the same whichever side is `from`."""
+        a, b, pairs = rel["from"], rel["to"], list(zip(rel["from_columns"], rel["to_columns"]))
+        if b < a:
+            a, b, pairs = b, a, [(y, x) for x, y in pairs]
+        return a, b, frozenset(pairs)
+
+    def relationship_joining(self, a: str, b: str, pairs: list[tuple[str, str]], *, exclude: str | None = None) -> dict | None:
+        """The relationship that matches field pairs [(field of a, field of b)], whichever side it calls `from`."""
+        wanted = self.join_signature({"from": a, "to": b, "from_columns": [x for x, _ in pairs],
+                                      "to_columns": [y for _, y in pairs]})
+        return next((r for r in self.all("relationship")
+                     if r["name"] != exclude and self.join_signature(r) == wanted), None)
+
+    @staticmethod
     def keeps_grain(rel: dict, base: str) -> bool:
         """Whether adding the other side's columns keeps one row per base row."""
         if rel["cardinality"] == "one_to_one":

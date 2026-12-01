@@ -416,6 +416,19 @@ def test_publishing_tables_adds_the_relationships_their_foreign_keys_declare(mon
     assert store.published_model().relationships_between("licenses", "producers")
 
 
+def test_two_relationships_on_the_same_fields_fail_validation():
+    model = store.published_model().copy()
+    held = model.relationship("licenses_held_by")
+    # Same match stated from the other side, with another name and cardinality.
+    model.put("relationship", "producer_license", {**held, "name": "producer_license", "label": "Producer license",
+              "from": held["to"], "to": held["from"], "from_columns": held["to_columns"],
+              "to_columns": held["from_columns"], "cardinality": "one_to_one"})
+    issues = [i for i in validate(model) if "same fields" in i["message"]]
+    assert [(i["level"], i["element"]) for i in issues] == [("error", "relationship:producer_license")]
+    assert "licenses_held_by" in issues[0]["message"]
+    assert not [i for i in validate(store.published_model()) if "same fields" in i["message"]]
+
+
 def test_dataset_added_by_extraction_brings_its_foreign_key_relationships(monkeypatch):
     monkeypatch.setattr("ihub_semantic.extract.source_foreign_keys", lambda: LICENSING_KEYS)
     model = store.published_model()

@@ -89,12 +89,34 @@ def test_key_that_is_the_whole_primary_key_is_one_to_one(source):
     assert (rel["from"], rel["to"], rel["cardinality"]) == ("order_notes", "orders", "one_to_one")
 
 
+def test_unique_key_columns_make_the_relationship_one_to_one(tmp_path):
+    path = tmp_path / "unique.db"
+    with sqlite3.connect(path) as db:
+        db.executescript("""
+        CREATE TABLE C(ID INTEGER PRIMARY KEY, R TEXT, K TEXT, UNIQUE(R, K));
+        CREATE TABLE INLINE(PID INTEGER PRIMARY KEY, CID INTEGER UNIQUE REFERENCES C(ID));
+        CREATE TABLE NAMED(PID INTEGER PRIMARY KEY, CID INTEGER REFERENCES C(ID), CONSTRAINT u UNIQUE(CID));
+        CREATE TABLE INDEXED(PID INTEGER PRIMARY KEY, CID INTEGER REFERENCES C(ID));
+        CREATE UNIQUE INDEX ix_indexed ON INDEXED(CID);
+        CREATE TABLE FILTERED(PID INTEGER PRIMARY KEY, CID INTEGER REFERENCES C(ID));
+        CREATE UNIQUE INDEX ix_filtered ON FILTERED(CID) WHERE CID > 5;
+        CREATE TABLE PLAIN(PID INTEGER PRIMARY KEY, CID INTEGER REFERENCES C(ID));
+        CREATE TABLE PART(R TEXT, K TEXT, N INT, PRIMARY KEY(R, K, N), FOREIGN KEY(R, K) REFERENCES C(R, K));
+        """)
+    source = SQLiteSource(path, "licensing")
+    assert {k["table"]: k["unique"] for k in source.foreign_keys()} == {
+        "INLINE": True, "NAMED": True, "INDEXED": True, "FILTERED": False, "PLAIN": False, "PART": False}
+    model = model_of(source, "C", "INLINE", "PLAIN")
+    assert [r["cardinality"] for r in bodies(model, "inline", source)] == ["one_to_one"]
+    assert [r["cardinality"] for r in bodies(model, "plain", source)] == ["many_to_one"]
+
+
 def test_self_reference_and_expressed_relationships_are_skipped(source):
     model = model_of(source, "CUSTOMERS", "ORDERS")
     assert all(r["from"] != r["to"] for r in bodies(model, "orders", source))
-    # Seen from the other side and named differently, an existing relationship still covers the key.
+    # A person's relationship on the key's fields wins, whatever its direction, name or cardinality.
     existing = {"name": "placed_by", "domain": "sales", "label": "Placed by", "from": "customers", "to": "orders",
-                "from_columns": ["customer_id"], "to_columns": ["customer_id"], "cardinality": "many_to_one"}
+                "from_columns": ["customer_id"], "to_columns": ["customer_id"], "cardinality": "one_to_one"}
     model = model_of(source, "CUSTOMERS", "ORDERS", relationships=[existing])
     assert [r["from_columns"] for r in bodies(model, "orders", source)] == [["ship_to"]]
 
@@ -104,6 +126,14 @@ def test_key_without_a_field_that_reads_its_column_is_skipped(source):
     orders = model.dataset("orders")
     orders["fields"] = [f for f in orders["fields"] if f["name"] != "ship_to"]
     assert [r["from_columns"] for r in bodies(model, "orders", source)] == [["customer_id"]]
+
+
+def test_relationship_joining_ignores_direction_and_pair_order():
+    rel = {"name": "r", "from": "b", "to": "a", "from_columns": ["x", "y"], "to_columns": ["p", "q"]}
+    model = Model({"relationship": {"r": rel}})
+    assert model.relationship_joining("a", "b", [("q", "y"), ("p", "x")]) is rel
+    assert model.relationship_joining("a", "b", [("p", "x")]) is None
+    assert model.relationship_joining("a", "b", [("p", "x"), ("q", "y")], exclude="r") is None
 
 
 def test_names_already_taken_get_a_counter(source):

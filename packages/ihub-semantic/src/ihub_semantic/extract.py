@@ -118,9 +118,10 @@ def discovered_relationships(model: Model, dataset: str, constraints: list[dict]
 
     Each result is {"body", "evidence"}. A constraint becomes a relationship when both of its tables have a raw
     dataset in the domain on this connection, one of them is `dataset`, and every key column still has a field that
-    reads it unchanged. The table holding the key is `from`; the relationship is one-to-one when the key's fields are
-    that dataset's whole primary key, and many-to-one otherwise. Constraints the model already expresses (a
-    relationship between the same datasets on the same fields) and keys of a table to itself are skipped."""
+    reads it unchanged. The table holding the key is `from`; the relationship is one-to-one when the source declares
+    the key columns unique (`unique`) or they include that dataset's whole primary key, and many-to-one otherwise.
+    Constraints the model already expresses (a relationship between the same datasets on the same fields, whatever
+    its cardinality) and keys of a table to itself are skipped."""
     ds = model.dataset(dataset)
     if not ds:
         return []
@@ -143,9 +144,8 @@ def discovered_relationships(model: Model, dataset: str, constraints: list[dict]
     out = []
     for fk, frm, to, from_fields, to_fields in resolved:
         pairs = [(a["name"], b["name"]) for a, b in zip(from_fields, to_fields)]
-        expressed = {frozenset(Model.join_pairs(r, frm["name"])) for r in model.relationships_between(frm["name"], to["name"])}
         key = (frm["name"], to["name"], frozenset(pairs))
-        if frozenset(pairs) in expressed or key in seen:
+        if model.relationship_joining(frm["name"], to["name"], pairs) or key in seen:
             continue
         seen.add(key)
         label, base = f"{frm['label']} to {to['label']}", f"{frm['name']}_to_{to['name']}"
@@ -156,10 +156,12 @@ def discovered_relationships(model: Model, dataset: str, constraints: list[dict]
         while name in taken:
             name, n = f"{slug(base)}_{n}", n + 1
         taken.add(name)
-        whole_key = bool(frm["primary_key"]) and {a for a, _ in pairs} == set(frm["primary_key"])
+        # Each key value appears once on the holder's side too when the source declares the key columns unique, or
+        # when they include the holder's whole primary key.
+        keyed = bool(frm["primary_key"]) and set(frm["primary_key"]) <= {a for a, _ in pairs}
         body = {"name": name, "domain": domain, "label": label, "from": frm["name"], "to": to["name"],
                 "from_columns": [a for a, _ in pairs], "to_columns": [b for _, b in pairs],
-                "cardinality": "one_to_one" if whole_key else "many_to_one"}
+                "cardinality": "one_to_one" if fk.get("unique") or keyed else "many_to_one"}
         title = f"Foreign key {fk['name']}" if fk["name"] else "Foreign key"
         out.append({"body": body, "evidence": [f"{title}: {_key_text(fk['table'], fk['columns'])} → "
                                                f"{_key_text(fk['ref_table'], fk['ref_columns'])}"]})

@@ -160,8 +160,14 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
             if c not in field_names:
                 issues.append(_issue("error", ref, f"Default column '{c}' does not exist", "references"))
 
+    joins: dict[tuple, str] = {}
     for rel in model.all("relationship"):
         rref = f"relationship:{rel['name']}"
+        # Two relationships on the same fields would state the same match twice, possibly with different cardinality.
+        first = joins.setdefault(Model.join_signature(rel), rel["name"])
+        if first != rel["name"]:
+            issues.append(_issue("error", rref, f"Matches the same fields as relationship '{first}'; keep one of them",
+                                 "references"))
         if not model.get("domain", rel["domain"]):
             issues.append(_issue("error", rref, f"Unknown domain '{rel['domain']}'", "references"))
         for side, cols in (("from", rel["from_columns"]), ("to", rel["to_columns"])):

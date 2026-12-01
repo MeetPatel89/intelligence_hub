@@ -45,17 +45,25 @@ source column type to an Ossie datatype. `technical.tables()` and
 
 The source adapter's `foreign_keys()` (or `db.source_foreign_keys()`) lists
 declared foreign keys with one entry per constraint:
-`{name, table, columns, ref_table, ref_columns}`, with columns in constraint
-order. Keys to other schemas are left out. `discover()` keeps its flattened
+`{name, table, columns, ref_table, ref_columns, unique}`, with columns in
+constraint order. `unique` says the key columns include the table's primary key,
+a unique constraint or an unfiltered unique index. SQL Server reports unique
+constraints as unique indexes. Keys to other schemas are left out. `discover()` keeps its flattened
 `foreign_keys` pairs unchanged, because release receipts fingerprint that
 output. `extract.discovered_relationships(model, dataset, constraints)` turns
 the constraints that link a dataset to other raw datasets in its domain into
 relationship bodies. The holder of the key is `from`, and cardinality is
-`one_to_one` when the key fields are its whole `primary_key`, else
-`many_to_one`. It skips self-references, keys whose columns no longer have a
-field reading them unchanged, and pairs the model already relates on the same
-fields. `extract.seed_relationships` stages them. The publish route and
-`apply_option` call it once, when a table becomes a dataset.
+`one_to_one` when the key is `unique` or its fields include the holder's whole
+`primary_key`, else `many_to_one`. It skips self-references, keys whose columns
+no longer have a field reading them unchanged, and pairs the model already
+relates on the same fields, whatever that relationship's cardinality.
+`extract.seed_relationships` stages them. The publish route and `apply_option`
+call it once, when a table becomes a dataset.
+
+`Model.join_signature(rel)` identifies a relationship by its two datasets and
+matched field pairs, regardless of direction. `Model.relationship_joining(a, b,
+pairs)` finds the relationship with that signature. Validation reports a second
+relationship with the same signature as an error.
 
 `ai_context` holds `synonyms`, `instructions` and `examples`. Label and
 description stay the primary display and agent text, and `cards.py` builds the

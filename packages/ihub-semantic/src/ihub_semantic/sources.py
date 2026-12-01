@@ -198,17 +198,51 @@ class SqlSource:
         """Declared foreign key constraints between tables of the source schema, one entry per constraint.
 
         `discover` lists the same keys flattened to column pairs; here a composite key stays one entry, with its
-        columns in constraint order. Keys that refer to a table in another schema are left out."""
+        columns in constraint order. Keys that refer to a table in another schema are left out. `unique` says the
+        table holds each key value at most once: the key columns include its primary key, a unique constraint or an
+        unfiltered unique index."""
         with self.reader.connect() as conn:
             self.prepare_read(conn, DEFAULT_TIMEOUT_S)
-            reflected = sa.inspect(conn).get_multi_foreign_keys(schema=self.schema)
+            ins = sa.inspect(conn)
+            reflected = ins.get_multi_foreign_keys(schema=self.schema)
+            unique = self._unique_keys(ins) if reflected else {}
         local = {"", (self.schema or "").casefold()}
-        out = [{"name": fk.get("name") or "", "table": table, "columns": list(fk["constrained_columns"]),
-                "ref_table": fk["referred_table"], "ref_columns": list(fk["referred_columns"])}
-               for (_, table), fks in reflected.items() for fk in fks
-               if fk["constrained_columns"] and len(fk["constrained_columns"]) == len(fk["referred_columns"])
-               and (fk.get("referred_schema") or "").casefold() in local]
+        out = []
+        for (_, table), fks in reflected.items():
+            for fk in fks:
+                columns = list(fk["constrained_columns"])
+                if not columns or len(columns) != len(fk["referred_columns"]) or \
+                        (fk.get("referred_schema") or "").casefold() not in local:
+                    continue
+                held = {c.casefold() for c in columns}
+                out.append({"name": fk.get("name") or "", "table": table, "columns": columns,
+                            "ref_table": fk["referred_table"], "ref_columns": list(fk["referred_columns"]),
+                            "unique": any(key <= held for key in unique.get(table, ()))})
         return sorted(out, key=lambda k: (k["table"], k["ref_table"], k["columns"], k["name"]))
+
+    def _unique_keys(self, ins) -> dict[str, list[frozenset[str]]]:
+        """Column sets each table declares unique, casefolded: its primary key, unique constraints and unfiltered
+        unique indexes. SQL Server reports unique constraints as unique indexes only."""
+        keys: dict[str, list[frozenset[str]]] = {}
+
+        def add(table, columns):
+            if columns and all(columns):
+                keys.setdefault(table, []).append(frozenset(c.casefold() for c in columns))
+
+        for (_, table), pk in ins.get_multi_pk_constraint(schema=self.schema).items():
+            add(table, pk.get("constrained_columns"))
+        try:
+            for (_, table), constraints in ins.get_multi_unique_constraints(schema=self.schema).items():
+                for uc in constraints:
+                    add(table, uc["column_names"])
+        except NotImplementedError:
+            pass
+        for (_, table), indexes in ins.get_multi_indexes(schema=self.schema).items():
+            for ix in indexes:
+                filtered = any(k.endswith("_where") and v is not None for k, v in (ix.get("dialect_options") or {}).items())
+                if ix.get("unique") and not filtered:
+                    add(table, ix["column_names"])
+        return keys
 
     def _discover(self, names: set[str] | None, *, count: bool):
         with self.reader.connect() as conn:
