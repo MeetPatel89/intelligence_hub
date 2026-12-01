@@ -6,7 +6,7 @@ import { api } from "../api";
 import { useApp, useLoad } from "../state";
 import { RelationshipDialog } from "../RelationshipDialog";
 import { ObjectPanel, ObjectProperties } from "../ObjectPanel";
-import { datasetsOf, expressionText, fieldColumn } from "../model";
+import { datasetsOf, expressionText, fieldColumn, relationshipJoining } from "../model";
 
 function DatasetNode({ data }: NodeProps) {
   const d: any = (data as any).ds;
@@ -151,7 +151,9 @@ export function ModelView() {
     catch (e: any) { toast("Layout not saved. " + e.message, "err"); }
   };
   const onConnect = (c: Connection) => {
-    setDialog({ dsId: c.source, initial: { to: c.target, match: [[c.sourceHandle, c.targetHandle]] } });
+    // Fields that a relationship already matches open that relationship rather than starting a second one.
+    const same = c.sourceHandle && c.targetHandle && relationshipJoining(model, c.source, c.target, [[c.sourceHandle, c.targetHandle]]);
+    setDialog(same ? { relName: same.name } : { dsId: c.source, initial: { to: c.target, match: [[c.sourceHandle, c.targetHandle]] } });
   };
   const select = (next: Selected) => {
     setPicked(next);

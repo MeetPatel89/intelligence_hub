@@ -27,6 +27,20 @@ export function relationshipsOf(model: Model | null | undefined, name: string): 
     });
 }
 
+/** The two datasets and the fields a relationship matches, the same whichever side is `from`. */
+function joinSignature(from: string, to: string, pairs: [string, string][]): string {
+  const flip = to < from;
+  const oriented = flip ? pairs.map(([a, b]) => `${b}=${a}`) : pairs.map(([a, b]) => `${a}=${b}`);
+  return `${flip ? to : from}|${flip ? from : to}|${[...new Set(oriented)].sort().join("&")}`;
+}
+
+/** The relationship that matches field pairs [(field of a, field of b)], whichever side it calls `from`. */
+export function relationshipJoining(model: Model | null | undefined, a: string, b: string, pairs: [string, string][], exclude?: string): any | null {
+  const wanted = joinSignature(a, b, pairs);
+  return Object.values<any>(model?.elements.relationship || {}).find((r) => r.name !== exclude &&
+    joinSignature(r.from, r.to, r.from_columns.map((c: string, i: number) => [c, r.to_columns[i]] as [string, string])) === wanted) || null;
+}
+
 const SIMPLE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const QUOTED = /^"((?:[^"]|"")+)"$/;
 

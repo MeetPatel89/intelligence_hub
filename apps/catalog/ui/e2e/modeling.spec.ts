@@ -48,6 +48,77 @@ test("edits domain example questions on separate lines and saves only nonblank q
   await expect(save).toBeHidden();
 });
 
+test("keeps one relationship per set of matched fields", async ({ page, request }) => {
+  const domain = "one_match";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "One match" } }));
+  const edit = async (kind: string, after: { name: string; [key: string]: unknown }) =>
+    json(await request.post("/api/edit", { headers: developer, data: { kind, cs_id: cs, element_id: after.name, after } }));
+  await edit("domain", { name: domain, label: "One match" });
+  await edit("dataset", {
+    name: "om_licenses", label: "Om licenses", domain, row_meaning: "One license row", connection: "local",
+    source: "PRODUCER_LICENSES", primary_key: ["license_id"],
+    fields: [{ name: "license_id", label: "License ID", expression: { sql: "AGENT_AGENCY_LIC_ID_C" } },
+             { name: "producer_id", label: "Producer", expression: { sql: "PRODUCER_USERID_C" } },
+             { name: "status", label: "Status", expression: { sql: "LIC_STATUS_C" } }],
+  });
+  await edit("dataset", {
+    name: "om_producers", label: "Om producers", domain, row_meaning: "One producer", connection: "local",
+    source: "PRODUCER_KEY", primary_key: ["producer_id"],
+    fields: [{ name: "producer_id", label: "Producer", expression: { sql: "PRODUCER_USERID_C" } }],
+  });
+  // Named as the form would name a new relationship between these datasets, as a seeded foreign key is.
+  await edit("relationship", {
+    name: "om_licenses_to_om_producers", label: "Held by", domain, from: "om_licenses", to: "om_producers",
+    from_columns: ["producer_id"], to_columns: ["producer_id"], cardinality: "many_to_one", join_type: "left_outer",
+  });
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+  const relationships = async () => (await json(await request.get("/api/model", { params: { cs } }))).elements.relationship;
+  const ours = async () => Object.values<any>(await relationships()).filter(r => r.domain === domain);
+
+  await page.goto("/#/model");
+  const canvas = page.getByRole("region", { name: "Dataset relationships diagram" });
+  const handle = (dataset: string, side: "source" | "target", field: string) =>
+    canvas.locator(".ds-node").filter({ hasText: dataset }).locator(`.react-flow__handle.${side}[data-handleid="${field}"]`);
+  const drag = async (from: ReturnType<typeof handle>, to: ReturnType<typeof handle>) => {
+    const a = (await from.boundingBox())!, b = (await to.boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+    await page.mouse.up();
+  };
+  await expect(handle("Om producers", "target", "producer_id")).toBeVisible();
+
+  // Dragging between fields that a relationship already matches opens that relationship.
+  await drag(handle("Om licenses", "source", "producer_id"), handle("Om producers", "target", "producer_id"));
+  await expect(page.getByRole("dialog", { name: "Relationship: Held by" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Different fields between the same datasets make a second relationship under a free name.
+  await drag(handle("Om licenses", "source", "status"), handle("Om producers", "target", "producer_id"));
+  const created = page.getByRole("dialog", { name: "New relationship from Om licenses" });
+  await created.getByRole("button", { name: "Add to change set" }).click();
+  await expect(created).toBeHidden();
+  await expect.poll(async () => (await ours()).map(r => [r.name, r.from_columns[0]]).sort()).toEqual([
+    ["om_licenses_to_om_producers", "producer_id"], ["om_licenses_to_om_producers_2", "status"]]);
+
+  // A new relationship on fields already matched replaces that relationship, from either side.
+  await page.goto("/#/relationships");
+  await page.getByRole("main").getByRole("button", { name: "+ Relationship" }).click();
+  const form = page.getByRole("dialog", { name: "New relationship" });
+  await form.getByLabel("From dataset").selectOption("om_producers");
+  await form.getByRole("combobox", { name: "Related dataset" }).selectOption("om_licenses");
+  await form.getByLabel("Om producers field").selectOption("producer_id");
+  await form.getByLabel("Om licenses field").selectOption("producer_id");
+  await form.getByLabel("no, each is matched by one only").check();
+  await form.getByRole("button", { name: "Add to change set" }).click();
+  await expect.poll(async () => (await ours()).map(r => [r.name, r.from_columns[0], r.cardinality]).sort()).toEqual([
+    ["om_licenses_to_om_producers", "producer_id", "one_to_one"], ["om_licenses_to_om_producers_2", "status", "many_to_one"]]);
+  expect((await relationships()).om_licenses_to_om_producers.label).toBe("Held by");
+});
+
 test("model on the canvas, then edit an object as YAML and review the diff", async ({ page, request }) => {
   const domain = "modeling_canvas";
   const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Canvas modeling" } }));

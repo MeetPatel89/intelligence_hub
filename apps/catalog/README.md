@@ -52,13 +52,22 @@ Publishing a table carries over what the database declares. The table's primary
 key becomes the dataset's key fields, so the **Model view** marks them `ID`. Each
 foreign key between the new table and a table already published in the domain
 becomes a relationship in the same change set, in either publish order. The
-table that holds the key is the many side, and the relationship is one-to-one
-when the key is that dataset's whole primary key. A composite key becomes one
-relationship. `POST /api/technical/publish` returns the new relationship IDs in
+table that holds the key is the many side. The relationship is one-to-one when
+the database declares the key columns unique (a unique constraint or unfiltered
+unique index), or when they include that dataset's whole primary key. A
+composite key becomes one relationship. `POST /api/technical/publish` returns the new relationship IDs in
 `relationships`, and each proposal cites its constraint as evidence. Keys are
 read once, at publish: editing or deleting a seeded key or relationship is never
 undone by a later publish. Datasets published before this behavior keep their
 relationships as they are.
+
+The catalog keeps one relationship per set of matched fields. Dragging between
+fields that a relationship already matches opens that relationship. Saving a new
+relationship on those fields from the form updates the existing one, keeping its
+name, so a person's cardinality replaces the detected one. A new relationship on
+different fields gets a free name instead of overwriting one with the default
+name. Validation reports two relationships on the same fields as an error, which
+also covers YAML, import and assistant proposals.
 
 The sidebar groups pages by layer. **Business** holds the domain and its
 concepts. **Logical model** holds the **Model view**, **Datasets** and the list

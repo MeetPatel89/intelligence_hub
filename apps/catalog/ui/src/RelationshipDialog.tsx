@@ -4,7 +4,7 @@ import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
 import { useApp } from "./state";
-import { datasetOf, datasetsOf, slug } from "./model";
+import { datasetOf, datasetsOf, freeName, relationshipJoining, slug } from "./model";
 import { DeleteButton } from "./DeleteObject";
 
 /** A relationship in plain words: how rows of the two datasets match and what the cardinality means. */
@@ -81,11 +81,17 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
   };
   const save = async () => {
     const s = shape();
-    const name = existing?.name || slug(`${s.from}_to_${s.to}`);
+    // One relationship per set of matched fields: a new one on the fields of an existing relationship replaces it.
+    const same = existing ? null : relationshipJoining(model, s.from, s.to, s.from_columns.map((c, i) => [c, s.to_columns[i]]));
+    const kept = existing || same;
+    const relationships = model.elements.relationship || {};
+    const name = kept?.name || freeName(slug(`${s.from}_to_${s.to}`), (n) => n in relationships);
     const fromDs = datasetOf(model, s.from), toDs = datasetOf(model, s.to);
-    const body = { ...(existing || {}), name, domain: existing?.domain || ds.domain, ...s,
-      label: label || `${fromDs?.label} to ${toDs?.label}`, description, join_type: keep ? "left_outer" : "inner" };
-    await edit("relationship", name, body, undefined, { needs_confirmation_by: "reviewer" });
+    const body = { ...(kept || {}), name, domain: kept?.domain || ds.domain, ...s,
+      label: label || kept?.label || `${fromDs?.label} to ${toDs?.label}`, description: description || kept?.description || "",
+      join_type: keep ? "left_outer" : "inner" };
+    const summary = same ? `Update relationship “${same.label}”, which matches the same fields` : undefined;
+    await edit("relationship", name, body, summary, { needs_confirmation_by: "reviewer" });
     onDone();
   };
   const complete = !!other && pairs.length > 0 && pairs.every(p => p[0] && p[1]);
