@@ -1,0 +1,64 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+
+const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+const step = (id: number, state: string, label: string, extra: object = {}) =>
+  frame("progress", { type: "step", id, state, label, depth: 0, ...extra });
+
+const RESULT = {
+  reply: "Licenses holds one row per producer license line.", proposals: [], questions: [], tool_log: [],
+  context_sections: ["Current user"], retrieval: { mode: "lexical" }, context_budget: null,
+};
+
+test("shows what the assistant did while it thought, then keeps it collapsed above the reply", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", e => errors.push(e.message));
+  await page.route("**/api/assistant", route => route.fulfill({
+    headers: { "content-type": "text/event-stream" },
+    body: [
+      ": waiting\n\n",
+      step(1, "start", "Gathering context"), step(1, "done", "Gathering context", { duration_ms: 12 }),
+      step(2, "start", "Thinking"), step(2, "done", "Thinking", { duration_ms: 1400 }),
+      frame("progress", { type: "thought", source: "note", text: "I will read the dataset first." }),
+      step(3, "start", "Searching the catalog", { detail: "license status" }),
+      step(3, "done", "Searching the catalog", { duration_ms: 40 }),
+      step(4, "start", "Reading a table's structure", { detail: "NOPE" }),
+      step(4, "error", "Reading a table's structure", { duration_ms: 5, error: "Unknown source table." }),
+      frame("result", RESULT),
+    ].join(""),
+  }));
+  await page.goto("/#/home");
+  await page.getByRole("banner").getByRole("button", { name: "Assistant", exact: true }).click();
+  await page.getByPlaceholder("Ask the modeling assistant…").fill("What does one license row mean?");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const log = page.getByRole("log", { name: "Assistant conversation" });
+  await expect(log.getByText(RESULT.reply)).toBeVisible();
+  const summary = log.getByRole("button", { name: /Thought for .* 2 steps/ });
+  await expect(summary).toHaveAttribute("aria-expanded", "false");
+  await expect(log.getByText("I will read the dataset first.")).toBeHidden();
+  await summary.click();
+  await expect(log.getByText("I will read the dataset first.")).toBeVisible();
+  await expect(log.getByText("Searching the catalog")).toBeVisible();
+  await expect(log.getByText("license status")).toBeVisible();
+  await expect(log.getByText("Unknown source table.")).toBeVisible();
+  expect((await new AxeBuilder({ page }).include("#catalog-side-panel").analyze()).violations).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test("stops a turn that is still thinking", async ({ page }) => {
+  let release = () => {};
+  await page.route("**/api/assistant", route => new Promise<void>(resolve => { release = resolve; })
+    .then(() => route.abort().catch(() => {})));
+  await page.goto("/#/home");
+  await page.getByRole("banner").getByRole("button", { name: "Assistant", exact: true }).click();
+  await page.getByPlaceholder("Ask the modeling assistant…").fill("Model this dataset with me");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const log = page.getByRole("log", { name: "Assistant conversation" });
+  await expect(log).toHaveAttribute("aria-busy", "true");
+  await expect(log.getByRole("status")).toHaveText("Thinking");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(log.getByText(/^Stopped\. Any proposals/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await expect(log).toHaveAttribute("aria-busy", "false");
+  release();
+});

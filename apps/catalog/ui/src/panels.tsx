@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { relationshipsOf } from "./model";
 import { api, qs } from "./api";
+import { Activity, useActivity, type ActivityRun } from "./activity";
 import { selectionFromRef, useApp, useLoad, type Selection } from "./state";
 import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, RichText, refLabel } from "./components";
 
-import { Badge, Button, Disclosure, EmptyState, IconButton, LoadState, Tabs } from "./ui";
-import { MessageSquare, X } from "./ui/icons";
+import { Badge, Button, Disclosure, EmptyState, IconButton, Tabs } from "./ui";
+import { MessageSquare, Square, X } from "./ui/icons";
 import { RunUsage } from "./usage";
 
 export function RightPanel() {
@@ -59,7 +60,7 @@ function dependents(model: any, sel: any): string[] {
   return out;
 }
 
-type Msg = { role: "user" | "assistant"; content: string; result?: any };
+type Msg = { role: "user" | "assistant"; content: string; result?: any; activity?: ActivityRun | null };
 
 function Assistant({ hidden }: { hidden: boolean }) {
   const { selection, csId, setCsId, model, toast, refreshAll, assistantSeed, setAssistantSeed, status, user, domain, route,
@@ -67,11 +68,13 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const activity = useActivity();
+  const stopper = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => { mounted.current = false; stopper.current?.abort(); };
   }, []);
   const inStudio = route.page === "studio";
   const focus = inStudio && studioFocus?.route === route ? studioFocus : null;
@@ -93,20 +96,33 @@ function Assistant({ hidden }: { hidden: boolean }) {
     setMessages(next);
     if (fromComposer) setInput("");
     setBusy(true);
+    const stop = new AbortController();
+    stopper.current = stop;
+    activity.start();
     try {
-      const res = await api.post("/api/assistant", {
+      const res = await api.stream("/api/assistant", {
         messages: next.map((m) => ({ role: m.role, content: m.content })),
         selection: { ...targetSelection, domain: targetDomain },
         ...(query && { workbench: query }),
         cs_id: csId,
-      });
+      }, { onEvent: activity.onEvent, signal: stop.signal });
       if (!mounted.current) return;
       if (res.change_set_id && res.change_set_id !== csId) setCsId(res.change_set_id, csId);
-      setMessages([...next, { role: "assistant", content: res.reply, result: res }]);
+      setMessages([...next, { role: "assistant", content: res.reply, result: res, activity: activity.finish() }]);
       refreshAll(); // Every completed turn contributes to the review metrics, including explanations.
     } catch (e: any) {
-      if (mounted.current) toast(e.message, "err");
+      if (!mounted.current) return;
+      if (stop.signal.aborted) {
+        // The server stops the run at its next step; anything it already drafted is saved for review.
+        setMessages([...next, { role: "assistant", activity: activity.finish(true),
+          content: "Stopped. Any proposals or owner questions I had already created are saved for review." }]);
+        refreshAll();
+      } else {
+        activity.finish();
+        toast(e?.message || "The assistant could not answer.", "err");
+      }
     } finally {
+      if (stopper.current === stop) stopper.current = null;
       if (mounted.current) setBusy(false);
     }
   };
@@ -122,7 +138,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
   useEffect(() => {
     // Braces matter: scrollIntoView returns a Promise in newer Chromium, and React would call it as a cleanup.
     if (!hidden) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, hidden]);
+  }, [messages, hidden, activity.run]);
 
   const chips = query ? ["Explain this query", "What should I model next?"]
     : !targetDomain && !inStudio ? ["How do I create a domain?"]
@@ -149,7 +165,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
         {csId && <div>Change set · {csId}</div>}
         {wrongDraft && <div>Switch to {focus.csId || "the published catalog"} to discuss this page.</div>}
       </div>
-      <div className="messages" role="log" aria-label="Assistant conversation">
+      <div className="messages" role="log" aria-label="Assistant conversation" aria-busy={busy}>
         {messages.length === 0 && (
           <EmptyState>
             {query ? "Ask about this SQL, its findings, or which draft change to make next."
@@ -160,6 +176,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
         )}
         {messages.map((m, i) => (
           <div key={i} className={`msg ${m.role}`}>
+            {m.activity && <Activity run={m.activity} />}
             <RichText text={m.content} />
             {m.result?.proposals?.length > 0 && <ProposalCards proposals={m.result.proposals} compact />}
             {m.result?.questions?.map(
@@ -187,7 +204,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
             )}
           </div>
         ))}
-        {busy && <LoadState label="Thinking…" />}
+        {busy && <Activity run={activity.run} live />}
         <div ref={endRef} />
       </div>
       <div className="chips">
@@ -206,9 +223,9 @@ function Assistant({ hidden }: { hidden: boolean }) {
       >
         <input id="assistant-composer" className="grow" value={input} onChange={(e) => setInput(e.target.value)}
           aria-label="Message to assistant" placeholder="Ask the modeling assistant…" />
-        <Button type="submit" variant="primary" disabled={busy || wrongDraft || !input.trim()}>
-          Send
-        </Button>
+        {busy
+          ? <Button type="button" onClick={() => stopper.current?.abort()}><Square aria-hidden="true" /> Stop</Button>
+          : <Button type="submit" variant="primary" disabled={wrongDraft || !input.trim()}>Send</Button>}
       </form>
     </div>
   );

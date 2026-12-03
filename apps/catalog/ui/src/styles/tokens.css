@@ -71,6 +71,11 @@
   --radius-md: 4px;
   --radius-lg: 12px;
   --radius-pill: 999px;
+
+  /* Motion: the thinking indicator. Reduced motion turns these animations off. */
+  --motion-pulse: 1.4s;
+  --motion-shimmer: 2.2s;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --control-h: 32px;
   --control-h-sm: 28px;
   --icon: 16px;
