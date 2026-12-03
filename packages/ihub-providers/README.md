@@ -60,13 +60,18 @@ and replay checked-in JSON fixtures.
 
 Responses requests send the supplied history as `input` with `store: false`
 and request `reasoning.encrypted_content`. Generation options follow model
-defaults. Responses tools use flattened function definitions and preserve
+defaults, with one opt-in: `OPENAI_REASONING_SUMMARY` (`auto`, `concise` or
+`detailed`) sends `reasoning.summary` so the model writes summaries of its
+reasoning. Leave it unset for models without reasoning summaries, which reject
+the parameter; any other value raises `ValueError`. Responses tools use flattened function definitions and preserve
 the existing `ToolSpec` schema semantics with `strict: false`, including
 optional fields and arbitrary JSON payloads. `json_output=True` requests
 JSON object output through `text.format`.
 
 The parser collects text parts and function calls from the typed `output`
-array and reads `input_tokens` and `output_tokens`. Tool calls use `call_id`
+array and reads `input_tokens` and `output_tokens`. The `summary_text` parts
+of reasoning items become `Message.reasoning`, which callers may show while a
+run works; replay never reads it. Tool calls use `call_id`
 as their neutral ID. Tool results become `function_call_output` items.
 Refusals and content filtering raise `ContentFilterError`. Incomplete
 responses caused by output limits raise `ResponseFormatError`. The parser

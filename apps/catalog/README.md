@@ -249,6 +249,26 @@ the current workbench SQL in model context and logs provider exceptions while
 returning a short category and recovery advice to the panel.
 [SQL evidence walkthrough](../../docs/azure_sql_workspace.md#discuss-a-workbench-finding)
 
+While a turn runs, the panel shows what the assistant is doing: the current
+step with its elapsed time, expandable into the steps taken so far, the notes
+the model wrote beside its tool calls and, with `OPENAI_REASONING_SUMMARY`, its
+reasoning summaries. The finished turn keeps a collapsed "Thought for 12s"
+summary above its reply. **Stop** ends the turn before its next model or tool
+call; proposals and owner questions already created stay for review. Verify /
+ask shows the answer's stages the same way.
+
+`POST /api/assistant` and `POST /api/ask` stream this progress as Server-Sent
+Events when the request sends `Accept: text/event-stream`
+(`catalog_api.streaming`): `progress` events with the payloads described in the
+[semantic guide](../../packages/ihub-semantic/README.md#answering-a-question),
+then one `result` event with the JSON body, or one `error` event with the
+`status` and `detail` the JSON route would answer with. Errors found before
+the run starts, such as a role refusal, return as ordinary JSON errors. Other
+requests get plain JSON. Closing the stream stops an assistant turn at its
+next step; a call already in flight finishes first. Proxies in front of the
+app must not buffer `text/event-stream` responses; the app sends
+`X-Accel-Buffering: no` and `Cache-Control: no-store`.
+
 ## Model selection and startup
 
 FastAPI's lifespan creates the services in `catalog_api.wiring.open_services`.
@@ -262,6 +282,7 @@ The offline path builds neither HTTP pools nor vector files.
 | `IHUB_CHAT_MODEL` | Selects a generation entry point and model. `openai:model` uses Responses and `anthropic:model` uses Messages. |
 | `IHUB_EMBEDDING_MODEL` | Selects a separate embedder, e.g. `openai:deployment` or `metiq:model`. |
 | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | API root, including the version path, and credential for OpenAI Responses or embeddings. The root defaults to `https://api.openai.com/v1`. |
+| `OPENAI_REASONING_SUMMARY` | Optional `auto`, `concise` or `detailed`. Asks the model for reasoning summaries, shown while the assistant and the planner work. Leave unset for models without reasoning summaries; they reject the parameter. |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Messages API root and credential. |
 | `IHUB_TELEMETRY`, `IHUB_CAPTURE_CONTENT` | `noop` by default. `logging` emits JSON on the Uvicorn error logger. `true` explicitly enables request and response capture. |
 | `IHUB_MAX_CONCURRENCY`, `IHUB_HTTP_TIMEOUT` | Shared in-process call limit (8) and HTTP timeout in seconds (90). The request retry budget also bounds attempts. |
@@ -316,6 +337,8 @@ results use the response's `call_id`. Output usage informs their retained-token 
 Enabling `IHUB_CAPTURE_CONTENT=true` includes these items in captured telemetry.
 The UI supplies text history on later HTTP requests. Each request assembles
 fresh catalog context and preserves complete output through its own tool loop.
+With `OPENAI_REASONING_SUMMARY` set, requests add `reasoning.summary` and the
+codec reads the summaries into `Message.reasoning` for display.
 
 Set `IHUB_MODEL_PROFILES_FILE` to a JSON file keyed by the exact chat or embedding model ID to configure
 its context window, output reserve, encoding, initial margin, native counting and prices. The default

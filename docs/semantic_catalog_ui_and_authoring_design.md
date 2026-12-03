@@ -595,6 +595,16 @@ includes it in the recorded response. Across HTTP requests, the UI sends text
 history and the server assembles fresh catalog context.
 [Provider state ownership](../packages/ihub-providers/README.md#openai-conversation-state)
 
+A turn shows its work while it runs. The panel streams the turn as Server-Sent
+Events: a pulsing indicator names the current step ("Searching the catalog ·
+license status") with the elapsed time, and expands to the steps so far, the
+notes the model wrote beside its tool calls and, when
+`OPENAI_REASONING_SUMMARY` is set, the provider's reasoning summaries. Only
+summaries are shown; raw reasoning stays encrypted. The finished turn keeps a
+collapsed "Thought for 12s · 3 steps" summary above its reply. **Stop** closes
+the stream and the loop stops before its next model or tool call, keeping
+proposals already saved. [Progress events](../packages/ihub-semantic/README.md#answering-a-question)
+
 The query planner requests JSON-object output through Responses `text.format`.
 Function definitions use `strict: false` to preserve the existing optional and
 arbitrary-object schemas. Refusals and incomplete responses enter the current

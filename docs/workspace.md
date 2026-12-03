@@ -110,6 +110,11 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    The OpenAI Responses codec sends this history as ordered input items with
    `store: false`. It uses function `call_id` values to connect calls and
    results. The UI supplies text history when starting another HTTP request.
+   The panel asks for `text/event-stream`, so `catalog_api.streaming` runs the
+   turn in its own thread under `progress.listen` and sends each step, note and
+   reasoning summary as it happens, then the result. Closing the stream (the
+   panel's **Stop**) sets the listener's cancel flag, and the loop stops before
+   its next model or tool call.
 4. UI edits, YAML imports, SQL extraction and assistant proposals meet in
    `store.add_proposal`. The UI's YAML and JSON views first dry-run each edit
    through `POST /api/yaml/validate`, which reports parse errors and model
@@ -134,7 +139,8 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    source. The API returns the results, their interpretation steps and how the
    question was routed. With `trace: true`, developers and reviewers also get
    `tracing.py`'s record of timed steps, retrieval candidates, planner context
-   and usage; it is not stored.
+   and usage; it is not stored. Verify / ask streams the same steps by name
+   while the answer runs, for every role.
 
 ### Follow a Knowledge Studio edit
 

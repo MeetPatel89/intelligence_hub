@@ -162,6 +162,19 @@ them.
 spans, every retrieval candidate, what the planner model saw and returned, and
 the run's usage. It does nothing otherwise and nothing is stored.
 
+`progress.py` reports a run to a person waiting on it, as it happens. Inside
+`progress.listen(callback, cancelled)` each step sends
+`{"type": "step", "id", "state": "start", "label", "depth", "detail"?}` and,
+when it ends, the same `id` with `state` `done`, `error` or `stopped` and
+`duration_ms`. Text the model writes while working arrives as
+`{"type": "thought", "source": "note" | "reasoning", "text"}`. Trace spans
+report their names only, never their details, so answer stages are safe to
+show any role. The modeling assistant reports context gathering, each model
+call ("Thinking") and each tool with a label from `assistant.TOOL_LABELS` and
+its distinguishing argument. Setting `cancelled` makes the assistant stop
+before its next model or tool call with `stop_reason: "stopped"`, keeping
+proposals already saved. Without a listener these calls do nothing.
+
 ## Typed contract
 
 `semantic_query.py` defines what an agent may ask for. Its `SemanticQuery` is

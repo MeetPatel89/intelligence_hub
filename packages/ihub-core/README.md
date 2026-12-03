@@ -23,6 +23,10 @@ encrypted reasoning and tool calls in their original order. Treat this data
 as model response content when choosing where to persist or log it.
 It is omitted from message reprs.
 
+`Message.reasoning` holds reasoning summaries a provider wrote, as plain text
+for display. It is empty unless the codec was asked for summaries, and replay
+uses `provider_data`, never this field.
+
 For Responses, `ToolCall.id` carries the wire `call_id`. Pass that value in
 `Message.from_text("tool", result, tool_call_id=call.id)` after executing
 the tool. Append the original assistant message before its tool results so
