@@ -280,6 +280,13 @@ database-discovery failure also verifies HTTP 503 guidance and a successful
 retry. These checks use fake credentials and failures. Actual tenant sign-in,
 network access and database grants require a live connection check.
 
+Technical catalog row counts come from `row_counts()` on the source adapter, not from
+discovery: one `sys.partitions` query on Azure SQL, shown as `~N` with an "Estimated from
+database statistics" tooltip, and exact counts within a 2 s budget on SQLite. A count that
+is unavailable shows as "—" without failing the table list. Other callers of
+`db.source_schema()`, such as health, validation, sampling, extraction and search, read
+structure only. See the [semantic library guide](../packages/ihub-semantic/README.md).
+
 Technical catalog exposes `useLoad`'s fourth return value as a persistent error
 alert with a retry action. Keep failed source loading distinct from an empty
 schema. The source label describes the configured source and does not assert

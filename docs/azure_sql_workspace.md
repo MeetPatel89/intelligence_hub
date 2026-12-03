@@ -102,6 +102,11 @@ when sign-in or source access fails. After fixing the connection or renewing
 sign-in, use **Retry connection** to reload the tables. An empty table list is
 shown only after a successful discovery that found no tables in the schema.
 
+Row counts on this page are estimates, shown as `~N`. They come from one query on
+`sys.partitions` for the configured schema rather than a `COUNT(*)` per table, so a large
+database lists quickly and the login needs no permission beyond reading the tables. The
+figure can lag recent loads. **Profile** on a column returns an exact row count for that table.
+
 ## Open the empty workspace
 
 Build the frontend if needed, then start the backend.

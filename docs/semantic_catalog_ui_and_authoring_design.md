@@ -651,7 +651,7 @@ Rules:
 | `sample_values(column, n)` | Read (bounded source query) | Reads the named column through the configured source connection |
 | `profile_column(column)` | Read (bounded) | Null rate, distinct count, top values |
 | `check_cardinality(left, right, match_pairs)` | Read (bounded) | Uniqueness per side, match rate, distribution |
-| `list_source_tables`, `describe_table(table)` | Read | Discover table names, dataset mappings, row counts, columns and keys |
+| `list_source_tables`, `describe_table(table)` | Read | Discover table names, dataset mappings, row counts (estimated from database statistics on Azure SQL), columns and keys |
 | `parse_reference_query` | Read | Defaults to the workbench query and dialect, then the source dialect. Returns evidence and indexed options scoped to the active domain. |
 | `apply_extraction_option(finding_id, title, option_index)` | Stages proposals | Re-extracts against the latest draft, checks the option and records a confirming role. Explain mode refuses this action. |
 | `run_question(question)` | Read (bounded) | Runs a business question against the selected draft or published model |

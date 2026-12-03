@@ -43,6 +43,19 @@ names the other fields that tell them apart, and whether one alone completes the
 source column type to an Ossie datatype. `technical.tables()` and
 `technical.columns(table)` attach it to each column; `columns` reads metadata only.
 
+The source adapter's `discover()` and `metadata(names)` read structure only and never
+count rows, so `db.source_schema()` stays cheap for callers that need names or columns.
+Each kind of metadata is reflected for the whole schema in one batch where the dialect
+supports it. `row_counts()` returns `{table: rows}` in a separate call; a table left out
+has no known count. Azure SQL reads the rows the engine records in `sys.partitions` (heap
+or clustered index, summed over partitions) in one query that needs no grant beyond seeing
+the table, and sets `row_counts_estimated`. The figure can lag in-flight changes. SQLite
+keeps no row statistics, so it counts exactly within a shared `ROW_COUNT_BUDGET_S` (2 s)
+and leaves the remaining tables out once the budget is spent. Only `technical.tables()`
+attaches `row_count` (or `None`) and `row_count_estimated`. A failed count leaves the
+counts empty instead of failing the listing. `COUNT(*)` evidence in extraction counts its
+one table within the query budget, so it is always exact.
+
 The source adapter's `foreign_keys()` (or `db.source_foreign_keys()`) lists
 declared foreign keys with one entry per constraint:
 `{name, table, columns, ref_table, ref_columns, unique}`, with columns in
@@ -198,6 +211,7 @@ source cannot be discovered.
   confirmation when the extractor specifies no role. Explain mode refuses
   this tool. Follow-up turns begin with fresh workbench context.
 - `list_source_tables` returns names, row counts and dataset mappings.
+  `row_count_estimated` marks a count read from database statistics.
   `describe_table` returns discovered columns, keys and references for one
   table. For paged results, pass `next_offset` back as `offset`.
 
