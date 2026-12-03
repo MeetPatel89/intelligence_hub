@@ -30,6 +30,7 @@ from ihub_semantic.runtime import ask, ask_query, example_from_answer, impact, r
 from ihub_semantic.validation import validate, validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
+from . import streaming
 from .wiring import open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .studio import describe_object, router as studio_router
@@ -1017,10 +1018,11 @@ class AskIn(BaseModel):
 
 
 @app.post("/api/ask")
-def run_ask(body: AskIn, user=Depends(current_user)):
+def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
     """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
     shown in the interpretation and never stored. trace returns, for developers and reviewers, the timed
-    steps, what retrieval ranked, what the planner model saw and the usage of this answer; it is not stored."""
+    steps, what retrieval ranked, what the planner model saw and the usage of this answer; it is not stored.
+    With `Accept: text/event-stream` the answer's stages stream by name as they run (see streaming)."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     model = store.get_model(body.cs_id)
@@ -1028,18 +1030,21 @@ def run_ask(body: AskIn, user=Depends(current_user)):
     # Developers and reviewers testing a change set can run its draft verified queries, marked unapproved.
     drafts = bool(body.cs_id) and developer
     chosen = "llm" if body.use_llm else body.planner if developer else "auto"
-    with ExitStack() as stack:
-        trace = stack.enter_context(tracing.collect()) if body.trace and developer else None
-        meter = stack.enter_context(accounting.run("planner", author=user["name"], domain=body.domain))
-        if body.query is not None:
-            result = ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
-        else:
-            result = ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
-                         overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
-                         verified_query=body.verified_query, route=body.route, drafts=drafts)
-        if trace is not None:
-            result["trace"] = tracing.export(trace, meter.summary())
-    return result
+
+    def answer():
+        with ExitStack() as stack:
+            trace = stack.enter_context(tracing.collect()) if body.trace and developer else None
+            meter = stack.enter_context(accounting.run("planner", author=user["name"], domain=body.domain))
+            if body.query is not None:
+                result = ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
+            else:
+                result = ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
+                             overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
+                             verified_query=body.verified_query, route=body.route, drafts=drafts)
+            if trace is not None:
+                result["trace"] = tracing.export(trace, meter.summary())
+        return result
+    return streaming.respond(request, answer)
 
 
 @app.get("/api/examples/run")
@@ -1129,9 +1134,12 @@ class ChatIn(BaseModel):
 
 
 @app.post("/api/assistant")
-def chat(body: ChatIn, user=Depends(editor)):
-    return assistant.chat(body.messages, body.selection, body.cs_id, user, body.mode,
-                          body.workbench.model_dump(exclude_none=True) if body.workbench else None)
+def chat(body: ChatIn, request: Request, user=Depends(editor)):
+    """One assistant turn. With `Accept: text/event-stream` its steps and notes stream as it works, and
+    closing the stream stops the turn at its next step (see streaming)."""
+    workbench = body.workbench.model_dump(exclude_none=True) if body.workbench else None
+    return streaming.respond(request, lambda: assistant.chat(body.messages, body.selection, body.cs_id, user,
+                                                             body.mode, workbench))
 
 
 @app.post("/api/assistant/context")
