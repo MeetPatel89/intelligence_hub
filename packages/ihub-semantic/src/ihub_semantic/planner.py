@@ -13,7 +13,7 @@ import re
 
 from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
-from . import accounting, ai, refs, tracing
+from . import accounting, ai, progress, refs, tracing
 from .budgets import BudgetStop
 from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
@@ -263,7 +263,10 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     with accounting.run("planner", domain=domain_id) as meter:
         for attempt in range(2):
             with tracing.span("Model call", attempt=attempt + 1):
-                text = meter.complete(ChatRequest(tuple(messages), json_output=True)).message.text
+                reply = meter.complete(ChatRequest(tuple(messages), json_output=True)).message
+                for summary in reply.reasoning:
+                    progress.thought(summary, "reasoning")
+                text = reply.text
             try:
                 query = _validated(question, model, text)
             except (ValueError, TypeError, KeyError, PlanError) as exc:

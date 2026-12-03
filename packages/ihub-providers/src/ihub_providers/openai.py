@@ -38,7 +38,8 @@ def _bind(codec, env):
 
 
 def chat_model(model, env=None):
-    return _bind(OpenAIResponsesCodec(model), env)
+    summary = (os.environ if env is None else env).get("OPENAI_REASONING_SUMMARY") or None
+    return _bind(OpenAIResponsesCodec(model, reasoning_summary=summary), env)
 
 
 def embedder(model, env=None):

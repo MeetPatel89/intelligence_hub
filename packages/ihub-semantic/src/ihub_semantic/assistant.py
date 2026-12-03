@@ -463,6 +463,8 @@ def _llm_loop(account, built, ctx, mode):
         progress.check()
         with progress.step("Thinking"):
             message = window.complete()
+        for summary in message.reasoning:
+            progress.thought(summary, "reasoning")
         if not message.tool_calls:
             return message.text
         progress.thought(message.text, "note")

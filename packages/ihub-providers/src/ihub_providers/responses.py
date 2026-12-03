@@ -8,6 +8,7 @@ from ihub_core import (
 from .codec import HttpCall, HttpResult, http_error
 
 NAMESPACE = "openai.responses"
+REASONING_SUMMARIES = ("auto", "concise", "detailed")
 
 
 def _input_items(message: Message) -> list[dict]:
@@ -29,8 +30,11 @@ class OpenAIResponsesCodec:
     capabilities = ChatCapabilities(tools=True, json_output=True)
     error = staticmethod(http_error)
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, reasoning_summary: str | None = None):
+        if reasoning_summary is not None and reasoning_summary not in REASONING_SUMMARIES:
+            raise ValueError(f"OPENAI_REASONING_SUMMARY must be one of {', '.join(REASONING_SUMMARIES)}")
         self.model = model
+        self.reasoning_summary = reasoning_summary
 
     def estimate(self, request, counter):
         return counter.estimate(self, request, "input")
@@ -54,6 +58,8 @@ class OpenAIResponsesCodec:
             "store": False,
             "include": ["reasoning.encrypted_content"],
         }
+        if self.reasoning_summary:
+            body["reasoning"] = {"summary": self.reasoning_summary}
         if request.tools:
             # ToolSpec permits optional fields and arbitrary JSON objects in existing schemas.
             body["tools"] = [{"type": "function", "name": tool.name, "description": tool.description,
@@ -77,7 +83,7 @@ class OpenAIResponsesCodec:
         output = body["output"]
         if not isinstance(output, list):
             raise ResponseFormatError("Expected a list of response output items")
-        parts, calls = [], []
+        parts, calls, reasoning = [], [], []
         for item in output:
             kind = item["type"]
             if kind == "message":
@@ -94,9 +100,13 @@ class OpenAIResponsesCodec:
                 if not all(isinstance(value, str) for value in values):
                     raise ResponseFormatError("Invalid function call")
                 calls.append(ToolCall(*values))
-            elif kind != "reasoning":
+            elif kind == "reasoning":
+                reasoning.extend(part["text"] for part in item.get("summary") or ()
+                                 if part.get("type") == "summary_text" and isinstance(part.get("text"), str))
+            else:
                 raise ResponseFormatError("Unsupported response output item")
         if not parts and not calls:
             raise ResponseFormatError("Missing assistant text or tool calls")
-        message = Message("assistant", tuple(parts), tuple(calls), provider_data={NAMESPACE: output})
+        message = Message("assistant", tuple(parts), tuple(calls), provider_data={NAMESPACE: output},
+                          reasoning=tuple(reasoning))
         return ChatResponse(message, self.usage(body))

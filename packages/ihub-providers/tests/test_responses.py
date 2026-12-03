@@ -28,6 +28,7 @@ def test_responses_stateless_tool_loop_sync_and_async():
         assert body["store"] is False
         assert body["include"] == ["reasoning.encrypted_content"]
         assert "temperature" not in body and "messages" not in body and "previous_response_id" not in body
+        assert "reasoning" not in body  # Summaries are opt-in: some models reject the parameter.
         assert body["tools"] == [{"type": "function", "name": tool.name, "description": tool.description,
                                   "parameters": tool.parameters, "strict": False}]
         requests.append(body)
@@ -42,6 +43,7 @@ def test_responses_stateless_tool_loop_sync_and_async():
     assert [call.id for call in reply.message.tool_calls] == ["call_1", "call_2"]
     assert [call.parse_arguments() for call in reply.message.tool_calls] == [{"id": 1}, {"id": 2}]
     assert "fixture-opaque-reasoning" not in repr(reply.message)
+    assert reply.message.reasoning == ()
     followup = ChatRequest((*request.messages, reply.message,
                             Message.from_text("tool", "one", tool_call_id="call_1"),
                             Message.from_text("tool", "two", tool_call_id="call_2")), request.tools)
@@ -120,4 +122,27 @@ def test_responses_failed_server_error_retries():
     client = create_chat_model("openai:example", env={}, transport=transport, retry=RetryPolicy(base_delay=0))
     assert client.complete(ChatRequest((Message.from_text("user", "Hi"),))).message.text == "Found both records."
     assert calls == 2
+    transport.close()
+
+
+def test_responses_reasoning_summaries_are_requested_on_opt_in_and_shown_apart_from_replay():
+    output = [{"type": "reasoning", "id": "rs_1", "encrypted_content": "fixture-opaque-reasoning", "summary": [
+                  {"type": "summary_text", "text": "**Finding the table**\n\nThe licenses dataset fits."},
+                  {"type": "summary_text", "text": "Checking the status codes next."}]},
+              {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Done."}]}]
+    bodies = []
+
+    def handle(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"status": "completed", "output": output, "usage": {}})
+
+    transport = HttpTransport(transport=httpx.MockTransport(handle))
+    env = {"OPENAI_REASONING_SUMMARY": "auto"}
+    client = create_chat_model("openai:example", env=env, transport=transport)
+    reply = client.complete(ChatRequest((Message.from_text("user", "Hi"),)))
+    assert bodies[0]["reasoning"] == {"summary": "auto"}
+    assert reply.message.reasoning == ("**Finding the table**\n\nThe licenses dataset fits.", "Checking the status codes next.")
+    assert reply.message.provider_data["openai.responses"] == output  # Replay is unchanged.
+    with pytest.raises(ValueError, match="OPENAI_REASONING_SUMMARY"):
+        create_chat_model("openai:example", env={"OPENAI_REASONING_SUMMARY": "verbose"}, transport=transport)
     transport.close()

@@ -44,6 +44,8 @@ class Message:
     tool_calls: tuple[ToolCall, ...] = ()
     tool_call_id: str | None = None
     provider_data: dict[str, Any] = field(default_factory=dict, repr=False)
+    # Summaries of the model's reasoning written by the provider, for display only. Replay uses provider_data.
+    reasoning: tuple[str, ...] = ()
 
     @classmethod
     def from_text(cls, role: Role, text: str, *, tool_call_id: str | None = None):

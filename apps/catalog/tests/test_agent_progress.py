@@ -44,6 +44,17 @@ def test_a_tool_turn_reports_context_thinking_notes_and_tools_in_order():
     assert not any(e["type"] == "thought" and "one row per license line" in e["text"] for e in events)
 
 
+def test_reasoning_summaries_are_reported_beside_the_notes():
+    fake = FakeChatModel([
+        ChatResponse(Message("assistant", (TextPart("Reading it now."),), (GET_LICENSES,),
+                             reasoning=("The licenses dataset answers this.",))),
+        ChatResponse(Message.from_text("assistant", "One row per license line.")),
+    ])
+    _, events = turn(fake)
+    thoughts = [(e["source"], e["text"]) for e in events if e["type"] == "thought"]
+    assert thoughts == [("reasoning", "The licenses dataset answers this."), ("note", "Reading it now.")]
+
+
 def test_a_failing_tool_ends_its_step_as_an_error():
     fake = FakeChatModel([
         ChatResponse(Message("assistant", tool_calls=(ToolCall("t", "describe_table", '{"table":"NOPE"}'),))),
