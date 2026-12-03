@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useApp } from "../state";
 import { ResultTable, USE_LABEL, USE_TECH, refLabel } from "../components";
 import { TracePanel } from "../trace";
+import { Activity, useActivity } from "../activity";
 
 const stored = (key: string, fallback: string) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
 const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Kept for this page only. */ } };
@@ -65,6 +66,7 @@ export function Verify() {
       ...(missing.length ? [{ ref, kind: "warn", text: `${missing.join(", ")} not certified` }] : []),
     ];
   });
+  const activity = useActivity();
   const relOf = (s: any) => {
     const m = /^relationship:(.+)$/.exec(s.element || "");
     return m ? model.elements.relationship?.[m[1]] || null : null;
@@ -72,15 +74,17 @@ export function Verify() {
 
   const run = async (q = question, ov = overrides, dimension?: string, choice = pick) => {
     setBusy(true);
+    activity.start();
     try {
-      setRes(await api.post("/api/ask", {
+      setRes(await api.stream("/api/ask", {
         question: q, cs_id: target === "draft" ? csId : null, domain: domainId,
         ...(developer ? { planner, trace: tracing } : {}),
         parameters, dimension, overrides: Object.entries(ov).map(([element, o]) => ({ element, ...o })), ...choice,
-      }));
+      }, { onEvent: activity.onEvent }));
     } catch (e: any) {
       toast(e.message, "err");
     } finally {
+      activity.finish();
       setBusy(false);
     }
   };
@@ -150,8 +154,9 @@ export function Verify() {
           <label className="check"><input type="checkbox" checked={tracing}
             onChange={e => { setTracing(e.target.checked); store("verify.trace", e.target.checked ? "1" : "0"); }} /> Trace</label>
         </>}
-        <Button type="submit" variant="primary" disabled={busy}>{busy ? "…" : "Ask"}</Button>
+        <Button type="submit" variant="primary" disabled={busy}>Ask</Button>
       </form>
+      {busy && <div className="card ask-activity"><Activity run={activity.run} live /></div>}
       <div className="chips">
         {examples.map((q: string) => (
           <Button key={q} className="chip" onClick={() => { setQuestion(q); setOverrides({}); setPick({}); run(q, {}, undefined, {}); }}>{q}</Button>
