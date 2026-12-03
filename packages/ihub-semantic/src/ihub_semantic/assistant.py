@@ -93,7 +93,7 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
          "dataset": {"type": "string"}, "target": {"type": "string"},
          "match": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}},
          "required": ["dataset", "target", "match"]}},
-    {"name": "list_source_tables", "description": "List discovered tables, row counts and mapped datasets.",
+    {"name": "list_source_tables", "description": "List discovered tables, row counts and mapped datasets. row_count_estimated marks a count read from database statistics, which can lag recent changes.",
      "parameters": {"type": "object", "properties": {"offset": OFFSET}}},
     {"name": "describe_table", "description": "Get a source table's columns, primary key and foreign key references.",
      "parameters": {"type": "object", "properties": {"table": {"type": "string"}, "offset": OFFSET}, "required": ["table"]}},
@@ -278,7 +278,7 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
         if name == "check_cardinality":
             return technical.dataset_match_stats(m, args["dataset"], args["target"], [tuple(p) for p in args["match"]])
         if name == "list_source_tables":
-            return _page("tables", [{k: t[k] for k in ("name", "row_count", "dataset")} for t in technical.tables(m, ctx.domain)],
+            return _page("tables", [{k: t[k] for k in ("name", "row_count", "row_count_estimated", "dataset")} for t in technical.tables(m, ctx.domain)],
                          args.get("offset", 0), ctx.limits.tool_result_bytes)
         if name == "describe_table":
             name_requested = args["table"]
@@ -288,7 +288,7 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
             if not table:
                 raise ValueError("Unknown source table. Use list_source_tables to find its name.")
             return _page("columns", table["columns"], args.get("offset", 0), ctx.limits.tool_result_bytes,
-                         **{k: table[k] for k in ("name", "row_count", "dataset", "foreign_keys")})
+                         **{k: table[k] for k in ("name", "row_count", "row_count_estimated", "dataset", "foreign_keys")})
         if name == "parse_reference_query":
             return _parse_query(args, ctx, m)
         if name == "apply_extraction_option":

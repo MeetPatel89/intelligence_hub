@@ -136,7 +136,8 @@ def test_discovery_tools_list_and_describe_without_exposing_source_rows():
     out = turn(fake, "Explain the source tables")
     tables, details, missing = [entry["result"] for entry in out["tool_log"]]
     assert any(t["dataset"] == "licenses" and t["row_count"] for t in tables["tables"])
-    assert details["dataset"] == "licenses" and details["name"] == "PRODUCER_LICENSES"
+    assert all(t["row_count_estimated"] is False for t in tables["tables"])  # SQLite counts exactly
+    assert details["dataset"] == "licenses" and details["name"] == "PRODUCER_LICENSES" and details["row_count"]
     assert any(c["pk"] for c in details["columns"])
     assert "foreign_keys" in details and "rows" not in details
     assert "Unknown source table" in missing["error"]
