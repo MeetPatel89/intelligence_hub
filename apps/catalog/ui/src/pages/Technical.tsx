@@ -7,6 +7,10 @@ import { DomainNotice, ResultTable } from "../components";
 
 const TABS = ["Columns", "Sample data"];
 const count = (n: unknown) => (typeof n === "number" ? n.toLocaleString() : "—");
+// Large sources report the row count their engine records rather than counting rows; mark those as estimates.
+const ESTIMATED = "Estimated from database statistics";
+const rows = (t: any) => (t.row_count_estimated ? `~${count(t.row_count)}` : count(t.row_count));
+const rowsLabel = (t: any) => `${t.row_count_estimated ? "about " : ""}${count(t.row_count)} rows`;
 // Collation is storage detail; keep it in the tooltip so the type column stays scannable.
 const shortType = (type: string) => type.replace(/\s+COLLATE\s+\S+/i, "");
 
@@ -104,7 +108,8 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
                     <span className="mono catalog-item-name" title={x.name}>{x.name}</span>
                     {x.draft ? <span className="dot" role="img" aria-label={`Draft dataset ${x.dataset}`} title="Draft dataset, not yet published" />
                       : x.dataset && <Check className="catalog-item-published" role="img" aria-label={`Published as ${x.dataset}`} />}
-                    <span className="catalog-item-count" aria-label={`${count(x.row_count)} rows`}>{count(x.row_count)}</span>
+                    <span className="catalog-item-count" aria-label={rowsLabel(x)}
+                      title={x.row_count_estimated ? ESTIMATED : undefined}>{rows(x)}</span>
                   </button>
                 </li>
               ))}
@@ -117,7 +122,9 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
               <header className="catalog-detail-header">
                 <div className="grow">
                   <h2 className="mono">{t.name}</h2>
-                  <div className="muted small">{count(t.row_count)} rows · {t.columns.length} columns</div>
+                  <div className="muted small">
+                    <span title={t.row_count_estimated ? ESTIMATED : undefined}>{rows(t)} rows</span> · {t.columns.length} columns
+                  </div>
                 </div>
                 {t.draft
                   ? <span className="small catalog-published"><span className="dot" aria-hidden="true" />Draft dataset <Link path={`datasets/${t.dataset}`}>{t.dataset}</Link> in {csId}</span>
