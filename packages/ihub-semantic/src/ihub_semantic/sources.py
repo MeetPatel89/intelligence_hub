@@ -13,6 +13,7 @@ import sqlite3
 import time
 
 import sqlalchemy as sa
+from sqlalchemy.engine.reflection import ObjectKind
 from sqlalchemy.pool import NullPool
 import sqlglot
 from sqlglot import exp
@@ -270,12 +271,20 @@ class SqlSource:
                     server, database = conn.exec_driver_sql("SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')), DB_NAME()").one()
                     location = f"{server}/{database}/{self.schema}"
                 source_id = hashlib.sha256(location.encode()).hexdigest()
-            for name in sorted(physical | views):
-                if names is not None and name.casefold() not in names:
-                    continue
-                cols = ins.get_columns(name, schema=self.schema)
-                pk = ins.get_pk_constraint(name, schema=self.schema)["constrained_columns"]
-                fks = ins.get_foreign_keys(name, schema=self.schema)
+            wanted = sorted(n for n in physical | views if names is None or n.casefold() in names)
+            if not wanted:
+                return []
+            # One catalog query per kind of metadata for the whole schema, not three per table. Dialects without
+            # a batched implementation (SQLite) fall back to their own per-table loop.
+            scope = dict(schema=self.schema, filter_names=wanted,
+                         kind=ObjectKind.ANY if views else ObjectKind.TABLE)
+            columns = {t: v for (_, t), v in ins.get_multi_columns(**scope).items()}
+            pks = {t: v for (_, t), v in ins.get_multi_pk_constraint(**scope).items()}
+            references = {t: v for (_, t), v in ins.get_multi_foreign_keys(**scope).items()}
+            for name in wanted:
+                cols = columns.get(name, [])
+                pk = (pks.get(name) or {}).get("constrained_columns") or []
+                fks = references.get(name, [])
                 tables.append({"name": name,
                                "columns": [{"name": c["name"], "type": str(c["type"]), "nullable": c["nullable"],
                                             "pk": c["name"] in pk} for c in cols],

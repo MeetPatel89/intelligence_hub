@@ -67,3 +67,11 @@ def test_estimated_flag_follows_the_source(source, monkeypatch):
     listed = {t["name"]: t for t in technical.tables()}
     assert (listed["CUSTOMERS"]["row_count"], listed["CUSTOMERS"]["row_count_estimated"]) == (3, True)
     assert (listed["ORDERS"]["row_count"], listed["ORDERS"]["row_count_estimated"]) == (None, False)
+
+
+def test_metadata_reflects_named_views_and_tables_together(source):
+    found = {t["name"]: t for t in source.metadata({"big_customers", "orders", "missing"})}
+    assert {n: t["asset_type"] for n, t in found.items()} == {"BIG_CUSTOMERS": "view", "ORDERS": "table"}
+    assert [c["name"] for c in found["BIG_CUSTOMERS"]["columns"]] == ["CUSTOMER_ID", "NAME"]
+    assert found["ORDERS"]["foreign_keys"] == [{"column": "CUSTOMER_ID", "ref_table": "CUSTOMERS", "ref_column": "CUSTOMER_ID"}]
+    assert source.metadata({"missing"}) == []
