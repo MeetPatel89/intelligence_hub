@@ -53,7 +53,7 @@ def test_foreign_keys_keep_each_constraint_whole(source):
 
 def test_discovery_output_and_its_signature_are_unchanged(source):
     orders = source.metadata({"ORDERS"})[0]
-    assert set(orders) == {"name", "row_count", "columns", "foreign_keys", "source_id", "asset_type"}
+    assert set(orders) == {"name", "columns", "foreign_keys", "source_id", "asset_type"}
     assert {k["column"] for k in orders["foreign_keys"]} == {"CUSTOMER_ID", "SHIP_TO", "PARENT_ID"}
     assert schema_signature(source.metadata({"ORDERS"})) == schema_signature([orders])
 

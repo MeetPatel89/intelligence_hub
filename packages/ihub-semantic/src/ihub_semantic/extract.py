@@ -443,7 +443,7 @@ class Extractor:
             self.add("warning", f"{t['name']} needs an explicit dataset binding", node=src, severity="warning")
             return
         self.add("dataset", f"{t['name']} is not published yet", node=src, severity="warning",
-                 detail=f"{t['row_count']} rows, {len(t['columns'])} columns. Publishing it lets the rest of this "
+                 detail=f"{len(t['columns'])} columns. Publishing it lets the rest of this "
                         "query be extracted; row meaning and identity still need confirmation.",
                  options=[{"label": "Publish as draft dataset", "needs_confirmation_by": None,
                            "proposals": [{"kind": "dataset", "element_id": ds_id, "base": None, "after": body}]}])
@@ -870,7 +870,8 @@ class Extractor:
                 detail += f" COUNT({column}) excludes NULL. Count rows where {column} is present to match it."
                 total, empty = run_source_query(f"SELECT COUNT(*), COUNT(*) - COUNT(t.{q(name)}) {source}")["rows"][0]
                 return detail, [f"{empty} of {total} dataset rows have {name} empty (NULL) before query filters or joins."]
-            total = run_source_query(f"SELECT COUNT(*) {source}")["rows"][0][0] if where else schema["row_count"]
+            # Evidence must be exact, so count this one table within the query budget rather than use statistics.
+            total = run_source_query(f"SELECT COUNT(*) {source}")["rows"][0][0]
             return detail, [f"COUNT(*) includes all {total} dataset rows before query filters or joins."]
         except QueryRejected:
             return detail, ["The source could not provide row-count evidence for this dataset."]

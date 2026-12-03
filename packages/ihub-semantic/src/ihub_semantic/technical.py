@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from .compiler import dataset_select, q
 from .db import run_source_query, source_schema
 from .sources import active_source
@@ -25,9 +27,18 @@ def datatype(sql_type: str | None) -> str | None:
 def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
     """Source tables, each with the dataset that publishes it in `domain` (any domain when omitted).
 
-    Each column carries its source `type` and the Ossie `datatype` it reads as, the default for fields bound to it."""
+    Each column carries its source `type` and the Ossie `datatype` it reads as, the default for fields bound to it.
+    `row_count` is None when the source cannot say; `row_count_estimated` marks a figure read from engine statistics
+    instead of counted. Counts never fail the listing: tables stay useful without them."""
     out = source_schema()
+    source = active_source()
+    try:
+        counts = source.row_counts()
+    except SQLAlchemyError:
+        counts = {}
     for t in out:
+        t["row_count"] = counts.get(t["name"])
+        t["row_count_estimated"] = source.row_counts_estimated and t["row_count"] is not None
         for c in t["columns"]:
             c["datatype"] = datatype(c.get("type"))
     if model:

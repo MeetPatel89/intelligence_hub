@@ -25,6 +25,7 @@ from . import config
 
 DEFAULT_MAX_ROWS = 1000
 DEFAULT_TIMEOUT_S = 5.0
+ROW_COUNT_BUDGET_S = 2.0  # shared by every exact count when a source keeps no row statistics
 SAMPLE_SCHEMA = "clinvar_sample"
 
 
@@ -187,12 +188,22 @@ class SqlSource:
             result.update(sql=native, params=list(bindings))
         return result
 
+    # True when `row_counts` reads the statistics the engine maintains rather than counting rows.
+    row_counts_estimated = False
+
     def discover(self):
-        return self._discover(None, count=True)
+        """Physical tables of the source schema with their columns and keys. Reads metadata only: no rows are
+        counted, so callers that only need names or columns stay cheap on large databases."""
+        return self._discover(None)
 
     def metadata(self, names: set[str]):
         """Inspect only named tables or views, without reading source records."""
-        return self._discover({n.casefold() for n in names}, count=False) if names else []
+        return self._discover({n.casefold() for n in names}) if names else []
+
+    def row_counts(self) -> dict[str, int]:
+        """Rows per physical table of the source schema. A table left out has no known count.
+        `row_counts_estimated` says whether the numbers come from engine statistics."""
+        return {}
 
     def foreign_keys(self) -> list[dict]:
         """Declared foreign key constraints between tables of the source schema, one entry per constraint.
@@ -244,7 +255,7 @@ class SqlSource:
                     add(table, ix["column_names"])
         return keys
 
-    def _discover(self, names: set[str] | None, *, count: bool):
+    def _discover(self, names: set[str] | None):
         with self.reader.connect() as conn:
             self.prepare_read(conn, DEFAULT_TIMEOUT_S)
             ins = sa.inspect(conn)
@@ -265,9 +276,7 @@ class SqlSource:
                 cols = ins.get_columns(name, schema=self.schema)
                 pk = ins.get_pk_constraint(name, schema=self.schema)["constrained_columns"]
                 fks = ins.get_foreign_keys(name, schema=self.schema)
-                tbl = sa.table(name, schema=self.schema)
-                row_count = conn.scalar(sa.select(sa.func.count()).select_from(tbl)) if count else None
-                tables.append({"name": name, "row_count": row_count,
+                tables.append({"name": name,
                                "columns": [{"name": c["name"], "type": str(c["type"]), "nullable": c["nullable"],
                                             "pk": c["name"] in pk} for c in cols],
                                "foreign_keys": [{"column": a, "ref_table": fk["referred_table"], "ref_column": b}
@@ -298,6 +307,24 @@ class SQLiteSource(SqlSource):
     def prepare_read(self, conn, timeout_s):
         deadline = time.monotonic() + timeout_s
         conn.connection.driver_connection.set_progress_handler(lambda: time.monotonic() > deadline, 10_000)
+
+    def row_counts(self) -> dict[str, int]:
+        """Exact counts: SQLite keeps no row statistics unless ANALYZE has run. All tables share one short
+        budget; once it is spent the remaining tables are left out rather than failing the caller."""
+        counts: dict[str, int] = {}
+        deadline = time.monotonic() + ROW_COUNT_BUDGET_S
+        with self.reader.connect() as conn:
+            self.prepare_read(conn, ROW_COUNT_BUDGET_S)
+            try:
+                for name in sorted(sa.inspect(conn).get_table_names(schema=self.schema)):
+                    # COUNT(*) is one b-tree walk the progress handler cannot interrupt, so check between tables.
+                    if time.monotonic() > deadline:
+                        break
+                    counts[name] = conn.scalar(sa.select(sa.func.count()).select_from(sa.table(name, schema=self.schema)))
+            except sa.exc.OperationalError as exc:
+                if "interrupted" not in str(exc.orig):
+                    raise
+        return counts
 
     def lock_load(self, conn):
         # sqlite3's legacy transaction mode otherwise commits DDL before the inserts.
@@ -368,6 +395,20 @@ class AzureSqlSource(SqlSource):
 
     def prepare_read(self, conn, timeout_s):
         conn.connection.driver_connection.timeout = math.ceil(timeout_s)
+
+    row_counts_estimated = True
+
+    def row_counts(self) -> dict[str, int]:
+        """Rows the engine records per table (heap or clustered index, summed over partitions), in one catalog
+        query. sys.partitions needs no grant beyond seeing the table; the figure can lag in-flight changes."""
+        with self.reader.connect() as conn:
+            self.prepare_read(conn, DEFAULT_TIMEOUT_S)
+            rows = conn.exec_driver_sql(
+                "SELECT t.name, SUM(p.rows) FROM sys.tables AS t "
+                "JOIN sys.schemas AS s ON s.schema_id = t.schema_id "
+                "JOIN sys.partitions AS p ON p.object_id = t.object_id AND p.index_id IN (0, 1) "
+                "WHERE s.name = ? GROUP BY t.name", (self.schema,)).all()
+        return {name: int(n) for name, n in rows}
 
     def lock_load(self, conn):
         conn.exec_driver_sql("""
