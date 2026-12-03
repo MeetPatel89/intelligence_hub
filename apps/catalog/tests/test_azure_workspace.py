@@ -190,6 +190,9 @@ def check_blank_api():
         schema = client.get("/api/technical/tables").json()
         assert len(schema) == 7
         assert all(t["dataset"] is None for t in schema)
+        # Counts come from sys.partitions statistics, which a freshly loaded table reports exactly.
+        assert all(t["row_count_estimated"] for t in schema)
+        assert next(t["row_count"] for t in schema if t["name"] == "PRODUCER_KEY") == 1100
         assert client.get("/api/technical/tables/PRODUCER_KEY/sample").status_code == 200
         assert post("/api/technical/profile", {"table": "PRODUCER_KEY", "column": "PRODUCER_IND_ID"})["distinct"] == 2
         domain = {"name": "my_producers", "label": "My producers", "description": "Created through authoring",
