@@ -1,7 +1,8 @@
 """A developer trace of one answer: timed steps, what retrieval ranked, and what the planner model saw.
 
 Collection is opt-in per request and costs nothing when off: `span` and `add` do nothing unless a
-`collect()` block is active in the current context. Nothing here is stored; the caller returns the trace
+`collect()` block is active in the current context. Each span is also a live progress step (see `progress`),
+reported by name and duration only: its details stay in the developer trace. Nothing here is stored; the caller returns the trace
 with the answer. Model prompts and outputs are capped at TEXT_LIMIT characters each.
 """
 from __future__ import annotations
@@ -10,6 +11,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import perf_counter
+
+from . import progress
 
 TEXT_LIMIT = 20_000
 
@@ -47,10 +50,17 @@ def collect():
 @contextmanager
 def span(name: str, **detail):
     """Time one step. The yielded dict takes details learned during the step."""
-    trace = _current.get()
-    if trace is None:
-        yield {}
-        return
+    with progress.step(name):
+        trace = _current.get()
+        if trace is None:
+            yield {}
+            return
+        with _timed(trace, name, detail) as record:
+            yield record
+
+
+@contextmanager
+def _timed(trace: Trace, name: str, detail: dict):
     record = {"name": name, "start_ms": trace.elapsed_ms(), "duration_ms": None, "depth": trace.depth,
               "status": "ok", "detail": {k: v for k, v in detail.items() if v is not None}}
     trace.spans.append(record)

@@ -16,7 +16,7 @@ from ihub_core import (
     ProviderTimeoutError, RateLimitError, ResponseFormatError, ToolSpec, UnavailableError,
 )
 
-from . import accounting, ai, assistant_context, refs, rename, retrieval, store, technical
+from . import accounting, ai, assistant_context, progress, refs, rename, retrieval, store, technical
 from .assistant_window import AssistantWindow, WRITE_TOOLS
 from .budgets import BudgetStop, payload_bytes
 from .compiler import PlanError
@@ -132,6 +132,38 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
 ])
 
 
+def _arg(*keys):
+    return lambda a: next((a[k] for k in keys if isinstance(a.get(k), str) and a[k].strip()), None)
+
+
+def _joined(*keys, sep="."):
+    return lambda a: sep.join(a[k] for k in keys if isinstance(a.get(k), str) and a[k].strip()) or None
+
+
+# What a person watching the run sees for each tool: a label and the argument that tells calls apart.
+TOOL_LABELS = {
+    "search_catalog": ("Searching the catalog", _arg("query")),
+    "get_element": ("Reading a definition", _arg("ref", "name")),
+    "sample_values": ("Sampling values", _joined("table", "dataset", "column")),
+    "profile_column": ("Profiling a column", _joined("table", "dataset", "column")),
+    "check_cardinality": ("Checking how two datasets match", _joined("dataset", "target", sep=" → ")),
+    "list_source_tables": ("Listing source tables", _arg()),
+    "describe_table": ("Reading a table's structure", _arg("table")),
+    "parse_reference_query": ("Reading the SQL", _arg("title", "question")),
+    "apply_extraction_option": ("Staging a suggestion", _arg("title")),
+    "run_question": ("Trying a question", _arg("question")),
+    "run_query": ("Running a query", _arg()),
+    "propose_change": ("Drafting a change", _arg("summary", "element_id")),
+    "ask_owner": ("Asking an owner", _arg("text")),
+    "get_memory": ("Reading past decisions", _arg("element")),
+}
+
+
+def tool_label(name: str, args: dict) -> tuple[str, str | None]:
+    label, detail = TOOL_LABELS.get(name, (f"Using {name}", _arg()))
+    return label, detail(args if isinstance(args, dict) else {})
+
+
 class Ctx:
     def __init__(self, cs_id: str | None, user: dict, workbench: dict | None = None, *, account=None):
         self.cs_id, self.user = cs_id, user
@@ -145,6 +177,7 @@ class Ctx:
         self.limits = self.account.limits
 
     def check_tool(self):
+        progress.check()
         self.account.check_execution()
         if len(self.log) >= self.limits.max_tool_calls:
             raise BudgetStop("iterations", "The run reached its tool call limit.")
@@ -253,6 +286,15 @@ def _apply_finding(args: dict, ctx: Ctx, model: Model) -> dict:
     ids = [p["id"] for p in out["proposals"]]
     ctx.proposals.extend(ids)
     return {"change_set_id": ctx.cs_id, "proposals": ids}
+
+
+def call_tool(name: str, args: dict, ctx: Ctx) -> dict:
+    """Run a tool as a progress step, so a person watching sees which tool is working and on what."""
+    with progress.step(*tool_label(name, args)) as step:
+        result = run_tool(name, args, ctx)
+        if isinstance(result, dict) and isinstance(result.get("error"), str):
+            step["error"] = result["error"]
+    return result
 
 
 def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
@@ -375,7 +417,8 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
         built = {"budget": {"version": 2, "limit": capacity, "used": 0, "peak": 0, "blocked": False,
                             "compactions": [], "omitted": []}, "sections": [], "retrieval": {}}
         try:
-            built = build_context(selection, cs_id, model, user, messages, workbench)
+            with progress.step("Gathering context"):
+                built = build_context(selection, cs_id, model, user, messages, workbench)
             if mode == "fix" and selection and selection.get("kind") == "correction":
                 use_tools = False
                 reply = draft_fix(selection["id"], ctx)
@@ -417,9 +460,12 @@ def _llm_loop(account, built, ctx, mode):
                          "Shorten the SQL or select a smaller catalog element.")
     window = AssistantWindow(account, built, ctx, TOOL_SPECS)
     while True:
-        message = window.complete()
+        progress.check()
+        with progress.step("Thinking"):
+            message = window.complete()
         if not message.tool_calls:
             return message.text
+        progress.thought(message.text, "note")
         window.exchanges.append(message)
         for call in message.tool_calls:
             ctx.check_tool()
@@ -428,7 +474,7 @@ def _llm_loop(account, built, ctx, mode):
                 if mode == "explain" and call.name in WRITE_TOOLS:
                     result = {"error": "Explain mode is read-only"}
                 else:
-                    result = run_tool(call.name, args, ctx)
+                    result = call_tool(call.name, args, ctx)
             except (ValueError, TypeError) as error:
                 args, result = {}, {"error": str(error)}
             window.result(call, ctx.record_tool(call.name, args, result))
@@ -447,7 +493,7 @@ On the Issues page, "Draft fix" asks me to triage a reported answer and propose 
 
 def _tool(ctx: Ctx, name: str, args: dict) -> dict:
     ctx.check_tool()
-    res = run_tool(name, args, ctx)
+    res = call_tool(name, args, ctx)
     ctx.record_tool(name, args, res)
     return res
 
