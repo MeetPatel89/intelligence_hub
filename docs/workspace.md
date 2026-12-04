@@ -84,6 +84,9 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
 
 ## Follow an authoring request
 
+Follow a query from SQL evidence to two reviewable proposals in
+[How the catalog authoring agent works](authoring_agent.md).
+
 1. The UI under `apps/catalog/ui/src` sends the selected domain, change set,
    user and role to `catalog_api.app`. The API validates input and applies its
    role guard.
