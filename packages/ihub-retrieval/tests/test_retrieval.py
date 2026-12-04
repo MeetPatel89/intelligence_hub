@@ -174,3 +174,15 @@ def test_long_texts_are_cut_for_the_provider_but_keyed_by_their_full_text():
     assert len(embedder.calls[0][0][0]) == 8000
     assert set(vectors(store, embedder)) == {long.fingerprint}
     assert isinstance(next(iter(vectors(store, embedder).values())), VectorRecord)
+
+
+def test_batches_are_bounded_by_count_and_size():
+    from ihub_retrieval import INDEX_BATCH_CHARS
+    store, embedder = Store(), FakeEmbedder(lambda _: (1,), max_batch_size=4)
+    docs = [Document(str(i), "D", f"text {i}") for i in range(10)]
+    index_documents(docs, embedder=embedder, store=store, namespace="default")
+    assert [len(texts) for texts, _ in embedder.calls] == [4, 4, 2]
+    big = [Document(f"b{i}", "B", f"{i}" + "x" * 7999) for i in range(INDEX_BATCH_CHARS // 8000 + 1)]
+    wide = FakeEmbedder(lambda _: (1,), model_id="wide", max_batch_size=2048)
+    index_documents(big, embedder=wide, store=store, namespace="default")
+    assert [len(texts) for texts, _ in wide.calls] == [INDEX_BATCH_CHARS // 8000, 1]

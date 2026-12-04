@@ -25,8 +25,11 @@ _STOP = {"a", "an", "and", "the", "for", "of", "to", "in", "is", "with", "me", "
 
 # Embedding input is cut to this many characters (about 2,000 tokens). The fingerprint still covers the full text.
 MAX_EMBED_CHARS = 8000
-# Index this many texts per provider call at most, so a failure costs little and progress is visible.
-INDEX_BATCH = 64
+# Index at most this many texts, and this many characters (about 100,000 tokens), per provider call.
+INDEX_BATCH = 256
+INDEX_BATCH_CHARS = 400_000
+# Write vectors at least this often (in records) during a pass, which also bounds what is held in memory.
+CHECKPOINT_RECORDS = 2048
 # Shown when a search had documents without a vector and was bounded from embedding them itself.
 PENDING_WARNING = "Search index is still building; some definitions were matched by words only."
 
@@ -167,10 +170,11 @@ def index_documents(documents: Sequence[Document], *, embedder: Embedder, store:
                     should_stop: Callable[[], bool] | None = None) -> IndexResult:
     """Embed every text that has no vector yet. Texts in `skip` are left out.
 
-    Vectors are written every `checkpoint_s` seconds and when the pass ends, also when it fails, so a later pass
-    resumes where this one stopped. A batch the provider rejects as invalid is split until the text at fault is
-    found; that text is reported in `skipped` and the rest are indexed. Rate limits, timeouts, outages and
-    authentication failures stop the pass and propagate."""
+    Texts go to the provider in batches of at most `batch` texts and `INDEX_BATCH_CHARS` characters. Vectors are
+    written every `checkpoint_s` seconds or `CHECKPOINT_RECORDS` vectors, and when the pass ends, also when it
+    fails, so a later pass resumes where this one stopped. A batch the provider rejects as invalid is split until
+    the text at fault is found; that text is reported in `skipped` and the rest are indexed. Rate limits, timeouts,
+    outages and authentication failures stop the pass and propagate."""
     collection = collection_name(namespace, embedder.model_id)
     stored = _stored(store, collection)
     ensured = stored is not None
@@ -209,12 +213,22 @@ def index_documents(documents: Sequence[Document], *, embedder: Embedder, store:
         result.embedded += len(docs)
 
     size = max(1, min(batch, embedder.max_batch_size))
+    batches, current, chars = [], [], 0
+    for doc in todo:
+        length = min(len(doc.text), MAX_EMBED_CHARS)
+        if current and (len(current) >= size or chars + length > INDEX_BATCH_CHARS):
+            batches.append(current)
+            current, chars = [], 0
+        current.append(doc)
+        chars += length
+    if current:
+        batches.append(current)
     try:
-        for start in range(0, len(todo), size):
+        for docs in batches:
             if should_stop and should_stop():
                 break
-            embed(todo[start:start + size])
-            if time.monotonic() - last >= checkpoint_s:
+            embed(docs)
+            if time.monotonic() - last >= checkpoint_s or len(pending) >= CHECKPOINT_RECORDS:
                 flush()
             if on_progress:
                 on_progress(result)

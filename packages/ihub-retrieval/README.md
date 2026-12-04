@@ -16,8 +16,9 @@ the old one, so two callers never overwrite each other's vectors. The first
 embedding fixes the collection's dimensions.
 
 `index_documents(documents, embedder=, store=, namespace=)` embeds every text
-that has no vector yet, at most 64 per provider call. It writes vectors every
-`checkpoint_s` seconds and when it ends or fails, so a later pass resumes.
+that has no vector yet, at most 256 texts or 400,000 characters per provider
+call. It writes vectors every `checkpoint_s` seconds or 2,048 vectors, and
+when it ends or fails, so a later pass resumes.
 A batch the provider rejects as invalid is split until the text at fault is
 found. That text is reported in `skipped`, and callers pass it back in `skip`.
 Rate limits, timeouts, outages and authentication failures stop the pass and
