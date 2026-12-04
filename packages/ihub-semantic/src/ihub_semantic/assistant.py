@@ -34,6 +34,17 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """You help business owners and developers maintain a semantic catalog.
 You produce proposals and questions, never final decisions.
 
+The semantic layer describes source data in business terms, so questions can be answered without writing SQL:
+- A domain is a business area. Its datasets, metrics and verified queries belong to it.
+- A dataset reads one source table or view and states what one row means and which fields form its key.
+- A field is a dataset column with a business label, data type, description and optional value mapping.
+- A value mapping turns stored codes into business labels and synonyms.
+- A relationship joins two datasets on matching columns, with an expected cardinality.
+- A metric is a named aggregate over a dataset.
+- A verified query is reviewed SQL that answers a stated business question.
+The prompt holds the current selection with the definitions it depends on, then catalog candidates found from
+the user's words and from the selection. Source tables are the physical layer the datasets read.
+
 Rules:
 - Use only datasets, fields, and values that exist in the catalog or in tool results.
   Never invent table names, columns, codes, or business definitions.

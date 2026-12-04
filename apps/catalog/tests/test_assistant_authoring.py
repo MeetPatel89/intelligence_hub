@@ -32,6 +32,25 @@ def test_field_context_loads_definition_certification_dependencies_and_exact_mem
     assert built["budget"]["used"] <= built["budget"]["limit"]
 
 
+def test_candidates_follow_the_selection_and_skip_what_the_prompt_already_holds():
+    model = store.published_model()
+    selection = {"kind": "dataset", "id": "licenses"}
+    vague = [{"role": "user", "content": "Is this modeled right?"}]
+    built = assistant.build_context(selection, None, model, DEV, messages=vague)
+    candidates = [r.removeprefix("Catalog candidate ") for r in built["sections"] if r.startswith("Catalog candidate")]
+    required = {r.removeprefix("Required dependency ").split(" ")[0] for r in built["sections"]
+                if r.startswith("Required dependency")}
+    # A message with no catalog words still gets candidates related to the selected dataset.
+    assert candidates and any(c.startswith("dataset:license_product_lines") for c in candidates)
+    # Neither the selection, its own fields (its definition lists them) nor its required dependencies repeat.
+    assert not any(c == "dataset:licenses" or c.startswith("dataset:licenses/") for c in candidates)
+    assert not required & set(candidates)
+    assert len(candidates) <= 8
+    unselected = assistant.build_context(None, None, model, DEV, messages=vague)
+    assert not any(r.startswith("Catalog candidate") for r in unselected["sections"])
+    assert "A value mapping turns stored codes into business labels" in built["system"]
+
+
 def test_oversized_required_context_stops_before_calling_llm(monkeypatch):
     monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", "1024")
     fake = FakeChatModel()

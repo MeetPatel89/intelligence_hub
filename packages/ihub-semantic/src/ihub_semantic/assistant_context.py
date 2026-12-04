@@ -11,6 +11,9 @@ from . import refs, retrieval, store
 from .model import Model
 
 
+CANDIDATES = 8  # Catalog candidates offered beyond the selection and its required dependencies.
+
+
 def _selection_ref(selection: dict | None) -> str | None:
     if not selection or not selection.get("kind") or not selection.get("id"):
         return None
@@ -119,17 +122,26 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         if (cs_id and question["change_set_id"] == cs_id) or (ref and (about == ref or about.startswith(ref + "/"))):
             add(3, f"Open question {question['id']}", {k: question[k] for k in (
                 "about", "text", "ask_role", "blocking", "options")})
+    shown = {ref} if selected else set()  # Definitions already in the prompt are not repeated as candidates.
     if selected:
         for dep_ref, body in _dependencies(model, ref):
             add(4, f"Required dependency {dep_ref}", body, True)
+            shown.add(dep_ref.split(" ")[0])
         for decision in store.list_decisions(ref, limit=20):
             add(5, f"Decision log (memory) {decision['id']}", {k: decision[k] for k in (
                 "element", "type", "text", "author", "element_changed")})
     instructions = ((model.get("domain", domain or "") or {}).get("ai_context") or {}).get("instructions")
     if instructions:
         add(6, f"Domain instructions ({domain})", instructions)
-    retrieved = retrieval.search(model, query, domain=domain) if query else {
-        "hits": [], "mode": "lexical", "warnings": []}
+    # Candidates come from the person's words and from the object they are working on: definitions like the
+    # selection rank higher even when the message does not name them. Without a message the selection's label
+    # is the query.
+    anchor = ref if selected else None
+    search_text = query or (selected or {}).get("label") or ""
+    retrieved = retrieval.search(model, search_text, domain=domain, anchor=anchor, limit=30) \
+        if search_text else {"hits": [], "mode": "lexical", "warnings": []}
+    retrieved["hits"] = [h for h in retrieved["hits"] if h["ref"] not in shown
+                         and not (anchor and h["ref"].startswith(anchor + "/"))][:CANDIDATES]
     for hit in retrieved["hits"]:
         add(7, f"Catalog candidate {hit['ref']}", hit)
     add(7, "Catalog overview", [{"name": d["name"], "label": d["label"], "row_meaning": d["row_meaning"]}
