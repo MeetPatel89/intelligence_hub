@@ -34,6 +34,8 @@
 .toasts { position: fixed; bottom: var(--space-4); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: var(--space-2); z-index: 60; }
 .toast { background: var(--text); color: var(--surface); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); box-shadow: var(--shadow); max-width: var(--size-600); }
 .toast.err { background: var(--danger-fg); }
+.toast-action { margin-left: var(--space-3); }
+.toast-action button { background: none; border: none; padding: 0; color: inherit; font: inherit; font-weight: var(--weight-semibold); text-decoration: underline; cursor: pointer; }
 
 .button {
   display: inline-flex;

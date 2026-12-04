@@ -261,3 +261,32 @@ test("model on the canvas, then edit an object as YAML and review the diff", asy
   await expect(main.getByText("No verified queries yet.", { exact: false })).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("a save that clashes with someone else's newer change says who changed what and reloads it", async ({ page, request }) => {
+  const domain = "domain_clash";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Clash" } }));
+  const opened = { name: domain, label: "Clash", ai_context: { examples: ["First question"] } };
+  await json(await request.post("/api/edit", { headers: developer, data: { kind: "domain", cs_id: cs, element_id: domain, after: opened } }));
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+  await page.goto("/#/domain");
+  const main = page.getByRole("main");
+  const questions = main.getByRole("textbox", { name: "Example questions (one per line)" });
+  await expect(questions).toHaveValue("First question");
+
+  // A colleague saves the same field from the version this page loaded.
+  const owner = { "X-User": "a.patel", "X-Role": "business_owner" };
+  await json(await request.post("/api/edit", { headers: owner, data: { kind: "domain", cs_id: cs, element_id: domain,
+    base: opened, after: { ...opened, ai_context: { examples: ["Their question"] } } } }));
+
+  await questions.fill("My question");
+  await main.getByRole("button", { name: "Save to change set" }).click();
+  const alert = page.locator(".toasts").getByRole("alert");
+  await expect(alert).toContainText('Domain "Clash" › AI context example questions was changed by a.patel at ');
+  await expect(alert).toContainText("Reload to see the current version, then make your edit again.");
+  await alert.getByRole("button", { name: "Reload" }).click();
+  await expect(alert).toBeHidden();
+  await expect(questions).toHaveValue("Their question");
+});

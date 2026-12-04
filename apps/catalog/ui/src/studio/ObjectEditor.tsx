@@ -66,7 +66,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const evidence=route.query.get("evidence"), optionIndex=Number(route.query.get("option"));
   const expectedRevision=route.query.get("revision");
   const analyzeQuery=useAnalyzeQuery();
-  const [issue,setIssue]=useState(""), [busy,setBusy]=useState(false);
+  const [issue,setIssue]=useState(""), [busy,setBusy]=useState(false), [clash,setClash]=useState(false);
   const [data,reload,,error]=useLoad(async()=>{
     const session: Workspace | null=sid?await api.get("/api/studio/sessions/"+sid):null;
     const targetCs=session?.cs_id ?? requestedCs;
@@ -119,7 +119,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     ...(createType && {[kind]:{...snapshot.elements[kind],[id]:doc}})}};
   const save=async(k:string,eid:string,after:any,_summary?:string,extra?:object) => {
     if (!editable || busy) return;
-    setIssue(""); setBusy(true);
+    setIssue(""); setClash(false); setBusy(true);
     try {
       let cs=targetCs;
       const editedRef=k+":"+eid;
@@ -143,7 +143,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
       if(k==="domain") app.setDomain(eid);
       app.toast("Saved to "+cs);
       if(createType || option || requestedCs!==cs) go(destination(targetRef,cs,false));
-    } catch(e:any){setIssue(e.message);}
+    } catch(e:any){setIssue(e.message); setClash(e.status===409);}
     finally{setBusy(false);}
   };
   const tab=route.query.get("tab") || (parts[0]==="fields"?"Fields":parts[0]==="relationships"?"Relationships":"Overview");
@@ -161,7 +161,9 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
     {mismatch && (!s || !["published","cancelled"].includes(s.state)) && <Alert>The header shows a different draft.{" "}
       <Button onClick={()=>app.setCsId(targetCs)}>Use {targetCs || "published catalog"}</Button></Alert>}
     {s && !s.staged && <p><Link path={reopen}>Reopen inputs in selected change set</Link> to edit these findings.</p>}
-    {issue && <Alert tone="danger" role="alert">{issue}</Alert>}
+    {issue && <Alert tone="danger" role="alert">{issue}
+      {clash && <> <Button size="small" onClick={()=>{setIssue(""); setClash(false);
+        app.reloadModel(targetCs).then(()=>{app.refreshAll(); reload();}).catch(e=>setIssue(e.message));}}>Reload</Button></>}</Alert>}
     {s?.draft_changed && editable && <Alert>The draft has changed. <Link path={origin}>Return to refresh findings</Link>.</Alert>}
     {option && <p>Saving applies “{option.label}” to this draft.</p>}
     {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>

@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from . import refs, rename, usage_ledger
 from .db import catalog_conn, catalog_transaction, changed
 from .studio import persistence as studio_store
-from .describe import describe_change
+from .describe import describe_change, where
 from .diff import apply, diff, get_at, parse_dotted, set_at
 from .model import Model
 from .models import KIND_MODELS, normalize
@@ -62,9 +62,36 @@ SCHEMA_VERSION = 4  # format of the element bodies stored in this database; migr
 
 
 class ConflictError(Exception):
+    """A change made from an older version of an object than the draft holds now.
+
+    Each conflict has the path, the value the editor started from (`before`), their value (`after`) and the value
+    in the draft (`current`). When `merge_proposal` raised it, a conflict also says where in words (`where`) and
+    who made the newer change and when (`changed_by`, `changed_at`), and the message says the same."""
+
     def __init__(self, conflicts):
-        super().__init__("Change conflicts with the current draft")
+        super().__init__(_conflict_message(conflicts))
         self.conflicts = conflicts
+
+
+def _when(stamp: str | None) -> str:
+    try:
+        return datetime.fromisoformat(stamp).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _conflict_message(conflicts: list[dict]) -> str:
+    if not conflicts or "where" not in conflicts[0]:
+        return "Change conflicts with the current draft"
+    latest = max(conflicts, key=lambda cf: cf.get("changed_at") or "")
+    by = f" by {latest['changed_by']}" if latest.get("changed_by") else ""
+    at = f" at {_when(latest.get('changed_at'))}" if _when(latest.get("changed_at")) else ""
+    if len(conflicts) == 1:
+        head = f"{latest['where']} was changed{by}{at} after you opened it."
+    else:
+        head = (f"{len(conflicts)} parts of this object were changed after you opened it "
+                f"({'; '.join(cf['where'] for cf in conflicts)}), most recently{by}{at}.")
+    return head + " Reload to see the current version, then make your edit again."
 
 
 class PermissionDenied(Exception):
@@ -393,7 +420,8 @@ def merge_proposal(
         changes = diff(base if use_base else current, after)
     new_after, conflicts = apply(current, changes)
     if conflicts and not allow_conflicts:
-        raise ConflictError(conflicts)
+        raise ConflictError([cf | {"where": where(kind, current or after, cf["path"])}
+                             | _who_changed(cs_id, kind, element_id, cf["path"]) for cf in conflicts])
     if new_after is not None:
         new_after = normalize(kind, new_after)
     clean = diff(current, new_after)
@@ -416,6 +444,23 @@ def merge_proposal(
             conflict={"path": cf["path"], "base": cf["before"], "theirs": cf["after"], "current": cf["current"],
                       "base_version": cs["base_version"], "resolvable": resolvable}))
     return proposal, conflict_proposals
+
+
+def _who_changed(cs_id: str, kind: str, element_id: str, path: list) -> dict:
+    """Who last changed `path` of an element: the latest live proposal of the change set that touches it,
+    otherwise whoever published the element's current revision."""
+    def touches(other: list) -> bool:
+        n = min(len(other), len(path))
+        return other[:n] == path[:n]
+    for p in reversed(_proposal_rows(cs_id)):
+        if (p["kind"], p["element_id"]) == (kind, element_id) and p["status"] not in ("rejected", "conflict") \
+                and any(touches(ch["path"]) for ch in p["changes"]):
+            return {"changed_by": p["author"], "changed_at": p["created_at"]}
+    with catalog_conn() as c:
+        row = c.execute("SELECT updated_by, updated_at FROM elements WHERE kind = ? AND id = ?",
+                        (kind, element_id)).fetchone()
+    return {"changed_by": row["updated_by"], "changed_at": row["updated_at"]} if row else {
+        "changed_by": None, "changed_at": None}
 
 
 def add_proposal(cs_id: str, kind: str, element_id: str, **kwargs) -> dict | None:

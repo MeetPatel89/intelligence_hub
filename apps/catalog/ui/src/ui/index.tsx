@@ -171,6 +171,8 @@ export function LoadState({ error, retry, label = "Loading…" }: { error?: stri
   return <p className="muted" role="status">{label}</p>;
 }
 
-export function Toast({ error, children }: { error?: boolean; children: ReactNode }) {
-  return <div role={error ? "alert" : "status"} className={classes("toast", error && "err")}>{children}</div>;
+export function Toast({ error, children, action }: { error?: boolean; children: ReactNode; action?: ReactNode }) {
+  return <div role={error ? "alert" : "status"} className={classes("toast", error && "err")}>
+    {children}{action && <span className="toast-action">{action}</span>}
+  </div>;
 }

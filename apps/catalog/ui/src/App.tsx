@@ -64,6 +64,7 @@ export default function App() {
       <main className="main">{model ? <RoutePage /> : <Page><LoadState /></Page>}</main>
       <RightPanel />
     </div>
-    <div className="toasts">{toasts.map(t => <Toast key={t.id} error={t.kind === "err"}>{t.msg}</Toast>)}</div>
+    <div className="toasts">{toasts.map(t => <Toast key={t.id} error={t.kind === "err"}
+      action={t.action && <button type="button" onClick={t.action.run}>{t.action.label}</button>}>{t.msg}</Toast>)}</div>
   </div>;
 }

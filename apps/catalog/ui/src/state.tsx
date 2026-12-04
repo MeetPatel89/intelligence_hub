@@ -7,6 +7,7 @@ import { newWorkbench, restoreWorkbench, type WorkbenchQuery, type WorkbenchStat
 
 export type Selection = { kind: string; id: string; sub?: string } | null;
 export type Route = { page: string; parts: string[]; query: URLSearchParams };
+export type ToastAction = { label: string; run: () => void };
 type StudioFocus = { label?: string; domain?: string; csId?: string | null; ref?: string; query?: WorkbenchQuery | null };
 
 type Ctx = {
@@ -29,8 +30,8 @@ type Ctx = {
   /** Navigate to the exact place an element reference (e.g. dataset:licenses/fields/status) is edited. */
   refPath: (ref: string, tab?: string) => string;
   openRef: (ref: string, tab?: string) => void;
-  toast: (msg: string, kind?: "ok" | "err") => void;
-  toasts: { id: number; msg: string; kind: string }[];
+  toast: (msg: string, kind?: "ok" | "err", action?: ToastAction) => void;
+  toasts: { id: number; msg: string; kind: string; action?: ToastAction }[];
   edit: (kind: string, elementId: string, after: any, summary?: string, extra?: any) => Promise<any>;
   bump: number;
   refreshAll: () => void;
@@ -147,10 +148,13 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     setDomainState(id);
   };
 
-  const toast = useCallback((msg: string, kind: "ok" | "err" = "ok") => {
+  const toast = useCallback((msg: string, kind: "ok" | "err" = "ok", action?: ToastAction) => {
     const id = ++toastId;
-    setToasts((t) => [...t, { id, msg, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === "err" ? 7000 : 3500);
+    const dismiss = () => setToasts((t) => t.filter((x) => x.id !== id));
+    // An action runs at most once and closes its toast; a toast with one stays long enough to read and act on.
+    const offered = action && { label: action.label, run: () => { dismiss(); action.run(); } };
+    setToasts((t) => [...t, { id, msg, kind, action: offered }]);
+    setTimeout(dismiss, action ? 15000 : kind === "err" ? 7000 : 3500);
   }, []);
 
   const setUser = (u: User) => {
@@ -245,7 +249,11 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       setBump((b) => b + 1);
       return res;
     } catch (e: any) {
-      toast(e.status === 409 ? "Conflict with the current draft — reload and retry" : e.message, "err");
+      // A clash with someone else's newer change names what they changed and offers to show it.
+      if (e.status === 409) toast(e.message, "err", {
+        label: "Reload", run: () => { reloadModel(csId).then(() => setBump((b) => b + 1)).catch((r) => toast(r.message, "err")); },
+      });
+      else toast(e.message, "err");
       throw e;
     }
   };

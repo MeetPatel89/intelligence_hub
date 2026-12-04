@@ -135,6 +135,24 @@ def describe_change(kind: str, before_doc: dict | None, after_doc: dict | None, 
     return f"{' › '.join(parts)}: {attr_label} {fmt(change['before'], attr)} → {fmt(change['after'], attr)}"
 
 
+def where(kind: str, doc: dict | None, path: list) -> str:
+    """Where a change lands, in words: 'Dataset "Licenses" › field "Status" › description'."""
+    doc = doc or {}
+    name = doc.get("label") or doc.get("question") or doc.get("name") or doc.get("id") or ""
+    parts = [f'{KIND_LABELS.get(kind, kind)} "{name}"']
+    i = 0
+    while i < len(path):
+        seg, nxt = path[i], path[i + 1] if i + 1 < len(path) else None
+        if isinstance(seg, str) and seg in CHILD_LABELS and isinstance(nxt, dict):
+            child = get_at(doc, path[: i + 2]) or {}
+            parts.append(f'{CHILD_LABELS[seg].lower()} "{child.get("label") or nxt["id"]}"')
+            i += 2
+            continue
+        break
+    words = " ".join(ATTR_LABELS.get(s, s) for s in path[i:] if isinstance(s, str) and s != ORDER)
+    return " › ".join(parts + ([words] if words else []))
+
+
 def _child_detail(child: dict) -> str:
     if "value" in child and "label" in child:
         return f" ({child['value']})"
