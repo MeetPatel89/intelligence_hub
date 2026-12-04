@@ -200,6 +200,67 @@ def test_hybrid_index_reuses_vectors_and_tracks_draft_changes_and_deletions():
         assert not any(h["ref"] == "value_mapping:license_status" for h in final["hits"])
 
 
+def test_one_collection_serves_every_scope_and_draft_without_overwriting():
+    fake = FakeEmbedder(lambda text: (1, 0) if "status" in text.lower() else (0, 1))
+    vectors = InMemoryVectorStore()
+    published = store.published_model()
+    draft_a, draft_b = published.copy(), published.copy()
+    draft_a.version = draft_b.version = None
+    draft_a.value_mapping("license_status")["description"] = "Draft A wording"
+    draft_b.value_mapping("license_status")["description"] = "Draft B wording"
+
+    def embedded():
+        return sum(len(texts) for texts, purpose in fake.calls if purpose == "document")
+
+    with ai.use(ai.Services(embedder=fake, store=vectors)):
+        retrieval.search(published, "status", domain="producer_licensing")
+        first = embedded()
+        # Other kinds and another domain reuse the same vectors: nothing new to embed.
+        retrieval.search(published, "status", domain="producer_licensing", kinds=["value_mapping"])
+        retrieval.search(published, "status", domain="producer_licensing", kinds=["dataset", "field"])
+        assert embedded() == first
+        # Each draft adds only its changed card, and neither replaces the other or the published one.
+        for draft in (draft_a, draft_b, draft_a):
+            hit = next(h for h in retrieval.search(draft, "status", domain="producer_licensing")["hits"]
+                       if h["ref"] == "value_mapping:license_status")
+            assert hit["vector_score"] == 1
+        assert embedded() == first + 2
+        names = list(vectors._collections)
+    assert len(names) == 1
+
+
+def test_source_tables_are_searched_as_readable_cards():
+    table = {"name": "AGENCY_CONTRACTS", "columns": [
+        {"name": "CONTRACT_ID", "type": "INTEGER", "nullable": False, "pk": True},
+        {"name": "EFFECTIVE_DATE", "type": "DATE", "nullable": True, "pk": False}],
+        "foreign_keys": [{"column": "AGENCY_ID", "ref_table": "AGENCIES", "ref_column": "ID"}]}
+    hit = retrieval.search(store.published_model(), "agency contracts effective date", tables=[table],
+                           kinds=["technical"])["hits"][0]
+    assert hit["summary"] == ("Source table AGENCY_CONTRACTS\nKey: CONTRACT_ID\n"
+                              "Columns: CONTRACT_ID (INTEGER), EFFECTIVE_DATE (DATE)\n"
+                              "References: AGENCY_ID → AGENCIES.ID")
+
+
+def test_documents_are_built_once_per_model_content():
+    model = store.published_model()
+    first = retrieval.documents(model, [])
+    assert retrieval.documents(store.published_model(), []) is first
+    model.value_mapping("license_status")["description"] = "Changed in place"
+    changed = retrieval.documents(model, [])
+    assert changed is not first and any("Changed in place" in d["text"] for d in changed)
+
+
+def test_an_anchor_is_not_returned_and_lifts_related_definitions():
+    model = store.published_model()
+    plain = retrieval.search(model, "status", domain="producer_licensing", limit=30)
+    anchored = retrieval.search(model, "status", domain="producer_licensing", limit=30, anchor="dataset:licenses")
+    assert "dataset:licenses" in [h["ref"] for h in plain["hits"]]
+    assert "dataset:licenses" not in [h["ref"] for h in anchored["hits"]]
+    # Definitions like the selected dataset are candidates even when the message does not name them.
+    added = {h["ref"] for h in anchored["hits"]} - {h["ref"] for h in plain["hits"]}
+    assert "dataset:license_product_lines" in added
+
+
 def test_embedding_failure_falls_back_without_exposing_provider_error():
     def fail(_):
         raise UnavailableError("private provider detail")

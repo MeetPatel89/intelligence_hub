@@ -128,6 +128,24 @@ def card(model: Model, kind: str, body: dict) -> str:
     return "\n".join(lines + _ai(body))
 
 
+def table_card(table: dict) -> str:
+    """A discovered source table as readable text: its name, key, columns with types, and references.
+
+    The mapped dataset is left out on purpose, so the text (and its embedding) is the same in every draft."""
+    lines = [f"Source table {table['name']}"]
+    columns = table.get("columns") or []
+    keys = [c["name"] for c in columns if c.get("pk")]
+    if keys:
+        lines.append("Key: " + ", ".join(keys))
+    if columns:
+        lines.append("Columns: " + ", ".join(f"{c['name']} ({c['type']})" if c.get("type") else c["name"]
+                                             for c in columns))
+    references = [f"{fk['column']} → {fk['ref_table']}.{fk['ref_column']}" for fk in table.get("foreign_keys") or []]
+    if references:
+        lines.append("References: " + "; ".join(references))
+    return "\n".join(lines)
+
+
 FULL_DATASETS = 4
 PLANNER_CONTEXT_TOKENS = 6000  # about four characters a token
 
