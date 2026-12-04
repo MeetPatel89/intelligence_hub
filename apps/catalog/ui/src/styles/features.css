@@ -163,6 +163,8 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
   --xy-controls-button-color: var(--text);
   --xy-controls-button-border-color: var(--border);
   --xy-attribution-background-color: var(--surface);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: var(--minimap-mask);
 }
 .react-flow .react-flow__attribution a { color: var(--text-muted); font-size: var(--text-xs); }
 @media (max-width: 56.25em) {
@@ -288,6 +290,31 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .flow .react-flow__edge.selected-edge .react-flow__edge-textwrapper { visibility: visible; }
 .react-flow__edge.selected-edge .react-flow__edge-path { stroke: var(--brand); stroke-width: 2.5; }
 .ds-node-field.matched { background: var(--highlight); }
+.ds-node-field.found { background: var(--highlight-active); }
+/* A selection brings its relationships and the datasets at their ends forward; the rest step back. Cards
+   keep full-contrast text (no opacity) so that dimmed cards stay readable. */
+.ds-node.related { border-color: var(--brand-hover); }
+.ds-node.dimmed { box-shadow: none; border-color: var(--border); color: var(--text-muted); }
+.ds-node.dimmed .ds-node-head { background: var(--surface); }
+.flow .react-flow__edge.dimmed { opacity: .18; }
+.flow .react-flow__edge.related .react-flow__edge-path { stroke: var(--brand-hover); stroke-width: 2; }
+@media (prefers-reduced-motion: no-preference) {
+  .ds-node { transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard); }
+  .flow .react-flow__edge { transition: opacity var(--motion-fast) var(--ease-standard); }
+}
+/* The minimap sits in React Flow's bottom-right panel, which the shell's .right panel rule would size. */
+.flow .react-flow__minimap { display: block; width: auto; border: var(--line) solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.react-flow__minimap-node { fill: var(--border-strong); }
+.react-flow__minimap-node.minimap-certified { fill: var(--success-border); }
+.react-flow__minimap-node.minimap-stale { fill: var(--warning-border); }
+.react-flow__minimap-node.minimap-failing { fill: var(--danger-border); }
+.model-find { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.model-find input { width: var(--size-240); max-width: 100%; }
+.model-find-count { color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.model-focus { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 0 0 var(--space-3); border-radius: var(--radius-pill); background: var(--accent-soft); font-size: var(--text-sm); }
+@media (max-width: 43.75em) {
+  .flow .react-flow__minimap { display: none; }
+}
 .ds-node-hint { height: var(--card-row-h); display: flex; align-items: center; padding: 0 var(--space-3); color: var(--text-muted); font-size: var(--text-xs); font-style: italic; }
 .ds-node-footer { height: var(--card-row-h); display: flex; align-items: center; padding: 0 var(--space-2); border-top: var(--line) solid var(--surface-subtle); }
 .ds-node-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

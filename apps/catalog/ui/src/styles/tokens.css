@@ -75,6 +75,7 @@
   /* Motion: the thinking indicator. Reduced motion turns these animations off. */
   --motion-pulse: 1.4s;
   --motion-shimmer: 2.2s;
+  --motion-fast: 120ms;
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --control-h: 32px;
   --control-h-sm: 28px;
@@ -111,4 +112,5 @@
   --card-head-h: 36px;
   --card-line-h: 24px;
   --card-row-h: 26px;
+  --minimap-mask: rgb(0 54 82 / 10%);
 }

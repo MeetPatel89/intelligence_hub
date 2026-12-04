@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { seedLargeModel, type LargeModel } from "./largeModel";
 
 const developer = { "X-User": "j.doe", "X-Role": "developer" };
@@ -12,13 +12,37 @@ async function open(page: Page, model: { cs: string; domain: string }) {
   return page.getByRole("region", { name: "Dataset relationships diagram" });
 }
 
-test("draws every dataset and relationship of a large domain", async ({ page, request }) => {
+/** Every card lies inside the canvas: the diagram was fitted to what it shows. */
+async function expectAllInView(canvas: Locator) {
+  await expect.poll(async () => {
+    const area = (await canvas.boundingBox())!;
+    return canvas.locator(".react-flow__node").evaluateAll((nodes, a) => nodes.filter(n => {
+      const r = n.getBoundingClientRect();
+      return r.left < a.x - 1 || r.top < a.y - 1 || r.right > a.x + a.width + 1 || r.bottom > a.y + a.height + 1;
+    }).length, area);
+  }).toBe(0);
+}
+
+async function showAll(page: Page) {
+  await page.getByRole("button", { name: "Show all", exact: true }).click();
+}
+
+test("opens a large domain focused on its most connected dataset, and draws all of it on request", async ({ page, request }) => {
   const model = await seedLargeModel(request);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const canvas = await open(page, model);
+  // The fact with the most relationships, its 12 related datasets, and the relationships among them.
+  const focus = page.getByRole("status").filter({ hasText: "Focused on" });
+  await expect(focus).toContainText(`Focused on Scale fact 00 · 13 of ${model.datasets.length + 1}`);
+  await expect(canvas.locator(".ds-node")).toHaveCount(13);
+  await expectAllInView(canvas);
+  await expect(page.getByRole("button", { name: "Auto-layout" })).toBeDisabled();
+
+  await showAll(page);
   // The domain's datasets plus the one shared from another domain.
   await expect(canvas.locator(".ds-node")).toHaveCount(model.datasets.length + 1);
+  await expectAllInView(canvas);
   await expect(canvas.locator(".react-flow__edge")).toHaveCount(model.relationships.length);
   // The default layout never stacks one card on another.
   const overlapping = await canvas.locator(".react-flow__node").evaluateAll(nodes => {
@@ -29,7 +53,48 @@ test("draws every dataset and relationship of a large domain", async ({ page, re
     return pairs;
   });
   expect(overlapping).toEqual([]);
+  // Showing everything is remembered for the domain.
+  await page.reload();
+  await expect(canvas.locator(".ds-node")).toHaveCount(model.datasets.length + 1);
+  await expect(page.getByRole("button", { name: "Focus on selection" })).toBeDisabled();
   expect(errors).toEqual([]);
+});
+
+test("a selection brings its neighbours forward, and find goes to datasets and fields", async ({ page, request }) => {
+  const model = await seedLargeModel(request, { domain: "focus" });
+  const canvas = await open(page, model);
+  const node = (name: string) => canvas.getByTestId(`rf__node-${name}`);
+  const dim = `${model.domain}_dim_03`;
+  await node(dim).locator(".ds-node-head").click();
+  // The dimension and its fact stand out; the other cards and relationships step back until the pane is clicked.
+  await expect(node(model.facts[0]).locator(".ds-node")).toHaveClass(/related/);
+  await expect(node(`${model.domain}_dim_00`).locator(".ds-node")).toHaveClass(/dimmed/);
+  await expect(canvas.locator(".react-flow__edge.related")).toHaveCount(1);
+  await expect(canvas.locator(".react-flow__edge.dimmed")).toHaveCount(12);
+  await canvas.locator(".react-flow__pane").click({ position: { x: 5, y: 5 } });
+  await expect(canvas.locator(".ds-node.dimmed")).toHaveCount(0);
+
+  // Focus on the selection shows only it and its neighbours: its fact and the dimension snowflaked from it.
+  await node(dim).locator(".ds-node-head").click();
+  await page.getByRole("button", { name: "Focus on selection" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Focused on" })).toContainText("Focused on Scale dimension 03 · 3 of");
+  await expect(canvas.locator(".ds-node")).toHaveCount(3);
+
+  // Find reaches a field of a dataset outside the focus: it focuses there, opens the card at the field and selects it.
+  const find = page.getByRole("searchbox", { name: "Find in diagram" });
+  await find.fill("attribute_07");
+  await expect(page.getByRole("status").filter({ hasText: "found" })).toHaveText("1 found · Enter to go");
+  await find.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Focused on" })).toContainText("Focused on Scale wide dataset");
+  const row = node(model.wide).locator(".ds-node-field.found");
+  await expect(row).toHaveText("Attribute 07");
+  await expect(page.getByRole("complementary", { name: "Selected object" }).getByRole("heading", { name: /Scale wide dataset/ })).toBeVisible();
+  await expect.poll(async () => {
+    const [r, a] = [await row.boundingBox(), await canvas.boundingBox()];
+    return !!r && !!a && r.y >= a.y && r.y + r.height <= a.y + a.height && r.x >= a.x && r.x + r.width <= a.x + a.width;
+  }).toBe(true);
+  await find.fill("no such thing");
+  await expect(page.getByRole("status").filter({ hasText: "No match" })).toBeVisible();
 });
 
 test("relationships stay quiet until selected, then mark the fields they match", async ({ page, request }) => {
@@ -50,6 +115,7 @@ test("relationships stay quiet until selected, then mark the fields they match",
 test("cards show their keys by default, and the detail chosen is kept", async ({ page, request }) => {
   const model = await seedLargeModel(request, { domain: "density" });
   const canvas = await open(page, model);
+  await showAll(page);
   const card = (name: string) => canvas.getByTestId(`rf__node-${name}`).locator(".ds-node");
   const rows = (name: string) => card(name).locator(".ds-node-field");
   // The wide dataset shows its ID and the field its relationship matches, and folds the other 38.

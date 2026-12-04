@@ -94,8 +94,9 @@ export function cardContent(d: any, keys: Set<string> | undefined, metricCount: 
   return { compact: false, fields, hidden, hint, footer, metrics, rows: fields.length + (hint ? 1 : 0) + (footer ? 1 : 0), metricRows };
 }
 
-export type ViewPrefs = { density: Density; legend: boolean };
-const DEFAULT_PREFS: ViewPrefs = { density: "keys", legend: false };
+/** The dataset a domain's diagram is focused on: absent means the default, null means show everything. */
+export type ViewPrefs = { density: Density; legend: boolean; focus: Record<string, string | null> };
+const DEFAULT_PREFS: ViewPrefs = { density: "keys", legend: false, focus: {} };
 
 /** This person's Model view preferences, kept in the browser: they never change the shared layout. */
 export function useViewPrefs(): [ViewPrefs, (patch: Partial<ViewPrefs>) => void] {
@@ -114,6 +115,56 @@ export function useViewPrefs(): [ViewPrefs, (patch: Partial<ViewPrefs>) => void]
   return [prefs, update];
 }
 
+/** A domain with more datasets than this opens focused on one dataset and its neighbours. */
+export const FOCUS_OVER = 60;
+
+/** The dataset most relationships touch, preferring the domain's own: where a large diagram opens. */
+export function mostConnected(datasets: any[], relationships: any[], domain: string): string | null {
+  const degree: Record<string, number> = {};
+  for (const r of relationships) for (const end of new Set([r.from, r.to])) degree[end] = (degree[end] || 0) + 1;
+  const ranked = [...datasets].sort((a, b) => Number(b.domain === domain) - Number(a.domain === domain)
+    || (degree[b.name] || 0) - (degree[a.name] || 0) || (a.name < b.name ? -1 : 1));
+  return ranked[0]?.name ?? null;
+}
+
+/** A dataset, the datasets it relates to, and the relationships among them. */
+export function neighbourhood(datasets: any[], relationships: any[], focus: string) {
+  const names = new Set([focus]);
+  for (const r of relationships) if (r.from === focus || r.to === focus) names.add(r.from).add(r.to);
+  return {
+    datasets: datasets.filter((d) => names.has(d.name)),
+    relationships: relationships.filter((r) => names.has(r.from) && names.has(r.to)),
+  };
+}
+
+/** What the selection brings forward: the selected object, its relationships and the datasets at their ends. */
+export type Emphasis = { nodes: Set<string>; edges: Set<string> } | null;
+
+export function emphasisOf(picked: Selected, relationships: any[]): Emphasis {
+  if (!picked) return null;
+  const nodes = new Set<string>(), edges = new Set<string>();
+  for (const r of relationships) {
+    const hit = picked.kind === "relationship" ? r.name === picked.id : r.from === picked.id || r.to === picked.id;
+    if (hit) edges.add(r.name), nodes.add(r.from), nodes.add(r.to);
+  }
+  if (picked.kind === "dataset") nodes.add(picked.id);
+  return nodes.size ? { nodes, edges } : null;
+}
+
+export type Hit = { id: string; field?: string };
+
+/** Datasets and fields whose label or name contains the text, datasets first, in label order. */
+export function findHits(datasets: any[], text: string): Hit[] {
+  const q = text.trim().toLowerCase();
+  if (!q) return [];
+  const has = (...values: string[]) => values.some((v) => v?.toLowerCase().includes(q));
+  const sorted = [...datasets].sort((a, b) => a.label.localeCompare(b.label));
+  return [
+    ...sorted.filter((d) => has(d.label, d.name)).map((d) => ({ id: d.name })),
+    ...sorted.flatMap((d) => d.fields.filter((f: any) => has(f.label, f.name)).map((f: any) => ({ id: d.name, field: f.name }))),
+  ];
+}
+
 /** What every card on the canvas reads, so the nodes themselves stay small and stable. */
 export type Canvas = {
   model: any;
@@ -125,6 +176,8 @@ export type Canvas = {
   density: Density;
   expanded: Set<string>;
   toggle: (id: string) => void;
+  emphasis: Emphasis;
+  found: Hit | null;
 };
 
 export const CanvasContext = createContext<Canvas>(null as any);

@@ -1,4 +1,4 @@
-import { memo, useEffect } from "react";
+import { memo, useEffect, useRef } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { Badge } from "../../ui";
 import { ChevronDown, ChevronRight } from "../../ui/icons";
@@ -10,7 +10,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** A dataset card: its name and status, then as many of its fields and metrics as the chosen detail shows. */
 export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
-  const { model, domain, failing, picked, metrics, keys, density, expanded, toggle } = useCanvas();
+  const { model, domain, failing, picked, metrics, keys, density, expanded, toggle, emphasis, found } = useCanvas();
   const updateNodeInternals = useUpdateNodeInternals();
   const d = model.elements.dataset?.[id];
   const own = metrics[id] || [];
@@ -18,13 +18,21 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
   const content = d ? cardContent(d, keys[id], own.length, density, expanded.has(id), !!foreign) : null;
   const shown = content?.fields.map((f: any) => f.name).join(",");
   // Field rows carry the handles that edges and new relationships attach to; re-measure them when rows change.
-  useEffect(() => updateNodeInternals(id), [id, shown, updateNodeInternals]);
+  // Not on mount: React Flow measures new cards itself, and an early call ends its first fit after one card.
+  const rows = useRef(shown);
+  useEffect(() => {
+    if (rows.current === shown) return;
+    rows.current = shown;
+    updateNodeInternals(id);
+  }, [id, shown, updateNodeInternals]);
   if (!d || !content) return null;
   const ref = `dataset:${id}`;
   const state = datasetState(model, failing, id);
   const parts = model.certifications?.[ref]?.parts;
   const drafted = (model.drafted || []).some((r: string) => r === ref || r.startsWith(`${ref}/`));
   const selected = picked?.kind === "dataset" && picked.id === id;
+  // With something selected, cards it does not touch step back and the ones it relates to stand out.
+  const emphasised = emphasis ? (emphasis.nodes.has(id) ? (selected ? "" : "related") : "dimmed") : "";
   // A selected relationship marks the fields it matches on both of its cards.
   const rel = picked?.kind === "relationship" ? model.elements.relationship?.[picked.id] : null;
   const matched = new Set<string>(rel ? [...(rel.from === id ? rel.from_columns : []), ...(rel.to === id ? rel.to_columns : [])] : []);
@@ -36,7 +44,7 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
       {more ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}{label}
     </button>;
   return (
-    <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${content.compact ? "compact" : ""} ${state}`}>
+    <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${content.compact ? "compact" : ""} ${emphasised} ${state}`}>
       <div className="ds-node-head" title={`${d.label} · ${state}${parts ? ` · ${parts.certified}/${parts.total} fields certified` : ""}${foreign ? ` · belongs to domain ${foreign}` : ""}`}>
         <Handle type="target" position={Position.Left} id={CARD_HANDLE} />
         <span className="ds-node-label">{d.label}</span>
@@ -50,7 +58,7 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
       </div>
       {content.hint && <div className="ds-node-hint">no ID field set</div>}
       {content.fields.map((f: any) => (
-        <div key={f.name} className={`ds-node-field ${matched.has(f.name) ? "matched" : ""}`}>
+        <div key={f.name} className={`ds-node-field ${matched.has(f.name) ? "matched" : ""} ${found?.id === id && found.field === f.name ? "found" : ""}`}>
           <Handle type="target" position={Position.Left} id={f.name} />
           <span>
             <span className="ds-node-label" title={f.description ? `${f.label}: ${f.description}` : f.label}>{f.label}</span>

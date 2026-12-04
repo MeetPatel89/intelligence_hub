@@ -173,6 +173,7 @@ Modeled on the Power BI / Tabular model view, with two important differences: ed
 
 - Each dataset card shows its **row meaning** under the name — the single most important correctness fact — and badges for identity fields, calculated fields, and fields with value mappings.
 - Edge labels show relationship name, use (Qualify / Exclude / Enrich / Expand), and expected cardinality. Clicking an edge opens the relationship panel.
+- **As built, the view stays readable at a hundred datasets or more.** It shows the overview first, lets you narrow it, and gives detail on demand. Cards show their keys (ID, unique-key and related fields) by default, with **Compact** and **All** as alternatives and per-card expansion. Edges are thin right-angled lines whose labels appear on hover or selection. A selection dims what it does not touch. **Focus on selection** (the planned **[Filter]**) shows one dataset and its neighbours. Large domains open focused on their most connected dataset. **Find in diagram** reaches any dataset or field. A minimap gives the overview. The default layout is computed from the data with dagre; saved positions never move. Edge *use* labels are not built: questions choose how to use a relationship (see the relationship dialog).
 - **Creating a relationship:** drag a field from one card onto a field of another. The relationship dialog opens with that match pair pre-filled and asks the remaining questions in plain language:
 
 ```text

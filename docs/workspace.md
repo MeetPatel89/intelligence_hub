@@ -269,6 +269,10 @@ It also checks that opening **Datasets** for an empty domain uses the catalog
 model and leaves source discovery to the **Technical catalog** link.
 The domain editor check exercises Enter in **Example questions** and verifies
 that saving keeps each question and skips blank lines.
+The Model view checks seed a synthetic 120-dataset domain and cover the default
+layout, card detail, focus, find, quiet edges and a viewport that survives an
+edit. The catalog README describes how to seed the same domain into a running
+catalog for review by hand.
 [Catalog UI development](../apps/catalog/README.md#react-ui)
 
 The Python check verifies the lockfile, runs Ruff and checks imports against

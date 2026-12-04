@@ -102,7 +102,20 @@ is chosen. Metrics are listed under the dataset they measure, up to three, and
 counted in one row beyond that. The choice and the **Legend** toggle are kept
 in the browser (`<profile>.modelView` in `localStorage`) and never change the
 shared layout. When more detail makes a card taller than the layout allowed,
-the cards below it move down on that person's screen only. Diagram positions are presentation only, stored per domain outside the
+the cards below it move down on that person's screen only.
+
+Selecting a dataset brings it, its relationships and the datasets they reach
+forward, and the rest of the diagram steps back. **Focus on selection** shows
+only that dataset and the datasets it relates to, arranged on their own; select
+a neighbour and focus again to move through the model. A domain whose diagram
+holds more than 60 datasets opens focused on its most connected dataset, and
+**Show all** returns to the whole diagram. The choice is kept per domain in the
+browser. Moves in a focused diagram are not saved, and **Auto-layout** waits
+for **Show all**. **Find in diagram** matches dataset and field names. Enter
+goes to the next match and Shift+Enter to the previous one. A match outside the
+focus moves the focus there, and a field match opens its card at that field.
+The minimap in the corner colours datasets by status and can be dragged to
+pan. Diagram positions are presentation only, stored per domain outside the
 semantic objects (`GET` and `PUT /api/layout/{domain}`). Moving a card saves the
 position of every card shown, so the cards nobody moved stay where everyone
 sees them. Viewers can rearrange the diagram, but their changes are not saved.
@@ -245,7 +258,13 @@ color-contrast checks on every route.
 After building, run `npm --prefix apps/catalog/ui run test:studio`. Playwright
 starts a disposable Studio demo catalog. The shell suite checks route layout
 and text contrast at 1440 and 390 pixels and writes route screenshots under
-`ihub-studio-browser-results` in the system temporary directory.
+`ihub-studio-browser-results` in the system temporary directory. The Model
+view suite (`e2e/model-scale.spec.ts`) seeds a 120-dataset domain through
+`/api/edit` (`e2e/largeModel.ts`). To look at that domain by hand, start a
+catalog and run
+`SEED_URL=http://127.0.0.1:8000 npx playwright test -g "seed a large model"`
+from `apps/catalog/ui`. Then select the domain `scale` and the change set the
+test prints.
 
 ## Workspace configuration
 
