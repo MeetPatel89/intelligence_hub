@@ -90,8 +90,19 @@ the first matched field's row, or at the card's header when that row is not
 shown. Its name, cardinality and number of matched fields show only on hover
 or selection. Selecting a relationship marks every field it matches on both
 cards. A drop on a card's header instead of a field opens the relationship
-form with the fields still to choose. Metrics are
-listed under the dataset they measure. Diagram positions are presentation only, stored per domain outside the
+form with the fields still to choose.
+
+**Card detail** above the diagram sets how much each card shows. **Keys**, the
+default, shows a dataset's ID and unique-key fields and the fields its
+relationships match, then a **+ N more fields** row that opens that card alone.
+A dataset with none of those shows its answer columns, or its first five
+fields, and says *no ID field set*. **Compact** shows only names and counts.
+**All** shows every field. Cards from other domains are compact unless **All**
+is chosen. Metrics are listed under the dataset they measure, up to three, and
+counted in one row beyond that. The choice and the **Legend** toggle are kept
+in the browser (`<profile>.modelView` in `localStorage`) and never change the
+shared layout. When more detail makes a card taller than the layout allowed,
+the cards below it move down on that person's screen only. Diagram positions are presentation only, stored per domain outside the
 semantic objects (`GET` and `PUT /api/layout/{domain}`). Moving a card saves the
 position of every card shown, so the cards nobody moved stay where everyone
 sees them. Viewers can rearrange the diagram, but their changes are not saved.

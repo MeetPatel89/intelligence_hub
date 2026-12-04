@@ -25,6 +25,8 @@ export function ends(r: any) {
   };
 }
 
+const TURN_NEAR_TARGET = 36; // half the gap between wrapped columns (layout.ts)
+
 export type RelationshipEdgeData = { rel: string; from: string; to: string };
 
 /** Where an edge meets a card: the field's row on that side when the row is shown, else the card's header. */
@@ -53,8 +55,12 @@ export const RelationshipEdge = memo(function RelationshipEdge({ source, target,
   const [sourcePosition, targetPosition] = tx > sx + sw + 24 ? [Position.Right, Position.Left]
     : sx > tx + tw + 24 ? [Position.Left, Position.Right] : [Position.Right, Position.Right];
   const a = anchor(s, from, sourcePosition), b = anchor(t, to, targetPosition);
+  // Turn in the gap just before the target card. The run along the target's row is then short and never
+  // passes behind a card between the two, where it would look as if it ended at that card's handles.
+  const facing = sourcePosition !== targetPosition && Math.abs(b.x - a.x) > TURN_NEAR_TARGET * 4;
+  const centerX = facing ? b.x + (targetPosition === Position.Left ? -TURN_NEAR_TARGET : TURN_NEAR_TARGET) : undefined;
   const [path, labelX, labelY] = getSmoothStepPath({
-    sourceX: a.x, sourceY: a.y, sourcePosition, targetX: b.x, targetY: b.y, targetPosition, borderRadius: 10, offset: 28,
+    sourceX: a.x, sourceY: a.y, sourcePosition, targetX: b.x, targetY: b.y, targetPosition, borderRadius: 10, offset: 28, centerX,
   });
   return <BaseEdge path={path} markerStart={markerStart} markerEnd={markerEnd} label={label} labelX={labelX} labelY={labelY}
     labelBgPadding={[6, 3]} labelBgBorderRadius={4} interactionWidth={interactionWidth} />;

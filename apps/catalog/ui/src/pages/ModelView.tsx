@@ -1,5 +1,5 @@
 import { X } from "../ui/icons";
-import { Badge, Button, IconButton, Link, Page, PageHeader } from "../ui";
+import { Button, IconButton, Link, Page, PageHeader } from "../ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background, Controls, ReactFlow, ReactFlowProvider, applyNodeChanges, useReactFlow,
@@ -13,8 +13,9 @@ import { ObjectPanel, ObjectProperties } from "../ObjectPanel";
 import { relationshipJoining } from "../model";
 import { DatasetNode } from "./model/DatasetNode";
 import { CARD_HANDLE, Markers, RelationshipEdge, ends } from "./model/RelationshipEdge";
-import { cardSize, layoutModel } from "./model/layout";
-import { CanvasContext, modelScope, NodeStatus, type Positions, type Selected } from "./model/shared";
+import { cardSize, layoutModel, resolveOverlaps, type Size } from "./model/layout";
+import { ModelToolbar } from "./model/Toolbar";
+import { CanvasContext, cardContent, keyFields, modelScope, useViewPrefs, type Positions, type Selected } from "./model/shared";
 
 const nodeTypes = { dataset: DatasetNode };
 const edgeTypes = { relationship: RelationshipEdge };
@@ -39,9 +40,29 @@ function ModelCanvasPage() {
   const canSave = user.role !== "viewer";
   const ready = !domain || saved?.domain === domain;
 
+  const [prefs, setPrefs] = useViewPrefs();
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggle = useCallback((id: string) => setExpanded((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  }), []);
+
   const { datasets, relationships, metrics } = useMemo(() => modelScope(model, domain), [model, domain]);
-  // The default layout sizes cards from the data, so it is the same for everyone whatever they have expanded.
-  const boxes = useMemo(() => datasets.map((d) => ({ id: d.name, ...cardSize(d.fields.length, (metrics[d.name] || []).length) })), [datasets, metrics]);
+  const keys = useMemo(() => keyFields(datasets, relationships), [datasets, relationships]);
+  // Card sizes at the default detail, which the shared layout uses whatever each person has chosen to see,
+  // and at the detail this person sees, which only moves cards on their screen when they would overlap.
+  const sizes = useCallback((density: "compact" | "keys" | "all", open: Set<string>) => {
+    const out: Record<string, Size> = {};
+    for (const d of datasets) {
+      const c = cardContent(d, keys[d.name], (metrics[d.name] || []).length, density, open.has(d.name), d.domain !== domain);
+      out[d.name] = cardSize(c.rows, c.metricRows);
+    }
+    return out;
+  }, [datasets, keys, metrics, domain]);
+  const laidOut = useMemo(() => sizes("keys", new Set()), [sizes]);
+  const shown = useMemo(() => sizes(prefs.density, expanded), [sizes, prefs.density, expanded]);
+  const boxes = useMemo(() => datasets.map((d) => ({ id: d.name, ...laidOut[d.name] })), [datasets, laidOut]);
   const links = useMemo(() => relationships.map((r) => ({ source: r.from, target: r.to })), [relationships]);
   const savedKey = JSON.stringify(saved?.positions || {});
   const fixed = useMemo(() => {
@@ -52,6 +73,7 @@ function ModelCanvasPage() {
   }, [datasets, savedKey]);
   // Saved positions stay; datasets without one are placed beside their related datasets or below the rest.
   const base = useMemo(() => ({ ...layoutModel({ nodes: boxes, edges: links, fixed }), ...fixed }), [boxes, links, fixed]);
+  const display = useMemo(() => resolveOverlaps({ ...base, ...moved }, laidOut, shown), [base, moved, laidOut, shown]);
 
   // React Flow owns the nodes between renders so that a drag moves the card and measured sizes survive.
   // A node object is replaced only when its position or label changes, so the rest are not measured again.
@@ -61,12 +83,12 @@ function ModelCanvasPage() {
     setNodes((previous) => {
       const before = new Map(previous.map((n) => [n.id, n]));
       return datasets.map((d) => {
-        const old = before.get(d.name), position = moved[d.name] || base[d.name], ariaLabel = `Dataset ${d.label}`;
+        const old = before.get(d.name), position = display[d.name], ariaLabel = `Dataset ${d.label}`;
         if (old && (old.dragging || (old.position.x === position.x && old.position.y === position.y && old.ariaLabel === ariaLabel))) return old;
         return { id: d.name, type: "dataset", position, ariaLabel, data: old?.data || {}, measured: old?.measured };
       });
     });
-  }, [datasets, base, moved]);
+  }, [datasets, display]);
   useEffect(() => {
     if (!refit.current) return;
     refit.current = false;
@@ -155,7 +177,8 @@ function ModelCanvasPage() {
     const same = pair[0] && pair[1] && relationshipJoining(model, c.source, c.target, [pair]);
     setDialog(same ? { relName: same.name } : { dsId: c.source, initial: { to: c.target, match: [pair] } });
   };
-  const canvas = useMemo(() => ({ model, domain, failing, picked, metrics }), [model, domain, failing, picked, metrics]);
+  const canvas = useMemo(() => ({ model, domain, failing, picked, metrics, keys, density: prefs.density, expanded, toggle }),
+    [model, domain, failing, picked, metrics, keys, prefs.density, expanded, toggle]);
 
   return (
     <Page width="full">
@@ -163,13 +186,8 @@ function ModelCanvasPage() {
         <PageHeader title="Model view" actions={<>
           <Link variant="default" size="small" path="technical" title="Publish a discovered table as a dataset">+ Dataset</Link>
           <Button size="small" onClick={autoLayout}>Auto-layout</Button>
-        </>} meta={`Drag from a field to another dataset’s field to relate them. Select a dataset or relationship to see its properties, YAML and JSON.${canSave ? " The layout is saved for everyone in this domain." : ""}`} />
-        <div className="cluster model-legend" aria-label="Model legend">
-          <NodeStatus state="certified" /><NodeStatus state="uncertified" /><NodeStatus state="stale" /><NodeStatus state="failing" />
-          <Badge tone="draft" className="legend-draft">Changed in change set</Badge>
-          <Badge className="legend-shared">Shared from another domain</Badge>
-          <span>Fork = many · bar = one · circle = unmatched rows kept</span>
-        </div>
+        </>} meta={`${datasets.length} datasets · ${relationships.length} relationships. Select one to see its properties, YAML and JSON.${canSave ? " The layout is saved for everyone in this domain." : ""}`} />
+        <ModelToolbar prefs={prefs} setPrefs={setPrefs} />
       </div>
       <Markers />
       <div className={`model-workspace ${picked ? "has-selection" : ""}`}>

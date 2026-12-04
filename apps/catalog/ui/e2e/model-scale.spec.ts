@@ -47,6 +47,47 @@ test("relationships stay quiet until selected, then mark the fields they match",
   await expect(canvas.locator(".ds-node-field.matched")).toHaveCount(4);
 });
 
+test("cards show their keys by default, and the detail chosen is kept", async ({ page, request }) => {
+  const model = await seedLargeModel(request, { domain: "density" });
+  const canvas = await open(page, model);
+  const card = (name: string) => canvas.getByTestId(`rf__node-${name}`).locator(".ds-node");
+  const rows = (name: string) => card(name).locator(".ds-node-field");
+  // The wide dataset shows its ID and the field its relationship matches, and folds the other 38.
+  await expect(rows(model.wide)).toHaveCount(2);
+  await expect(card(model.wide)).toContainText("+ 38 more fields");
+  // A dataset with no key or related field shows its first five fields and says it has no ID.
+  await expect(rows(model.keyless)).toHaveCount(5);
+  await expect(card(model.keyless)).toContainText("no ID field set");
+  await expect(card(model.keyless)).toContainText("+ 7 more fields");
+  // Five metrics fold into one row; a dataset from another domain shows only its counts.
+  await expect(card(model.facts[0])).toContainText("Σ 5 metrics");
+  await expect(card(`${model.other}_owner`)).toHaveClass(/compact/);
+  await expect(card(`${model.other}_owner`)).toContainText("2 fields");
+
+  // One card opens on its own, and the cards below it move down rather than sit under it.
+  await card(model.wide).getByRole("button", { name: "Show all fields of Scale wide dataset" }).dispatchEvent("click");
+  await expect(rows(model.wide)).toHaveCount(40);
+  const overlapping = await canvas.locator(".react-flow__node").evaluateAll(nodes => {
+    const boxes = nodes.map(n => ({ id: n.getAttribute("data-id"), r: n.getBoundingClientRect() }));
+    return boxes.flatMap((a, i) => boxes.slice(i + 1)
+      .filter(b => a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom)
+      .map(b => `${a.id} / ${b.id}`));
+  });
+  expect(overlapping).toEqual([]);
+
+  // Compact removes every field row but keeps every relationship drawn, and the choice survives a reload.
+  const detail = page.getByRole("group", { name: "Card detail" });
+  await detail.getByRole("button", { name: "Compact" }).click();
+  await expect(canvas.locator(".ds-node-field")).toHaveCount(40); // the card opened above stays open
+  await card(model.wide).getByRole("button", { name: "Show fewer fields of Scale wide dataset" }).dispatchEvent("click");
+  await expect(canvas.locator(".ds-node-field")).toHaveCount(0);
+  await expect(canvas.locator(".react-flow__edge")).toHaveCount(model.relationships.length);
+  await page.reload();
+  await expect(detail.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true");
+  await expect(canvas.locator(".ds-node")).toHaveCount(model.datasets.length + 1);
+  await expect(canvas.locator(".ds-node-field")).toHaveCount(0);
+});
+
 /** Two related datasets, small enough that every card is on screen. */
 async function smallModel(request: APIRequestContext, domain: string) {
   const post = async (path: string, data: any) => {

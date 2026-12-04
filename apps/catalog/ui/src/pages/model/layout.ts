@@ -184,3 +184,32 @@ export function layoutModel({ nodes, edges, fixed }: {
     for (const [id, p] of Object.entries(block)) out[id] = { x: Math.round(origin.x + p.x), y: Math.round(origin.y + p.y) };
   return out;
 }
+
+/**
+ * Display positions for cards shown larger than the layout assumed (more detail, or a card expanded): a card
+ * that now overlaps one above it, which it did not at the layout's sizes, moves down below it. Overlaps a
+ * person arranged on purpose are left alone. Only the display changes; the saved layout does not.
+ */
+export function resolveOverlaps(positions: Positions, laidOut: Record<string, Size>, shown: Record<string, Size>): Positions {
+  const ids = Object.keys(positions).filter((id) => laidOut[id] && shown[id])
+    .sort((a, b) => positions[a].y - positions[b].y || positions[a].x - positions[b].x || (a < b ? -1 : 1));
+  if (ids.every((id) => shown[id].height <= laidOut[id].height)) return positions;
+  const out: Positions = { ...positions };
+  const done: string[] = [];
+  for (const id of ids) {
+    const p = { ...positions[id] };
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const other of done) {
+        const above = { ...out[other], ...shown[other] };
+        if (!overlaps(above, { ...p, ...shown[id] }, 0)) continue;
+        if (overlaps({ ...positions[other], ...laidOut[other] }, { ...positions[id], ...laidOut[id] }, 0)) continue;
+        p.y = above.y + above.height + STACK_GAP;
+        moved = true;
+      }
+    }
+    out[id] = p;
+    done.push(id);
+  }
+  return out;
+}

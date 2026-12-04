@@ -1,27 +1,42 @@
-import { memo } from "react";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { memo, useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { Badge } from "../../ui";
+import { ChevronDown, ChevronRight } from "../../ui/icons";
 import { expressionText, fieldColumn } from "../../model";
-import { datasetState, NodeStatus, useCanvas } from "./shared";
+import { cardContent, datasetState, NodeStatus, useCanvas } from "./shared";
 import { CARD_HANDLE } from "./RelationshipEdge";
 
-/** A dataset card: its name, status and row meaning, its fields and its metrics. */
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** A dataset card: its name and status, then as many of its fields and metrics as the chosen detail shows. */
 export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
-  const { model, domain, failing, picked, metrics } = useCanvas();
+  const { model, domain, failing, picked, metrics, keys, density, expanded, toggle } = useCanvas();
+  const updateNodeInternals = useUpdateNodeInternals();
   const d = model.elements.dataset?.[id];
-  if (!d) return null;
+  const own = metrics[id] || [];
+  const foreign = d && d.domain !== domain ? model.elements.domain?.[d.domain]?.label || d.domain : null;
+  const content = d ? cardContent(d, keys[id], own.length, density, expanded.has(id), !!foreign) : null;
+  const shown = content?.fields.map((f: any) => f.name).join(",");
+  // Field rows carry the handles that edges and new relationships attach to; re-measure them when rows change.
+  useEffect(() => updateNodeInternals(id), [id, shown, updateNodeInternals]);
+  if (!d || !content) return null;
   const ref = `dataset:${id}`;
   const state = datasetState(model, failing, id);
   const parts = model.certifications?.[ref]?.parts;
   const drafted = (model.drafted || []).some((r: string) => r === ref || r.startsWith(`${ref}/`));
-  const foreign = d.domain !== domain ? model.elements.domain?.[d.domain]?.label || d.domain : null;
   const selected = picked?.kind === "dataset" && picked.id === id;
-  const own = metrics[id] || [];
   // A selected relationship marks the fields it matches on both of its cards.
   const rel = picked?.kind === "relationship" ? model.elements.relationship?.[picked.id] : null;
   const matched = new Set<string>(rel ? [...(rel.from === id ? rel.from_columns : []), ...(rel.to === id ? rel.to_columns : [])] : []);
+  const counts = `${plural(d.fields.length, "field")}${own.length ? ` · Σ ${own.length}` : ""}`;
+  const toggleButton = (label: string, more: boolean) =>
+    <button type="button" className="ds-node-toggle nodrag nopan" aria-expanded={!more}
+      aria-label={`${more ? "Show all fields of" : "Show fewer fields of"} ${d.label}`}
+      onClick={(e) => { e.stopPropagation(); toggle(id); }}>
+      {more ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}{label}
+    </button>;
   return (
-    <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${state}`}>
+    <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${content.compact ? "compact" : ""} ${state}`}>
       <div className="ds-node-head" title={`${d.label} · ${state}${parts ? ` · ${parts.certified}/${parts.total} fields certified` : ""}${foreign ? ` · belongs to domain ${foreign}` : ""}`}>
         <Handle type="target" position={Position.Left} id={CARD_HANDLE} />
         <span className="ds-node-label">{d.label}</span>
@@ -30,9 +45,11 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
       </div>
       <div className="ds-node-meaning">
         {foreign && <Badge>{foreign}</Badge>}
-        <span className="ds-node-meaning-text" title={d.row_meaning || undefined}>{d.row_meaning || "row meaning not set"}</span>
+        {content.compact ? toggleButton(counts, true)
+          : <span className="ds-node-meaning-text" title={d.row_meaning || undefined}>{d.row_meaning || "row meaning not set"}</span>}
       </div>
-      {d.fields.map((f: any) => (
+      {content.hint && <div className="ds-node-hint">no ID field set</div>}
+      {content.fields.map((f: any) => (
         <div key={f.name} className={`ds-node-field ${matched.has(f.name) ? "matched" : ""}`}>
           <Handle type="target" position={Position.Left} id={f.name} />
           <span>
@@ -44,8 +61,13 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
           <Handle type="source" position={Position.Right} id={f.name} />
         </div>
       ))}
-      {own.length > 0 && <div className="ds-node-metrics">
-        {own.map((m: any) => <div key={m.name} className="ds-node-metric" title={expressionText(m.expression)}>Σ {m.label}</div>)}
+      {content.footer && <div className="ds-node-footer">
+        {toggleButton(content.footer === "more" ? `+ ${plural(content.hidden, "more field")}` : "Show fewer", content.footer === "more")}
+      </div>}
+      {content.metrics && <div className="ds-node-metrics">
+        {content.metrics === "list"
+          ? own.map((m: any) => <div key={m.name} className="ds-node-metric" title={expressionText(m.expression)}>Σ {m.label}</div>)
+          : <div className="ds-node-metric" title={own.map((m: any) => m.label).join(", ")}>Σ {plural(own.length, "metric")}</div>}
       </div>}
     </div>
   );

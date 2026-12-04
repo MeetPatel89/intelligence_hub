@@ -288,6 +288,13 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .flow .react-flow__edge.selected-edge .react-flow__edge-textwrapper { visibility: visible; }
 .react-flow__edge.selected-edge .react-flow__edge-path { stroke: var(--brand); stroke-width: 2.5; }
 .ds-node-field.matched { background: var(--highlight); }
+.ds-node-hint { height: var(--card-row-h); display: flex; align-items: center; padding: 0 var(--space-3); color: var(--text-muted); font-size: var(--text-xs); font-style: italic; }
+.ds-node-footer { height: var(--card-row-h); display: flex; align-items: center; padding: 0 var(--space-2); border-top: var(--line) solid var(--surface-subtle); }
+.ds-node-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font: inherit; font-size: var(--text-xs); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-node-toggle:hover { text-decoration: underline; }
+.ds-node-toggle svg { width: var(--text-xs); height: var(--text-xs); flex: none; }
+.model-toolbar .tabs { border-bottom: 0; }
+.model-toolbar-label { color: var(--text-muted); font-size: var(--text-xs); }
 /* The header handles anchor edges to a card whose field is not shown; they sit on the card's border. */
 .ds-node-head { position: relative; }
 
