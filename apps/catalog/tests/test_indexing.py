@@ -1,5 +1,7 @@
 """The vector index is built ahead of searches and follows catalog changes; no request waits for it."""
+import contextlib
 import dataclasses
+import threading
 import time
 
 import pytest
@@ -178,3 +180,56 @@ def test_a_failing_provider_is_reported_and_retried_without_reaching_requests():
 def test_index_commands_need_an_embedding_model():
     with pytest.raises(ValueError, match="IHUB_EMBEDDING_MODEL"):
         indexing.sync([])
+
+
+# ---------------------------------------------------------------- the server and the command line
+
+def fake_services_for(monkeypatch, target, s):
+    @contextlib.contextmanager
+    def open_services(*_, **__):
+        with ai.use(s):
+            yield s
+
+    monkeypatch.setattr(target, open_services)
+
+
+def test_the_server_indexes_while_it_runs_and_reports_progress(monkeypatch):
+    from fastapi.testclient import TestClient
+    from catalog_api.app import app
+
+    assert TestClient(app).get("/api/status").json()["index"] == {"state": "off"}
+    s = services()
+    fake_services_for(monkeypatch, "catalog_api.app.open_services", s)
+    with TestClient(app) as client:
+        wait(lambda: client.get("/api/status").json()["index"]["state"] == "ready")
+        index = client.get("/api/status").json()["index"]
+        assert index["documents"] == index["indexed"] > 0 and index["pending"] == 0 and index["error"] is None
+    # Shutting the server down stops the indexer.
+    assert not any(t.name == "catalog-indexer" and t.is_alive() for t in threading.enumerate())
+
+
+def test_index_commands_check_rebuild_and_reset(monkeypatch, capsys):
+    import json
+    from catalog_api import cli
+    from ihub_semantic import config
+
+    s = services()
+    fake_services_for(monkeypatch, "catalog_api.wiring.open_services", s)
+
+    def run(*args):
+        monkeypatch.setattr("sys.argv", ["catalog", "index", *args])
+        cli.main()
+        return capsys.readouterr().out
+
+    assert json.loads(run("status"))["indexed"] == 0
+    built = json.loads(run("rebuild"))
+    assert built["embedded"] == built["documents"] > 0
+    assert json.loads(run("status"))["indexed"] == built["documents"]
+    (config.DATA_DIR / "vectors").mkdir(exist_ok=True)
+    out = run("reset", "--no-rebuild")
+    assert json.loads(out) == {"removed": str(config.DATA_DIR / "vectors")}
+    assert not (config.DATA_DIR / "vectors").exists()
+    monkeypatch.setattr("catalog_api.wiring.open_services", lambda: contextlib.nullcontext(ai.Services()))
+    with pytest.raises(SystemExit) as exit_:
+        run("status")
+    assert exit_.value.code == 1 and "IHUB_EMBEDDING_MODEL" in capsys.readouterr().err

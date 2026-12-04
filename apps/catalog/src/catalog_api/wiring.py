@@ -1,6 +1,7 @@
 """Construct and own the concrete services for one synchronous catalog deployment."""
 
 from contextlib import ExitStack, contextmanager
+import dataclasses
 import hashlib
 import logging
 from pathlib import Path
@@ -8,7 +9,7 @@ from pathlib import Path
 from ihub_core import NoOpTelemetry
 from ihub_observability import LoggingTelemetry
 from ihub_providers import HttpTransport, create_chat_model, create_embedder
-from ihub_semantic import ai, config
+from ihub_semantic import ai, config, indexing
 from ihub_vectorstore import NumpyVectorStore
 
 from .settings import Settings
@@ -37,3 +38,18 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
             store = NumpyVectorStore(directory if directory is not None else config.DATA_DIR / "vectors")
         with ai.use(ai.Services(chat, embedder, store, telemetry, namespace, settings.budget, settings.profiles)) as services:
             yield services
+
+
+@contextmanager
+def background_index(services: ai.Services):
+    """Run the catalog indexer while the server runs, when an embedding model is configured.
+
+    Yields the services with the indexer attached (`Services.index`), or unchanged without embeddings."""
+    if services.embedder is None or services.store is None:
+        yield services
+        return
+    indexer = indexing.Indexer(services).start()
+    try:
+        yield dataclasses.replace(services, index=indexer)
+    finally:
+        indexer.stop()

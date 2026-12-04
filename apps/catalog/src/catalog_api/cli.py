@@ -14,6 +14,12 @@ Apache Ossie documents (one semantic model per domain) move a domain to and from
     catalog ossie import FILE           turn an Ossie document into proposals in a change set
 
 `catalog migrate` upgrades a catalog database written in an older object format (it copies the file first).
+
+The server keeps the search index current by itself. These commands work beside a running server:
+
+    catalog index status                how much of the catalog is indexed (embeds nothing)
+    catalog index rebuild               embed what is missing and remove unused vectors
+    catalog index reset                 delete the index, then rebuild it (--no-rebuild only deletes)
 """
 
 import argparse
@@ -72,7 +78,46 @@ def _parser():
     oimport.add_argument("--title", help="Title of the new change set")
     oimport.add_argument("--author", default="cli", help="Author recorded on the proposals")
     oimport.add_argument("--dry-run", action="store_true", help="Show what would change without proposing")
+    index = sub.add_parser("index", help="Check, rebuild or reset the catalog's search index").add_subparsers(
+        dest="index_command", metavar="action", required=True)
+    index.add_parser("status", help="Show how much of the catalog is indexed, without embedding anything")
+    index.add_parser("rebuild", help="Embed what is missing and remove vectors nothing uses")
+    ireset = index.add_parser("reset", help="Delete the search index, then rebuild it")
+    ireset.add_argument("--no-rebuild", action="store_true", help="Only delete the index")
     return parser
+
+
+def _index_command(args, parser):
+    import shutil
+    import time
+    from ihub_semantic import config, indexing, seed
+    from .wiring import open_services
+
+    seed.ensure_seeded()
+    directory = config.DATA_DIR / "vectors"
+    if args.index_command == "reset":
+        removed = directory.exists()
+        shutil.rmtree(directory, ignore_errors=True)
+        print(json.dumps({"removed": str(directory) if removed else None}), flush=True)
+        if args.no_rebuild:
+            return
+    shown = [0.0]
+
+    def progress(counts):
+        if time.monotonic() - shown[0] >= 2:
+            shown[0] = time.monotonic()
+            print(f"Indexed {counts['indexed']} of {counts['documents']}", file=sys.stderr, flush=True)
+
+    try:
+        with open_services() as services:
+            if services.embedder is None:
+                raise ValueError("No embedding model is configured. Set IHUB_EMBEDDING_MODEL to index the catalog.")
+            if args.index_command == "status":
+                print(json.dumps(indexing.status(), indent=2))
+            else:
+                print(json.dumps(indexing.sync(on_progress=progress), indent=2))
+    except ValueError as exc:
+        parser.exit(1, f"{exc}\n")
 
 
 def _ossie_command(args, parser):
@@ -183,6 +228,8 @@ def main():
         return _files_command(args, parser)
     if command == "ossie":
         return _ossie_command(args, parser)
+    if command == "index":
+        return _index_command(args, parser)
     from ihub_semantic import config, seed
 
     if command == "migrate":

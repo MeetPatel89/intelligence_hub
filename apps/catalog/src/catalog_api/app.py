@@ -31,7 +31,7 @@ from ihub_semantic.validation import validate, validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
 from . import streaming
-from .wiring import open_services
+from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .studio import describe_object, router as studio_router
 from ihub_semantic.studio.workflow import Stale
@@ -42,7 +42,9 @@ from ihub_semantic.studio.persistence import MissingSession, active_sessions
 async def lifespan(app: FastAPI):
     with open_services() as services:
         seed.ensure_seeded()
-        yield {"services": services}
+        # Indexing starts once the catalog exists and runs beside requests; searches never wait for it.
+        with background_index(services) as services:
+            yield {"services": services}
 
 
 app = FastAPI(title="Semantic Catalog Prototype", lifespan=lifespan)
@@ -135,7 +137,9 @@ def status(request: Request):
     services = ai.current()
     counting = {purpose: {"model": client.model_id, "method": getattr(client, "counting_method", "heuristic")}
                 for purpose, client in (("chat", services.chat), ("embedding", services.embedder)) if client}
+    index = services.index.status() if services.index is not None else {"state": "off"}
     result = {"version": store.published_version(), "llm": services.info(), "token_counting": counting, "users": USERS,
+              "index": index,
               "profile": config.PROFILE, "connection": config.CONNECTION,
               "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
