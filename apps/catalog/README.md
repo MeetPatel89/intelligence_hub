@@ -366,12 +366,33 @@ Install the proprietary plugin with `uv run --package catalog-app --extra metiq 
 [ihub-metiq guide](../../packages/ihub-metiq/README.md). Optional packages are
 discovered from installed wheel metadata.
 
-Dense retrieval stores disposable collections under the active profile's
-`vectors/` directory. Endpoint, model, domain and kind filters determine
-the collection. The first search embeds visible documents, and later searches
-embed new or changed text. Existing catalog databases continue to hold
-authoring history. Any old `retrieval_embeddings` table is ignored and can
-remain in place. The catalog never needs that table to rebuild its index.
+Dense retrieval stores one disposable collection per embedding endpoint and
+model under the active profile's `vectors/` directory. Vectors are keyed by
+the text of each card, so every domain, draft and published version shares
+them. When an embedding model is configured, the server indexes the catalog in
+the background from startup. It indexes the published catalog, open change
+sets and source tables, re-checks shortly after each catalog change, and
+re-reads the source schema every ten minutes. Requests never wait for that
+work. While the first build runs, searches use the vectors already stored and
+match the rest by words with a warning. A search embeds at most 16 missing
+cards itself, such as a field just edited. `GET /api/status` reports the
+index under `index`: `state`, `documents`, `indexed`, `pending`, `skipped`,
+`last_synced` and `error`. Without an embedding model, `state` is `off`.
+
+The `catalog index` commands manage the index from the command line. They
+also work while a server runs, which reloads changed or removed files and
+rebuilds what is missing.
+
+```bash
+uv run catalog index status          # coverage, without embedding anything
+uv run catalog index rebuild         # embed what is missing, remove unused vectors
+uv run catalog index reset           # delete vectors/ and rebuild (--no-rebuild only deletes)
+```
+
+`reset` also removes collection files from the earlier per-scope layout.
+Existing catalog databases continue to hold authoring history. Any old
+`retrieval_embeddings` table is ignored and can remain in place. The catalog
+never needs that table to rebuild its index.
 
 ## Knowledge Studio
 

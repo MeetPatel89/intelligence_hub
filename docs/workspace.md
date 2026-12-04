@@ -12,9 +12,9 @@ dependency closure. The root project supplies the local development environment.
 | `ihub-core` | Model requests, responses, capabilities, embeddings, filters, vector records, telemetry protocols, retry policy, entry-point lookup and fakes | [Core contracts](../packages/ihub-core/README.md) |
 | `ihub-providers` | HTTP pools, concurrency, deadlines, retries, batching, model factories, OpenAI Responses, embeddings and Anthropic codecs | [Provider kit](../packages/ihub-providers/README.md) |
 | `ihub-metiq` | Company settings, gateway headers, response parsing and provisional chat | [MetIQ plugin](../packages/ihub-metiq/README.md) |
-| `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
+| `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence, in-memory snapshots and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
 | `ihub-observability` | Logging and recording sinks, content capture and completed-call records | [Observability](../packages/ihub-observability/README.md) |
-| `ihub-retrieval` | Lexical ranking, index synchronization, dense scoring, fusion and lexical fallback | [Retrieval](../packages/ihub-retrieval/README.md) |
+| `ihub-retrieval` | Lexical ranking, content-addressed indexing, dense scoring, fusion and lexical fallback | [Retrieval](../packages/ihub-retrieval/README.md) |
 | `ihub-semantic` | Catalog model, SQL sources, proposals, publishing, assistant, planner and evaluation cases | [Semantic library](../packages/ihub-semantic/README.md) |
 | `catalog-app` | FastAPI routes, service construction, environment mapping, CLI, React UI and end-to-end regression tests | [Catalog application](../apps/catalog/README.md) |
 
@@ -89,9 +89,13 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    role guard.
 2. `ihub_semantic.store` constructs the published or draft `Model`. The
    assistant builds context from the selected element, dependencies, decision
-   history and ranked documents. `ihub_semantic.retrieval.documents` creates
-   catalog-specific records and applies the requested visibility scope before
-   it calls the generic ranker.
+   history and ranked documents. The search behind those candidates uses the
+   message and the selection, and leaves out what the prompt already holds.
+   `ihub_semantic.retrieval.documents` creates catalog-specific records and
+   `retrieval.search` applies the requested visibility scope before it calls
+   the generic ranker. Vectors come from the background index
+   (`indexing.Indexer`, attached as `Services.index`), so a search embeds at
+   most a few just-edited cards itself.
 3. The assistant's tool loop sends a neutral `ChatRequest` to the injected
    model. The protocol carries tool schemas, call IDs and results. The codec
    translates those to its vendor's wire format. Explain mode checks write
@@ -128,7 +132,11 @@ for reproducible environments. `uv run` uses inexact syncing by default, and
    already in the domain. This happens once, so later edits stand.
    Validation checks schema and references. A reviewer
    decides on proposals and publishes the change set. Publication records a
-   version and updates certification and decision history.
+   version and updates certification and decision history. Saves to one object
+   in one change set are first come, first served: a save of a field someone
+   changed since the editor opened it gets a 409 naming the field, who changed
+   it and when. Each committed change is reported through `db.on_change`, which
+   the indexer follows.
 5. For a business question, `runtime.ask` first looks for a verified query: an
    exact approved wording runs it, close ones come back as suggestions
    (`studio/consumption.py`). Otherwise `routing.py` ranks the datasets by
@@ -188,10 +196,12 @@ separate insert script for agency license and LOA examples. [Load the agency exa
 Model configuration is read at application startup. FastAPI creates clients
 and a transport once, then binds the service holder for each request. A new
 embedding index lives in the profile's `vectors/` directory. It is derived
-from the current model, including draft changes. Changing the endpoint or model
-selects another collection. A deployment can rebuild that directory from its
-catalog and source metadata. Keep the authoring database when replacing the
-derived index. [Configuration variables and precedence](../apps/catalog/README.md)
+from the published model, open change sets and source metadata, and vectors are
+keyed by the text they embed. The server keeps it current in a background
+thread from startup. Changing the endpoint or model selects another collection.
+`catalog index rebuild` completes it and `catalog index reset` deletes and
+rebuilds it, also beside a running server. Keep the authoring database when
+replacing the derived index. [Configuration variables and precedence](../apps/catalog/README.md)
 
 OpenAI generation uses Responses. Select `IHUB_CHAT_MODEL=openai:<model>`
 with `OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` and

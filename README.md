@@ -245,9 +245,12 @@ falls back to `LLM_API_KEY`. An explicit `IHUB_EMBEDDING_MODEL` takes
 priority, with `OPENAI_*` settings overriding those legacy defaults for
 the named OpenAI embedder. [Embedding settings and precedence](apps/catalog/README.md#model-selection-and-startup)
 
-Vectors are stored in disposable NumPy collections under each profile's `vectors/` directory.
-An endpoint, model and search scope identify a collection. Changed draft definitions are re-embedded.
-Deleted objects disappear from results. A provider failure yields lexical hits and a warning. Optional embeddings send catalog metadata to the configured endpoint.
+Vectors are stored in a disposable NumPy collection under each profile's `vectors/` directory. An endpoint
+and model identify the collection, and each vector is keyed by the text it embeds. The server indexes the
+catalog in the background from startup and after each change, so no request waits for indexing. A changed
+draft definition adds one vector, and publishing embeds nothing new. Deleted objects disappear from results.
+A provider failure yields lexical hits and a warning. `catalog index status | rebuild | reset` manages the
+index from the command line. Optional embeddings send catalog metadata to the configured endpoint.
 
 Run the five synthetic modeling workflow checks (explain, onboarding, description drafting, correction plus a
 regression example, and rejection memory) without changing the working catalog:
@@ -297,7 +300,8 @@ certifications; substantive edits still invalidate their affected aspects, and a
 8. **Model as code.** A dataset's *Code* tab: edit YAML and save; it becomes proposals reviewed in business language.
    Change a field `id` and the review asks whether it is a rename and updates the references.
 9. **Conflicts.** Edit the same attribute in two change sets and publish one: the other shows base / proposed / current
-   and cannot be published until you choose.
+   and cannot be published until you choose. Within one change set, saves are first come, first served: a second
+   save of a field someone changed since you opened it says who changed it and when, and offers **Reload**.
 10. **Second domain and session overrides.** Switch the header domain to *Agent Contracting*. In *Verify*, use
     *For this session…* on a relationship step to change one answer without changing the model.
 

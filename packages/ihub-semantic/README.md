@@ -201,6 +201,15 @@ The public ClinVar snapshot and the modeling evaluation cases ship inside the wh
 The source databases, catalog history and credentials belong to the deployment.
 See the repository README for profile setup and the end-to-end walkthrough.
 
+Edits to one object in one change set are applied first come, first served.
+`store.merge_proposal` compares each changed path with the editor's `base`. A
+change to a different path merges. A change to a path that someone else changed
+first raises `ConflictError`. When `add_proposal` raises it, each conflict
+carries `where` (the field in words), `changed_by` and `changed_at`. The person
+recorded is the author of the change set's latest live proposal that touched
+that path, or else whoever published the current revision. The message says
+the same, and the API answers 409.
+
 ## Workbench authoring
 
 Pass `workbench={"sql": ..., "dialect": ..., "question": ...}` to
@@ -252,6 +261,54 @@ if a later step stops. Assistant records link to those calls through their exist
 the assistant budget includes estimates, usage, soft and hard limits, compactions and the stop reason.
 Historical run records keep their original units. [Budget settings and replay](../../docs/workspace.md#token-accounting-and-run-limits)
 
+## Search and the vector index
+
+`retrieval.documents(model, tables)` makes one search document per catalog
+object, per dataset field and per discovered source table. Its text is the
+object's card: `cards.card`, `cards.field_card`, or `cards.table_card` (table
+name, key, typed columns and references). Built lists are kept for the four
+most recent models, keyed by a digest of their content, so treat them as
+read-only. `retrieval.search(model, query, domain=, kinds=)` decides which of
+these documents the caller may see, then ranks them with `ihub_retrieval`.
+Pass `anchor=<ref>` to also rank documents similar to the object a person is
+working on; the anchor itself is not returned.
+
+Vectors are keyed by the text they embed, in one collection per embedding
+endpoint and model. Every domain, kind filter, draft and published version
+shares it. A draft edit adds a vector for each changed card, and the published
+vector stays in place. Publishing embeds nothing new.
+
+`indexing.Indexer(services)` keeps the index current in a server process.
+`start()` launches one daemon thread. It indexes the published catalog, each
+open change set's draft and the source tables. It runs again shortly after
+each catalog change, and every ten minutes, when it also re-reads the source
+schema. A source whose inputs and stored vectors are unchanged costs a
+signature check. After a publish or reset the thread removes vectors that
+nothing uses. `status()` reports state, documents, indexed, pending, skipped,
+the last sync and an error without provider detail. `nudge()` asks for a pass,
+and `stop()` ends the thread. Each embedding batch is charged to its own
+`indexing` run.
+
+Attach the indexer as `ai.Services(index=indexer)`. A search then embeds at
+most 16 missing cards itself. It matches any others by words with a warning,
+and nudges the indexer. It reads source tables from the indexer's snapshot,
+which can be up to ten minutes old. The assistant's `describe_table` and
+`list_source_tables` tools still read the source directly. Without an indexer,
+a search embeds whatever it is missing, as library callers and tests expect.
+`indexing.sync(tables)` and `indexing.status(tables)` make one full pass or
+report coverage without embedding.
+
+`db.on_change(listener)` calls the listener after each committed catalog
+change. A proposal, decision, conflict resolution or change set move sends
+`{"change_set": id}`. A publish sends `{"published": version}`, and reseeding
+sends `{"reset": True}`. Inside `catalog_transaction`, events wait for the
+commit, and a rollback drops them.
+
+The assistant's automatic catalog search uses the latest message and the
+current selection as its anchor. Without a message, the selection's label is
+the query. Candidates leave out what the prompt already holds: the selection,
+its own fields and its required dependencies.
+
 ## Embedding the catalog in another application
 
 The domain imports model and vector contracts from `ihub_core` and ranking
@@ -261,7 +318,8 @@ catalog persistence modules. Importing `ihub_core` or a provider codec has
 no catalog configuration side effects.
 
 Use `with ai.use(ai.Services(chat=model, embedder=encoder, store=vectors)):`
-around a request or test to supply implementations. Nested contexts restore
+around a request or test to supply implementations. Add `index=` for a
+running `indexing.Indexer`. Nested contexts restore
 the previous services on exit. The assistant enters its native tool loop when
 the model supports tools. The planner requests a JSON object, validates it
 against `SemanticQuery`, then checks it with the catalog compiler. Provider
