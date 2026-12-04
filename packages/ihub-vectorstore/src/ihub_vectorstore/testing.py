@@ -42,3 +42,13 @@ class VectorStoreConformance:
         assert store.count("b") == 0
         store.delete("a", ["x", "missing"])
         assert [r.id for r in store.get("a")] == ["y"]
+
+    def test_ids_list_the_collection_without_vectors(self, store):
+        store.ensure_collection("a", 1, "dot", "demo:v1")
+        assert store.ids("a") == []
+        store.upsert("a", [VectorRecord("y", (2,)), VectorRecord("x", (1,))])
+        assert store.ids("a") == ["x", "y"]
+        store.delete("a", ["x"])
+        assert store.ids("a") == ["y"]
+        with pytest.raises(KeyError):
+            store.ids("missing")

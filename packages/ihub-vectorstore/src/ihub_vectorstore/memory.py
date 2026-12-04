@@ -80,6 +80,10 @@ class InMemoryVectorStore:
             selected = (records[i] for i in (sorted(records) if ids is None else ids) if i in records)
             return [VectorRecord(r.id, r.vector, dict(r.metadata)) for r in selected]
 
+    def ids(self, name: str) -> list[str]:
+        with self._lock:
+            return sorted(self._collections[name].records)
+
     def count(self, name: str) -> int:
         with self._lock:
             return len(self._collections[name].records)

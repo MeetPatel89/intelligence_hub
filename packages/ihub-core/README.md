@@ -35,6 +35,7 @@ the codec can replay reasoning, text and function calls in their original order.
 Embedders distinguish document and query purposes and return ordered vectors
 with aggregate token usage. Collection identity includes dimensions, metric
 and embedding model. Query results sort by descending score, then ascending ID.
+`ids(name)` lists a collection's record IDs in order without their vectors.
 Filters compose over scalar metadata. Missing keys fail equality and membership.
 
 `RetryPolicy` expresses a total per-call budget in seconds. Only rate limits,
