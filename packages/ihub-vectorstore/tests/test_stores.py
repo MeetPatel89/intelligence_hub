@@ -82,6 +82,21 @@ def test_numpy_reads_are_served_from_memory_until_the_file_changes(tmp_path, mon
     assert store.count("docs") == 0
 
 
+def test_numpy_recreates_a_directory_removed_under_it(tmp_path):
+    pytest.importorskip("numpy")
+    import shutil
+    directory = tmp_path / "vectors"
+    store = NumpyVectorStore(directory)
+    store.ensure_collection("docs", 1, "dot", "m")
+    store.upsert("docs", [VectorRecord("a", (1,))])
+    shutil.rmtree(directory)  # `catalog index reset` deletes the whole directory beside a running server.
+    with pytest.raises(KeyError):
+        store.ids("docs")
+    store.ensure_collection("docs", 1, "dot", "m")
+    store.upsert("docs", [VectorRecord("b", (2,))])
+    assert NumpyVectorStore(directory).ids("docs") == ["b"]
+
+
 def test_numpy_cosine_matches_the_reference_store(tmp_path):
     pytest.importorskip("numpy")
     import random

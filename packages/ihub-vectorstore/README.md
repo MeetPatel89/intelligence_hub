@@ -23,8 +23,9 @@ processes use the same OS file lock. Collection names are hashed into paths.
 
 Each instance keeps the latest snapshot of a collection in memory, with its
 row norms. A read checks the file's identity (inode, modification time and
-size) and reloads only after another writer replaced or removed it. A write is
-on disk before it returns, so nothing waits in memory to be flushed. Queries
+size) and reloads only after another writer replaced or removed it. A write
+is on disk before it returns, so nothing waits in memory to be flushed, and it
+recreates the directory if another process removed it. Queries
 score the stored float32 matrix without copying it. This exact-search backend
 is intended for collections that fit in memory.
 

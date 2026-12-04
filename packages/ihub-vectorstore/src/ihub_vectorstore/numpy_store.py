@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 @contextmanager
 def _locked(path: Path):
     """OS ownership releases the lock if a process exits during a snapshot write."""
+    path.parent.mkdir(parents=True, exist_ok=True)  # Another process may have removed the whole directory.
     with path.open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
