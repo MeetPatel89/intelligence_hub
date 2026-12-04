@@ -86,8 +86,10 @@ relate their datasets. Edges use crow's-foot ends. The `from` side, which is the
 many side in Apache Ossie, gets a fork. The other side gets a bar, or a circle
 and a bar when unmatched rows are kept (`join_type: left_outer`). Metrics are
 listed under the dataset they measure. Diagram positions are presentation only, stored per domain outside the
-semantic objects (`GET` and `PUT /api/layout/{domain}`). Viewers can rearrange
-the diagram, but their changes are not saved.
+semantic objects (`GET` and `PUT /api/layout/{domain}`). Moving a card saves the
+position of every card shown, so the cards nobody moved stay where everyone
+sees them. Viewers can rearrange the diagram, but their changes are not saved.
+Saving an edit keeps the zoom and position of the diagram.
 
 Selecting a node or edge, or a row on a list page, opens `ObjectPanel` with
 **Properties**, **YAML** and **JSON** views. **Properties** is the object's editor:
