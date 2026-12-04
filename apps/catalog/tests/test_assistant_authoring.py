@@ -189,11 +189,11 @@ def test_hybrid_index_reuses_vectors_and_tracks_draft_changes_and_deletions():
         assert first["mode"] == "hybrid" and first["hits"][0]["ref"] == "value_mapping:license_status"
         count = len(fake.calls)
         search()
-        assert fake.calls[count:] == [(("status",), "query")]
+        assert fake.calls[count:] == []  # Same question, same texts: the query vector is reused.
         model.value_mapping("license_status")["description"] = "New status definition"
         count = len(fake.calls)
         search()
-        assert len(fake.calls[count:]) == 2
+        assert len(fake.calls[count:]) == 1
         assert len(fake.calls[-1][0]) == 1 and "New status definition" in fake.calls[-1][0][0]
         model.put("value_mapping", "license_status", None)
         final = search()
