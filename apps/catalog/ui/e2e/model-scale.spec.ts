@@ -20,6 +20,15 @@ test("draws every dataset and relationship of a large domain", async ({ page, re
   // The domain's datasets plus the one shared from another domain.
   await expect(canvas.locator(".ds-node")).toHaveCount(model.datasets.length + 1);
   await expect(canvas.locator(".react-flow__edge")).toHaveCount(model.relationships.length);
+  // The default layout never stacks one card on another.
+  const overlapping = await canvas.locator(".react-flow__node").evaluateAll(nodes => {
+    const boxes = nodes.map(n => ({ id: n.getAttribute("data-id"), r: n.getBoundingClientRect() }));
+    const pairs: string[] = [];
+    for (const [i, a] of boxes.entries()) for (const b of boxes.slice(i + 1))
+      if (a.r.left < b.r.right && b.r.left < a.r.right && a.r.top < b.r.bottom && b.r.top < a.r.bottom) pairs.push(`${a.id} / ${b.id}`);
+    return pairs;
+  });
+  expect(overlapping).toEqual([]);
   expect(errors).toEqual([]);
 });
 
@@ -74,6 +83,37 @@ test("a card follows the pointer while dragged and the viewport survives a save"
   await expect(panel.getByRole("heading", { name: /Placed by customer/ })).toBeVisible();
   await expect(canvas.locator(".react-flow")).toHaveAttribute("data-probe", "kept");
   expect(await viewport.getAttribute("style")).toBe(transform);
+});
+
+test("auto-layout asks before replacing the shared layout and can be undone", async ({ page, request }) => {
+  const model = await smallModel(request, "arrange");
+  const canvas = await open(page, model);
+  const layout = async () => (await (await request.get(`/api/layout/${model.domain}`)).json()).positions;
+  const putLayout = () => page.waitForResponse(r => r.url().includes(`/api/layout/${model.domain}`) && r.request().method() === "PUT");
+  const head = canvas.locator(".ds-node").filter({ hasText: "Small customers" }).locator(".ds-node-head");
+  const box = (await head.boundingBox())!;
+  let saved = putLayout();
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, box.y + 200, { steps: 8 });
+  await page.mouse.up();
+  await saved;
+  const moved = await layout();
+  // A move saves every card shown, not only the one moved.
+  expect(Object.keys(moved).sort()).toEqual([`${model.domain}_customers`, `${model.domain}_orders`]);
+
+  await page.getByRole("button", { name: "Auto-layout" }).click();
+  const confirm = page.getByRole("dialog", { name: "Arrange the diagram automatically?" });
+  await expect(confirm).toContainText("for everyone in this domain");
+  await expect(confirm).toContainText("saved by j.doe");
+  saved = putLayout();
+  await confirm.getByRole("button", { name: "Arrange" }).click();
+  await saved;
+  expect(await layout()).not.toEqual(moved);
+  saved = putLayout();
+  await page.locator(".toasts").getByRole("button", { name: "Undo" }).click();
+  await saved;
+  expect(await layout()).toEqual(moved);
 });
 
 // Seeds a running catalog for manual review: SEED_URL=http://127.0.0.1:8000 npx playwright test -g "seed a large model"

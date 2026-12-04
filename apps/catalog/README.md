@@ -91,6 +91,17 @@ position of every card shown, so the cards nobody moved stay where everyone
 sees them. Viewers can rearrange the diagram, but their changes are not saved.
 Saving an edit keeps the zoom and position of the diagram.
 
+Cards without a saved position get a default layout computed from the data
+(`ui/src/pages/model/layout.ts`, using dagre). Related datasets are laid out
+left to right, the many side of each relationship on the left. A column taller
+than the group around it wraps into several. Unrelated datasets are packed into
+a grid below. A dataset added to a saved layout goes beside a related dataset,
+or below the saved cards when it has none. Cards have a fixed width and fixed
+row heights (`--card-*` in `tokens.css`), so the layout is the same for everyone.
+**Auto-layout** arranges every card shown. Editors confirm first, because the
+layout is shared, and can undo it from the message that follows. Positions of
+datasets the diagram does not show are kept.
+
 Selecting a node or edge, or a row on a list page, opens `ObjectPanel` with
 **Properties**, **YAML** and **JSON** views. **Properties** is the object's editor:
 metrics, verified queries and concepts use the definition form, relationships the

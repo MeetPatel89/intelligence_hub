@@ -105,4 +105,10 @@
   --size-190: 190px;
   --size-400: 400px;
   --size-450: 450px;
+
+  /* Model view cards: fixed so the diagram can be laid out from the data (pages/model/layout.ts). */
+  --card-width: 260px;
+  --card-head-h: 36px;
+  --card-line-h: 24px;
+  --card-row-h: 26px;
 }

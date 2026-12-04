@@ -18,17 +18,19 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
   const own = metrics[id] || [];
   return (
     <div className={`ds-node ${drafted ? "drafted" : ""} ${foreign ? "foreign" : ""} ${selected ? "selected" : ""} ${state}`}>
-      <div className="ds-node-head" title={`${state}${parts ? ` · ${parts.certified}/${parts.total} fields certified` : ""}${foreign ? ` · belongs to domain ${foreign}` : ""}`}>
-        <span>{d.label}</span>
+      <div className="ds-node-head" title={`${d.label} · ${state}${parts ? ` · ${parts.certified}/${parts.total} fields certified` : ""}${foreign ? ` · belongs to domain ${foreign}` : ""}`}>
+        <span className="ds-node-label">{d.label}</span>
         <NodeStatus state={state} />
-        {foreign && <Badge>{foreign}</Badge>}
       </div>
-      <div className="ds-node-meaning">{d.row_meaning || "row meaning not set"}</div>
+      <div className="ds-node-meaning">
+        {foreign && <Badge>{foreign}</Badge>}
+        <span className="ds-node-meaning-text" title={d.row_meaning || undefined}>{d.row_meaning || "row meaning not set"}</span>
+      </div>
       {d.fields.map((f: any) => (
         <div key={f.name} className="ds-node-field">
           <Handle type="target" position={Position.Left} id={f.name} />
           <span>
-            {f.label}
+            <span className="ds-node-label" title={f.description ? `${f.label}: ${f.description}` : f.label}>{f.label}</span>
             {d.primary_key.includes(f.name) && <Badge>ID</Badge>}
             {f.value_mapping && <Badge>values</Badge>}
             {fieldColumn(f) === null && <Badge>ƒ</Badge>}

@@ -7,15 +7,18 @@ import {
 } from "@xyflow/react";
 import { api } from "../api";
 import { useApp, useLoad } from "../state";
+import { useDialogs } from "../ui/Dialog";
 import { RelationshipDialog } from "../RelationshipDialog";
 import { ObjectPanel, ObjectProperties } from "../ObjectPanel";
 import { relationshipJoining } from "../model";
 import { DatasetNode } from "./model/DatasetNode";
 import { Markers, ends } from "./model/RelationshipEdge";
-import { layeredLayout } from "./model/layout";
+import { cardSize, layoutModel } from "./model/layout";
 import { CanvasContext, modelScope, NodeStatus, type Positions, type Selected } from "./model/shared";
 
 const nodeTypes = { dataset: DatasetNode };
+// A small domain is shown at full size rather than enlarged to fill the canvas.
+const fitOptions = { maxZoom: 1 };
 
 export function ModelView() {
   const { domain } = useApp();
@@ -26,6 +29,7 @@ export function ModelView() {
 function ModelCanvasPage() {
   const { model, setSelection, go, domain, failing, user, toast } = useApp();
   const { fitView } = useReactFlow();
+  const { confirm } = useDialogs();
   const [dialog, setDialog] = useState<any>(null);
   const [picked, setPicked] = useState<Selected>(null);
   const [saved, reloadLayout] = useLoad(() => domain ? api.get(`/api/layout/${encodeURIComponent(domain)}`) : Promise.resolve(null), [domain]);
@@ -35,12 +39,18 @@ function ModelCanvasPage() {
   const ready = !domain || saved?.domain === domain;
 
   const { datasets, relationships, metrics } = useMemo(() => modelScope(model, domain), [model, domain]);
-  const auto = useMemo(() => layeredLayout(datasets, relationships, metrics), [datasets, relationships, metrics]);
-  const base = useMemo(() => {
+  // The default layout sizes cards from the data, so it is the same for everyone whatever they have expanded.
+  const boxes = useMemo(() => datasets.map((d) => ({ id: d.name, ...cardSize(d.fields.length, (metrics[d.name] || []).length) })), [datasets, metrics]);
+  const links = useMemo(() => relationships.map((r) => ({ source: r.from, target: r.to })), [relationships]);
+  const savedKey = JSON.stringify(saved?.positions || {});
+  const fixed = useMemo(() => {
     const out: Positions = {};
-    for (const d of datasets) out[d.name] = saved?.positions?.[d.name] || auto[d.name];
+    for (const d of datasets) if (saved?.positions?.[d.name]) out[d.name] = saved.positions[d.name];
     return out;
-  }, [datasets, saved, auto]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datasets, savedKey]);
+  // Saved positions stay; datasets without one are placed beside their related datasets or below the rest.
+  const base = useMemo(() => ({ ...layoutModel({ nodes: boxes, edges: links, fixed }), ...fixed }), [boxes, links, fixed]);
 
   // React Flow owns the nodes between renders so that a drag moves the card and measured sizes survive.
   // A node object is replaced only when its position or label changes, so the rest are not measured again.
@@ -59,7 +69,7 @@ function ModelCanvasPage() {
   useEffect(() => {
     if (!refit.current) return;
     refit.current = false;
-    requestAnimationFrame(() => fitView());
+    requestAnimationFrame(() => fitView(fitOptions));
   }, [nodes, fitView]);
 
   const select = useCallback((next: Selected) => {
@@ -93,22 +103,48 @@ function ModelCanvasPage() {
   );
 
   const saveLayout = async (positions: Positions) => {
-    if (!canSave || !domain) return;
-    try { await api.put(`/api/layout/${encodeURIComponent(domain)}`, { positions }); }
-    catch (e: any) { toast("Layout not saved. " + e.message, "err"); }
+    if (!canSave || !domain) return false;
+    try {
+      await api.put(`/api/layout/${encodeURIComponent(domain)}`, { positions });
+      return true;
+    } catch (e: any) {
+      toast("Layout not saved. " + e.message, "err");
+      return false;
+    }
   };
   const onNodeDragStop = (_: unknown, __: Node, dragged: Node[]) => {
     const next = { ...moved };
     for (const n of dragged) next[n.id] = n.position;
     setMoved(next);
     // Every card shown is saved with the move, so the cards nobody moved stay where everyone sees them.
-    saveLayout({ ...(saved?.positions || {}), ...base, ...next });
+    saveLayout({ ...(saved?.positions || {}), ...base, ...next }).then((ok) => ok && reloadLayout());
   };
+  // Arranging replaces the layout everyone in the domain shares, so an editor confirms it and can undo it.
+  // Positions of datasets not shown here (such as those only in other change sets) are kept.
   const autoLayout = async () => {
-    await saveLayout({});
-    setMoved({});
+    const previous: Positions = saved?.positions || {};
+    if (canSave && Object.keys(fixed).length) {
+      const when = saved?.updated_at ? new Date(saved.updated_at).toLocaleString() : null;
+      const ok = await confirm({
+        title: "Arrange the diagram automatically?",
+        message: `This moves all ${datasets.length} datasets for everyone in this domain.` +
+          (saved?.updated_by ? ` The current layout was saved by ${saved.updated_by}${when ? ` on ${when}` : ""}.` : "") +
+          " You can undo it from the message that follows.",
+        action: "Arrange",
+      });
+      if (!ok) return;
+    }
+    const before = Object.fromEntries(nodes.map((n) => [n.id, n.position]));
+    const arranged = layoutModel({ nodes: boxes, edges: links, fixed: {} });
+    setMoved(arranged);
     refit.current = true;
+    if (!(await saveLayout({ ...previous, ...arranged }))) return;
     reloadLayout();
+    toast("Diagram arranged for everyone in this domain", "ok", { label: "Undo", run: async () => {
+      setMoved(before);
+      refit.current = true;
+      if (await saveLayout(previous)) reloadLayout();
+    } });
   };
   const onConnect = (c: Connection) => {
     // Fields that a relationship already matches open that relationship rather than starting a second one.
@@ -150,6 +186,8 @@ function ModelCanvasPage() {
               deleteKeyCode={null}
               edgesFocusable={false}
               fitView
+              fitViewOptions={fitOptions}
+              minZoom={0.1}
             >
               <Background />
               <Controls />
