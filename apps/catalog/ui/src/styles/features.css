@@ -280,7 +280,16 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .model-markers { position: absolute; width: 0; height: 0; overflow: hidden; }
 .model-markers .marker-line { fill: none; stroke: var(--text-muted); stroke-width: 1.5; }
 .model-markers .marker-fill { fill: var(--surface); }
-.react-flow__edge.selected-edge .react-flow__edge-path { stroke: var(--brand); stroke-width: 3; }
+/* Edges stay quiet: a thin line whose label shows only on hover or selection. */
+.flow .react-flow__edge-path { stroke-width: 1.5; }
+.flow .react-flow__edge-textwrapper { visibility: hidden; }
+.flow .react-flow__edge:hover .react-flow__edge-path { stroke: var(--text); }
+.flow .react-flow__edge:hover .react-flow__edge-textwrapper,
+.flow .react-flow__edge.selected-edge .react-flow__edge-textwrapper { visibility: visible; }
+.react-flow__edge.selected-edge .react-flow__edge-path { stroke: var(--brand); stroke-width: 2.5; }
+.ds-node-field.matched { background: var(--highlight); }
+/* The header handles anchor edges to a card whose field is not shown; they sit on the card's border. */
+.ds-node-head { position: relative; }
 
 @media (max-width: 75em) {
   .object-browser { grid-template-columns: minmax(0, 1fr); }

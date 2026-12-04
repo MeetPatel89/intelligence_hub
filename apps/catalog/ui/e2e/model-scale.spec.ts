@@ -32,6 +32,21 @@ test("draws every dataset and relationship of a large domain", async ({ page, re
   expect(errors).toEqual([]);
 });
 
+test("relationships stay quiet until selected, then mark the fields they match", async ({ page, request }) => {
+  const model = await seedLargeModel(request, { domain: "quiet" });
+  const canvas = await open(page, model);
+  const edge = (name: string) => canvas.getByTestId(`rf__edge-${name}`);
+  await expect(edge(model.composite)).toHaveCount(1);
+  // No edge shows its label until it is hovered or selected.
+  await expect(canvas.locator(".react-flow__edge-textwrapper").first()).toBeHidden();
+  await edge(model.composite).dispatchEvent("click");
+  await expect(edge(model.composite)).toHaveClass(/selected-edge/);
+  await expect(edge(model.composite).locator(".react-flow__edge-textwrapper")).toBeVisible();
+  await expect(edge(model.composite)).toContainText("2 fields");
+  // Both pairs of a composite relationship are marked, on both cards.
+  await expect(canvas.locator(".ds-node-field.matched")).toHaveCount(4);
+});
+
 /** Two related datasets, small enough that every card is on screen. */
 async function smallModel(request: APIRequestContext, domain: string) {
   const post = async (path: string, data: any) => {
@@ -83,6 +98,20 @@ test("a card follows the pointer while dragged and the viewport survives a save"
   await expect(panel.getByRole("heading", { name: /Placed by customer/ })).toBeVisible();
   await expect(canvas.locator(".react-flow")).toHaveAttribute("data-probe", "kept");
   expect(await viewport.getAttribute("style")).toBe(transform);
+});
+
+test("a drop on a card's header opens the relationship form with the field still to choose", async ({ page, request }) => {
+  const model = await smallModel(request, "header_drop");
+  const canvas = await open(page, model);
+  const handle = (label: string, side: string) =>
+    canvas.locator(".ds-node").filter({ hasText: label }).locator(`.react-flow__handle.${side}[data-handleid="*"]`);
+  const a = (await handle("Small orders", "source").boundingBox())!, b = (await handle("Small customers", "target").boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const form = page.getByRole("dialog", { name: "New relationship from Small orders" });
+  await expect(form.getByLabel("Small orders field")).toHaveValue("");
 });
 
 test("auto-layout asks before replacing the shared layout and can be undone", async ({ page, request }) => {

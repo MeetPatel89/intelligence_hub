@@ -12,11 +12,12 @@ import { RelationshipDialog } from "../RelationshipDialog";
 import { ObjectPanel, ObjectProperties } from "../ObjectPanel";
 import { relationshipJoining } from "../model";
 import { DatasetNode } from "./model/DatasetNode";
-import { Markers, ends } from "./model/RelationshipEdge";
+import { CARD_HANDLE, Markers, RelationshipEdge, ends } from "./model/RelationshipEdge";
 import { cardSize, layoutModel } from "./model/layout";
 import { CanvasContext, modelScope, NodeStatus, type Positions, type Selected } from "./model/shared";
 
 const nodeTypes = { dataset: DatasetNode };
+const edgeTypes = { relationship: RelationshipEdge };
 // A small domain is shown at full size rather than enlarged to fill the canvas.
 const fitOptions = { maxZoom: 1 };
 
@@ -86,18 +87,18 @@ function ModelCanvasPage() {
 
   const edges: Edge[] = useMemo(
     () =>
+      // Edges end at the cards' header handles, which always exist; the edge itself finds the field rows.
       relationships.map((r: any) => ({
         id: r.name,
+        type: "relationship",
         source: r.from,
         target: r.to,
-        sourceHandle: r.from_columns[0],
-        targetHandle: r.to_columns[0],
-        label: `${r.label} · ${r.cardinality.replaceAll("_", " ")}`,
+        sourceHandle: CARD_HANDLE,
+        targetHandle: CARD_HANDLE,
+        label: `${r.label} · ${r.cardinality.replaceAll("_", " ")}${r.from_columns.length > 1 ? ` · ${r.from_columns.length} fields` : ""}`,
         className: picked?.kind === "relationship" && picked.id === r.name ? "selected-edge" : undefined,
-        style: { strokeWidth: 2 },
-        labelBgPadding: [6, 3] as [number, number],
         ...ends(r),
-        data: { rel: r.name },
+        data: { rel: r.name, from: r.from_columns[0], to: r.to_columns[0] },
       })),
     [relationships, picked],
   );
@@ -148,8 +149,11 @@ function ModelCanvasPage() {
   };
   const onConnect = (c: Connection) => {
     // Fields that a relationship already matches open that relationship rather than starting a second one.
-    const same = c.sourceHandle && c.targetHandle && relationshipJoining(model, c.source, c.target, [[c.sourceHandle, c.targetHandle]]);
-    setDialog(same ? { relName: same.name } : { dsId: c.source, initial: { to: c.target, match: [[c.sourceHandle, c.targetHandle]] } });
+    // A drop on a card's header rather than a field opens the form with that field still to choose.
+    const field = (handle: string | null) => (handle && handle !== CARD_HANDLE ? handle : "");
+    const pair: [string, string] = [field(c.sourceHandle), field(c.targetHandle)];
+    const same = pair[0] && pair[1] && relationshipJoining(model, c.source, c.target, [pair]);
+    setDialog(same ? { relName: same.name } : { dsId: c.source, initial: { to: c.target, match: [pair] } });
   };
   const canvas = useMemo(() => ({ model, domain, failing, picked, metrics }), [model, domain, failing, picked, metrics]);
 
@@ -175,6 +179,7 @@ function ModelCanvasPage() {
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
               onNodesChange={onNodesChange}
               onConnect={onConnect}
               onNodeDragStop={onNodeDragStop}

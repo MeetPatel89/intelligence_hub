@@ -84,7 +84,13 @@ example question per line. Saving to the change set skips blank lines.
 The **Model view** is the main modelling surface. Drag between two fields to
 relate their datasets. Edges use crow's-foot ends. The `from` side, which is the
 many side in Apache Ossie, gets a fork. The other side gets a bar, or a circle
-and a bar when unmatched rows are kept (`join_type: left_outer`). Metrics are
+and a bar when unmatched rows are kept (`join_type: left_outer`). An edge leaves
+each card on the side facing the other, in right-angled segments, and ends at
+the first matched field's row, or at the card's header when that row is not
+shown. Its name, cardinality and number of matched fields show only on hover
+or selection. Selecting a relationship marks every field it matches on both
+cards. A drop on a card's header instead of a field opens the relationship
+form with the fields still to choose. Metrics are
 listed under the dataset they measure. Diagram positions are presentation only, stored per domain outside the
 semantic objects (`GET` and `PUT /api/layout/{domain}`). Moving a card saves the
 position of every card shown, so the cards nobody moved stay where everyone
