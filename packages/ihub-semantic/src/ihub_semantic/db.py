@@ -1,13 +1,41 @@
 """Catalog persistence and entry points for bounded source operations."""
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
+import logging
 import sqlite3
 
 from .config import CATALOG_DB, DATA_DIR, SOURCE_DB as SOURCE_DB
 from .sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, QueryRejected as QueryRejected, active_source
 
 _transaction = ContextVar[sqlite3.Connection | None]("catalog_transaction", default=None)
+_queued = ContextVar[list | None]("catalog_changes", default=None)
+_listeners: list[Callable[[dict], None]] = []
+logger = logging.getLogger(__name__)
+
+
+def on_change(listener: Callable[[dict], None]) -> Callable[[], None]:
+    """Call `listener(event)` after each committed catalog change. Returns a function that removes it.
+
+    Events are {"change_set": id} when a draft's content may have changed, {"published": version} after a
+    publish, and {"reset": True} when the catalog database was re-created. Listeners run in the writer's
+    thread and must return quickly; an exception in one is logged and ignored."""
+    _listeners.append(listener)
+    return lambda: _listeners.remove(listener) if listener in _listeners else None
+
+
+def changed(**event) -> None:
+    """Report a catalog change. Inside `catalog_transaction` it is reported only once the transaction commits."""
+    queued = _queued.get()
+    if queued is not None:
+        queued.append(event)
+        return
+    for listener in list(_listeners):
+        try:
+            listener(event)
+        except Exception:
+            logger.exception("Catalog change listener failed")
 
 
 @contextmanager
@@ -31,13 +59,20 @@ def catalog_transaction():
     if _transaction.get() is not None:
         yield
         return
-    with catalog_conn() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        token = _transaction.set(conn)
-        try:
-            yield
-        finally:
-            _transaction.reset(token)
+    queued: list[dict] = []
+    pending = _queued.set(queued)
+    try:
+        with catalog_conn() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            token = _transaction.set(conn)
+            try:
+                yield
+            finally:
+                _transaction.reset(token)
+    finally:
+        _queued.reset(pending)
+    for event in queued:  # Committed: a failed transaction reports nothing.
+        changed(**event)
 
 
 def run_source_query(sql, params=(), max_rows=DEFAULT_MAX_ROWS, timeout_s=DEFAULT_TIMEOUT_S, *,

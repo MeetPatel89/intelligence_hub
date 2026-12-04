@@ -12,7 +12,7 @@ import sqlite3
 
 from . import config, refs, store
 from .sources import active_source
-from .db import CATALOG_DB, DATA_DIR, SOURCE_DB
+from .db import CATALOG_DB, DATA_DIR, SOURCE_DB, changed
 
 STATES = ["OH", "PA", "NY", "CA", "TX"]
 # LOA code -> [(producer type, product line)]
@@ -331,6 +331,7 @@ def seed_catalog() -> None:
     if CATALOG_DB.exists():
         CATALOG_DB.unlink()
     store.init()
+    changed(reset=True)
     if config.PROFILE in ("blank", "local"):
         return
     if config.PROFILE == "clinvar":

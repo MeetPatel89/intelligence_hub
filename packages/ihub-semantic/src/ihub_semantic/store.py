@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 
 from . import refs, rename, usage_ledger
-from .db import catalog_conn, catalog_transaction
+from .db import catalog_conn, catalog_transaction, changed
 from .studio import persistence as studio_store
 from .describe import describe_change
 from .diff import apply, diff, get_at, parse_dotted, set_at
@@ -234,6 +234,8 @@ def update_change_set(cs_id: str, **fields) -> None:
     with catalog_conn() as c:
         for k, v in fields.items():
             c.execute(f"UPDATE change_sets SET {k} = ? WHERE id = ?", (v, cs_id))
+    if fields.keys() - {"reviews", "title", "description"}:
+        changed(change_set=cs_id)
 
 
 def review_change_set(cs_id: str, user: str, role: str, decision: str, note: str = "") -> dict:
@@ -261,6 +263,7 @@ def _move_change_set(cs_id: str, user: str, role: str, frm: str, to: str, decisi
             raise ValueError(f"Change set {cs_id} is {row['status']}, not {frm}")
         log = (_uj(row["reviews"]) or []) + [{"by": user, "role": role, "decision": decision, "note": note, "at": now()}]
         c.execute("UPDATE change_sets SET status = ?, reviews = ? WHERE id = ?", (to, json.dumps(log), cs_id))
+        changed(change_set=cs_id)
     return get_change_set(cs_id)
 
 
@@ -352,6 +355,7 @@ def _insert_proposal(cs_id: str, kind: str, element_id: str, current: dict | Non
             ":conflict)",
             p,
         )
+    changed(change_set=cs_id)
     return get_proposal(p["id"])
 
 
@@ -459,6 +463,7 @@ def resolve_conflict(pid: str, choice: str, user: str) -> dict:
             else:
                 c.execute("UPDATE proposals SET status = 'rejected', reason = ?, decided_by = ? WHERE id = ?",
                           ("Conflict: kept the current value", user, pid))
+    changed(change_set=p["change_set_id"])
     for ref in p["refs"]:
         add_decision(ref, "conflict", f"Conflict resolved by {user}: "
                      + ("used the proposed value" if choice == "theirs" else "kept the current value")
@@ -509,6 +514,7 @@ def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str =
         )
         c.execute("INSERT OR REPLACE INTO proposal_outcomes VALUES (?,?,?,?,?)",
                   (pid, decision, int(edited), reason or None, now()))
+    changed(change_set=p["change_set_id"])
     if decision == "reject":
         for ref in p["refs"]:
             add_decision(ref, "rejected", f"Rejected proposal: {p['summary']}" + (f" — reason: {reason}" if reason else ""),
@@ -635,6 +641,7 @@ def _publish_change_set(cs_id: str, user: str, waiver: str | None) -> int:
             "UPDATE change_sets SET status = 'published', published_version = ?, waiver = ? WHERE id = ?",
             (version, waiver, cs_id),
         )
+    changed(published=version)
     for p in accepted:
         for ref in p["refs"]:
             text = f"v{version} ({cs['title']}): {p['summary']}"

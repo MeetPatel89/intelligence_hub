@@ -13,10 +13,13 @@ from threading import Lock
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from ihub_retrieval import Document, search as search_documents, terms
+from ihub_retrieval import PENDING_WARNING, Document, search as search_documents, terms
 from . import accounting, ai, cards, refs, tracing
 from .db import source_schema
 from .model import Model
+
+# A search embeds at most this many missing cards itself while an indexer runs (`indexing.Indexer`).
+INLINE_LIMIT = 16
 
 # Built document lists of recent models, keyed by a digest of their content. Models are mutated in place and a
 # draft can carry the published version number, so neither identity nor version is a safe key.
@@ -79,8 +82,11 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
     if not terms(query):
         return {"hits": [], "mode": "lexical", "warnings": []}
     warnings = []
+    services = ai.current()
+    index = services.index
     try:
-        tables = source_schema() if tables is None else tables
+        if tables is None:
+            tables = index.tables() if index is not None else source_schema()
     except (ValueError, SQLAlchemyError):
         tables = []
         warnings.append("Source discovery is unavailable. Search covers local catalog definitions.")
@@ -88,12 +94,17 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
                if (not domain or not d["domains"] or domain in d["domains"]) and (not kinds or d["kind"] in kinds)}
     if anchor and anchor not in visible:
         anchor = None
-    services = ai.current()
+    # With an indexer running, a search embeds only a small gap itself (a just-edited draft) and leaves bulk
+    # indexing to the indexer, so no request waits for it.
+    inline = INLINE_LIMIT if index is not None else None
     with accounting.run("retrieval", domain=domain), tracing.span("Search", documents=len(visible)) as step:
         result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
                                   query, namespace=services.embedding_namespace, limit=max(1, min(limit, cap)) + bool(anchor),
-                                  embedder=services.embedder if dense else None, store=services.store, anchor=anchor)
+                                  embedder=services.embedder if dense else None, store=services.store, anchor=anchor,
+                                  inline=inline)
         step.update(mode=result.mode, hits=len(result.hits))
+    if index is not None and PENDING_WARNING in result.warnings:
+        index.nudge()
     hits = []
     for hit in result.hits:
         if hit.id == anchor:
