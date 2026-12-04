@@ -17,7 +17,7 @@ import { cardSize, layoutModel, resolveOverlaps, type Size } from "./model/layou
 import { FindBox, FocusControl, ModelToolbar } from "./model/Toolbar";
 import {
   CanvasContext, FOCUS_OVER, cardContent, datasetState, emphasisOf, findHits, keyFields, modelScope, mostConnected,
-  neighbourhood, useViewPrefs, type Density, type Hit, type Positions, type Selected,
+  neighbourhood, plural, useViewPrefs, type Density, type Hit, type Positions, type Selected,
 } from "./model/shared";
 
 const nodeTypes = { dataset: DatasetNode };
@@ -257,7 +257,7 @@ function ModelCanvasPage() {
           <Link variant="default" size="small" path="technical" title="Publish a discovered table as a dataset">+ Dataset</Link>
           <Button size="small" onClick={autoLayout} disabled={!!focus}
             title={focus ? "Show all datasets to arrange the layout everyone shares" : undefined}>Auto-layout</Button>
-        </>} meta={`${scope.datasets.length} datasets · ${scope.relationships.length} relationships. Select one to see its properties, YAML and JSON.${canSave ? " The layout is saved for everyone in this domain." : ""}`} />
+        </>} meta={`${plural(scope.datasets.length, "dataset")} · ${plural(scope.relationships.length, "relationship")}. Select one to see its properties, YAML and JSON.${canSave ? " The layout is saved for everyone in this domain." : ""}`} />
         <ModelToolbar prefs={prefs} setPrefs={setPrefs}>
           <FindBox count={query.trim() ? hits.length : null} onFind={onFind} onStep={goTo} />
           <FocusControl focusLabel={focusLabel} shown={datasets.length} total={scope.datasets.length}

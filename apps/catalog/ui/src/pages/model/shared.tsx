@@ -4,6 +4,8 @@ import { Check, CircleAlert, RefreshCw, X } from "../../ui/icons";
 import { datasetsOf } from "../../model";
 import { useApp } from "../../state";
 
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export type Selected = { kind: string; id: string } | null;
 export type Point = { x: number; y: number };
 export type Positions = Record<string, Point>;

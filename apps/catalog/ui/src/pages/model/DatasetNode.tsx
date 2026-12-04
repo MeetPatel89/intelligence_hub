@@ -3,10 +3,8 @@ import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflo
 import { Badge } from "../../ui";
 import { ChevronDown, ChevronRight } from "../../ui/icons";
 import { expressionText, fieldColumn } from "../../model";
-import { cardContent, datasetState, NodeStatus, useCanvas } from "./shared";
+import { cardContent, datasetState, NodeStatus, plural, useCanvas } from "./shared";
 import { CARD_HANDLE } from "./RelationshipEdge";
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** A dataset card: its name and status, then as many of its fields and metrics as the chosen detail shows. */
 export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
