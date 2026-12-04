@@ -155,6 +155,27 @@ def test_with_an_indexer_a_search_never_embeds_the_corpus_itself():
     assert [h["ref"] for h in hits] == ["technical:AGENCY_CONTRACTS"]
 
 
+def test_an_unreachable_source_is_not_retried_by_every_search(monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    attempts = []
+
+    def unreachable():
+        attempts.append(1)
+        raise OperationalError("SELECT 1", {}, Exception("Login timeout expired"))
+
+    s = services()
+    indexer = indexing.Indexer(s, tables=unreachable)  # Not started: only the search path is exercised.
+    s = dataclasses.replace(s, index=indexer)
+    with ai.use(s):
+        for _ in range(3):
+            result = retrieval.search(store.published_model(), "license status", domain="producer_licensing")
+            assert "Source discovery is unavailable. Search covers local catalog definitions." in result["warnings"]
+    assert len(attempts) == 1
+    monkeypatch.setattr(indexing, "DISCOVERY_RETRY_S", 0)
+    indexer._discover = lambda: TABLES
+    assert indexer.tables() == TABLES
+
+
 def test_a_failing_provider_is_reported_and_retried_without_reaching_requests():
     healthy = {"up": False}
 

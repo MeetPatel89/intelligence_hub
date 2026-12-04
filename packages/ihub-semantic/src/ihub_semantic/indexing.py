@@ -28,6 +28,9 @@ from . import accounting, ai, db, retrieval, store
 
 logger = logging.getLogger(__name__)
 
+# After a failed source discovery, searches use catalog definitions only for this long before it is retried.
+DISCOVERY_RETRY_S = 60
+
 class _Accounted:
     """Charges each indexing batch to its own `indexing` run, so assistant run caps never stop a build."""
 
@@ -141,6 +144,7 @@ class Indexer:
         self.services, self.refresh_s, self.debounce_s, self.retry_s = services, refresh_s, debounce_s, retry_s
         self._discover = tables
         self._tables: list[dict] | None = None
+        self._failure: tuple[float, Exception] | None = None
         self._tables_lock = threading.Lock()
         self._wake = threading.Condition()
         self._dirty, self._prune, self._stop = True, True, False
@@ -175,10 +179,21 @@ class Indexer:
             self._wake.notify_all()
 
     def tables(self) -> list[dict]:
-        """The source schema as last discovered. The first call discovers it; failures propagate and are retried."""
+        """The source schema as last discovered. The first call discovers it.
+
+        A failed discovery is raised again without retrying for `DISCOVERY_RETRY_S`, so searches do not each wait
+        for a source that is unreachable (a login timeout can take many seconds)."""
         with self._tables_lock:
-            if self._tables is None:
+            if self._tables is not None:
+                return self._tables
+            if self._failure and time.monotonic() - self._failure[0] < DISCOVERY_RETRY_S:
+                raise self._failure[1]
+            try:
                 self._tables = self._discover()
+            except Exception as exc:
+                self._failure = (time.monotonic(), exc)
+                raise
+            self._failure = None
             return self._tables
 
     def status(self) -> dict:
@@ -237,7 +252,7 @@ class Indexer:
             logger.warning("Source discovery failed; keeping the last table snapshot", exc_info=True)
             return
         with self._tables_lock:
-            self._tables = fresh
+            self._tables, self._failure = fresh, None
 
     def _pass(self, prune_now: bool) -> None:
         services, status = self.services, self._status

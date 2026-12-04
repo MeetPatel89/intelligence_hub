@@ -292,7 +292,10 @@ and `stop()` ends the thread. Each embedding batch is charged to its own
 Attach the indexer as `ai.Services(index=indexer)`. A search then embeds at
 most 16 missing cards itself. It matches any others by words with a warning,
 and nudges the indexer. It reads source tables from the indexer's snapshot,
-which can be up to ten minutes old. The assistant's `describe_table` and
+which can be up to ten minutes old. After a failed discovery, searches use
+catalog definitions only for `indexing.DISCOVERY_RETRY_S` (60 seconds)
+before the indexer tries again, so an unreachable source does not hold up
+every request. The assistant's `describe_table` and
 `list_source_tables` tools still read the source directly. Without an indexer,
 a search embeds whatever it is missing, as library callers and tests expect.
 `indexing.sync(tables)` and `indexing.status(tables)` make one full pass or
