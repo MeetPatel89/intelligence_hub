@@ -211,8 +211,9 @@ There is no login. The persona switcher in the header sends `X-User` / `X-Role` 
 The assistant assembles the selected element, certification, draft proposals/questions, required dependencies,
 element decisions, domain conventions, search candidates and conversation history in the design's priority order.
 In **Knowledge Studio**, it also receives the SQL, dialect, question and active domain. Choose **Ask assistant**
-on a finding for an explanation, or ask it to stage a particular option for review. It can inspect source
-tables and columns, parse the current SQL and propose the option with evidence and a confirming role.
+on a finding to open the panel on its query, then ask for an explanation or ask it to stage a particular option
+for review. It can inspect source tables and columns, parse the current SQL and propose the option with evidence
+and a confirming role.
 The assistant estimates each request in model tokens and reconciles it with the provider's reported usage.
 Without a configured model window, the input allowance is 32,768 tokens. Recent conversation and required
 definitions take priority over optional search results. Under pressure, the assistant can shorten earlier reads
@@ -293,8 +294,8 @@ certifications; substantive edits still invalidate their affected aspects, and a
 5. **Compare variants.** *Knowledge Studio → Add queries → Compare variants → Compare*. The four licensing queries are compared on
    structure and on every producer/state in the data; the cases that tell them apart (no key row, both key rows) become
    counterexample tests for the semantics you pick.
-6. **Onboard a table.** *Technical catalog* → `PRODUCER_APPOINTMENTS` → *Publish as dataset*. The assistant interviews and
-   routes business questions to the owner.
+6. **Onboard a table.** *Technical catalog* → `PRODUCER_APPOINTMENTS` → *Publish as dataset*. The dataset opens with the
+   assistant beside it. Choose its interview suggestion to start; the interview routes business questions to the owner.
 7. **Business owner.** As `a.patel`: answer questions on Home (an answer such as `A = Active, T = Terminated` becomes a
    value-set proposal), map the unmapped status `S` in *Values*, certify meanings field by field.
 8. **Model as code.** A dataset's *Code* tab: edit YAML and save; it becomes proposals reviewed in business language.

@@ -171,6 +171,9 @@ query, finding and options the assistant is permitted to act on.
 The app shell keeps one assistant panel mounted across catalog and Studio
 navigation. Closing it releases the workspace and preserves the conversation
 in memory. Reloads and persona changes start a new conversation.
+The panel calls the assistant only when the user sends a message or chooses
+a suggestion. Publishing a table and **Ask assistant** open the panel without
+sending anything.
 `POST /api/assistant` and `/api/assistant/context` accept an optional
 `workbench` object with `sql`, `dialect` and `question`. Studio supplies it from
 the active import row, SQL evidence, or the source query selected in a session.

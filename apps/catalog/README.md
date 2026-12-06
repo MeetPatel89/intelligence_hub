@@ -292,8 +292,9 @@ change starts a fresh conversation.
 
 `POST /api/assistant` and its context preview accept, for example,
 `"workbench": {"sql": "SELECT COUNT(*) FROM permits", "dialect": "tsql", "question": "How many permits?"}`.
-**Ask assistant** sends a finding as an explanation request. Follow-up
-requests can propose an extraction option for review. The backend includes
+**Ask assistant** opens the panel with the finding's query as context. Nothing
+is sent until you choose a suggestion such as *Explain this query* or send a
+message. Requests can propose an extraction option for review. The backend includes
 the current workbench SQL in model context and logs provider exceptions while
 returning a short category and recovery advice to the panel.
 [SQL evidence walkthrough](../../docs/azure_sql_workspace.md#discuss-a-workbench-finding)

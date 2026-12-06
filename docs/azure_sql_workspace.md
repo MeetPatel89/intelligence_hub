@@ -197,7 +197,7 @@ Under **Keep this query**, **Save as a draft verified query** proposes the SQL, 
 
 ## Discuss a workbench finding
 
-Choose **Ask assistant** on a finding for a read-only explanation. The panel shows the current query under **Working on**. A message sent from **Extract one query** includes the editor's SQL, dialect and question. With a tool-capable model, these are part of the request to the configured provider. Dataset pages use the selected catalog element as context.
+Choose **Ask assistant** on a finding to open the panel on its query, then ask for a read-only explanation. The panel shows the current query under **Working on**. A message sent from **Extract one query** includes the editor's SQL, dialect and question. With a tool-capable model, these are part of the request to the configured provider. Dataset pages use the selected catalog element as context.
 
 To stage a change, send a new message naming the option, for example, “Propose the dataset for the first unmapped table in this query.” The assistant reads the latest draft, rechecks the finding and stages its server-generated proposals with evidence and a confirming role. If a finding has changed, ask it to inspect the query again. Review proposals in the active change set. With the model off, the panel can still explain extraction findings and you can apply their options directly in the workbench.
 
