@@ -15,7 +15,7 @@ const rowsLabel = (t: any) => `${t.row_count_estimated ? "about " : ""}${count(t
 const shortType = (type: string) => type.replace(/\s+COLLATE\s+\S+/i, "");
 
 export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => void} = {}) {
-  const { csId, setCsId, go, toast, refreshAll, setAssistantSeed, setRightTab, status, domain } = useApp();
+  const { csId, setCsId, go, toast, refreshAll, setRightTab, status, domain } = useApp();
   const [tables, reloadTables, loading, error] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId, domain })}`), [csId, domain]);
   const [sel, setSel] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -64,8 +64,8 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
       refreshAll();
       if (onCreated) { onCreated(r.dataset_id, r.change_set_id); return; }
       go(`datasets/${r.dataset_id}`);
+      // Open the assistant beside the new dataset, but send nothing: only the user starts a conversation.
       setRightTab("assistant");
-      setTimeout(() => setAssistantSeed(status?.llm?.tools ? "Model this dataset with me" : "interview"), 400);
     } catch (e: any) {
       toast(e.message, "err");
     }
