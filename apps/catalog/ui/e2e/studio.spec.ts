@@ -297,8 +297,14 @@ test("carry a Studio assistant conversation from the business question into SQL 
   await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
   await page.getByRole("link", { name: "Findings", exact: true }).click();
   const metric = page.getByRole("row").filter({ hasText: "Metric" });
+  // Ask assistant opens the panel on the finding's query; nothing is sent until the user chooses a request.
   await metric.getByRole("button", { name: "Ask assistant", exact: true }).click();
+  await expect(composer).toBeFocused();
+  await expect(panel.getByText("Query · " + question)).toBeVisible();
+  expect(turns).toHaveLength(2);
+  await panel.getByRole("button", { name: "Explain this query", exact: true }).click();
   await expect(thread).toContainText("Assistant reply 3");
+  expect(turns[2].messages.at(-1)?.content).toBe("Explain this query");
   expect(turns[2].workbench?.sql).toBe(sql);
 
   // The metric may already exist from an earlier publication, in which case the finding reuses it.

@@ -63,7 +63,7 @@ function dependents(model: any, sel: any): string[] {
 type Msg = { role: "user" | "assistant"; content: string; result?: any; activity?: ActivityRun | null };
 
 function Assistant({ hidden }: { hidden: boolean }) {
-  const { selection, csId, setCsId, model, toast, refreshAll, assistantSeed, setAssistantSeed, status, user, domain, route,
+  const { selection, csId, setCsId, model, toast, refreshAll, status, user, domain, route,
     workbench, studioFocus, studioSource } = useApp();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
@@ -90,6 +90,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const queryLabel = query && (query.question || query.sql.trim().split("\n")[0].slice(0, 100));
 
   const canSend = !busy && !wrongDraft && user.role !== "viewer";
+  // Only the composer and the suggestion chips call send: nothing reaches the assistant unless the user sends it.
   const send = async (text: string, fromComposer = false) => {
     if (!text.trim() || !canSend) return;
     const next: Msg[] = [...messages, { role: "user", content: text }];
@@ -126,14 +127,6 @@ function Assistant({ hidden }: { hidden: boolean }) {
       if (mounted.current) setBusy(false);
     }
   };
-
-  useEffect(() => {
-    if (assistantSeed && !busy && !hidden && !wrongDraft && user.role !== "viewer") {
-      send(assistantSeed);
-      setAssistantSeed(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assistantSeed, busy, hidden, wrongDraft, user.role]);
 
   useEffect(() => {
     // Braces matter: scrollIntoView returns a Promise in newer Chromium, and React would call it as a cleanup.

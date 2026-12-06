@@ -57,7 +57,7 @@ function useFindingState<T,>(key: string, initial: T) {
   return [value,setValue] as const;
 }
 function Findings({ s, selected, act, busy }: StageProps) {
-  const {user,csId,setStudioSource,openAssistant,setAssistantSeed,toast} = useApp();
+  const {user,csId,setStudioSource,openAssistant,toast} = useApp();
   const key = "studio.findings." + s.id + ".";
   const [text,setText] = useFindingState(key+"text",""), [group,setGroup] = useFindingState(key+"group","");
   const [action,setAction] = useFindingState(key+"action",""), [query,setQuery] = useFindingState(key+"query","");
@@ -67,13 +67,13 @@ function Findings({ s, selected, act, busy }: StageProps) {
     && ["awaiting_review","ready","approved","repair_required"].includes(s.state);
   const choices = s.findings.filter(f => !f.ref.startsWith("technical:") && !s.selected?.includes(f.ref));
   const pending = picked.filter(ref => choices.some(f => f.ref === ref));
-  const ask = async (f: Workspace["findings"][number], queryId: string) => {
+  // Opens the assistant with the finding's query as context; the user chooses what to ask.
+  const ask = async (queryId: string) => {
     try {
       const detail = await api.get("/api/studio/object" + "?session_id=" + s.id + "&ref=" + encodeURIComponent("verified_query:" + queryId));
       const { sql, dialect, question } = detail.body;
       setStudioSource({ session: s.id, query: { sql, dialect, question } });
       openAssistant();
-      setAssistantSeed("Explain the finding “"+f.label+"” in this query.");
     } catch(e:any) {toast(e.message,"err");}
   };
   useEffect(() => {
@@ -114,8 +114,8 @@ function Findings({ s, selected, act, busy }: StageProps) {
           return <Link origin={route(f.ref)} path={objectPath(f.ref,route(f.ref),s.cs_id,s.id)}
             aria-label={(verb === "Review" ? "Review proposed " : "Open ")+f.label}>{verb}</Link>; })()}
         {csId === s.cs_id && f.queries.length > 0 && (f.queries.length === 1
-          ? <Button variant="text" size="small" onClick={()=>ask(f,f.queries[0])}>Ask assistant</Button>
-          : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(f,e.target.value)}><option value="">Ask assistant…</option>
+          ? <Button variant="text" size="small" onClick={()=>ask(f.queries[0])}>Ask assistant</Button>
+          : <select aria-label={"Ask assistant about "+f.label} value="" onChange={e=>ask(e.target.value)}><option value="">Ask assistant…</option>
             {f.queries.map(q=><option key={q} value={q}>{s.findings.find(v=>v.ref==="verified_query:"+q)?.label || q}</option>)}</select>)}
         </div></td></tr>)}</tbody></DataTable> :
     <EmptyState>{s.findings.length ? "No findings match these filters." : "Findings appear when analysis finishes."}</EmptyState>}

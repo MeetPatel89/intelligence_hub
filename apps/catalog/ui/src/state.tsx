@@ -38,8 +38,6 @@ type Ctx = {
   rightTab: string;
   setRightTab: (t: string) => void;
   openAssistant: () => void;
-  assistantSeed: string | null;
-  setAssistantSeed: (s: string | null) => void;
   studioFocus: (StudioFocus & { route: Route }) | null;
   setStudioFocus: Dispatch<SetStateAction<Ctx["studioFocus"]>>;
   studioSource: { session: string; query: WorkbenchQuery; artifact?: string } | null;
@@ -136,7 +134,6 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     setRightTab("assistant");
     requestAnimationFrame(() => document.getElementById("assistant-composer")?.focus());
   };
-  const [assistantSeed, setAssistantSeed] = useState<string | null>(null);
   const [studioFocus, setStudioFocus] = useState<Ctx["studioFocus"]>(null);
   const [studioSource, setStudioSource] = useState<Ctx["studioSource"]>(null);
   const [domainId, setDomainState] = useState<string>(localStorage.getItem(prefix + "domain") || "");
@@ -158,7 +155,6 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   }, []);
 
   const setUser = (u: User) => {
-    setAssistantSeed(null);
     setStudioSource(null);
     setApiUser(u);
     setUserState(u);
@@ -281,7 +277,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
         route, go, routePath: path => path, refPath, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
-        assistantSeed, setAssistantSeed, domain, setDomain, createDomain, failing, workbench, setWorkbench,
+        domain, setDomain, createDomain, failing, workbench, setWorkbench,
         studioFocus, setStudioFocus, studioSource, setStudioSource,
       }}
     >
