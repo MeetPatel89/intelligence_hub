@@ -104,14 +104,19 @@ def test_dotenv_loads_from_repository_root_and_preserves_exports(tmp_path):
 
 @pytest.mark.parametrize("device_code", [False, True])
 def test_login_uses_tenant_and_sql_scope(monkeypatch, device_code):
+    # A developer .env may select browser sign-in; this test covers the CLI flow.
+    monkeypatch.setenv("CATALOG_AZURE_AUTH", "cli")
     monkeypatch.setenv("CATALOG_AZURE_TENANT_ID", "test-tenant")
     monkeypatch.setattr(azure_auth.shutil, "which", lambda _: "/local/bin/az")
     run = Mock(return_value=SimpleNamespace(returncode=0))
     monkeypatch.setattr(azure_auth.subprocess, "run", run)
     azure_auth.login(device_code=device_code)
     command = run.call_args.args[0]
-    assert command == ["az", "login", "--allow-no-subscriptions", "--scope", azure_auth.SQL_SCOPE,
-                       "--tenant", "test-tenant"] + (["--use-device-code"] if device_code else [])
+    arguments = ["login", "--allow-no-subscriptions", "--scope", azure_auth.SQL_SCOPE,
+                 "--tenant", "test-tenant"] + (["--use-device-code"] if device_code else [])
+    # The launcher wraps az.cmd in cmd.exe on Windows and runs the resolved az elsewhere.
+    assert command == azure_auth._cli_command(arguments)
+    assert command[-len(arguments):] == arguments
     run.return_value.returncode = 1
     with pytest.raises(ValueError, match="sign-in failed"):
         azure_auth.login()
@@ -119,7 +124,10 @@ def test_login_uses_tenant_and_sql_scope(monkeypatch, device_code):
 
 def test_new_connections_obtain_current_token(monkeypatch):
     from azure import identity
+    import pyodbc
 
+    # Keep the connection string independent of the ODBC drivers installed on this host.
+    monkeypatch.setattr(pyodbc, "drivers", lambda: ["ODBC Driver 18 for SQL Server"])
     monkeypatch.setenv("CATALOG_AZURE_AUTH", "cli")
     monkeypatch.setenv("CATALOG_AZURE_TENANT_ID", "test-tenant")
     monkeypatch.setenv("CATALOG_AZURE_SERVER", "tcp:test.database.windows.net,1433")

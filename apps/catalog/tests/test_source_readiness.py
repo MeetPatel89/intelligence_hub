@@ -30,9 +30,12 @@ from unittest.mock import Mock
 from azure import identity
 from azure.core.exceptions import ClientAuthenticationError
 from fastapi.testclient import TestClient
+import pyodbc
 from catalog_api.app import app
 
 missing, expected = sys.argv[1:]
+# Host ODBC drivers must not decide which readiness error is reported.
+pyodbc.drivers = lambda: ['ODBC Driver 18 for SQL Server']
 credential = Mock()
 credential.get_token.side_effect = ClientAuthenticationError('private-provider-detail')
 identity.AzureCliCredential = Mock(return_value=credential)

@@ -306,6 +306,12 @@ database-discovery failure also verifies HTTP 503 guidance and a successful
 retry. These checks use fake credentials and failures. Actual tenant sign-in,
 network access and database grants require a live connection check.
 
+`apps/catalog/tests/test_azure_browser_auth.py` covers browser sign-in with a
+mocked `InteractiveBrowserCredential`, the Windows `cmd.exe` launch of `az.cmd`
+and ODBC Driver 17 or 18 selection. Azure tests that build connection strings
+pin `pyodbc.drivers()` and the auth mode, so they pass whatever drivers and
+`.env` the host has.
+
 Technical catalog row counts come from `row_counts()` on the source adapter, not from
 discovery: one `sys.partitions` query on Azure SQL, shown as `~N` with an "Estimated from
 database statistics" tooltip, and exact counts within a 2 s budget on SQLite. A count that

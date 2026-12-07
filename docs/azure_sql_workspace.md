@@ -38,10 +38,11 @@ CATALOG_AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000
 | `CATALOG_PROFILE=blank` | Creates an empty authoring workspace for an existing database. |
 | `CATALOG_SOURCE=azure-sql` | Selects the SQL Server adapter and T-SQL execution. |
 | `CATALOG_SOURCE_SCHEMA` | Limits discovery and physical table references to one schema. The fixture uses `dbo`. |
-| `CATALOG_AZURE_AUTH=cli` | Uses the Entra identity signed in through Azure CLI. |
+| `CATALOG_AZURE_AUTH` | `cli` uses the Entra identity signed in through Azure CLI. `browser` signs in through a Microsoft browser window without Azure CLI. `dsn` uses `CATALOG_SOURCE_DSN`. |
 | `CATALOG_AZURE_SERVER` | Azure SQL server address, including port 1433. |
 | `CATALOG_AZURE_DATABASE` | Database containing your loaded tables. |
 | `CATALOG_AZURE_TENANT_ID` | Entra directory issuing the SQL access token. Use the database's tenant when signing in as a guest. |
+| `CATALOG_AZURE_CLIENT_ID`, `CATALOG_AZURE_REDIRECT_URI` | Optional public client and redirect URI for browser sign-in. The redirect defaults to `http://localhost:8400`. |
 | `CATALOG_DATA_DIR` | Optional base directory for local catalog files. The blank profile appends `/blank/catalog.db`. |
 
 The backend reads the repository-root `.env` automatically, including when started from another directory. Exported environment variables take precedence. Restart the backend after changing settings. `.env` is ignored by Git, and `.env.example` contains placeholders.
@@ -50,7 +51,7 @@ The file holds connection settings. Microsoft handles your password and MFA duri
 
 Use a separate `CATALOG_DATA_DIR` for each target database so each database has its own semantic definitions and history.
 
-Install ODBC Driver 18 and the Azure CLI for the host operating system. The catalog calls the `az` executable on the service account's PATH. Verify the installation with `az version`. [Microsoft Azure CLI installation](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) · [ODBC Driver 18 installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
+Install ODBC Driver 18 or 17 and the Azure CLI for the host operating system. The catalog uses Driver 18 when both are installed. It runs the `az` executable found on the service account's PATH; on Windows it runs `az.cmd` through `cmd.exe`. Browser sign-in does not need Azure CLI. Verify the installation with `az version`. [Microsoft Azure CLI installation](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) · [ODBC Driver 18 installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
 
 ## Complete Microsoft sign-in and MFA
 
@@ -71,6 +72,20 @@ uv run --package catalog-app --extra azure-sql catalog login --device-code
 The terminal displays a Microsoft URL and a temporary code. Open that URL in your browser, enter the code, choose your account and complete MFA. Keep the terminal command running until it reports success. This associates the CLI session on the backend machine with the identity you authenticated in the browser. Your tenant's Conditional Access policy must allow this flow. If it requires browser sign-in from a compliant device, run the backend and CLI in that permitted environment.
 
 The `login` command initiates the browser flow. After sign-in, the app uses `AzureCliCredential` to request a SQL access token for each new physical database connection. The driver receives that token in its connection attributes. SQLAlchemy reuses established connections and requests another token when opening a replacement connection. If your Entra session requires fresh interaction, the app reports an authentication error with the login command to run again. [Azure CLI credential documentation](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential) · [SQLAlchemy access-token connections](https://docs.sqlalchemy.org/en/20/dialects/mssql.html#connecting-to-databases-with-access-tokens)
+
+### Sign in through the browser without Azure CLI
+
+Where Azure CLI sign-in is blocked or unavailable, select browser sign-in. The app opens a Microsoft sign-in window on the backend machine the first time it needs a SQL token. `catalog login` does the same ahead of time. This mode does not use device codes.
+
+```dotenv
+CATALOG_AZURE_AUTH=browser
+CATALOG_AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000
+# Optional: your organization's registered public client and its redirect URI.
+# CATALOG_AZURE_CLIENT_ID=
+# CATALOG_AZURE_REDIRECT_URI=http://localhost:8400
+```
+
+Without `CATALOG_AZURE_CLIENT_ID`, the Azure Identity library uses its built-in public client and a localhost callback. Tokens persist in an encrypted MSAL cache named `intelligence-hub-azure-sql`. The signed-in account is recorded in `%LOCALAPPDATA%\intelligence-hub\azure-sql-<hash>.json` on Windows and `~/intelligence-hub/` elsewhere, so a restart signs in silently until Microsoft requires new interaction. If a prompt fails or is closed, requests waiting behind it fail at once instead of opening more windows; retry the action to sign in again. Run the backend in a desktop session that can open a browser. The encrypted cache uses DPAPI on Windows and the keychain on macOS. On Linux it requires libsecret; use CLI sign-in where that is unavailable. [Interactive browser credential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.interactivebrowsercredential)
 
 ## Confirm database access
 
@@ -249,7 +264,9 @@ Restart with `uv run --package catalog-app --extra azure-sql catalog serve` to r
 
 | Symptom | What to check |
 | --- | --- |
-| `az` executable unavailable | Ensure Azure CLI is installed and its executable directory is on the backend process's PATH. |
+| `az` executable unavailable | Ensure Azure CLI is installed and its executable directory (containing `az.cmd` on Windows) is on the backend process's PATH. |
+| ODBC Driver 17 or 18 not found | Install Microsoft ODBC Driver 18 (or 17) for SQL Server on the backend host. |
+| Could not obtain an Azure SQL token through browser MFA | Retry the action and complete the browser sign-in on the backend machine. Check `CATALOG_AZURE_TENANT_ID`, any `CATALOG_AZURE_CLIENT_ID` and your company's sign-in policy. |
 | Could not obtain an Azure SQL token | Run `login`, complete MFA and confirm tenant and OS account. |
 | Device-code login blocked | Use browser login in an environment allowed by your tenant's Conditional Access policy. |
 | Browser reports AADSTS900144 with missing client_id | The bare authorization URL printed by Azure CLI lacks the query parameters used by automatic browser sign-in. Cancel that login with Ctrl+C and run `uv run --package catalog-app --extra azure-sql catalog login --device-code`. Open the device sign-in URL printed by this new command and enter its code. Azure CLI supplies its registered client ID. [Azure CLI maintainer explanation](https://github.com/Azure/azure-cli/issues/29364) |

@@ -372,13 +372,13 @@ class AzureSqlSource(SqlSource):
 
     def make_engine(self, *, write):
         auth = os.environ.get("CATALOG_AZURE_AUTH", "dsn")
-        if auth not in ("dsn", "cli"):
-            raise ValueError("CATALOG_AZURE_AUTH must be cli or dsn.")
+        if auth not in ("dsn", "cli", "browser"):
+            raise ValueError("CATALOG_AZURE_AUTH must be browser, cli or dsn.")
         key = "CATALOG_LOAD_DSN" if write else "CATALOG_SOURCE_DSN"
-        if auth == "cli":
-            from .azure_auth import cli_connection_string, cli_credential, token_attributes
+        if auth in ("cli", "browser"):
+            from .azure_auth import browser_credential, cli_connection_string, cli_credential, token_attributes
             dsn = cli_connection_string()
-            credential = cli_credential()
+            credential = browser_credential() if auth == "browser" else cli_credential()
         else:
             dsn = os.environ.get(key)
         if not dsn:
@@ -386,7 +386,7 @@ class AzureSqlSource(SqlSource):
         url = sa.URL.create("mssql+pyodbc", query={"odbc_connect": dsn})
         try:
             import pyodbc
-            if auth == "cli":
+            if auth in ("cli", "browser"):
                 # Let SQLAlchemy own pooling. Driver-level pooling can reuse an
                 # authenticated connection across identities on Linux/macOS.
                 pyodbc.pooling = False
@@ -394,12 +394,12 @@ class AzureSqlSource(SqlSource):
                                       pool_pre_ping=True, pool_recycle=3000)
         except ImportError as exc:
             raise ValueError("Install the Azure SQL driver with uv sync --package catalog-app --extra azure-sql") from exc
-        if auth == "cli":
+        if auth in ("cli", "browser"):
             @sa.event.listens_for(engine, "do_connect")
             def add_token(dialect, connection_record, connection_args, connection_params):
                 # Obtain a current token for every new physical connection,
                 # including reconnections after the original token expires.
-                connection_params["attrs_before"] = token_attributes(credential)
+                connection_params["attrs_before"] = token_attributes(credential, auth=auth)
         return engine
 
     def prepare_read(self, conn, timeout_s):

@@ -7,9 +7,10 @@ Run `uv run catalog --help` in the workspace to inspect the options.
 The standard installation includes Azure SQL and Entra Python dependencies
 through `ihub-semantic[azure-sql]`, matching the default blank Azure workspace.
 Plain `uv sync --frozen` retains them. `catalog-app[azure-sql]` remains an alias
-for existing installation commands. Install Microsoft ODBC Driver 18 and Azure
-CLI on the backend host, configure `.env` and run `uv run catalog login` for
-CLI authentication. Those host tools and the sign-in session are separate
+for existing installation commands. Install Microsoft ODBC Driver 18 (or 17) and
+Azure CLI on the backend host, configure `.env` and run `uv run catalog login` for
+CLI authentication. `CATALOG_AZURE_AUTH=browser` signs in through a Microsoft
+browser window instead and does not need Azure CLI. Those host tools and the sign-in session are separate
 from Python package installation.
 [Connection setup](../../docs/azure_sql_workspace.md)
 
