@@ -15,7 +15,7 @@ from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelPro
 from ihub_core.errors import run_deadline
 from ihub_core.tokens import Calibration, heuristic_request, heuristic_text, percentile
 
-from . import ai, usage_ledger
+from . import ai, tracing, usage_ledger
 from .budgets import BudgetStop, RunBudget, payload_bytes
 
 
@@ -225,6 +225,7 @@ class TokenAccountant:
                     hist.outputs.append(usage.output_tokens)
                 if retained is not None:
                     hist.retention.append(retained)
+        return row
 
     def complete(self, request: ChatRequest, estimate: Estimate | None = None) -> ChatResponse:
         # Do this before even an opt-in provider token-count request.
@@ -242,8 +243,9 @@ class TokenAccountant:
         try:
             response = self.model.complete(request)
         except Exception as exc:
-            self._finish(self.model, "chat", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
-                         getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            row = self._finish(self.model, "chat", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
+                               getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            tracing.add_call(row, request, error=exc)
             self.check_time()
             raise
         fallback = 0
@@ -254,7 +256,9 @@ class TokenAccountant:
                 hist = self.history(self.model.model_id, "chat", estimate.raw.method)
                 fallback = max(fallback, math.ceil(percentile(hist.outputs, .95) or self.profile.opaque_reserve))
             fallback = min(fallback, reservation.output)
-        self._finish(self.model, "chat", estimate, reservation, response.usage, response.stats, output_estimate=fallback)
+        row = self._finish(self.model, "chat", estimate, reservation, response.usage, response.stats, output_estimate=fallback)
+        # The run record takes the request as sent and the response. The usage row itself stays numeric.
+        tracing.add_call(row, request, response)
         self._check_completed()
         if self.feature == "assistant":
             known = response.usage.reported and not response.usage.unattributed_tokens
@@ -315,14 +319,15 @@ class MeteredEmbedder:
         reservation = accountant._reserve(self, "embedding", estimate, size, 0)
 
         def finish(result: Embeddings):
-            accountant._finish(self, "embedding", estimate, reservation, result.usage, result.stats)
+            tracing.add_call(accountant._finish(self, "embedding", estimate, reservation, result.usage, result.stats))
             accountant._check_completed()
 
         try:
             yield finish
         except BaseException as exc:
-            accountant._finish(self, "embedding", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
-                               getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            row = accountant._finish(self, "embedding", estimate, reservation, getattr(exc, "usage", Usage(reported=False)),
+                                     getattr(exc, "stats", CallStats()), error=type(exc).__name__)
+            tracing.add_call(row, error=exc)
             accountant.check_time()
             raise
 

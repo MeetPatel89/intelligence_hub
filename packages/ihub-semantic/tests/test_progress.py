@@ -94,3 +94,64 @@ def test_every_tool_has_a_label_and_a_short_detail():
     assert tool_label("profile_column", {"dataset": "licenses", "column": "status"})[1] == "licenses.status"
     assert tool_label("search_catalog", {"query": 5}) == ("Searching the catalog", None)
     assert tool_label("unknown", "not a dict") == ("Using unknown", None)
+
+
+def test_a_span_ends_as_failed_live_and_in_the_record_when_its_error_is_set():
+    def work():
+        with tracing.collect() as trace:
+            with tracing.span("Profiling a column", shown="licenses.status", kind="tool", tool="profile_column") as step:
+                step["error"] = "Unknown column"
+            work.trace = trace
+    events = listened(work)
+    assert events[0]["detail"] == "licenses.status"
+    assert (events[-1]["state"], events[-1]["error"]) == ("error", "Unknown column")
+    span = work.trace.spans[0]
+    assert (span["kind"], span["status"], span["detail"]) == ("tool", "error", {"tool": "profile_column", "error": "Unknown column"})
+    # Without a record the live step still fails.
+    def untraced():
+        with tracing.span("Profiling a column") as step:
+            step["error"] = "Unknown column"
+    assert listened(untraced)[-1]["state"] == "error"
+
+
+def test_a_span_stopped_or_failed_by_an_exception_keeps_its_text_out_of_the_live_stream():
+    events = []
+    with tracing.collect() as trace, progress.listen(events.append):
+        with pytest.raises(BudgetStop), tracing.span("Thinking", kind="model"):
+            raise BudgetStop("stopped", "Stopped at your request.")
+        with pytest.raises(BudgetStop), tracing.span("Thinking", kind="model"):
+            raise BudgetStop("iterations", "The run reached its model call limit.")
+        with pytest.raises(ValueError), tracing.span("Run SQL"):
+            raise ValueError("no such table: private_table")
+    assert [s["status"] for s in trace.spans] == ["stopped", "limit", "error"]
+    assert trace.spans[2]["detail"]["error"] == "no such table: private_table"
+    assert [e["state"] for e in events if e["state"] != "start"] == ["stopped", "error", "error"]
+    assert "private_table" not in str(events)
+
+
+def test_the_record_keeps_bodies_statements_and_calls_on_the_step_that_made_them():
+    with tracing.collect() as trace:
+        with tracing.span("Outer"):
+            with tracing.span("Reading a definition", kind="tool") as step:
+                step["rows"] = 2
+                tracing.attach(arguments={"ref": "dataset:licenses"}, result={"element": {}})
+                tracing.add_sql("SELECT 1", (7,), rows=1, duration_ms=1.5)
+                tracing.add_call({"operation": "embedding", "duration_ms": 2.0})
+            tracing.add_step("Reduced the context", tier="read_result", before=900, after=400)
+        tracing.add_sql("SELECT 2", ())
+        tracing.attach(ignored=True)  # No step is running: nothing to attach to.
+    outer, tool, reduced, loose = trace.spans
+    assert (outer["depth"], tool["depth"], reduced["depth"], loose["depth"]) == (0, 1, 1, 0)
+    assert tool["data"]["arguments"] == {"ref": "dataset:licenses"}
+    assert tool["data"]["statements"] == [{"sql": "SELECT 1", "params": [7], "rows": 1, "truncated": False, "duration_ms": 1.5}]
+    assert trace.calls[0]["span"] == tool["id"] and trace.calls[0]["row"]["operation"] == "embedding"
+    assert (reduced["live"], reduced["detail"]) == (False, {"tier": "read_result", "before": 900, "after": 400})
+    assert (loose["kind"], loose["data"]["statements"][0]["sql"]) == ("sql", "SELECT 2")
+    # The answer's inline trace has the watched steps only, and none of the bodies.
+    exported = tracing.export(trace, None)
+    assert [s["name"] for s in exported["spans"]] == ["Outer", "Reading a definition"]
+    assert set(exported["spans"][1]) == {"name", "start_ms", "duration_ms", "depth", "status", "detail"}
+    assert "dataset:licenses" not in str(exported) and "SELECT" not in str(exported)
+    tracing.add_step("Untraced")  # No record: nothing to do.
+    tracing.add_call({"operation": "chat"})
+    tracing.add_sql("SELECT 3", ())

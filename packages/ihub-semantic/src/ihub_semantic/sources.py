@@ -23,7 +23,7 @@ from sqlglot.optimizer.qualify_columns import qualify_outputs
 from sqlglot.optimizer.scope import traverse_scope
 from sqlglot.tokens import TokenType
 
-from . import config
+from . import config, tracing
 
 DEFAULT_MAX_ROWS = 1000
 DEFAULT_TIMEOUT_S = 5.0
@@ -174,6 +174,11 @@ class SqlSource:
             raise QueryRejected("Invalid source query limits")
         render = self.render_reviewed if preserve_native else self.render
         native, bindings = render(sql, params, dialect)
+        began = time.perf_counter()
+
+        def recorded(**outcome):
+            # Every statement a run sends to the source is kept on the step that ran it.
+            tracing.add_sql(native, bindings, duration_ms=round((time.perf_counter() - began) * 1000, 2), **outcome)
         try:
             with self.reader.connect() as conn:
                 self.prepare_read(conn, timeout_s)
@@ -182,10 +187,12 @@ class SqlSource:
                 rows = cur.fetchmany(max_rows + 1)
         except sa.exc.DBAPIError as exc:
             message = str(exc.orig)
+            recorded(error=message)
             if "interrupted" in message or "HYT00" in message:
                 raise QueryRejected(f"Query exceeded the {timeout_s:g}s time budget") from exc
             raise QueryRejected(message) from exc
         result = {"columns": columns, "rows": [list(r) for r in rows[:max_rows]], "truncated": len(rows) > max_rows}
+        recorded(rows=len(result["rows"]), truncated=result["truncated"])
         if trace:
             result.update(sql=native, params=list(bindings))
         return result

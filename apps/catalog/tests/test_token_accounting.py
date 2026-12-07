@@ -6,9 +6,9 @@ from threading import Event
 
 import pytest
 
-from ihub_core import ChatRequest, ChatResponse, Message, ModelProfile, TokenCount, TokenPrices, Usage
+from ihub_core import ChatRequest, ChatResponse, InvalidRequestError, Message, ModelProfile, TokenCount, TokenPrices, Usage
 from ihub_core.testing import FakeChatModel, FakeEmbedder
-from ihub_semantic import accounting, ai, store, usage_ledger
+from ihub_semantic import accounting, ai, store, tracing, usage_ledger
 from ihub_semantic.budgets import BudgetStop, RunBudget
 from catalog_api.settings import Settings
 
@@ -45,6 +45,28 @@ def test_calibration_survives_reopening_and_opaque_anchors_reset():
     with store.catalog_conn() as conn:
         rows = conn.execute("SELECT * FROM model_calls").fetchall()
         assert len(rows) == 22 and "private" not in str([dict(row) for row in rows])
+
+
+def test_a_recorded_run_keeps_each_call_with_its_request_while_the_ledger_stays_numeric():
+    reply = ChatResponse(Message.from_text("assistant", "private answer"), Usage(9, 3), finish_reason="completed")
+    model = MeasuredChat([reply, InvalidRequestError("private provider detail")])
+    request = ChatRequest((Message.from_text("user", "private question"),), max_output_tokens=64)
+    with ai.use(ai.Services(chat=model, embedder=FakeEmbedder(lambda _: [1., 0.]))), tracing.collect() as trace:
+        with accounting.run("planner") as account, tracing.span("Model call", kind="model"):
+            account.complete(request)
+            with pytest.raises(InvalidRequestError):
+                account.complete(request)
+        ai.current().embedder.embed(["private text"])
+    first, failed, embedding = trace.calls
+    assert first["span"] == failed["span"] == trace.spans[0]["id"] and embedding["span"] is None
+    assert first["request"] is model.requests[0] and first["request"].max_output_tokens == 64
+    assert first["response"].message.text == "private answer" and first["error"] is None
+    assert failed["response"] is None and str(failed["error"]) == "private provider detail"
+    assert (embedding["row"]["operation"], embedding["request"]) == ("embedding", None)
+    assert first["row"] == account.calls[0] and first["row"] is not account.calls[0]
+    with store.catalog_conn() as conn:
+        assert "private" not in str([dict(row) for row in conn.execute("SELECT * FROM model_calls")])
+    assert "private" not in str(account.summary())
 
 
 def test_missing_and_total_only_usage_and_independent_run_allowance():

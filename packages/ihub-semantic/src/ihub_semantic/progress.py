@@ -2,7 +2,7 @@
 
 Listening is opt-in per request and costs nothing when off: `step`, `thought` and `check` do nothing unless a
 `listen()` block is active in the current context. Events carry labels and short details only. They are sent
-as the run happens and never stored; the run's result stays the record of what it did.
+as the run happens. The stored record of a run is kept separately (see `tracing` and `runlog`).
 
 Events:
 - `{"type": "step", "id", "state": "start", "label", "depth", "detail"?}` when a step begins, then the same
@@ -102,8 +102,18 @@ def thought(text: str, source: str) -> None:
                        "text": text if len(text) <= THOUGHT_LIMIT else text[:THOUGHT_LIMIT - 1] + "…"})
 
 
+def listening() -> bool:
+    """Whether someone is watching this run as it happens."""
+    return _current.get() is not None
+
+
+def cancelled() -> bool:
+    """Whether the person watching asked to stop, or left before the run ended."""
+    listener = _current.get()
+    return listener is not None and listener.cancelled is not None and listener.cancelled.is_set()
+
+
 def check() -> None:
     """Stop the run here when the person watching it asked to stop."""
-    listener = _current.get()
-    if listener is not None and listener.cancelled is not None and listener.cancelled.is_set():
+    if cancelled():
         raise BudgetStop("stopped", "Stopped at your request.")
