@@ -54,15 +54,13 @@ pre.diff .del { background: var(--danger-soft); color: var(--danger-fg); }
 .demo li { margin: var(--space-1) 0; }
 
 /* right panel */
-.assistant-context { overflow-wrap: anywhere; }
-.right > .assistant, .right > .inspector { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: var(--space-3); gap: var(--space-3); overflow: auto; overflow-wrap: anywhere; }
+.right > .assistant, .right > .inspector { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow-wrap: anywhere; }
+.right > .inspector { padding: var(--space-3); gap: var(--space-3); overflow: auto; }
 .right > .assistant[hidden] { display: none; }
-.messages { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
-.msg { border-radius: var(--radius-lg); padding: var(--space-2) var(--space-3); font-size: var(--text-sm); flex-shrink: 0; overflow-wrap: anywhere; }
-.msg.user { background: var(--accent-soft); align-self: flex-end; max-width: 90%; }
-.msg.assistant { background: var(--surface-subtle); }
-.assistant-composer { padding-top: var(--space-2); border-top: var(--line) solid var(--border); }
-.msg-text { white-space: pre-wrap; }
+.assistant-context { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: var(--line) solid var(--border); }
+.assistant .chips { gap: var(--space-1); }
+.assistant .button.chip { min-height: var(--control-h-sm); font-size: var(--text-xs); }
+.assistant .question-chip { border-radius: var(--radius-lg); }
 .question { border: var(--line) solid var(--warning-border); background: var(--warning-soft); border-radius: var(--radius-md); padding: var(--space-2) var(--space-2); font-size: var(--text-sm); }
 .decisions { font-size: var(--text-sm); }
 .decisions li { margin: var(--line-marker) 0; }

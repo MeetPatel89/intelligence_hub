@@ -3,10 +3,11 @@ import { relationshipsOf } from "./model";
 import { api, qs } from "./api";
 import { Activity, useActivity, type ActivityRun } from "./activity";
 import { selectionFromRef, useApp, useLoad, type Selection } from "./state";
-import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, RichText, refLabel } from "./components";
+import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, refLabel } from "./components";
+import { AssistantTurn, ChatError, Composer, RichText, Thread, UserTurn, Welcome } from "./chat";
 
-import { Badge, Button, Disclosure, EmptyState, IconButton, Tabs } from "./ui";
-import { MessageSquare, Square, X } from "./ui/icons";
+import { Badge, Button, CopyButton, Disclosure, IconButton, Tabs } from "./ui";
+import { MessageSquare, SquarePen, X } from "./ui/icons";
 import { RunUsage } from "./usage";
 
 export function RightPanel() {
@@ -70,7 +71,9 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const [busy, setBusy] = useState(false);
   const activity = useActivity();
   const stopper = useRef<AbortController | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
+  // A run that failed, with the conversation it was sent, so it can be retried.
+  const [failure, setFailure] = useState<{ message: string; history: Msg[] } | null>(null);
+  const [sent, setSent] = useState(0);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -90,12 +93,11 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const queryLabel = query && (query.question || query.sql.trim().split("\n")[0].slice(0, 100));
 
   const canSend = !busy && !wrongDraft && user.role !== "viewer";
-  // Only the composer and the suggestion chips call send: nothing reaches the assistant unless the user sends it.
-  const send = async (text: string, fromComposer = false) => {
-    if (!text.trim() || !canSend) return;
-    const next: Msg[] = [...messages, { role: "user", content: text }];
+  // Only the composer, the suggestion chips and Retry call ask: nothing reaches the assistant unless the user sends it.
+  const ask = async (next: Msg[]) => {
     setMessages(next);
-    if (fromComposer) setInput("");
+    setFailure(null);
+    setSent(n => n + 1);
     setBusy(true);
     const stop = new AbortController();
     stopper.current = stop;
@@ -120,18 +122,19 @@ function Assistant({ hidden }: { hidden: boolean }) {
         refreshAll();
       } else {
         activity.finish();
-        toast(e?.message || "The assistant could not answer.", "err");
+        // Shown in the thread, not kept in it: Retry sends the same conversation again.
+        setFailure({ message: e?.message || "The assistant could not answer.", history: next });
       }
     } finally {
       if (stopper.current === stop) stopper.current = null;
       if (mounted.current) setBusy(false);
     }
   };
-
-  useEffect(() => {
-    // Braces matter: scrollIntoView returns a Promise in newer Chromium, and React would call it as a cleanup.
-    if (!hidden) endRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, hidden, activity.run]);
+  const send = (text: string, fromComposer = false) => {
+    if (!text.trim() || !canSend) return;
+    if (fromComposer) setInput("");
+    ask([...messages, { role: "user", content: text }]);
+  };
 
   const chips = query ? ["Explain this query", "What should I model next?"]
     : !targetDomain && !inStudio ? ["How do I create a domain?"]
@@ -150,25 +153,27 @@ function Assistant({ hidden }: { hidden: boolean }) {
       </div>
     );
 
+  const hint = query ? "Ask about this SQL, its findings, or which draft change to make next."
+    : inStudio ? "Ask about a business question, a query, or a definition you’re editing."
+    : !targetDomain ? "Start by naming the business area you want to model."
+    : "Select a dataset to discuss its fields, relationships and questions for its owners.";
+
   return (
     <div className="assistant" hidden={hidden}>
-      <div className="muted small assistant-context">
-        <b>{objectLabel || (inStudio ? "Knowledge Studio" : "Catalog")}</b>
-        {queryLabel && <div>Query · {queryLabel}</div>}
-        {csId && <div>Change set · {csId}</div>}
-        {wrongDraft && <div>Switch to {focus.csId || "the published catalog"} to discuss this page.</div>}
+      <div className="assistant-context small muted">
+        <div className="grow">
+          <b>{objectLabel || (inStudio ? "Knowledge Studio" : "Catalog")}</b>
+          {queryLabel && <div>Query · {queryLabel}</div>}
+          {csId && <div>Change set · {csId}</div>}
+          {wrongDraft && <div>Switch to {focus.csId || "the published catalog"} to discuss this page.</div>}
+        </div>
+        {messages.length > 0 && <IconButton label="New conversation" variant="text" size="small" disabled={busy}
+          onClick={() => { setMessages([]); setFailure(null); }}><SquarePen aria-hidden="true" /></IconButton>}
       </div>
-      <div className="messages" role="log" aria-label="Assistant conversation" aria-busy={busy}>
-        {messages.length === 0 && (
-          <EmptyState>
-            {query ? "Ask about this SQL, its findings, or which draft change to make next."
-              : inStudio ? "Ask about a business question, a query, or a definition you’re editing."
-              : !targetDomain ? "Start by naming the business area you want to model."
-              : "Select a dataset to discuss its fields, relationships and questions for its owners."}
-          </EmptyState>
-        )}
-        {messages.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>
+      <Thread label="Assistant conversation" busy={busy} sent={sent} compact>
+        {messages.length === 0 && <Welcome heading="p" title="Modeling assistant"><p className="muted">{hint}</p></Welcome>}
+        {messages.map((m, i) => m.role === "user" ? <UserTurn key={i}>{m.content}</UserTurn> : (
+          <AssistantTurn key={i} label="Assistant" actions={<CopyButton text={m.content} label="Copy reply" />}>
             {m.activity && <Activity run={m.activity} />}
             <RichText text={m.content} />
             {m.result?.proposals?.length > 0 && <ProposalCards proposals={m.result.proposals} compact />}
@@ -195,31 +200,23 @@ function Assistant({ hidden }: { hidden: boolean }) {
                 ))}
               </Disclosure>
             )}
-          </div>
+          </AssistantTurn>
         ))}
-        {busy && <Activity run={activity.run} live />}
-        <div ref={endRef} />
+        {busy && <AssistantTurn label="Assistant" busy><Activity run={activity.run} live /></AssistantTurn>}
+        {failure && <ChatError onRetry={() => ask(failure.history)}>{failure.message}</ChatError>}
+      </Thread>
+      <div className="chat-dock">
+        <div className="chips">
+          {chips.map((c) => (
+            <Button key={c} className="chip" onClick={() => send(c)} disabled={busy || wrongDraft}>
+              {c}
+            </Button>
+          ))}
+        </div>
+        <Composer id="assistant-composer" value={input} onChange={setInput} onSubmit={() => send(input, true)}
+          onStop={() => stopper.current?.abort()} busy={busy} disabled={wrongDraft}
+          label="Message to assistant" placeholder="Ask the modeling assistant…" />
       </div>
-      <div className="chips">
-        {chips.map((c) => (
-          <Button key={c} className="chip" onClick={() => send(c)} disabled={busy || wrongDraft}>
-            {c}
-          </Button>
-        ))}
-      </div>
-      <form
-        className="row gap assistant-composer"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send(input, true);
-        }}
-      >
-        <input id="assistant-composer" className="grow" value={input} onChange={(e) => setInput(e.target.value)}
-          aria-label="Message to assistant" placeholder="Ask the modeling assistant…" />
-        {busy
-          ? <Button type="button" onClick={() => stopper.current?.abort()}><Square aria-hidden="true" /> Stop</Button>
-          : <Button type="submit" variant="primary" disabled={wrongDraft || !input.trim()}>Send</Button>}
-      </form>
     </div>
   );
 }

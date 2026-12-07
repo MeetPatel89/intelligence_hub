@@ -36,7 +36,7 @@ test("publishing a table opens the assistant without sending it anything", async
   // Publishing once queued a message after a short delay; wait well past it before checking nothing was sent.
   await page.waitForTimeout(1500);
   expect(sent).toEqual([]);
-  await expect(thread.locator(".msg")).toHaveCount(0);
+  await expect(thread.locator(".chat-turn")).toHaveCount(0);
 
   // A suggestion is sent only when the user chooses it.
   await panel.getByRole("button", { name: "interview", exact: true }).click();
