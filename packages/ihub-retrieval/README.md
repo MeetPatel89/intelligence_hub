@@ -38,5 +38,6 @@ boosted.
 Recent query vectors are cached per embedder instance, and term counts per text
 fingerprint, so repeated questions and repeated corpora cost no provider call
 and no re-tokenising. A provider, storage or dimension failure yields lexical
-results and a content-free warning. The catalog builds its own documents and
+results and a content-free warning that names the error type. The failure and
+its traceback are logged on the `ihub_retrieval` logger. The catalog builds its own documents and
 translates these neutral hits into its HTTP response.

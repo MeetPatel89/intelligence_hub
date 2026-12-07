@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import hashlib
 import json
+import logging
 import math
 import re
 from threading import Lock
@@ -21,6 +22,7 @@ import weakref
 from ihub_core import (Embedder, InvalidRequestError, ProviderError, ResponseFormatError, VectorRecord,
                        VectorStore)
 
+log = logging.getLogger(__name__)
 _STOP = {"a", "an", "and", "the", "for", "of", "to", "in", "is", "with", "me", "this", "that"}
 
 # Embedding input is cut to this many characters (about 2,000 tokens). The fingerprint still covers the full text.
@@ -314,8 +316,9 @@ def search(documents: Sequence[Document], query: str, *, namespace: str = "defau
                                                    namespace=namespace, inline=inline, anchor=focus)
             if pending:
                 warnings = (PENDING_WARNING,)
-        except (ProviderError, ValueError, OSError):
-            warnings = ("Embedding retrieval unavailable; used lexical search.",)
+        except (ProviderError, ValueError, OSError) as exc:
+            log.warning("Dense retrieval failed; using lexical search", exc_info=True)
+            warnings = (f"Embedding retrieval unavailable ({type(exc).__name__}); used lexical search.",)
     rankings, weights = [lexical, {k: v for k, v in semantic.items() if v > 0.15}], [1, 1]
     if focus is not None:
         like = {k: v for k, v in near.items() if v > 0.15} if near else {

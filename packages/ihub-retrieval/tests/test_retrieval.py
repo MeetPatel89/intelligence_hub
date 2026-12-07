@@ -125,7 +125,7 @@ def test_an_anchor_ranks_documents_like_it():
     assert search(labelled, "card", limit=3, anchor="licenses").hits[0].id == "lines"
 
 
-def test_partial_failure_keeps_completed_batches_and_answers_with_words():
+def test_partial_failure_keeps_completed_batches_and_answers_with_words(caplog):
     store = Store()
 
     def encode(text):
@@ -133,10 +133,14 @@ def test_partial_failure_keeps_completed_batches_and_answers_with_words():
             raise UnavailableError("private detail")
         return (1,)
 
-    result = search(DOCS, "policy", embedder=FakeEmbedder(encode, max_batch_size=1), store=store)
+    with caplog.at_level("WARNING", logger="ihub_retrieval"):
+        result = search(DOCS, "policy", embedder=FakeEmbedder(encode, max_batch_size=1), store=store)
     assert store.writes == 1 and store.count(next(iter(store.collections))) == 1
-    assert result.mode == "lexical" and result.hits[0].id == "a" and result.warnings
+    assert result.mode == "lexical" and result.hits[0].id == "a"
+    # The caller learns the error type; the provider's message stays in the operational log.
+    assert result.warnings == ("Embedding retrieval unavailable (UnavailableError); used lexical search.",)
     assert "private detail" not in repr(result)
+    assert "Dense retrieval failed" in caplog.text
     with pytest.raises(ValueError):
         search(DOCS * 2, "duplicate")
 
