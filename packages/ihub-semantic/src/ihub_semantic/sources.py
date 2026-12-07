@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import copy
 from functools import cached_property, lru_cache
 import hashlib
 import math
@@ -404,6 +405,15 @@ class AzureSqlSource(SqlSource):
 
     def prepare_read(self, conn, timeout_s):
         conn.connection.driver_connection.timeout = math.ceil(timeout_s)
+
+    def discover(self):
+        # Cache schema reflection briefly so repeated requests do not re-reflect hundreds of tables.
+        cached = getattr(self, "_discovered", None)
+        if cached and time.monotonic() - cached[0] < 60.0:
+            return copy.deepcopy(cached[1])
+        tables = super().discover()
+        self._discovered = (time.monotonic(), tables)
+        return copy.deepcopy(tables)
 
     row_counts_estimated = True
 

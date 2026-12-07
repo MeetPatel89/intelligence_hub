@@ -116,6 +116,9 @@ is available. Technical catalog shows a persistent error with recovery steps
 when sign-in or source access fails. After fixing the connection or renewing
 sign-in, use **Retry connection** to reload the tables. An empty table list is
 shown only after a successful discovery that found no tables in the schema.
+A successful discovery is reused for 60 seconds so repeated requests do not
+reflect every table again. Tables created or dropped in the database appear
+within a minute.
 
 Row counts on this page are estimates, shown as `~N`. They come from one query on
 `sys.partitions` for the configured schema rather than a `COUNT(*)` per table, so a large
