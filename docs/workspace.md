@@ -150,7 +150,9 @@ Follow a query from SQL evidence to two reviewable proposals in
    source. The API returns the results, their interpretation steps and how the
    question was routed. With `trace: true`, developers and reviewers also get
    `tracing.py`'s record of timed steps, retrieval candidates, planner context
-   and usage; it is not stored. Verify / ask streams the same steps by name
+   and usage. `runlog.py` stores the whole record of every answer and every
+   assistant turn as a run, which developers and reviewers read under
+   **Agent runs**. Verify / ask streams the same steps by name
    while the answer runs, for every role. The page keeps each question and
    answer on screen as a conversation, but sends every question on its own.
 
@@ -194,7 +196,11 @@ data directory. Exported variables take precedence. Installed applications
 launched outside a checkout default to the current working directory.
 
 The authoring database is `catalog.db` under the selected profile's data
-directory. Licensing retains its original unsuffixed data path. The local
+directory. Recorded agent runs are in `runs.db` beside it, apart from the
+catalog so that prompts and tool results stay out of the authoring database.
+`IHUB_CAPTURE_CONTENT` and `IHUB_RUN_RETENTION_DAYS` decide what a run keeps
+and for how long. [Agent runs](../apps/catalog/README.md#agent-runs)
+Licensing retains its original unsuffixed data path. The local
 ClinVar and licensing sources have separate SQLite files. The blank Azure
 profile stores authoring history locally and queries its configured database.
 The packaged ClinVar CSVs and modeling evaluation cases live under
@@ -276,6 +282,9 @@ model and leaves source discovery to the **Technical catalog** link.
 The conversation checks cover Verify / ask and the assistant panel: turns that
 stay on screen, refining an answer in place, Stop and Retry, Enter and
 Shift+Enter, and reply formatting.
+The agent run checks open the run behind an answer and behind an assistant
+reply, walk a recorded model run's tabs with and without captured content, and
+confirm that business owners and viewers are refused.
 The domain editor check exercises Enter in **Example questions** and verifies
 that saving keeps each question and skips blank lines.
 The Model view checks seed a synthetic 120-dataset domain and cover the default

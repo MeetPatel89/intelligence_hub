@@ -354,7 +354,9 @@ The offline path builds neither HTTP pools nor vector files.
 | `OPENAI_BASE_URL`, `OPENAI_API_KEY` | API root, including the version path, and credential for OpenAI Responses or embeddings. The root defaults to `https://api.openai.com/v1`. |
 | `OPENAI_REASONING_SUMMARY` | Optional `auto`, `concise` or `detailed`. Asks the model for reasoning summaries, shown while the assistant and the planner work. Leave unset for models without reasoning summaries; they reject the parameter. |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Messages API root and credential. |
-| `IHUB_TELEMETRY`, `IHUB_CAPTURE_CONTENT` | `noop` by default. `logging` emits JSON on the Uvicorn error logger. `true` explicitly enables request and response capture. |
+| `IHUB_TELEMETRY` | `noop` by default. `logging` emits one JSON line per model call on the Uvicorn error logger. |
+| `IHUB_CAPTURE_CONTENT` | Blank or `true`: [agent runs](#agent-runs) keep their prompts, tool results and replies. `false` (`0`, `no`, `off`): runs keep steps, timings, tokens and tool names only. Logged telemetry includes request and response content only when this is explicitly `true`. Any other value stops startup. |
+| `IHUB_RUN_RETENTION_DAYS` | Days a run keeps its content. Blank or `NEVER` keeps it for good. Any other value that is not a positive whole number stops startup. |
 | `IHUB_MAX_CONCURRENCY`, `IHUB_HTTP_TIMEOUT` | Shared in-process call limit (8) and HTTP timeout in seconds (90). The request retry budget also bounds attempts. |
 | `IHUB_HTTP_PROXY`, `IHUB_CA_BUNDLE` | Optional proxy URL and path to a trusted CA bundle. |
 
@@ -405,6 +407,7 @@ message intact during its tool loop. Its `provider_data` holds the ordered
 output items, including reasoning, message phases and function calls. Tool
 results use the response's `call_id`. Output usage informs their retained-token estimate.
 Enabling `IHUB_CAPTURE_CONTENT=true` includes these items in captured telemetry.
+Recorded agent runs never store them. A run keeps only their size.
 The UI supplies text history on later HTTP requests. Each request assembles
 fresh catalog context and preserves complete output through its own tool loop.
 With `OPENAI_REASONING_SUMMARY` set, requests add `reasoning.summary` and the
@@ -429,6 +432,84 @@ use `strict: false` to retain the existing optional and arbitrary-object tool
 schemas. The accountant supplies the output limit for each generation request. Provider refusals and incomplete
 responses enter the existing assistant error handling or planner fallback.
 [Response parsing, errors and continuation](../../packages/ihub-providers/README.md#openai-conversation-state)
+
+## Agent runs
+
+Every turn of the modeling assistant and every answer from `POST /api/ask` is
+recorded as a run, without an external observability service. The catalog
+writes runs to its own SQLite file and serves them to developers and
+reviewers. `ihub_semantic.runlog` records a run and
+[the semantic guide](../../packages/ihub-semantic/README.md#recorded-runs)
+describes what a record holds.
+
+A run keeps:
+
+- who asked, in which domain and change set, the conversation it belongs to,
+  the agent, and how it ended: `ok`, `unanswered` (an answer that was an error,
+  a list of suggestions or a request for inputs), `error`, `stopped` (by the
+  person), `limit` (a run limit was reached), `running`, or `interrupted` (the
+  server stopped under it);
+- the question or message and the request settings;
+- every step in order with its start, duration and status: context gathering
+  with each section considered, its size and whether it went into the prompt;
+  each model call; each tool with its arguments, its result, the SQL it ran
+  and whether the model saw a shortened result; refused tool calls; each
+  search with its scored results; each rejected plan and why the planner fell
+  back; each reduction of the context;
+- each model call as sent: system prompt, messages, tools offered with their
+  schemas, output limit, the reply, tool calls requested, reasoning summaries,
+  finish reason, response ID, the model that served it, tokens, cost, attempts
+  and bytes;
+- the output: the reply with the proposals and owner questions it created, or
+  the plan, routing, SQL, parameters, columns and row count of an answer;
+- the run limits and prices in force, the context window's use, the catalog
+  software version and whether the request was streamed.
+
+Result rows of an answer are never stored. A tool result the model saw is
+stored, and can hold a few sample values. A provider's opaque continuation
+state is never stored.
+
+| Setting | Runs | Server logs with `IHUB_TELEMETRY=logging` |
+| --- | --- | --- |
+| `IHUB_CAPTURE_CONTENT` blank | Full content | No content |
+| `IHUB_CAPTURE_CONTENT=true` | Full content | Content |
+| `IHUB_CAPTURE_CONTENT=false` | Steps, timings, tokens, tool names, statuses | No content |
+
+`IHUB_RUN_RETENTION_DAYS=30` removes a run's content 30 days after it
+started. The run stays, as it would have been stored with capture off, so
+totals and timings survive. The server prunes at startup and every hour.
+Problem reports keep their own copy of the answer they were filed against,
+which retention does not reach.
+
+Runs live in `runs.db` beside `catalog.db`, so the catalog database holds no
+prompt or response text and `catalog migrate` does not carry runs. Resetting
+the catalog clears them. Recording a run cannot fail it: a record that cannot
+be written is logged and dropped.
+
+Developers and reviewers read everyone's runs. Business owners and viewers
+get 403.
+
+- `GET /api/runs` lists runs newest first. Filter with `agent`
+  (`assistant`, `answering`), `status` (any status, or `failed` for error,
+  limit and interrupted), `author`, `q` (text in the question or message),
+  `session` and `period` (`1h`, `24h`, `7d`, `30d`); page with `offset` and
+  `limit`. `stats` totals everything the filters match: runs, failed, median
+  and 95th-percentile duration, tokens and cost.
+- `GET /api/runs/{id}` returns one run: its facts, `meta` (the record without
+  text, where each body is a reference with its size), `content` (the bodies,
+  absent when not captured or pruned), the other turns of its conversation,
+  the problem reports filed against it and the current state of the proposals
+  and questions it created.
+- `GET /api/status` reports `observability.capture_content` and
+  `observability.retention_days`.
+
+**Agent runs** in the sidebar lists runs with totals and filters kept in the
+address. A run opens on five tabs: Overview, Timeline (every step with a bar
+for when it ran, and the selected step in full), Prompt (system prompt,
+context sections, conversation and tools for any model call), Usage and Raw.
+Each assistant reply and each answer on Verify / ask has **Inspect run** for
+the two roles. The pages are in `ui/src/pages/Runs.tsx` and
+`ui/src/pages/runs`.
 
 ## Additional providers and retrieval
 
@@ -486,7 +567,9 @@ other questions go to the dataset retrieval ranks best. `planner` is `auto`
 only developers and reviewers can choose. In a change set, developers and
 reviewers can run draft verified queries, which answer with `approved: false`.
 `trace: true` from a developer or reviewer adds a trace of the answer's steps,
-retrieval candidates, planner context and usage. **Verify / ask** shows the
+retrieval candidates, planner context and usage. Every answer carries the
+`run_id` of its [recorded run](#agent-runs), and `session` names the
+conversation the question belongs to. **Verify / ask** shows the
 suggestions as "Did you mean…", marks draft answers "Unapproved draft", states
 how each answer was routed, and gives developers and reviewers the planner
 choice and the trace panel. The page is a conversation: each question and its

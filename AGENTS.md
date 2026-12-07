@@ -32,6 +32,14 @@ separately for payload limits. Opt-in content capture includes continuation item
 [provider guide](packages/ihub-providers/README.md) for the wire contract,
 state ownership and fixture-based verification.
 
+Every assistant turn and every answer is recorded as a run by
+`ihub_semantic.runlog` into `runs.db`. Add a step with `tracing.span`, and put
+what it read or wrote in the step's data with `tracing.attach`, never in the
+live progress event. A run's `meta` must stay free of text: prompts, results
+and other bodies go through `runlog.Content`. `IHUB_CAPTURE_CONTENT` keeps run
+content unless it is false, and `IHUB_RUN_RETENTION_DAYS` prunes it. See
+[Agent runs](apps/catalog/README.md#agent-runs).
+
 Run `uv run tools/check.py` for import contracts, isolated package tests and
 the complete regression suite. Run `npm --prefix apps/catalog/ui run build`
 after changing the React UI. Update the owning package guide and the workspace

@@ -11,6 +11,10 @@ a logger to route them elsewhere. `RecordingTelemetry().records` exposes
 finished calls in completion order for tests and short offline runs. Both
 sinks use the Python standard library. The no-op sink lives in ihub-core.
 
+These sinks report model calls as they happen. The catalog's stored record of
+each agent run is separate and does not pass through a sink.
+[Agent runs](../../apps/catalog/README.md#agent-runs)
+
 Content capture defaults to off. The runner supplies content only when the
 sink requests it. An explicit `capture_content=True` captures the neutral
 request and response, which can include catalog descriptions, prompt text and

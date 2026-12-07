@@ -158,9 +158,34 @@ them.
    four ranked datasets in full, with field types, codes and AI context, and
    today's date; a plan that fails to parse or compile is sent back once.
 
-`tracing.py` collects a developer trace when a request asks for one: timed
-spans, every retrieval candidate, what the planner model saw and returned, and
-the run's usage. It does nothing otherwise and nothing is stored.
+`tracing.py` records a run while a `collect()` block is active and does
+nothing otherwise. A record holds timed steps, each with a kind (`step`,
+`context`, `model`, `tool`, `retrieval`, `sql`), short facts in `detail` and
+the bodies it read or wrote in `data`; every model and embedding call with its
+request and response; every retrieval candidate; and what the planner model
+saw and returned. `export` returns the part a developer sees with an answer,
+without bodies.
+
+### Recorded runs
+
+`runlog.record(agent, account, user=..., session=..., input=...)` wraps one
+run of the modeling assistant or the answering agent and stores its record in
+`runs.db` through `run_store.py`. The run is added as `running` when it begins
+and completed when it ends, with the status the wrapped code gives it through
+`run.finish(status, output)`. An exception that leaves the block is recorded
+as `error`, `stopped` or `limit` and raised again. A recorder inside another
+does nothing, and storing never fails a run.
+
+A stored run has a row of facts to list and filter by, a `meta` document and
+its `content`. `meta` holds no text: steps, calls, usage, limits, names of
+tools and datasets, sizes and statuses. Each prompt, message, tool argument,
+tool result, SQL statement and error message is replaced there by a reference
+with its size, `{"$text": key, "chars": n}` or `{"$json": key, "bytes": n}`,
+and stored once in `content` under that key, so a system prompt sent on every
+call of a run is stored once. With `Services.run_content` false, or after
+`run_store.prune(days)`, a run has no `content` and is otherwise the same.
+`Message.provider_data` is never stored, only its size, and an answer's result
+rows are never stored. `seed.seed_catalog` clears the runs with the catalog.
 
 `progress.py` reports a run to a person waiting on it, as it happens. Inside
 `progress.listen(callback, cancelled)` each step sends
