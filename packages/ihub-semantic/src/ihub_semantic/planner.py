@@ -272,7 +272,9 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
             except (ValueError, TypeError, KeyError, PlanError) as exc:
                 error = str(exc).splitlines()[0][:500] or type(exc).__name__
                 trace["attempts"].append({"output": text, "error": error})
-                tracing.add_step("Plan rejected", status="error", attempt=attempt + 1, data={"output": text, "error": error})
+                # The run keeps the whole reason. The model and the person are told its first line.
+                tracing.add_step("Plan rejected", status="error", attempt=attempt + 1,
+                                 data={"output": text, "error": str(exc).strip()[:2000] or error})
                 if attempt:
                     raise PlannerFailed(error, trace) from exc
                 repair = (f"That plan failed: {error}. Return a corrected JSON object only, using only the "
