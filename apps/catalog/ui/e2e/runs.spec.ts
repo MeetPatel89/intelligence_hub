@@ -1,0 +1,181 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type APIResponse, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const developer = { "X-User": "j.doe", "X-Role": "developer" };
+const shots = process.env.SHOTS; // set to a directory to keep screenshots of the run pages
+// A recorded assistant turn with three model calls, four tool calls (one refused) and a proposal.
+const recorded = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/assistant-run.json", import.meta.url)), "utf8"));
+
+async function json(response: APIResponse) {
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.json();
+}
+
+async function readable(page: Page, name: string) {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png`, animations: "disabled" });
+    expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
+    expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+test("developers open the run behind an answer and an assistant reply, and find both in the list", async ({ page, request }) => {
+  const domain = "run_review";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Run review" } }));
+  await json(await request.post("/api/edit", { headers: developer,
+    data: { kind: "domain", cs_id: cs, element_id: domain, after: { name: domain, label: "Run review" } } }));
+  await json(await request.post("/api/technical/publish", { headers: developer, data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const main = page.getByRole("main");
+
+  // An answer on Verify links to its run.
+  await page.goto("/#/verify");
+  await page.getByLabel("Planner").selectOption("rules");
+  const bar = page.locator("form.question-bar");
+  await bar.getByLabel("Business question").fill("producer licenses");
+  await bar.getByRole("button", { name: "Ask" }).click();
+  await expect(page.getByRole("heading", { name: /^Result:/ })).toBeVisible();
+  await main.getByRole("link", { name: "Inspect run" }).click();
+  await expect(page).toHaveURL(/#\/runs\/RUN-[0-9a-f]+$/);
+  await expect(main.getByRole("heading", { level: 1, name: "producer licenses" })).toBeVisible();
+  await expect(main.locator(".run-meta")).toContainText("Completed");
+  await expect(main.locator(".run-meta")).toContainText("Answering agent");
+  await expect(main.getByRole("heading", { name: "Output" })).toBeVisible();
+  await expect(main.locator("pre.sql")).toContainText(/select/i);
+  await readable(page, "run-overview");
+
+  // Every step is listed, and the selected one shows what it ran.
+  await main.getByRole("link", { name: /^Timeline/ }).click();
+  const steps = main.getByRole("list", { name: "Steps" });
+  for (const step of ["Rank datasets", "Plan", "Compile", "Run SQL"]) await expect(steps).toContainText(step);
+  await steps.getByRole("link", { name: /Run SQL/ }).click();
+  const detail = main.getByRole("region", { name: "Selected step" });
+  await expect(detail.getByRole("heading", { name: "Run SQL" })).toBeVisible();
+  await expect(detail).toContainText("SQL run against the source (1)");
+  await expect(detail.locator("pre.sql")).toContainText(/select/i);
+  await readable(page, "run-timeline");
+  await main.getByRole("link", { name: "Prompt" }).click();
+  await expect(main).toContainText("No model was called in this run");
+  await main.getByRole("link", { name: "Usage" }).click();
+  await expect(main).toContainText("This run made no model or embedding calls.");
+  await expect(main.getByRole("heading", { name: "Limits in force" })).toBeVisible();
+
+  // An assistant reply links to its run too.
+  await page.getByRole("button", { name: "Assistant" }).click();
+  const panel = page.locator(".assistant");
+  await panel.getByRole("button", { name: "explain" }).click();
+  await panel.getByRole("link", { name: "Inspect run" }).click();
+  await expect(main.locator(".run-meta")).toContainText("Modeling assistant");
+  await expect(main.getByRole("heading", { level: 1, name: "explain" })).toBeVisible();
+
+  // The list totals and filters the runs, and keeps its filters in the address.
+  await main.getByRole("link", { name: "Agent runs" }).click();
+  const table = main.getByRole("table", { name: "Agent runs" });
+  await expect(table.getByRole("link", { name: "producer licenses" })).toBeVisible();
+  await expect(table.getByRole("link", { name: "explain", exact: true })).toBeVisible();
+  await expect(main.locator(".run-metrics")).toContainText("Median time");
+  await expect(main).toContainText("Prompts and results are kept with every run.");
+  await readable(page, "runs-list");
+  await main.getByLabel("Agent", { exact: true }).selectOption("assistant");
+  await expect(page).toHaveURL(/agent=assistant/);
+  await expect(table.getByRole("link", { name: "producer licenses" })).toHaveCount(0);
+  await main.getByLabel("Search questions and messages").fill("producer");
+  await expect(main).toContainText("No runs match these filters.");
+  await main.getByRole("button", { name: "Clear filters" }).click();
+  await main.getByLabel("Search questions and messages").fill("producer");
+  await expect(page).toHaveURL(/q=producer/);
+  await expect(table.getByRole("row")).toHaveCount(2);
+  await page.reload();
+  await expect(main.getByLabel("Search questions and messages")).toHaveValue("producer");
+  await expect(table.getByRole("link", { name: "producer licenses" })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a model run shows its calls, tools, prompt and usage, and says what was not kept", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  let document = recorded;
+  await page.route(`**/api/runs/${recorded.id}`, route => route.fulfill({ json: document }));
+  const main = page.getByRole("main");
+  await page.goto(`/#/runs/${recorded.id}`);
+  await expect(main.getByRole("heading", { level: 1, name: "Draft a row meaning for the licenses dataset." })).toBeVisible();
+  await expect(main.locator(".run-metrics")).toContainText("Tool calls · 1 failed");
+  await expect(main.locator(".run-metrics")).toContainText("19,814");
+  await expect(main.getByRole("navigation", { name: "Conversation" })).toContainText("Turn 1 of 2");
+  await expect(main.getByRole("heading", { name: "What came of it" })).toBeVisible();
+  await expect(main).toContainText("P-ee373141");
+  await expect(main.locator(".run-reply")).toContainText("I drafted a row meaning");
+
+  // The second model call: what was new in it, what it replied and what it asked for.
+  await main.getByRole("link", { name: /^Timeline/ }).click();
+  const steps = main.getByRole("list", { name: "Steps" });
+  await expect(steps.getByRole("link")).toHaveCount(9);
+  await expect(steps.getByRole("link", { name: /Reading a definition.*failed/ })).toBeVisible();
+  await steps.getByRole("link", { name: /Thinking/ }).nth(1).click();
+  const detail = main.getByRole("region", { name: "Selected step" });
+  await expect(detail).toContainText("served by gpt-fake-2026-10");
+  await expect(detail).toContainText("5,000 cached");
+  await expect(detail).toContainText("Messages sent (6)");
+  await expect(detail.getByText("new in this call")).toHaveCount(3); // the three tool results; its own earlier reply is not new
+  await expect(detail).toContainText("Calls propose_change");
+  await readable(page, "run-model-call");
+  // A tool: arguments, result and the SQL it ran.
+  await steps.getByRole("link", { name: /Profiling a column/ }).click();
+  await expect(detail).toContainText("profile_column");
+  await expect(detail).toContainText("SQL run against the source (2)");
+  await steps.getByRole("link", { name: /Gathering context/ }).click();
+  await expect(detail.getByRole("table", { name: "Context sections" })).toContainText("Current user");
+
+  await main.getByRole("link", { name: "Prompt" }).click();
+  await expect(main.getByRole("heading", { name: "System prompt" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: /^Tools offered/ })).toContainText("14");
+  await main.getByLabel("Model call").selectOption("3");
+  await expect(main.getByRole("heading", { name: /^Conversation as sent/ })).toContainText("7");
+  await main.getByRole("button", { name: /propose_change/ }).click();
+  await expect(main).toContainText("needs_confirmation_by");
+  await readable(page, "run-prompt");
+  await main.getByRole("link", { name: "Usage" }).click();
+  await expect(main.getByRole("table", { name: "Model and embedding calls" }).getByRole("row")).toHaveCount(4);
+  await expect(main.getByRole("heading", { name: "Context window" })).toBeVisible();
+  await readable(page, "run-usage");
+  await main.getByRole("link", { name: "Raw" }).click();
+  await expect(main.locator("pre").first()).toContainText('"content_state": "captured"');
+
+  // The same run stored with capture off keeps its shape and says what is missing.
+  document = { ...recorded, content: null, content_state: "off", title: null };
+  await main.getByRole("button", { name: "Refresh" }).click();
+  await expect(main.getByRole("heading", { level: 1, name: "Content not captured" })).toBeVisible();
+  await expect(main).toContainText("Content capture was off for this run.");
+  await main.getByRole("link", { name: "Prompt" }).click();
+  await expect(main).toContainText("Not captured · 10,671 characters");
+  await expect(main).toContainText("search_catalog");
+  await main.getByRole("link", { name: /^Timeline/ }).click();
+  await expect(steps.getByRole("link")).toHaveCount(9);
+  await readable(page, "run-not-captured");
+  expect(errors).toEqual([]);
+});
+
+for (const role of ["business_owner", "viewer"]) {
+  test(`agent runs are closed to a ${role.replace("_", " ")}`, async ({ page, request }) => {
+    await page.addInitScript(role => localStorage.setItem("user", JSON.stringify({ name: "p.other", role })), role);
+    const refused = await request.get("/api/runs", { headers: { "X-User": "p.other", "X-Role": role } });
+    expect(refused.status()).toBe(403);
+    await page.goto("/#/verify");
+    await expect(page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Verify / ask" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Workspace navigation" }).getByRole("link", { name: "Agent runs" })).toHaveCount(0);
+    for (const path of ["runs", "runs/RUN-anything"]) {
+      await page.goto(`/#/${path}`);
+      await expect(page.getByRole("main")).toContainText("Agent runs are open to developers and reviewers.");
+    }
+    await expect(page.locator(".toast")).toHaveCount(0);
+  });
+}

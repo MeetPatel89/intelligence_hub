@@ -80,6 +80,7 @@ test.describe("catalog shell routes", () => {
         ...(metric ? [{ name: "metric", path: `metrics/${metric}`, heading: "Metrics" }] : []),
         { name: "values", path: "values", heading: "Value mappings" },
         { name: "queries", path: "queries", heading: "Verified queries" },
+        { name: "runs", path: "runs", heading: "Agent runs" },
         { name: "verify", path: "verify", heading: "Verify / ask" },
         { name: "changesets", path: "changesets", heading: "Change sets" },
         { name: "change-set-review", path: `changesets/${workspace.cs_id}`, heading: workspace.cs_id },
