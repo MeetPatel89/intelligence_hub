@@ -3,6 +3,7 @@ import json
 
 from ihub_core import ChatRequest, ContextLengthError, Message
 
+from . import tracing
 from .budgets import BudgetStop
 
 WRITE_TOOLS = {"propose_change", "ask_owner", "apply_extraction_option"}
@@ -96,6 +97,7 @@ class AssistantWindow:
         self.account.reset_anchor()
         after = self.account.estimate(self.request()).tokens
         self.budget["compactions"].append({"tier": tier, "reason": reason, "before": before, "after": after})
+        tracing.add_step("Reduced the context", kind="context", tier=tier, trigger=reason, before=before, after=after)
         return True
 
     def complete(self):

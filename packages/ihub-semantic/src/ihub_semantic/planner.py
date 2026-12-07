@@ -262,7 +262,7 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     trace = {"system": system, "context": user, "datasets": full, "attempts": []}
     with accounting.run("planner", domain=domain_id) as meter:
         for attempt in range(2):
-            with tracing.span("Model call", attempt=attempt + 1):
+            with tracing.span("Model call", kind="model", attempt=attempt + 1):
                 reply = meter.complete(ChatRequest(tuple(messages), json_output=True)).message
                 for summary in reply.reasoning:
                     progress.thought(summary, "reasoning")
@@ -272,6 +272,7 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
             except (ValueError, TypeError, KeyError, PlanError) as exc:
                 error = str(exc).splitlines()[0][:500] or type(exc).__name__
                 trace["attempts"].append({"output": text, "error": error})
+                tracing.add_step("Plan rejected", status="error", attempt=attempt + 1, data={"output": text, "error": error})
                 if attempt:
                     raise PlannerFailed(error, trace) from exc
                 repair = (f"That plan failed: {error}. Return a corrected JSON object only, using only the "
@@ -298,8 +299,8 @@ def plan_question(question: str, model: Model, domain_id: str | None = None, pre
     with tracing.span("Plan") as step:
         planned = _plan(question, model, domain_id, prefer_llm, ranking)
         step.update(planner=planned["planner"])
-    tracing.set_planner({"used": planned["planner"], "requested": "llm" if prefer_llm else "rules",
-                         "llm": planned.get("llm")})
+        tracing.set_planner({"used": planned["planner"], "requested": "llm" if prefer_llm else "rules",
+                             "llm": planned.get("llm")})
     return planned
 
 
@@ -316,14 +317,17 @@ def _plan(question: str, model: Model, domain_id: str | None, prefer_llm: bool, 
         except PlannerFailed as exc:
             res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, f"The model's plan failed twice ({exc}). Used the rule-based planner.")
+            tracing.attach(fallback=res["notes"][0])
             res["llm"] = exc.trace
             return res
         except BudgetStop as exc:
             res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, f"{exc} Used the rule-based planner.")
+            tracing.attach(fallback=res["notes"][0])
             return res
         except (ProviderError, ValueError, TypeError, KeyError, PlanError):
             res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, "The model could not produce a valid plan. Used the rule-based planner.")
+            tracing.attach(fallback=res["notes"][0])
             return res
     return plan_rule_based(question, model, domain_id, ranking=ranking)

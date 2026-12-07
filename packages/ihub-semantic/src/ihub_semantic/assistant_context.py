@@ -203,8 +203,12 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
     if len(selected_sections) < len(sections) and not blocked:
         events.append({"tier": "optional_context", "reason": "soft", "before": estimate(sections, history).tokens,
                        "after": used.tokens})
+    kept = {id(s) for s in selected_sections}
     return {"system": system, "context": "\n\n".join(s["text"] for s in selected_sections),
             "sections": [s["title"] for s in selected_sections], "messages": history,
+            # Every section considered, for the run's record: how large it was and whether it went in.
+            "parts": [{"title": s["title"], "chars": len(s["text"]), "required": s["required"], "kept": id(s) in kept}
+                      for s in sections],
             "required_context": "\n\n".join(s["text"] for s in required),
             "required_sections": [s["title"] for s in required],
             "retrieval": {"mode": retrieved["mode"], "refs": [h["ref"] for h in retrieved["hits"]],

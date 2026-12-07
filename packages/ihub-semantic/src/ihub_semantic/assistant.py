@@ -16,7 +16,7 @@ from ihub_core import (
     ProviderTimeoutError, RateLimitError, ResponseFormatError, ToolSpec, UnavailableError,
 )
 
-from . import accounting, ai, assistant_context, progress, refs, rename, retrieval, store, technical
+from . import accounting, ai, assistant_context, progress, refs, rename, retrieval, store, technical, tracing
 from .assistant_window import AssistantWindow, WRITE_TOOLS
 from .budgets import BudgetStop, payload_bytes
 from .compiler import PlanError
@@ -299,13 +299,26 @@ def _apply_finding(args: dict, ctx: Ctx, model: Model) -> dict:
     return {"change_set_id": ctx.cs_id, "proposals": ids}
 
 
-def call_tool(name: str, args: dict, ctx: Ctx) -> dict:
-    """Run a tool as a progress step, so a person watching sees which tool is working and on what."""
-    with progress.step(*tool_label(name, args)) as step:
+def call_tool(name: str, args: dict, ctx: Ctx, call_id: str | None = None) -> tuple[dict, dict]:
+    """Run a tool as a step, so a person watching sees which tool is working and on what, and the run's
+    record keeps what it was given and what it returned. Returns the result and the result as logged for the
+    model, which is cut when it exceeds the tool limit."""
+    label, shown = tool_label(name, args)
+    with tracing.span(label, shown=shown, kind="tool", tool=name) as step:
         result = run_tool(name, args, ctx)
         if isinstance(result, dict) and isinstance(result.get("error"), str):
             step["error"] = result["error"]
-    return result
+        logged = ctx.record_tool(name, args, result)
+        tracing.attach(call_id=call_id, arguments=args, result=result, truncated=logged is not result)
+    return result, logged
+
+
+def _refused(call, args: dict, reason: str, ctx: Ctx) -> dict:
+    """Answer a tool call that was not run. The record keeps it as a failed step; it is not shown live."""
+    result = {"error": reason}
+    tracing.add_step(tool_label(call.name, args)[0], kind="tool", status="error", tool=call.name, refused=True,
+                     data={"call_id": call.id, "arguments": call.arguments, "result": result, "error": reason})
+    return ctx.record_tool(call.name, args, result)
 
 
 def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
@@ -428,8 +441,11 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
         built = {"budget": {"version": 2, "limit": capacity, "used": 0, "peak": 0, "blocked": False,
                             "compactions": [], "omitted": []}, "sections": [], "retrieval": {}}
         try:
-            with progress.step("Gathering context"):
+            with tracing.span("Gathering context", kind="context") as step:
                 built = build_context(selection, cs_id, model, user, messages, workbench)
+                step.update(sections=len(built["sections"]), omitted=len(built["budget"]["omitted"]),
+                            estimated_tokens=built["budget"]["used"])
+                tracing.attach(parts=built["parts"], history=built["messages"])
             if mode == "fix" and selection and selection.get("kind") == "correction":
                 use_tools = False
                 reply = draft_fix(selection["id"], ctx)
@@ -472,7 +488,7 @@ def _llm_loop(account, built, ctx, mode):
     window = AssistantWindow(account, built, ctx, TOOL_SPECS)
     while True:
         progress.check()
-        with progress.step("Thinking"):
+        with tracing.span("Thinking", kind="model"):
             message = window.complete()
         for summary in message.reasoning:
             progress.thought(summary, "reasoning")
@@ -484,13 +500,17 @@ def _llm_loop(account, built, ctx, mode):
             ctx.check_tool()
             try:
                 args = call.parse_arguments()
-                if mode == "explain" and call.name in WRITE_TOOLS:
-                    result = {"error": "Explain mode is read-only"}
-                else:
-                    result = call_tool(call.name, args, ctx)
             except (ValueError, TypeError) as error:
-                args, result = {}, {"error": str(error)}
-            window.result(call, ctx.record_tool(call.name, args, result))
+                window.result(call, _refused(call, {}, str(error), ctx))
+                continue
+            if mode == "explain" and call.name in WRITE_TOOLS:
+                logged = _refused(call, args, "Explain mode is read-only", ctx)
+            else:
+                try:
+                    _, logged = call_tool(call.name, args, ctx, call.id)
+                except (ValueError, TypeError) as error:  # The failed step is already in the record.
+                    logged = ctx.record_tool(call.name, {}, {"error": str(error)})
+            window.result(call, logged)
 
 
 # ---------------------------------------------------------------- deterministic fallback
@@ -506,9 +526,7 @@ On the Issues page, "Draft fix" asks me to triage a reported answer and propose 
 
 def _tool(ctx: Ctx, name: str, args: dict) -> dict:
     ctx.check_tool()
-    res = call_tool(name, args, ctx)
-    ctx.record_tool(name, args, res)
-    return res
+    return call_tool(name, args, ctx)[0]
 
 
 def _fallback(text: str, selection: dict | None, ctx: Ctx, model: Model) -> str:

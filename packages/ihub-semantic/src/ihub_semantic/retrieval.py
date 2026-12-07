@@ -97,12 +97,16 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
     # With an indexer running, a search embeds only a small gap itself (a just-edited draft) and leaves bulk
     # indexing to the indexer, so no request waits for it.
     inline = INLINE_LIMIT if index is not None else None
-    with accounting.run("retrieval", domain=domain), tracing.span("Search", documents=len(visible)) as step:
+    with accounting.run("retrieval", domain=domain), tracing.span("Search", kind="retrieval", documents=len(visible)) as step:
         result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
                                   query, namespace=services.embedding_namespace, limit=max(1, min(limit, cap)) + bool(anchor),
                                   embedder=services.embedder if dense else None, store=services.store, anchor=anchor,
                                   inline=inline)
         step.update(mode=result.mode, hits=len(result.hits))
+        tracing.attach(query=query, warnings=warnings + list(result.warnings), hits=[
+            {"ref": hit.id, "label": visible[hit.id]["label"], "score": round(hit.score, 6),
+             "lexical": round(hit.lexical_score, 4), "vector": round(hit.vector_score, 4)}
+            for hit in result.hits if hit.id != anchor])
     if index is not None and PENDING_WARNING in result.warnings:
         index.nudge()
     hits = []
