@@ -95,12 +95,13 @@ test("review both imported queries, restore the session, publish and answer", as
   await expect(page.getByText(/Showing .+ related definitions at the next level|no further dependencies in this direction/)).toBeVisible();
   await page.getByRole("button",{name:"Show list"}).click();
   await page.getByRole("link", {name:"Verify / ask",exact:true}).click();
-  const question = page.locator("main form").first();
+  const question = page.locator("form.question-bar");
+  const answer = page.locator(".chat-turn.assistant").last();
   await question.getByLabel("Business question").fill("How many active agent licenses are there?");
   await question.getByRole("button", {name: "Ask"}).click();
   await expect(page.locator("main")).toContainText("published_recipe");
   await expect(page.locator("main tbody td").last()).toHaveText("2");
-  await expect(page.locator(".routing-line")).toContainText("matches an approved wording");
+  await expect(answer.locator(".routing-line")).toContainText("matches an approved wording");
   // Another wording offers the approved question first; it runs once chosen.
   await question.getByLabel("Business question").fill("Count the active agent licenses");
   await question.getByRole("button", {name: "Ask"}).click();
@@ -108,14 +109,17 @@ test("review both imported queries, restore the session, publish and answer", as
   await expect(offer).toContainText("How many active agent licenses are there?");
   expect((await new AxeBuilder({page}).include("main").analyze()).violations).toEqual([]);
   await offer.getByRole("button", {name: "Run this query"}).first().click();
-  await expect(page.locator(".routing-line")).toContainText("You chose this verified query");
+  await expect(answer.locator(".routing-line")).toContainText("You chose this verified query");
   await expect(page.locator("main tbody td").last()).toHaveText("2");
   // A new wording forgets the choice and offers the approved question again; declining answers from datasets.
   await question.getByLabel("Business question").fill("Count active agent licenses");
   await question.getByRole("button", {name: "Ask"}).click();
   await page.getByRole("button", {name: "None of these, answer from the catalog"}).click();
   await expect(offer).toBeHidden();
-  await expect(page.locator("main")).not.toContainText("published_recipe");
+  await expect(answer.getByRole("heading", { name: /^Result:/ })).toBeVisible();
+  await expect(answer).not.toContainText("published_recipe");
+  // Earlier questions stay in the conversation with their answers.
+  await expect(page.locator(".chat-turn.user")).toHaveCount(3);
   await page.setViewportSize({width:390,height:844});
   await page.goto("/#/studio");
   await expect(page.getByRole("heading",{name:"Knowledge Studio"})).toBeVisible();

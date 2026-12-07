@@ -40,9 +40,12 @@ export function Thread({ role = "log", label, busy, compact, sent, children }: {
       const grew = el.scrollHeight - height;
       height = el.scrollHeight;
       if (pinned.current) {
-        // A reply that arrives taller than the view starts at its first line; anything else keeps the end in view.
+        // A reply that arrives taller than the view starts at the message it answers; anything else keeps the end in view.
         const last = content.lastElementChild as HTMLElement | null;
-        if (last && grew > el.clientHeight / 2 && last.offsetHeight > el.clientHeight) el.scrollTop = last.offsetTop;
+        const asked = last?.previousElementSibling as HTMLElement | null;
+        const from = asked?.classList.contains("user") ? asked : last;
+        if (last && from && grew > el.clientHeight / 2 && last.offsetHeight > el.clientHeight)
+          el.scrollTop = from.offsetTop - (content.firstElementChild as HTMLElement).offsetTop;
         else toEnd();
       }
       measure();

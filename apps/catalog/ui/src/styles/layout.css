@@ -30,6 +30,9 @@
 .page-title { min-width: 0; overflow-wrap: anywhere; }
 .page-meta { margin-top: var(--space-1); color: var(--text-muted); }
 .page-meta a { text-decoration: underline; }
+/* A conversation page: the thread scrolls and the composer stays at the bottom. */
+.page.chat-page { height: 100%; max-width: none; padding: 0; gap: 0; }
+.chat-page > .page-header { width: 100%; max-width: var(--size-760); margin-inline: auto; padding: var(--space-4) var(--space-4) var(--space-2); border-bottom: var(--line) solid var(--border); }
 .stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 @media (max-width: 43.75em) {
   .page { padding: var(--space-4) var(--space-3) var(--space-6); }

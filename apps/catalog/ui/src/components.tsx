@@ -232,10 +232,10 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   );
 }
 
-export function ResultTable({ columns, rows, max = 200 }: { columns: { key: string; label: string }[] | string[]; rows: any[][]; max?: number }) {
+export function ResultTable({ columns, rows, max = 200, label }: { columns: { key: string; label: string }[] | string[]; rows: any[][]; max?: number; label?: string }) {
   const cols = columns.map((c: any) => (typeof c === "string" ? { key: c, label: c } : c));
   return (
-    <DataTable dense>
+    <DataTable dense aria-label={label}>
         <thead>
           <tr>
             {cols.map((c) => (

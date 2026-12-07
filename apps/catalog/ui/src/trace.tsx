@@ -20,7 +20,7 @@ const write = (key: string, value: string) => { try { localStorage.setItem(key, 
 const score = (value: number) => value ? value.toFixed(3) : "—";
 
 /** What happened behind one answer, for developers and reviewers: timings, retrieval, model context and usage. */
-export function TracePanel({ trace }: { trace: Trace }) {
+export function TracePanel({ trace, label = "Developer trace" }: { trace: Trace; label?: string }) {
   const [tab, setTab] = useState(() => TABS.includes(read("verify.trace.tab") || "") ? read("verify.trace.tab")! : TABS[0]);
   const usage = trace.usage;
   const calls = usage?.calls || [];
@@ -30,7 +30,7 @@ export function TracePanel({ trace }: { trace: Trace }) {
     `${number(usage?.execution_tokens ?? 0)} tokens`, money(usage?.cost_micro_usd ?? (calls.length ? null : 0)),
     modes.length ? `${modes.join(" and ")} retrieval` : "no retrieval"];
   const total = Math.max(trace.duration_ms, 1);
-  return <section className="trace" aria-label="Developer trace">
+  return <section className="trace" aria-label={label}>
     <Disclosure open={read(OPEN_KEY) === "1"} onToggle={open => write(OPEN_KEY, open ? "1" : "0")}
       title={<span className="trace-summary"><b>Trace</b>{summary.map(s => <span key={s}>{s}</span>)}</span>}>
       <div className="trace-body">

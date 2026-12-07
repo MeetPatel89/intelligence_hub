@@ -18,7 +18,7 @@ import { DomainPage } from "./pages/DomainPage";
 import { ObjectsPage } from "./pages/Objects";
 
 function RoutePage() {
-  const { route } = useApp();
+  const { route, user, domain } = useApp();
   switch (route.page) {
     case "studio":
       return <Studio />;
@@ -36,7 +36,8 @@ function RoutePage() {
     case "queries":
       return <ObjectsPage key={route.page} page={route.page} />;
     case "verify":
-      return <Verify />;
+      // A new persona or domain starts a new conversation: answers and traces belong to who asked and where.
+      return <Verify key={`${user.name}:${user.role}:${domain}`} />;
     case "changesets":
       return route.parts[1] ? <ChangeSetReview id={route.parts[1]} /> : <ChangeSets />;
     case "issues":

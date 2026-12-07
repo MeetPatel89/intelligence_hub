@@ -188,7 +188,7 @@ input.token-add { border-style: dashed; }
 .chat-avatar.large { width: var(--space-10); height: var(--space-10); }
 .chat-avatar.large svg { width: var(--text-xl); height: var(--text-xl); }
 .chat-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
-.chat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-2); opacity: 0; transition: opacity var(--motion-fast) var(--ease-standard); }
+.chat-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-top: var(--space-2); opacity: 0; }
 .chat-actions.pinned, .chat-turn:hover > .chat-actions, .chat-turn:focus-within > .chat-actions { opacity: 1; }
 @media (hover: none) { .chat-actions { opacity: 1; } }
 .chat-error { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-lg); background: var(--danger-soft); color: var(--danger-fg); font-size: var(--text-sm); overflow-wrap: anywhere; }
@@ -202,7 +202,8 @@ input.token-add { border-style: dashed; }
 .chat-dock { flex: none; display: grid; gap: var(--space-2); padding: 0 var(--space-4) var(--space-4); }
 .chat-composer { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border: var(--line) solid var(--border-strong); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow-sm); cursor: text; }
 .chat-composer.inline { display: flex; align-items: flex-end; gap: var(--space-2); }
-.chat-composer:has(.chat-input:focus-visible) { border-color: var(--brand); outline: var(--line-marker) solid var(--focus); outline-offset: var(--line-strong); }
+/* The box is focused whenever someone types in it, so its ring is a quiet navy edge, not the 3px ring of other controls. */
+.chat-composer:has(.chat-input:focus-visible) { border-color: var(--brand); outline: var(--line-strong) solid var(--brand); outline-offset: calc(-1 * var(--line)); }
 .chat-input { display: block; flex: 1; width: 100%; min-height: var(--control-h); max-height: var(--size-190); padding: var(--space-1) 0; border: 0; border-radius: 0; background: transparent; line-height: 1.7; resize: none; overflow-y: auto; }
 .chat-input:focus-visible { outline: none; }
 .chat-input::placeholder { color: var(--text-muted); opacity: 1; }
