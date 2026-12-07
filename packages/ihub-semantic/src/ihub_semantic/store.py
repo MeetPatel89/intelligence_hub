@@ -973,6 +973,14 @@ def get_correction(cid: str) -> dict | None:
     return d
 
 
+def corrections_for_run(run_id: str) -> list[dict]:
+    """Problem reports filed against the answer a recorded run gave."""
+    with catalog_conn() as c:
+        rows = c.execute("SELECT id, reported_by, category, observed, expected, status, created_at FROM corrections "
+                         "WHERE json_valid(trace) AND json_extract(trace, '$.run_id') = ? ORDER BY created_at", (run_id,))
+        return [dict(r) for r in rows]
+
+
 def list_corrections() -> list[dict]:
     with catalog_conn() as c:
         ids = [r[0] for r in c.execute("SELECT id FROM corrections ORDER BY created_at DESC")]

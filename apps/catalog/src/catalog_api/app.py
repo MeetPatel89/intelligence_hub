@@ -35,6 +35,7 @@ from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_
 from . import streaming
 from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
+from .runs import housekeeping, router as runs_router
 from .studio import describe_object, router as studio_router
 from ihub_semantic.studio.workflow import Stale
 from ihub_semantic.studio.persistence import MissingSession, active_sessions
@@ -46,7 +47,8 @@ async def lifespan(app: FastAPI):
         seed.ensure_seeded()
         # Indexing starts once the catalog exists and runs beside requests; searches never wait for it.
         with background_index(services) as services:
-            yield {"services": services}
+            async with housekeeping(services.run_retention_days):
+                yield {"services": services}
 
 
 app = FastAPI(title="Semantic Catalog Prototype", lifespan=lifespan)
@@ -79,6 +81,7 @@ USERS = [
 
 
 app.include_router(studio_router)
+app.include_router(runs_router)
 
 
 @app.exception_handler(MissingSession)

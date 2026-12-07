@@ -32,6 +32,13 @@ def editor(user: dict = Depends(current_user)) -> dict:
     return user
 
 
+def observer(user: dict = Depends(current_user)) -> dict:
+    """Who may read recorded agent runs, which hold what other people asked and what the model was shown."""
+    if user["role"] not in ("developer", "reviewer"):
+        raise store.PermissionDenied("Agent runs are open to developers and reviewers.")
+    return user
+
+
 def remover(user: dict = Depends(editor)) -> dict:
     """Who may propose deleting objects and domains, restore them, and abandon or reopen change sets. Every editor
     today; a deletion still takes effect only when a reviewer publishes it. Narrow the roles here for production."""
