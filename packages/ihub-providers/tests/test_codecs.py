@@ -34,6 +34,8 @@ def test_anthropic_chat_wire_roundtrip():
                           (ToolSpec("look", "Lookup", {"type": "object"}),))
     reply = client.complete(request)
     assert reply.message.tool_calls[0].parse_arguments() == {"id": 1} and reply.usage == Usage(6, 2)
+    # The provider's own account of the response is kept when it gives one.
+    assert (reply.finish_reason, reply.response_id, reply.served_model) == ("tool_use", None, None)
     followup = ChatRequest((*request.messages, reply.message, Message.from_text("tool", "ok", tool_call_id="t1")), request.tools)
     assert asyncio.run(client.acomplete(followup)) == reply
     asyncio.run(transport.aclose())

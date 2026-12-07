@@ -52,6 +52,11 @@ class Binding:
     retry: RetryPolicy = RetryPolicy()
 
 
+def reported(value) -> str | None:
+    """A response fact as the provider wrote it, when it wrote one."""
+    return value if isinstance(value, str) and value else None
+
+
 def retry_after(value: str | None) -> float | None:
     if not value:
         return None

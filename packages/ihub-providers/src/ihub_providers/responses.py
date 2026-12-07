@@ -5,7 +5,7 @@ from ihub_core import (
     Message, ResponseFormatError, TextPart, ToolCall, Usage,
 )
 
-from .codec import HttpCall, HttpResult, http_error
+from .codec import HttpCall, HttpResult, http_error, reported
 
 NAMESPACE = "openai.responses"
 REASONING_SUMMARIES = ("auto", "concise", "detailed")
@@ -109,4 +109,5 @@ class OpenAIResponsesCodec:
             raise ResponseFormatError("Missing assistant text or tool calls")
         message = Message("assistant", tuple(parts), tuple(calls), provider_data={NAMESPACE: output},
                           reasoning=tuple(reasoning))
-        return ChatResponse(message, self.usage(body))
+        return ChatResponse(message, self.usage(body), finish_reason=reported(body.get("status")),
+                            response_id=reported(body.get("id")), served_model=reported(body.get("model")))

@@ -49,6 +49,7 @@ def test_responses_stateless_tool_loop_sync_and_async():
                             Message.from_text("tool", "two", tool_call_id="call_2")), request.tools)
     final = asyncio.run(client.acomplete(followup))
     assert final.message.text == "Found both records." and final.usage == Usage(30, 4)
+    assert (final.finish_reason, final.response_id, final.served_model) == ("completed", "resp_text", None)
     assert requests[1]["input"] == requests[0]["input"] + fixture("tools")["output"] + [
         {"type": "function_call_output", "call_id": "call_1", "output": "one"},
         {"type": "function_call_output", "call_id": "call_2", "output": "two"},

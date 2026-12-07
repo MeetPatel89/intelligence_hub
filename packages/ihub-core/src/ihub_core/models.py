@@ -111,6 +111,11 @@ class ChatResponse:
     message: Message
     usage: Usage = Usage(reported=False)
     stats: CallStats = field(default=CallStats(), compare=False)
+    # What the provider said about this response, when it says: why generation ended, the provider's own
+    # ID for the response and the model that served it. For records only; nothing branches on them.
+    finish_reason: str | None = field(default=None, compare=False)
+    response_id: str | None = field(default=None, compare=False)
+    served_model: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

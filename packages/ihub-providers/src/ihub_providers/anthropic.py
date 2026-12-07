@@ -7,7 +7,7 @@ from ihub_core import (
     ChatCapabilities, ChatRequest, ChatResponse, ContentFilterError, InvalidRequestError,
     Message, ResponseFormatError, TextPart, ToolCall, Usage,
 )
-from .codec import Binding, HttpCall, HttpResult, http_error
+from .codec import Binding, HttpCall, HttpResult, http_error, reported
 
 
 class AnthropicChatCodec:
@@ -84,7 +84,10 @@ class AnthropicChatCodec:
             parts, calls = [TextPart(calls[0].arguments)], []
         if not (parts or calls):
             raise ResponseFormatError("Missing assistant text or tool calls")
-        return ChatResponse(Message("assistant", tuple(parts), tuple(calls)), self.usage(result.body))
+        body = result.body
+        return ChatResponse(Message("assistant", tuple(parts), tuple(calls)), self.usage(body),
+                            finish_reason=reported(body.get("stop_reason")), response_id=reported(body.get("id")),
+                            served_model=reported(body.get("model")))
 
 
 def chat_model(model, env=None):

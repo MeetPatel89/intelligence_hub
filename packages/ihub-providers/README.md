@@ -78,6 +78,12 @@ responses caused by output limits raise `ResponseFormatError`. The parser
 requires a completed response before returning tool calls to the caller.
 Failed responses map into the shared error and retry taxonomy.
 
+A `ChatResponse` also carries what the provider said about the response when
+it says: `finish_reason` (the Responses `status`, the Anthropic
+`stop_reason`), `response_id` and `served_model`. They are `None` when a
+provider omits them, they do not take part in equality, and nothing branches
+on them. They exist so a stored run can name the provider's own record.
+
 Keep each returned `Message` intact when appending it to the same model's
 history. Its `provider_data["openai.responses"]` retains the complete output
 array, including encrypted reasoning, item IDs, message phases and call order.
