@@ -45,6 +45,9 @@ class Settings:
     ca_bundle: str | None = None
     profiles: Mapping[str, ModelProfile] = field(default_factory=dict)
     budget: RunBudget = field(default_factory=RunBudget)
+    # Recorded agent runs keep their content unless capture is turned off, for this many days (None: for good).
+    run_content: bool = True
+    run_retention_days: int | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
@@ -67,12 +70,24 @@ class Settings:
         telemetry = env.get("IHUB_TELEMETRY", "noop")
         if telemetry not in ("noop", "logging"):
             raise ValueError("IHUB_TELEMETRY must be noop or logging")
+        # One switch, two defaults: recorded runs keep content unless it is turned off; logs print it only
+        # when it is turned on. A value that is neither is refused, so a misspelt "false" cannot capture.
+        capture = env.get("IHUB_CAPTURE_CONTENT", "").strip().lower()
+        if capture not in ("", "true", "1", "yes", "false", "0", "no", "off"):
+            raise ValueError("IHUB_CAPTURE_CONTENT must be true or false")
+        retention = env.get("IHUB_RUN_RETENTION_DAYS", "").strip()
+        if retention.lower() in ("", "never"):
+            days = None
+        elif retention.isascii() and retention.isdigit() and int(retention) > 0:
+            days = int(retention)
+        else:
+            raise ValueError("IHUB_RUN_RETENTION_DAYS must be a positive whole number of days, or NEVER")
         profiles = load_profiles(env.get("IHUB_MODEL_PROFILES_FILE"))
         budget = RunBudget.from_env(env)
         for name in (chat, embed):
             if name:
                 budget.validate_prices(name, profiles.get(name, ModelProfile()))
-        return cls(chat, embed, chat_env, embed_env, telemetry,
-                   env.get("IHUB_CAPTURE_CONTENT", "").lower() in ("true", "1", "yes"),
+        return cls(chat, embed, chat_env, embed_env, telemetry, capture in ("true", "1", "yes"),
                    int(env.get("IHUB_MAX_CONCURRENCY", "8")), float(env.get("IHUB_HTTP_TIMEOUT", "90")),
-                   env.get("IHUB_HTTP_PROXY"), env.get("IHUB_CA_BUNDLE"), profiles, budget)
+                   env.get("IHUB_HTTP_PROXY"), env.get("IHUB_CA_BUNDLE"), profiles, budget,
+                   run_content=capture not in ("false", "0", "no", "off"), run_retention_days=days)

@@ -10,7 +10,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import config, refs, store
+from . import config, refs, run_store, store
 from .sources import active_source
 from .db import CATALOG_DB, DATA_DIR, SOURCE_DB, changed
 
@@ -331,6 +331,7 @@ def seed_catalog() -> None:
     if CATALOG_DB.exists():
         CATALOG_DB.unlink()
     store.init()
+    run_store.clear()  # Recorded runs refer to the catalog that was just replaced.
     changed(reset=True)
     if config.PROFILE in ("blank", "local"):
         return

@@ -12,6 +12,9 @@ export default defineConfig({
   webServer: {
     command: "uv run python samples/producer_licensing/studio_demo.py --port 18421",
     cwd: root, url: baseURL + "/api/status", reuseExistingServer: false,
-    env: { CATALOG_IDENTITY_MODE: "demo", IHUB_CHAT_MODEL: "", IHUB_EMBEDDING_MODEL: "", LLM_MODEL: "", EMBEDDING_MODEL: "" },
+    env: {
+      CATALOG_IDENTITY_MODE: "demo", IHUB_CHAT_MODEL: "", IHUB_EMBEDDING_MODEL: "", LLM_MODEL: "", EMBEDDING_MODEL: "",
+      IHUB_CAPTURE_CONTENT: "", IHUB_RUN_RETENTION_DAYS: "",
+    },
   },
 });

@@ -21,6 +21,9 @@ class Services:
     profiles: Mapping[str, ModelProfile] = field(default_factory=dict)
     # A running indexer (`indexing.Indexer`): searches then embed only small gaps and read its table snapshot.
     index: Any = None
+    # Recorded agent runs (`runlog`): keep prompts, tool results and replies, and for how many days.
+    run_content: bool = True
+    run_retention_days: int | None = None
 
     def __post_init__(self):
         if self.embedder is not None:

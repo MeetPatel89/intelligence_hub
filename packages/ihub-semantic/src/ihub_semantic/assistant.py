@@ -16,7 +16,7 @@ from ihub_core import (
     ProviderTimeoutError, RateLimitError, ResponseFormatError, ToolSpec, UnavailableError,
 )
 
-from . import accounting, ai, assistant_context, progress, refs, rename, retrieval, store, technical, tracing
+from . import accounting, ai, assistant_context, progress, refs, rename, retrieval, runlog, store, technical, tracing
 from .assistant_window import AssistantWindow, WRITE_TOOLS
 from .budgets import BudgetStop, payload_bytes
 from .compiler import PlanError
@@ -416,12 +416,14 @@ def _provider_failure(error: ProviderError) -> str:
 
 
 def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: dict, mode: str = "chat",
-         workbench: dict | None = None) -> dict:
+         workbench: dict | None = None, session: str | None = None) -> dict:
+    """One assistant turn. `session` names the conversation the turn belongs to in the run record."""
     if user["role"] not in store.ROLES:
         raise store.PermissionDenied("The modeling assistant is available to editors")
     if mode not in ("chat", "explain", "interview", "fix"):
         raise ValueError("Unknown assistant mode")
     text = messages[-1].get("content", "") if messages else ""
+    requested = mode
     if mode == "chat" and isinstance(text, str):
         if re.match(r"\s*(explain|why)\b", text, re.I):
             mode = "explain"
@@ -434,7 +436,9 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
         domain = selected["name"]
     chat_model = ai.current().chat
     use_tools = chat_model is not None and chat_model.capabilities.tools
-    with accounting.run("assistant", author=user["name"], domain=domain) as account:
+    given = {"text": text, "history": messages, "mode": requested, "selection": selection, "workbench": workbench}
+    with accounting.run("assistant", author=user["name"], domain=domain) as account, \
+            runlog.record("assistant", account, user=user, domain=domain, cs_id=cs_id, session=session, input=given) as run:
         ctx = Ctx(cs_id, user, workbench, account=account)
         ctx.domain = domain
         capacity = account.limits.capacity(account.profile, tools=True)
@@ -455,11 +459,13 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
                 reply = _fallback(mode if workbench is None and mode in ("explain", "interview") else text, selection, ctx, model)
         except BudgetStop as exc:
             account.stop_reason = exc.reason
+            run.fail(exc)
             reply = str(exc)
             if ctx.proposals or ctx.questions:
                 reply += " Proposals and owner questions already created are saved for review."
         except ProviderError as exc:
             account.stop_reason = "provider_error"
+            run.fail(exc)
             logger.exception("Assistant provider call failed")
             reply = _provider_failure(exc)
             if ctx.proposals or ctx.questions:
@@ -475,6 +481,11 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
         run_id = store.record_assistant_run(run_id=account.run_id, cs_id=ctx.cs_id, author=user["name"],
             domain=ctx.domain, mode=mode, selection=selection, model=chat_model.model_id if use_tools else "offline",
             prompt_digest=refs.digest(SYSTEM_PROMPT), proposals=ctx.proposals, questions=ctx.questions, budget=budget)
+        run.finish(runlog.status_of(account.stop_reason),
+                   {"reply": reply, "proposals": ctx.proposals, "questions": ctx.questions},
+                   mode=mode, domain=ctx.domain, change_set=ctx.cs_id, llm=bool(use_tools),
+                   prompt_digest=refs.digest(SYSTEM_PROMPT), sections=len(built["sections"]),
+                   window={k: v for k, v in budget.items() if k not in account.summary()})
     return {"run_id": run_id, "reply": reply, "proposals": [store.get_proposal(p) for p in ctx.proposals],
             "questions": [store.get_question(q) for q in ctx.questions], "tool_log": ctx.log,
             "change_set_id": ctx.cs_id, "context_sections": built["sections"],

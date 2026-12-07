@@ -15,7 +15,7 @@ def main():
         from ihub_semantic import assistant, seed
         from ihub_semantic.budgets import payload_bytes
 
-        settings = replace(Settings.from_env(), embedding_model=None, capture_content=False)
+        settings = replace(Settings.from_env(), embedding_model=None, capture_content=False, run_content=False)
         with open_services(settings) as services:
             chat = services.chat
             if not chat or not chat.capabilities.tools:

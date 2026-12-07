@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import asynccontextmanager
 import difflib
 import re
 from pathlib import Path
@@ -14,7 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy.exc import DBAPIError
 
-from ihub_semantic import accounting, ai, assistant, files, refs, removal, rename, seed, store, technical, tracing, usage_ledger
+from ihub_semantic import (
+    accounting, ai, assistant, files, refs, removal, rename, runlog, seed, store, technical, tracing, usage_ledger,
+)
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
 from ihub_semantic.sources import active_source
@@ -140,6 +142,7 @@ def status(request: Request):
     index = services.index.status() if services.index is not None else {"state": "off"}
     result = {"version": store.published_version(), "llm": services.info(), "token_counting": counting, "users": USERS,
               "index": index,
+              "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days},
               "profile": config.PROFILE, "connection": config.CONNECTION,
               "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
@@ -1003,6 +1006,9 @@ def apply_finding_option(body: ApplyIn, user=Depends(editor)):
 
 # ---------------------------------------------------------------- runtime: ask, verify, examples
 
+SESSION = r"^[A-Za-z0-9_.:-]+$"
+
+
 class AskIn(BaseModel):
     question: str = ""
     query: dict | None = Field(default=None, description="A typed semantic query; skips the planner.")
@@ -1019,14 +1025,18 @@ class AskIn(BaseModel):
                                        description="A suggested verified query the person confirmed.")
     route: Literal["auto", "catalog"] = Field(default="auto", description="catalog answers from datasets only.")
     trace: bool = Field(default=False, description="Return a developer trace (developers and reviewers).")
+    session: str | None = Field(default=None, max_length=64, pattern=SESSION,
+                                description="The conversation this question belongs to, for the run record.")
 
 
 @app.post("/api/ask")
 def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
     """overrides are session-only adjustments ("for this conversation, drop unmatched licenses"); they are
-    shown in the interpretation and never stored. trace returns, for developers and reviewers, the timed
-    steps, what retrieval ranked, what the planner model saw and the usage of this answer; it is not stored.
-    With `Accept: text/event-stream` the answer's stages stream by name as they run (see streaming)."""
+    shown in the interpretation and never saved to the model. trace returns, for developers and reviewers, the
+    timed steps, what retrieval ranked, what the planner model saw and the usage of this answer. Every answer
+    is recorded as a run (see `ihub_semantic.runlog`) and carries its `run_id`; the record is read through
+    /api/runs by developers and reviewers. With `Accept: text/event-stream` the answer's stages stream by
+    name as they run (see streaming)."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     model = store.get_model(body.cs_id)
@@ -1035,18 +1045,25 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
     drafts = bool(body.cs_id) and developer
     chosen = "llm" if body.use_llm else body.planner if developer else "auto"
 
+    given = {"text": body.question, "query": body.query, "planner": chosen, "target": "draft" if body.cs_id else "published",
+             "parameters": body.parameters, "dimension": body.dimension, "overrides": body.overrides,
+             "verified_query": body.verified_query, "route": body.route}
+
     def answer():
-        with ExitStack() as stack:
-            trace = stack.enter_context(tracing.collect()) if body.trace and developer else None
-            meter = stack.enter_context(accounting.run("planner", author=user["name"], domain=body.domain))
+        with accounting.run("planner", author=user["name"], domain=body.domain) as meter, \
+                runlog.record("answering", meter, user=user, domain=body.domain or model.default_domain(),
+                              cs_id=body.cs_id, session=body.session, input=given) as run:
             if body.query is not None:
                 result = ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
             else:
                 result = ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
                              overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
                              verified_query=body.verified_query, route=body.route, drafts=drafts)
-            if trace is not None:
-                result["trace"] = tracing.export(trace, meter.summary())
+            # An answer that is an error, a request for inputs or a list of suggestions answered nothing yet.
+            run.finish("unanswered" if result.get("error") else "ok", runlog.answer_summary(result))
+            result["run_id"] = run.id
+            if body.trace and developer:
+                result["trace"] = tracing.export(run.trace, meter.summary())
         return result
     return streaming.respond(request, answer)
 
@@ -1135,15 +1152,17 @@ class ChatIn(BaseModel):
     cs_id: str | None = None
     mode: str = "chat"
     workbench: WorkbenchIn | None = None
+    session: str | None = Field(default=None, max_length=64, pattern=SESSION,
+                                description="The conversation this turn belongs to, for the run record.")
 
 
 @app.post("/api/assistant")
 def chat(body: ChatIn, request: Request, user=Depends(editor)):
     """One assistant turn. With `Accept: text/event-stream` its steps and notes stream as it works, and
-    closing the stream stops the turn at its next step (see streaming)."""
+    closing the stream stops the turn at its next step (see streaming). The turn is recorded as a run."""
     workbench = body.workbench.model_dump(exclude_none=True) if body.workbench else None
     return streaming.respond(request, lambda: assistant.chat(body.messages, body.selection, body.cs_id, user,
-                                                             body.mode, workbench))
+                                                             body.mode, workbench, body.session))
 
 
 @app.post("/api/assistant/context")
