@@ -159,3 +159,16 @@
 .token:not(:has(.icon-button)) { padding-right: var(--space-2); }
 .token-add { width: auto; min-width: var(--size-130); max-width: 100%; min-height: var(--control-h-sm); font-size: var(--text-sm); }
 input.token-add { border-style: dashed; }
+
+/* Assistant text: paragraphs, lists, code and links (chat/RichText.tsx) */
+.rich-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.rich-text p { margin: 0; white-space: pre-wrap; }
+.rich-text a { text-decoration: underline; }
+.rich-text code { padding: 0 var(--space-1); border-radius: var(--radius-sm); background: var(--surface-subtle); font-family: var(--font-mono); font-size: .92em; }
+.rich-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.rich-list li { display: flex; gap: var(--space-2); padding-inline-start: calc(var(--depth, 0) * var(--space-4)); white-space: pre-wrap; }
+.rich-marker { flex: none; min-width: var(--space-3); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.rich-code { position: relative; }
+.rich-code .code-block { margin: 0; padding-inline-end: var(--space-10); }
+/* Icon only: the button keeps its "Copy code" name. */
+.rich-code .copy-button { position: absolute; top: var(--space-2); right: var(--space-2); gap: 0; font-size: 0; }

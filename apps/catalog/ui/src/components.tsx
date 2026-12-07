@@ -47,19 +47,7 @@ export function RefLink({ targetRef, tab, onClick, ...props }: ComponentPropsWit
   }} />;
 }
 
-/** Minimal rendering for assistant text: **bold** and *emphasis*, nothing else. */
-export function RichText({ text }: { text: string }) {
-  const parts = (text || "").split(/(\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
-  return (
-    <div className="pre">
-      {parts.map((p, i) =>
-        p.startsWith("**") && p.endsWith("**") && p.length > 4 ? <b key={i}>{p.slice(2, -2)}</b>
-        : p.startsWith("*") && p.endsWith("*") && p.length > 2 ? <i key={i}>{p.slice(1, -1)}</i>
-        : p,
-      )}
-    </div>
-  );
-}
+export { RichText } from "./chat/RichText";
 
 export function DomainNotice({ action }: { action: string }) {
   const { model, domain, user, createDomain } = useApp();
