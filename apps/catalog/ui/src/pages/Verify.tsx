@@ -1,3 +1,4 @@
+import { InspectRun, conversationId } from "./runs/InspectRun";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { SquarePen } from "../ui/icons";
 import { Button, Card, Field, Page, PageHeader } from "../ui";
@@ -46,6 +47,8 @@ export function Verify() {
   const activity = useActivity();
   const stopper = useRef<AbortController | null>(null);
   const nextId = useRef(1);
+  // Names this conversation in the run record: the same on Retry and refinements, new with New conversation.
+  const conversation = useRef(conversationId());
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -69,6 +72,7 @@ export function Verify() {
         ...(developer ? { planner, trace: tracing } : {}),
         parameters: request.parameters, dimension: request.dimension,
         overrides: Object.entries(request.overrides).map(([element, o]) => ({ element, ...o })), ...request.pick,
+        session: conversation.current,
       }, { onEvent: activity.onEvent, signal: stop.signal });
       if (!mounted.current) return;
       patch(() => ({ request, res, activity: activity.finish() }));
@@ -97,6 +101,7 @@ export function Verify() {
     stopper.current?.abort();
     setTurns([]);
     setReport(null);
+    conversation.current = conversationId();
   };
 
   const save = async (res: any) => {
@@ -145,7 +150,8 @@ export function Verify() {
               {live ? <Activity key="live" run={activity.run} live /> : <Activity key="done" run={turn.activity} />}
               {res && <Answer n={i + 1} request={request} res={res} busy={busy} onRefine={change => run(turn.id, { ...request, ...change })}
                 onSave={() => save(res)} onReport={step => setReport({ turn: turn.id, step })} />}
-              {failure && !live && <ChatError alert={!failure.stopped} onRetry={() => run(turn.id, failure.request)}>{failure.message}</ChatError>}
+              {failure && !live && <ChatError alert={!failure.stopped} onRetry={() => run(turn.id, failure.request)}>{failure.message}{" "}
+                <InspectRun session={conversation.current} /></ChatError>}
             </AssistantTurn>
           </Fragment>;
         })}

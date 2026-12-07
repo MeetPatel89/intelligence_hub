@@ -1,3 +1,4 @@
+import { InspectRun, conversationId } from "./pages/runs/InspectRun";
 import { useEffect, useRef, useState } from "react";
 import { relationshipsOf } from "./model";
 import { api, qs } from "./api";
@@ -71,6 +72,8 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const [busy, setBusy] = useState(false);
   const activity = useActivity();
   const stopper = useRef<AbortController | null>(null);
+  // Names this conversation in the run record: the same on Retry, new with New conversation.
+  const conversation = useRef(conversationId());
   // A run that failed, with the conversation it was sent, so it can be retried.
   const [failure, setFailure] = useState<{ message: string; history: Msg[] } | null>(null);
   const [sent, setSent] = useState(0);
@@ -108,6 +111,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
         selection: { ...targetSelection, domain: targetDomain },
         ...(query && { workbench: query }),
         cs_id: csId,
+        session: conversation.current,
       }, { onEvent: activity.onEvent, signal: stop.signal });
       if (!mounted.current) return;
       if (res.change_set_id && res.change_set_id !== csId) setCsId(res.change_set_id, csId);
@@ -168,12 +172,13 @@ function Assistant({ hidden }: { hidden: boolean }) {
           {wrongDraft && <div>Switch to {focus.csId || "the published catalog"} to discuss this page.</div>}
         </div>
         {messages.length > 0 && <IconButton label="New conversation" variant="text" size="small" disabled={busy}
-          onClick={() => { setMessages([]); setFailure(null); }}><SquarePen aria-hidden="true" /></IconButton>}
+          onClick={() => { setMessages([]); setFailure(null); conversation.current = conversationId(); }}><SquarePen aria-hidden="true" /></IconButton>}
       </div>
       <Thread label="Assistant conversation" busy={busy} sent={sent} compact>
         {messages.length === 0 && <Welcome heading="p" title="Modeling assistant"><p className="muted">{hint}</p></Welcome>}
         {messages.map((m, i) => m.role === "user" ? <UserTurn key={i}>{m.content}</UserTurn> : (
-          <AssistantTurn key={i} label="Assistant" actions={<CopyButton text={m.content} label="Copy reply" />}>
+          <AssistantTurn key={i} label="Assistant" actions={<><CopyButton text={m.content} label="Copy reply" />
+            <InspectRun runId={m.result?.run_id} session={conversation.current} /></>}>
             {m.activity && <Activity run={m.activity} />}
             <RichText text={m.content} />
             {m.result?.proposals?.length > 0 && <ProposalCards proposals={m.result.proposals} compact />}
@@ -203,7 +208,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
           </AssistantTurn>
         ))}
         {busy && <AssistantTurn label="Assistant" busy><Activity run={activity.run} live /></AssistantTurn>}
-        {failure && <ChatError onRetry={() => ask(failure.history)}>{failure.message}</ChatError>}
+        {failure && <ChatError onRetry={() => ask(failure.history)}>{failure.message} <InspectRun session={conversation.current} /></ChatError>}
       </Thread>
       <div className="chat-dock">
         <div className="chips">

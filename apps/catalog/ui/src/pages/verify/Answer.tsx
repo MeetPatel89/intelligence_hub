@@ -1,3 +1,5 @@
+import { canObserve } from "../../api";
+import { InspectRun } from "../runs/InspectRun";
 import { useState } from "react";
 import { Info, X } from "../../ui/icons";
 import { Alert, Badge, Button, CopyButton, Disclosure, Field, IconButton } from "../../ui";
@@ -93,6 +95,7 @@ export function Answer({ n, request, res, busy, onRefine, onSave, onReport }: {
     {res.error && !res.suggestions?.length && <Alert tone="danger">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</Alert>}
     {!!res.inputs?.length && <Inputs inputs={res.inputs} request={request} busy={busy} onRun={parameters => onRefine({ parameters })} />}
     {res.error && res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} />}
+    {res.error && canObserve(user) && res.run_id && <div className="chat-actions pinned"><InspectRun runId={res.run_id} /></div>}
     {!res.error && <>
       {res.approved === false && <Alert tone="warning" role="status"><b>Unapproved draft.</b> This verified query has no release approval
         for its current definition. Use the answer to test the draft only.</Alert>}
@@ -168,6 +171,7 @@ export function Answer({ n, request, res, busy, onRefine, onSave, onReport }: {
       <div className="chat-actions pinned">
         {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button size="small" onClick={onSave} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as a test</Button>}
         <Button size="small" onClick={() => onReport(null)}>Something is wrong — report</Button>
+        <InspectRun runId={res.run_id} />
         <CopyButton label="Copy result" text={[res.columns.map((c: any) => cell(c.label ?? c)), ...res.rows.map((r: any[]) => r.map(cell))].map(r => r.join("\t")).join("\n")} />
       </div>
     </>}
