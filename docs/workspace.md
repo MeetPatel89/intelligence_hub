@@ -151,7 +151,8 @@ Follow a query from SQL evidence to two reviewable proposals in
    question was routed. With `trace: true`, developers and reviewers also get
    `tracing.py`'s record of timed steps, retrieval candidates, planner context
    and usage; it is not stored. Verify / ask streams the same steps by name
-   while the answer runs, for every role.
+   while the answer runs, for every role. The page keeps each question and
+   answer on screen as a conversation, but sends every question on its own.
 
 ### Follow a Knowledge Studio edit
 
@@ -171,6 +172,8 @@ query, finding and options the assistant is permitted to act on.
 The app shell keeps one assistant panel mounted across catalog and Studio
 navigation. Closing it releases the workspace and preserves the conversation
 in memory. Reloads and persona changes start a new conversation.
+Verify / ask and the panel share the conversation components in
+`apps/catalog/ui/src/chat`.
 The panel calls the assistant only when the user sends a message or chooses
 a suggestion. Publishing a table and **Ask assistant** open the panel without
 sending anything.
@@ -270,6 +273,9 @@ The Playwright suite visits catalog and Studio routes at desktop and mobile
 widths and checks for page errors, horizontal overflow and text contrast.
 It also checks that opening **Datasets** for an empty domain uses the catalog
 model and leaves source discovery to the **Technical catalog** link.
+The conversation checks cover Verify / ask and the assistant panel: turns that
+stay on screen, refining an answer in place, Stop and Retry, Enter and
+Shift+Enter, and reply formatting.
 The domain editor check exercises Enter in **Example questions** and verifies
 that saving keeps each question and skips blank lines.
 The Model view checks seed a synthetic 120-dataset domain and cover the default

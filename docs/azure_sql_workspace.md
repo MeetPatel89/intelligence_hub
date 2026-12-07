@@ -232,7 +232,7 @@ Every object offers YAML and JSON views (the dataset editor's **Code** tab, and 
 
 ## Check natural-language answers after modeling
 
-Open **Verify / ask**, choose the draft or published model, enter a question supported by the definitions you created and click **Ask**. Inspect the interpretation, generated SQL, relationships and result rows. Save a correct answer as a verified example, then review and publish that proposal.
+Open **Verify / ask**, choose the draft or published model, enter a question supported by the definitions you created and press Enter or choose **Ask**. Inspect the result rows, the interpretation, its relationships and the generated SQL. Save a correct answer as a verified example, then review and publish that proposal.
 
 The SQL Run and Extract workflow works with the built-in rules. The optional LLM switch in Verify uses the model configuration documented in the root README. For OpenAI Responses, add the following settings to `.env` and restart the backend.
 

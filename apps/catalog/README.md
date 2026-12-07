@@ -38,6 +38,18 @@ a native select or by typing, reorderable by drag or Alt+arrow keys. An editor p
 keeps one draft and one save bar for the whole object, so moving between its tabs
 never loses an edit.
 
+Verify / ask and the assistant panel are conversations built from `ui/src/chat`.
+`Thread` is the one scrolling area: it follows new content only while the reader
+is at the end and otherwise offers **Jump to latest**. `UserTurn` and
+`AssistantTurn` are the two sides, `ChatError` shows a failed or stopped run
+with **Retry**, and `Welcome` fills an empty thread. `Composer` is the message
+box: it grows with its text, Enter sends, Shift+Enter starts a new line, and its
+round button sends or, while a run works, stops it. `RichText` renders reply
+text with paragraphs, lists, inline and fenced code, links, bold and emphasis;
+there is no Markdown dependency, and anything else stays as written. A thread
+can hold several answers, so give each repeated region (a result table, a
+trace) its own accessible name.
+
 **Datasets** lists the semantic datasets for the selected domain and change set.
 Use **Technical catalog** to discover source tables and add them to a draft.
 The page is a list and a detail pane: filter and pick a table on the left, then
@@ -236,6 +248,11 @@ buttons, selected tabs and the active navigation marker. Use `--accent` for
 links only: links take a lighter blue so they stay distinct from navy body
 text. Default buttons are MetLife's secondary style, a navy outline that fills
 on hover. Header controls are pills. Keyboard focus shows a 3px `--focus` ring.
+The conversation message box is the exception: it is focused whenever someone
+types, so it shows a 2px `--brand` edge instead. Conversations add
+`--radius-xl` for the message box and the user's bubble, `--shadow-sm` under
+the message box and `--accent-border`, the hairline around the `--accent-soft`
+bubble.
 
 Inter is bundled from the `@fontsource-variable/inter` package, so the UI
 requests no external fonts. MetLife's IvyPresto heading face is licensed and is
@@ -288,8 +305,9 @@ unfinished import rows and the last SQL editor contents. Existing `#/query` and
 Use **Assistant** in the header to start a conversation anywhere in Studio,
 including before entering SQL. The same conversation follows navigation and
 stays in the current tab while you close or reopen the panel. The panel shows
-the active query, object and change set when available. A reload or persona
-change starts a fresh conversation.
+the active query, object and change set when available. A reload, a persona
+change or **New conversation** starts a fresh conversation. A run that fails
+shows in the thread with **Retry**, which sends the same messages again.
 
 `POST /api/assistant` and its context preview accept, for example,
 `"workbench": {"sql": "SELECT COUNT(*) FROM permits", "dialect": "tsql", "question": "How many permits?"}`.
@@ -306,7 +324,8 @@ the model wrote beside its tool calls and, with `OPENAI_REASONING_SUMMARY`, its
 reasoning summaries. The finished turn keeps a collapsed "Thought for 12s"
 summary above its reply. **Stop** ends the turn before its next model or tool
 call; proposals and owner questions already created stay for review. Verify /
-ask shows the answer's stages the same way.
+ask shows the answer's stages the same way and keeps the summary above each
+answer.
 
 `POST /api/assistant` and `POST /api/ask` stream this progress as Server-Sent
 Events when the request sends `Accept: text/event-stream`
@@ -470,7 +489,13 @@ reviewers can run draft verified queries, which answer with `approved: false`.
 retrieval candidates, planner context and usage. **Verify / ask** shows the
 suggestions as "Did you mean…", marks draft answers "Unapproved draft", states
 how each answer was routed, and gives developers and reviewers the planner
-choice and the trace panel. For an existing local
+choice and the trace panel. The page is a conversation: each question and its
+answer stay on screen until **New conversation**, a reload, or a change of
+persona or domain. Every question is still answered on its own, and no earlier
+turn is sent. Choosing a suggestion, giving a query's inputs, grouping and a
+session override ask the same question again and replace that answer in place;
+an override applies to that answer only. **Stop** cancels a running question,
+and a failed one shows in its turn with **Retry**. For an existing local
 read-only SQLite source, set `CATALOG_PROFILE=local`, `CATALOG_SOURCE=sqlite`
 and `CATALOG_SQLITE_PATH` to the source file. Each resolved source path has
 a separate catalog in the configured data directory. The local adapter accepts
