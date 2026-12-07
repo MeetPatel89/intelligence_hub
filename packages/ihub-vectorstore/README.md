@@ -18,7 +18,9 @@ The persistent store writes one NumPy archive per collection. Its JSON header
 records the collection definition, sorted IDs and metadata. The float32 matrix
 uses the same row order. Each mutation locks the collection, reads the latest
 snapshot, writes a temporary file in the same directory, flushes it and
-atomically replaces the previous snapshot. Reads and writers across local
+atomically replaces the previous snapshot. On Windows, a replace refused because
+a virus scanner or indexer briefly holds the new file is retried up to ten
+times, with backoff capped at one second. Reads and writers across local
 processes use the same OS file lock. Collection names are hashed into paths.
 
 Each instance keeps the latest snapshot of a collection in memory, with its

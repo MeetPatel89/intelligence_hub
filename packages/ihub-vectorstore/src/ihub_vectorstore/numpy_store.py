@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
+import time
 from typing import TYPE_CHECKING
 
 from ihub_core import Collection, Filter, Metric, MissingDependencyError, VectorHit, VectorRecord, matches
@@ -16,6 +17,9 @@ from .memory import check_collection, checked_records, checked_vector
 
 if TYPE_CHECKING:
     import numpy as np
+
+# Only Windows retries a refused replace; tests patch this instead of os.name, which also selects the file lock.
+_WINDOWS = os.name == "nt"
 
 
 @contextmanager
@@ -54,6 +58,18 @@ def _stamp(path: Path):
     """What identifies one written snapshot. Every write replaces the file, so a new snapshot has a new inode."""
     info = os.stat(path)
     return info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def _replace(source: Path, target: Path, attempts: int = 10) -> None:
+    # Windows scanners and indexers briefly open new files without delete sharing.
+    for attempt in range(attempts):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if not _WINDOWS or attempt == attempts - 1:
+                raise
+            time.sleep(min(0.05 * 2 ** attempt, 1.0))
 
 
 class NumpyVectorStore:
@@ -117,7 +133,7 @@ class NumpyVectorStore:
                 self._np.savez(stream, header=header, vectors=data.matrix)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temp, path)
+            _replace(temp, path)
         finally:
             temp.unlink(missing_ok=True)
         data.matrix.flags.writeable = False
