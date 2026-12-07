@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, canObserve, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { Button, DataTable, EmptyState, LoadState, Metric, Page, PageHeader, Pager, Toolbar } from "../ui";
+import { Button, DataTable, EmptyState, Link, LoadState, Metric, Page, PageHeader, Pager, Toolbar } from "../ui";
 import { RefreshCw, Search } from "../ui/icons";
 import { duration, money, number } from "../usage";
+import { RunDetail } from "./runs/RunDetail";
 import { AGENTS, RunStatus, RunsDenied, STATUS_LABELS, runCost, runTime, runTitle, when, type RunRow } from "./runs/shared";
 
 type Listing = {
@@ -26,9 +27,9 @@ export function retentionLine(observability?: { capture_content: boolean; retent
 }
 
 export function Runs() {
-  const { user } = useApp();
+  const { route, user } = useApp();
   if (!canObserve(user)) return <RunsDenied />;
-  return <RunList />;
+  return route.parts[1] ? <RunDetail key={route.parts[1]} id={route.parts[1]} /> : <RunList />;
 }
 
 function RunList() {
@@ -57,12 +58,12 @@ function RunList() {
       actions={<Button onClick={reload} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>} />
     {stats && <div className="metrics run-metrics" aria-label="Totals for these runs">
       <Metric label="Runs">{number(stats.runs)}</Metric>
-      <Metric label="Failed">{number(stats.failed)}{stats.runs > 0 && <small>{Math.round(stats.failed / stats.runs * 100)}%</small>}</Metric>
+      <Metric label={stats.runs > 0 ? `Failed · ${Math.round(stats.failed / stats.runs * 100)}%` : "Failed"}>{number(stats.failed)}</Metric>
       <Metric label="Median time">{duration(stats.median_ms)}</Metric>
       <Metric label="95th percentile">{duration(stats.p95_ms)}</Metric>
       <Metric label="Tokens">{number(stats.tokens)}</Metric>
-      <Metric label="Cost">{stats.cost_micro_usd != null ? money(stats.cost_micro_usd) : stats.unpriced ? "Unpriced" : money(0)}
-        {stats.cost_micro_usd != null && stats.unpriced > 0 && <small>+ {number(stats.unpriced)} unpriced</small>}</Metric>
+      <Metric label={stats.cost_micro_usd != null && stats.unpriced > 0 ? `Cost · ${number(stats.unpriced)} runs unpriced` : "Cost"}>
+        {stats.cost_micro_usd != null ? money(stats.cost_micro_usd) : stats.unpriced ? "Unpriced" : money(0)}</Metric>
     </div>}
     <Toolbar className="run-filters" role="search" aria-label="Filter runs">
       <label className="catalog-filter run-search"><Search aria-hidden="true" />
@@ -100,7 +101,8 @@ function RunList() {
         <tbody>{data.runs.map(run => <tr key={run.id}>
           <td className="nowrap"><time dateTime={run.started_at}>{when(run.started_at)}</time></td>
           <td className="nowrap">{AGENTS[run.agent] || run.agent}</td>
-          <td className="run-input"><span className={run.title ? undefined : "muted"} title={run.title || undefined}>{runTitle(run)}</span></td>
+          <td className="run-input"><Link path={`runs/${run.id}`} className={run.title ? undefined : "muted"}
+            title={run.title || undefined}>{runTitle(run)}</Link></td>
           <td className="nowrap">{run.author || "—"}</td>
           <td><RunStatus status={run.status} /></td>
           <td className="num">{runTime(run)}</td>

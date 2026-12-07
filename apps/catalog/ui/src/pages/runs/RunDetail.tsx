@@ -1,0 +1,273 @@
+import { useContext, useEffect, useState, type ReactNode } from "react";
+import { ApiError, api, download, qs } from "../../api";
+import { RichText } from "../../components";
+import { useApp } from "../../state";
+import { SqlBlock } from "../../studio/shared";
+import { Alert, Badge, Button, Card, CopyButton, DataTable, Disclosure, EmptyState, Link, LoadState, Metric, Page, PageHeader, TabNav } from "../../ui";
+import { Download, RefreshCw } from "../../ui/icons";
+import { duration, money, number, signed } from "../../usage";
+import { Body, Facts, RunContent, Transcript } from "./parts";
+import { AGENTS, RunStatus, bodyText, isStub, missingNote, reveal, runCost, runTime, runTitle, when, words,
+  type RunCall, type RunDoc, type RunMeta } from "./shared";
+import { Sections, Timeline } from "./Timeline";
+
+const TABS = ["overview", "timeline", "prompt", "usage", "raw"];
+const label = (tab: string) => tab.replace(/^./, c => c.toUpperCase());
+
+/** One recorded run: what it was given, every step it took, what the model saw and what it cost. */
+export function RunDetail({ id }: { id: string }) {
+  const { route, user } = useApp();
+  const [state, setState] = useState<{ run?: RunDoc; error?: Error; loading: boolean }>({ loading: true });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setState(current => ({ ...current, error: undefined, loading: true }));
+    api.get(`/api/runs/${encodeURIComponent(id)}`)
+      .then(run => live && setState({ run, loading: false }), error => live && setState({ error, loading: false }));
+    return () => { live = false; };
+  }, [id, attempt, user.name, user.role]);
+  const { run, error, loading } = state;
+  const back = <Link path="runs">Agent runs</Link>;
+  if (error || !run || run.id !== id) {
+    const missing = error instanceof ApiError && error.status === 404;
+    return <Page><PageHeader title="Agent run" back={back} />
+      {missing ? <EmptyState>No run has the ID <span className="mono">{id}</span>. Runs are cleared when the catalog is reset.</EmptyState>
+        : <LoadState label="Loading the run…" error={error?.message} retry={() => setAttempt(n => n + 1)} />}</Page>;
+  }
+  const tab = TABS.includes(route.query.get("tab") || "") ? route.query.get("tab")! : "overview";
+  const meta = run.meta;
+  const turn = run.session.findIndex(other => other.id === run.id);
+  const window = meta?.facts.window;
+  return <RunContent.Provider value={{ content: run.content, state: run.content_state }}>
+    <Page width="wide" className="run-detail">
+      <PageHeader back={back} title={<span className={run.title ? undefined : "muted"}>{runTitle(run)}</span>}
+        meta={<span className="cluster run-meta">
+          <RunStatus status={run.status} />
+          <span>{AGENTS[run.agent] || run.agent}</span>
+          <time dateTime={run.started_at}>{when(run.started_at)}</time>
+          {run.author && <span>{run.author}{run.role && ` (${words(run.role)})`}</span>}
+          {run.domain && <span>{run.domain}</span>}
+          {run.change_set_id && <Link path={`changesets/${run.change_set_id}`}>{run.change_set_id}</Link>}
+          {run.model && <span className="mono">{run.model}</span>}
+        </span>}
+        actions={<>
+          <span className="run-id"><span className="mono small">{run.id}</span><CopyButton text={run.id} label="Copy run ID" /></span>
+          <Button onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
+          <Button onClick={() => download(`/api/runs/${encodeURIComponent(run.id)}`, `${run.id}.json`)}><Download aria-hidden="true" />Download JSON</Button>
+        </>} />
+      {run.session.length > 1 && turn >= 0 && <nav className="cluster small run-turns" aria-label="Conversation">
+        <span>Turn {turn + 1} of {run.session.length} in this conversation</span>
+        {turn > 0 && <Link path={`runs/${run.session[turn - 1].id}`}>Previous turn</Link>}
+        {turn < run.session.length - 1 && <Link path={`runs/${run.session[turn + 1].id}`}>Next turn</Link>}
+        <Link path={`runs${qs({ session: run.session_id })}`}>All turns</Link>
+      </nav>}
+      {run.content_state !== "captured" && <Alert tone="neutral">{run.content_state === "off"
+        ? "Content capture was off for this run. Its steps, timings, tokens and tool names are kept, without prompts or results."
+        : "The prompts and results of this run were removed after the retention period. Its steps, timings and tokens are kept."}</Alert>}
+      <div className="metrics run-metrics">
+        <Metric label="Time">{runTime(run)}</Metric>
+        <Metric label="Model calls">{number(run.model_calls)}</Metric>
+        <Metric label={run.tool_errors > 0 ? `Tool calls · ${run.tool_errors} failed` : "Tool calls"}>{number(run.tool_calls)}</Metric>
+        <Metric label={run.input_tokens != null ? `Tokens · ${number(run.input_tokens)} in, ${number(run.output_tokens)} out` : "Tokens"}>{number(run.execution_tokens)}</Metric>
+        <Metric label="Cost">{runCost(run)}</Metric>
+        {window?.peak != null && window.limit > 0 && <Metric label={`Context peak · ${number(window.peak)} of ${number(window.limit)}`}>
+          {Math.round(window.peak / window.limit * 100)}%</Metric>}
+      </div>
+      {!meta ? <Alert>{run.status === "running" ? "This run is still going. Its steps appear when it ends."
+        : "The server stopped while this run was going, so its steps were not recorded."}</Alert> : <>
+        <TabNav aria-label="Run sections">{TABS.map(name => <Link key={name} className="tab" path={`runs/${run.id}${qs({ tab: name })}`}
+          aria-current={tab === name ? "page" : undefined}>{label(name)}
+          {name === "timeline" && <span className="tab-count">{meta.steps.length}</span>}</Link>)}</TabNav>
+        {tab === "overview" && <Overview run={run} meta={meta} />}
+        {tab === "timeline" && <Timeline meta={meta} total={run.duration_ms || 0} runId={run.id} />}
+        {tab === "prompt" && <Prompt run={run} meta={meta} />}
+        {tab === "usage" && <Usage meta={meta} />}
+        {tab === "raw" && <Raw run={run} />}
+      </>}
+    </Page>
+  </RunContent.Provider>;
+}
+
+function Text({ value }: { value: any }) {
+  const { content, state } = useContext(RunContent);
+  if (value == null || value === "") return null;
+  return <>{isStub(value) ? bodyText(content, value) ?? <span className="muted">{missingNote(value, state)}</span> : String(value)}</>;
+}
+const has = (value: any) => value != null && value !== "" && !(isStub(value) && "$json" in value && value.bytes <= 2);
+
+function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
+  const { content } = useContext(RunContent);
+  const { input, output, facts, environment } = meta;
+  const selection = input.selection && [input.selection.kind, reveal(content, input.selection.id)].filter(Boolean).join(":")
+    + (input.selection.sub ? `/${reveal(content, input.selection.sub)}` : "");
+  const reply = isStub(output.reply) ? bodyText(content, output.reply) : null;
+  const sql = isStub(output.sql) ? bodyText(content, output.sql) : null;
+  const failed = meta.steps.find(step => step.status === "error" && step.live);
+  const feedback = run.feedback;
+  return <div className="run-overview">
+    {meta.error && <Alert tone="danger" className="run-wide"><b>{meta.error.type}</b>{meta.error.reason && ` (${words(meta.error.reason)})`}: <Text value={meta.error.message} />
+      {failed && <> <Link path={`runs/${run.id}${qs({ tab: "timeline", step: failed.id })}`}>Open the step that failed</Link></>}</Alert>}
+    <Card>
+      <h2>Input</h2>
+      <Body title={run.agent === "assistant" ? "Message" : "Question"} value={input.text} code={false} />
+      <Facts items={[
+        ["Mode", input.mode && (facts.mode && facts.mode !== input.mode ? `${words(input.mode)}, run as ${words(facts.mode)}` : words(input.mode))],
+        ["Selection", selection && <span className="mono">{selection}</span>],
+        ["Earlier messages", input.history?.length > 1 && number(input.history.length - 1)],
+        ["Planner asked for", input.planner && words(input.planner)],
+        ["Catalog", input.target && (input.target === "draft" ? `Draft in ${run.change_set_id}` : "Published")],
+        ["Route", input.route && input.route !== "auto" && "Skipped verified queries"],
+        ["Verified query chosen", input.verified_query],
+        ["Grouping", has(input.dimension) && <Text value={input.dimension} />],
+      ]} />
+      {has(input.query) && <Body title="Structured query" value={input.query} />}
+      {has(input.parameters) && <Body title="Parameters" value={input.parameters} />}
+      {has(input.overrides) && <Body title="Adjustments for this conversation" value={input.overrides} />}
+      {input.workbench && <Body title="Workbench" value={JSON.stringify(reveal(content, input.workbench), null, 2)} />}
+    </Card>
+    <Card>
+      <h2>Output</h2>
+      {output.reply && (reply != null ? <div className="run-reply"><RichText text={reply} /></div> : <Body value={output.reply} />)}
+      {output.error && <Alert><Text value={output.error} /></Alert>}
+      <Facts items={[
+        ["Planner that answered", output.planner && words(output.planner)],
+        ["Answered from", output.routing?.chosen && <span className="mono">{output.routing.chosen}</span>],
+        ["Why", has(output.routing?.reason) && <Text value={output.routing.reason} />],
+        ["Rows", output.row_count != null && `${number(output.row_count)}${output.truncated ? " (cut at the row limit)" : ""}`],
+        ["Columns", output.columns?.length > 0 && output.columns.join(", ")],
+        ["Grain", has(output.grain) && <Text value={output.grain} />],
+        ["Catalog version", output.model_version != null && `v${output.model_version}`],
+        ["Suggested instead", output.suggestions?.length > 0 && output.suggestions.join(", ")],
+        ["Inputs asked for", output.inputs?.length > 0 && output.inputs.join(", ")],
+      ]} />
+      {output.steps?.length > 0 && <div><b className="small">Interpretation</b>
+        <ol className="steps">{output.steps.map((step: any, index: number) => <li key={index}><Text value={step.text} /></li>)}</ol></div>}
+      {output.notes?.length > 0 && <ul className="small muted run-notes">{output.notes.map((note: any, index: number) => <li key={index}><Text value={note} /></li>)}</ul>}
+      {output.sql && (sql != null ? <div><b className="small">SQL</b><SqlBlock sql={sql} /></div> : <Body title="SQL" value={output.sql} />)}
+      {!output.reply && !output.error && !output.sql && !output.planner && <p className="muted small">The run ended without an output.</p>}
+    </Card>
+    {(feedback.corrections.length > 0 || feedback.proposals.length > 0 || feedback.questions.length > 0) && <Card>
+      <h2>What came of it</h2>
+      {feedback.corrections.map(report => <div key={report.id} className="run-outcome">
+        <span><Link path="issues">{report.id}</Link> Problem reported by {report.reported_by}: {report.observed || words(report.category)}</span>
+        <Badge kind={report.status === "resolved" ? "ok" : "warn"}>{words(report.status)}</Badge></div>)}
+      {feedback.proposals.map(proposal => <div key={proposal.id} className="run-outcome">
+        <span><Link path={`changesets/${proposal.change_set_id}`}>{proposal.id}</Link> {proposal.summary}</span>
+        <Badge kind={proposal.status}>{words(proposal.status)}</Badge></div>)}
+      {feedback.questions.map(question => <div key={question.id} className="run-outcome">
+        <span><b>{question.id}</b> Asked the {words(question.ask_role || "owner")}: {question.text}</span>
+        <Badge kind={question.status}>{words(question.status)}</Badge></div>)}
+    </Card>}
+    <Card>
+      <h2>Environment</h2>
+      <Facts items={[
+        ["Catalog software", environment.version && `v${environment.version}`],
+        ["Request", environment.transport === "stream" ? "Streamed with live progress" : "Plain request"],
+        ["Person left before the end", environment.abandoned],
+        ["Stop reason", meta.usage.stop_reason && words(meta.usage.stop_reason)],
+        ["Assistant prompt", facts.prompt_digest && <span className="mono">{facts.prompt_digest}</span>],
+        ["Used a model", facts.llm === false ? "No, answered offline" : undefined],
+        ["Context window", environment.context_window && `${number(environment.context_window)} tokens`],
+      ]} />
+    </Card>
+  </div>;
+}
+
+/** What the model was given: system prompt, context, conversation and tools, for one call of the run. */
+function Prompt({ run, meta }: { run: RunDoc; meta: RunMeta }) {
+  const { route, go } = useApp();
+  const { content, state } = useContext(RunContent);
+  const chats = meta.calls.filter(call => call.operation === "chat" && call.messages);
+  if (!chats.length) return <EmptyState>No model was called in this run, so there is no prompt. {run.agent === "answering"
+    ? "The rule-based planner or a verified query answered from the catalog." : "The assistant answered offline."}</EmptyState>;
+  const index = Math.min(Math.max(Number(route.query.get("call")) || 1, 1), chats.length) - 1;
+  const call = chats[index];
+  const system = call.messages!.filter(message => message.role === "system");
+  const rest = call.messages!.filter(message => message.role !== "system");
+  const changed = new Set(chats.map(other => JSON.stringify(other.messages!.filter(m => m.role === "system")))).size > 1;
+  const parts = meta.steps.find(step => step.kind === "context" && step.data.parts)?.data.parts;
+  const specs: any[] | null = call.tools && content ? content[(call.tools.specs as any).$json] : null;
+  return <div className="stack run-prompt">
+    {chats.length > 1 && <label className="run-call-pick small">Model call
+      <select value={index + 1} onChange={event => go(`runs/${run.id}${qs({ tab: "prompt", call: event.target.value })}`)}>
+        {chats.map((_, i) => <option key={i} value={i + 1}>{i + 1} of {chats.length}</option>)}</select>
+      {changed && <span className="muted">The system prompt changed during this run.</span>}</label>}
+    <section className="stack"><h2>System prompt</h2>
+      {system.length ? system.map((message, i) => <Body key={i} value={message.text} />) : <p className="muted small">This call had no system message.</p>}</section>
+    {parts && <section className="stack"><h2>Context sections</h2>
+      <p className="small muted">Every part of the context considered for the first call, largest shown against the others.</p>
+      <Sections parts={parts} /></section>}
+    <section className="stack"><h2>Conversation as sent <span className="tab-count">{rest.length}</span></h2>
+      <Transcript label="Conversation as sent" messages={rest} /></section>
+    <section className="stack"><h2>Tools offered <span className="tab-count">{call.tools?.names.length || 0}</span></h2>
+      {!call.tools ? <p className="muted small">No tools were offered on this call{call.json_output ? ": it asked for JSON output" : ""}.</p>
+        : specs ? specs.map(spec => <Disclosure key={spec.name} title={<span className="run-tool"><span className="mono">{spec.name}</span>
+          <span className="muted">{String(spec.description || "").split("\n")[0]}</span></span>}>
+          <Body title="Description" value={spec.description} code={false} />
+          <Body title="Parameters" value={JSON.stringify(spec.parameters ?? spec.input_schema ?? spec, null, 2)} />
+        </Disclosure>)
+        : <><p className="mono small">{call.tools.names.join(", ")}</p><p className="run-missing small">{missingNote(call.tools.specs, state)}</p></>}
+    </section>
+  </div>;
+}
+
+function Usage({ meta }: { meta: RunMeta }) {
+  const window = meta.facts.window;
+  const { limits, prices } = meta.environment;
+  const stepName = (call: RunCall) => meta.steps.find(step => step.id === call.span)?.name || "—";
+  const cell = (value: ReactNode) => <td className="num mono">{value}</td>;
+  return <div className="stack run-usage">
+    <section className="stack"><h2>Model and embedding calls</h2>
+      {meta.calls.length === 0 ? <p className="muted small">This run made no model or embedding calls.</p>
+        : <div className="run-table"><DataTable dense aria-label="Model and embedding calls">
+          <thead><tr><th scope="col">#</th><th scope="col">Step</th><th scope="col">Model</th>
+            {["Estimated", "Input", "Cached", "Output", "Reasoning", "Total", "Estimate error", "Cost", "Attempts", "Sent", "Received"]
+              .map(name => <th key={name} scope="col" className="num">{name}</th>)}</tr></thead>
+          <tbody>{meta.calls.map((call, index) => { const u = call.usage; const reported = u.usage_source === "reported"; return <tr key={index}>
+            <td className="mono">{index + 1}</td>
+            <td>{stepName(call)}<small>{call.operation === "chat" ? "Chat" : words(call.operation)}{u.error ? ` · ${u.error}` : ""}</small></td>
+            <td className="mono">{u.model}</td>
+            {cell(number(u.estimated_input))}{cell(reported ? number(u.input_tokens) : "—")}{cell(reported ? number(u.cached_input_tokens) : "—")}
+            {cell(reported ? number(u.output_tokens) : "—")}{cell(reported ? number(u.reasoning_tokens) : "—")}{cell(number(u.execution_tokens))}
+            {cell(signed(u.input_error))}{cell(u.cost_micro_usd == null ? "Unpriced" : money(u.cost_micro_usd) + (u.cost_estimated ? "*" : ""))}
+            {cell(number(u.attempts))}{cell(`${number(u.request_bytes)} B`)}{cell(`${number(u.response_bytes)} B`)}
+          </tr>; })}</tbody>
+        </DataTable></div>}
+      <p className="small muted">Estimated is what the catalog counted before sending. Estimate error is that count minus what the provider reported.
+        {meta.calls.some(call => call.usage.cost_estimated) && " A cost marked * is estimated."}</p>
+    </section>
+    {window && <section className="stack"><h2>Context window</h2>
+      <Facts items={[
+        ["Input capacity", `${number(window.limit)} tokens`], ["Reduces context above", window.soft_limit && `${number(window.soft_limit)} tokens`],
+        ["Peak estimate", window.peak != null && `${number(window.peak)} tokens (${Math.round((window.peak_utilization || 0) * 100)}%)`],
+        ["Largest reported input", window.peak_reported_input != null && `${number(window.peak_reported_input)} tokens`],
+        ["Required context", window.required != null && `${number(window.required)} tokens`],
+        ["Reserved for output", window.output_reserve && `${number(window.output_reserve)} tokens`],
+        ["Estimator", window.estimator], ["Restarts", window.continuation_restarts > 0 && number(window.continuation_restarts)],
+        ["Retries after the provider refused the length", window.context_retries > 0 && number(window.context_retries)],
+        ["Older conversation", window.history_summarized && "Sent as excerpts"],
+        ["Left out", window.omitted?.length > 0 && window.omitted.join(" · ")],
+      ]} />
+      {window.compactions?.length > 0 && <div className="run-table"><DataTable dense aria-label="Context reductions">
+        <thead><tr><th scope="col">Reduced</th><th scope="col">Because</th><th scope="col" className="num">Before</th><th scope="col" className="num">After</th></tr></thead>
+        <tbody>{window.compactions.map((event: any, index: number) => <tr key={index}><td>{words(event.tier)}</td><td>{words(event.reason)}</td>
+          {cell(number(event.before))}{cell(number(event.after))}</tr>)}</tbody></DataTable></div>}
+    </section>}
+    {limits && <section className="stack"><h2>Limits in force</h2>
+      <Facts items={Object.entries(limits).map(([key, value]): [string, ReactNode] =>
+        [words(key).replace(/^./, c => c.toUpperCase()), value == null ? "No limit" : typeof value === "number" ? number(value) : String(value)])} />
+      <h2>Prices</h2>
+      {prices ? <Facts items={Object.entries(prices).map(([key, value]): [string, ReactNode] =>
+        [words(key).replace(/^./, c => c.toUpperCase()), `$${value} per million tokens`])} />
+        : <p className="muted small">No prices were configured for this model, so the run is unpriced.</p>}
+    </section>}
+  </div>;
+}
+
+function Raw({ run }: { run: RunDoc }) {
+  const { content: _content, ...stored } = run;
+  return <div className="stack">
+    <p className="small muted">The run as stored. Each body is a reference into the run's content, which Download JSON includes{run.content ? "" : " when it is kept"}.</p>
+    <Body title="Stored run" value={JSON.stringify(stored, null, 2)} />
+  </div>;
+}

@@ -68,7 +68,7 @@ export function TracePanel({ trace, label = "Developer trace" }: { trace: Trace;
   </section>;
 }
 
-function RetrievalTab({ retrieval }: { retrieval: Retrieval[] }) {
+export function RetrievalTab({ retrieval }: { retrieval: Retrieval[] }) {
   if (!retrieval.length) return <p className="muted small">Retrieval did not run: the question matched an approved wording exactly.</p>;
   return <div className="stack">{retrieval.map((r, i) => <div key={i} className="stack">
     <div className="small"><b>{r.purpose}</b> <span className="muted">· {r.mode} search · {r.candidates.length} candidates

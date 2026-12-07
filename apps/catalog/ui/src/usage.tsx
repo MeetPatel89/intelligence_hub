@@ -9,7 +9,7 @@ export const money = (micros: number | null | undefined) => micros == null ? "Un
 export const duration = (ms: number | null | undefined) => ms == null ? "—" :
   ms < 10 ? `${ms.toLocaleString(undefined, { maximumFractionDigits: 1 })} ms` : ms < 1000 ? `${Math.round(ms)} ms`
     : `${(ms / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} s`;
-const signed = (value: number | null) => value == null ? "—" : (value > 0 ? "+" : "") + number(value);
+export const signed = (value: number | null) => value == null ? "—" : (value > 0 ? "+" : "") + number(value);
 
 export type Call = {
   id: number; operation: string; model: string; method: string; factor: number; estimated_input: number;
