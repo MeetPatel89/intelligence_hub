@@ -34,11 +34,6 @@ export function SqlBlock({sql}: {sql: string}) {
   return <pre className="sql"><code>{tokens.map((t,i) => i % 2 === 0 ? t :
     <span key={i} className={t.startsWith("'") ? "sql-string" : t.startsWith("--") ? "sql-comment" : "sql-keyword"}>{t}</span>)}</code></pre>;
 }
-export function Pager({ offset, total, set, size = 30 }: { offset: number; total: number; set: (n: number) => void; size?: number }) {
-  return total > size ? <Toolbar><Button size="small" disabled={!offset} onClick={() => set(Math.max(0, offset-size))}>Previous</Button>
-    <span>{offset+1}–{Math.min(total, offset+size)} of {total}</span>
-    <Button size="small" disabled={offset+size >= total} onClick={() => set(offset+size)}>Next</Button></Toolbar> : null;
-}
 export function ObjectDetail({ objectRef, sid, cs, path, detail }: { objectRef: string; sid?: string; cs?: string | null; path: (r: string) => string; detail?:any }) {
   const [data, retry, , error] = useLoad(() => detail ? Promise.resolve(detail) :
     api.get("/api/studio/object" + qs({ ref: objectRef, session_id: sid, cs_id: cs })), [objectRef, sid, cs,detail]);

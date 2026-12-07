@@ -151,6 +151,13 @@ export function Toolbar({ className, ...props }: DivProps) {
   return <div {...props} className={classes("toolbar", className)} />;
 }
 
+/** Previous and next over a list served in pages. Hidden while everything fits on one page. */
+export function Pager({ offset, total, set, size = 30 }: { offset: number; total: number; set: (n: number) => void; size?: number }) {
+  return total > size ? <Toolbar><Button size="small" disabled={!offset} onClick={() => set(Math.max(0, offset - size))}>Previous</Button>
+    <span>{offset + 1}–{Math.min(total, offset + size)} of {total.toLocaleString()}</span>
+    <Button size="small" disabled={offset + size >= total} onClick={() => set(offset + size)}>Next</Button></Toolbar> : null;
+}
+
 export function SaveBar({ message, children, className, ...props }: DivProps & { message?: ReactNode }) {
   return <div {...props} className={classes("save-bar", className)}>
     {message && <div className="grow">{message}</div>}

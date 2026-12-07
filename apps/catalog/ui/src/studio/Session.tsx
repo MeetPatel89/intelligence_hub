@@ -1,10 +1,10 @@
-import { Alert, Badge, Button, Card, DataTable, Disclosure, EmptyState, Field, Link, ListRow, LoadState, Metric, Page, PageHeader, TabNav, Toolbar } from "../ui";
+import { Alert, Badge, Button, Card, DataTable, Disclosure, EmptyState, Field, Link, ListRow, LoadState, Metric, Page, PageHeader, Pager, TabNav, Toolbar } from "../ui";
 import { useDialogs } from "../ui/Dialog";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp, useLoad, useStudioFocus } from "../state";
 import { Import } from "./Import";
-import { date, objectPath, ObjectDetail, Pager, pretty, SqlBlock, Status,
+import { date, objectPath, ObjectDetail, pretty, SqlBlock, Status,
   type Decision, type Workspace } from "./shared";
 
 const stages = ["queries", "findings", "review", "validate", "publish"];

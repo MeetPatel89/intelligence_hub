@@ -2,11 +2,14 @@ import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { useApp, useDomainDatasets, useLoad } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
-import { Activity, BookOpen, CircleAlert, Database, FileCode, FlaskConical, GitBranch, HardDrive, Home, Layers, Link2, Network, Sigma, Tags, X } from "../ui/icons";
+import { Activity, BookOpen, CircleAlert, Database, FileCode, FlaskConical, GitBranch, HardDrive, Home, Layers, Link2, ListTree, Network, Sigma, Tags, X } from "../ui/icons";
+import type { ComponentType, SVGProps } from "react";
 import { refOf } from "../model";
 
+type Entry = { page: string; label: string; Icon: ComponentType<SVGProps<SVGSVGElement>>; roles?: string[] };
 // Grouped by the layer each object belongs to: business meaning, the logical model agents query, and physical sources.
-const groups = [
+// An entry with `roles` is shown to those roles only.
+const groups: { label: string; entries: Entry[] }[] = [
   { label: "Workspace", entries: [
     { page: "home", label: "Home", Icon: Home },
     { page: "studio", label: "Knowledge Studio", Icon: BookOpen },
@@ -29,6 +32,7 @@ const groups = [
     { page: "verify", label: "Verify / ask", Icon: FlaskConical },
     { page: "changesets", label: "Change sets", Icon: GitBranch },
     { page: "issues", label: "Issues", Icon: CircleAlert },
+    { page: "runs", label: "Agent runs", Icon: ListTree, roles: ["developer", "reviewer"] },
   ] },
 ];
 
@@ -66,7 +70,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       <nav aria-label="Workspace navigation" className="sidebar-links">
         {groups.map(({ label, entries }) => <div key={label} className="nav-group">
           <p>{label}</p>
-          {entries.filter(entry => entry.page !== "studio" || user.role !== "viewer").map(({ page, label: name, Icon }) => {
+          {entries.filter(entry => entry.roles ? entry.roles.includes(user.role) : entry.page !== "studio" || user.role !== "viewer").map(({ page, label: name, Icon }) => {
             const isDatasets = page === "datasets";
             const current = route.page === page && (!isDatasets || !route.parts[1]);
             return <div key={page}>

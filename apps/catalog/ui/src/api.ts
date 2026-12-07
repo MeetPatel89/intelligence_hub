@@ -7,6 +7,9 @@ export function setApiUser(u: User) {
   localStorage.setItem("user", JSON.stringify(u));
 }
 
+/** Recorded agent runs hold what other people asked and what the model was shown. */
+export const canObserve = (user: User) => user.role === "developer" || user.role === "reviewer";
+
 export class ApiError extends Error {
   status: number;
   body: any;

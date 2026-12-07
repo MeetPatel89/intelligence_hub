@@ -16,6 +16,7 @@ import { IssuesPage } from "./pages/IssuesPage";
 import { Technical } from "./pages/Technical";
 import { DomainPage } from "./pages/DomainPage";
 import { ObjectsPage } from "./pages/Objects";
+import { Runs } from "./pages/Runs";
 
 function RoutePage() {
   const { route, user, domain } = useApp();
@@ -44,6 +45,8 @@ function RoutePage() {
       return <IssuesPage />;
     case "technical":
       return <Technical />;
+    case "runs":
+      return <Runs />;
     default:
       return <Home />;
   }

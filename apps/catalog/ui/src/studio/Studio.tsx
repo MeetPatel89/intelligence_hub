@@ -1,11 +1,11 @@
 import { ArrowRight } from "../ui/icons";
-import { Card, EmptyState, Link, ListRow, LoadState, Metric, Page, PageHeader, Toolbar } from "../ui";
+import { Card, EmptyState, Link, ListRow, LoadState, Metric, Page, PageHeader, Pager, Toolbar } from "../ui";
 import { useState } from "react";
 import { api, qs } from "../api";
 import { selectionFromRef, useApp, useLoad, useStudioFocus } from "../state";
 import { Import } from "./Import";
 import { SessionPage } from "./Session";
-import { date, objectPath, ObjectDetail, Pager, pretty, Status, type Overview } from "./shared";
+import { date, objectPath, ObjectDetail, pretty, Status, type Overview } from "./shared";
 import { CreateObject, ObjectEditor, SourcePicker } from "./ObjectEditor";
 import { SqlTools } from "./SqlTools";
 
