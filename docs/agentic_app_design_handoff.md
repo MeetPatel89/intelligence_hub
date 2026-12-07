@@ -439,7 +439,7 @@ apply across the supported model APIs.
 | --- | --- | --- |
 | `openai:<model>` | OpenAI Responses, `POST /responses` | `OPENAI_BASE_URL`, `OPENAI_API_KEY` |
 | `anthropic:<model>` | Anthropic Messages, `POST /messages` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` |
-| `metiq:<model>` | Provisional company chat route | Company settings in the MetIQ guide |
+| `metiq:<model>` | MetIQ `chat` use case with tools, JSON output and system prompts emulated in the prompt | Company settings in the MetIQ guide |
 
 For OpenAI generation, select `IHUB_CHAT_MODEL=openai:<model>`. OpenAI's
 API root defaults to `https://api.openai.com/v1`. A custom root includes its
@@ -462,8 +462,8 @@ Provider verification uses local HTTP fixtures. The catalog integration tests
 exercise the real assistant tool loop and JSON planner through Responses.
 One live OpenAI Responses assistant turn also exercised workbench context,
 function calling and continuation with the tool result.
-[Verification record](workspace.md#check-a-change). MetIQ chat capabilities
-remain provisional pending company endpoint confirmation.
+[Verification record](workspace.md#check-a-change). MetIQ chat emulates tools,
+JSON output and system prompts in the prompt text.
 [MetIQ configuration and validation](../packages/ihub-metiq/README.md)
 
 ## 15. Generalize beyond SQL without pretending every resource is relational
