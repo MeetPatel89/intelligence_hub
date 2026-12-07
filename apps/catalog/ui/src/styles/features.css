@@ -509,7 +509,6 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .runs-table :is(td, th).num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .runs-table td { vertical-align: middle; }
 .runs-table td.run-input { width: 40%; max-width: 0; min-width: var(--size-220); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.runs-table[aria-busy="true"] tbody { opacity: .6; }
 @media (max-width: 43.75em) {
   .run-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
   .run-metrics .metric { border-left: 0; padding: 0; }
@@ -559,7 +558,7 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .run-step-head { display: grid; gap: var(--space-1); }
 .run-call { padding-top: var(--space-3); border-top: var(--line) solid var(--border); }
 .run-statement { display: grid; gap: var(--space-1); }
-.run-statement pre.sql { max-height: var(--size-320); margin: 0; }
+.run-statement pre.sql { margin: 0; }
 
 .run-transcript { display: grid; gap: var(--space-2); list-style: none; margin: 0; padding: 0; }
 .run-message { min-width: 0; padding: var(--space-2) var(--space-3); border: var(--line) solid var(--border); border-left: var(--line-marker) solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); }

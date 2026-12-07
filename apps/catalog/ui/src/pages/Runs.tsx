@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, canObserve, qs } from "../api";
 import { useApp, useLoad } from "../state";
 import { Button, DataTable, EmptyState, Link, LoadState, Metric, Page, PageHeader, Pager, Toolbar } from "../ui";
@@ -42,15 +42,23 @@ function RunList() {
     () => api.get("/api/runs" + qs({ ...filters, offset, limit: SIZE })), [route.query.toString()]);
   const filtered = FILTERS.some(key => filters[key]);
 
-  // The search box follows the address, and the address follows the box once typing pauses.
+  // The address follows the search box once typing pauses. The box follows the address only when the address
+  // changed by other means (back, a link), so a change the box asked for never overwrites what is being typed.
   const [search, setSearch] = useState(filters.q);
-  useEffect(() => setSearch(filters.q), [filters.q]);
+  const asked = useRef(filters.q);
   useEffect(() => {
-    if (search.trim() === filters.q) return;
-    const timer = setTimeout(() => set({ q: search.trim() }), 300);
+    if (filters.q === asked.current) return;
+    asked.current = filters.q;
+    setSearch(filters.q);
+  }, [filters.q]);
+  useEffect(() => {
+    const text = search.trim();
+    if (text === filters.q) return;
+    const timer = setTimeout(() => { asked.current = text; set({ q: text }); }, 300);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search]);
+  }, [search, filters.q]);
+  const clear = () => { asked.current = ""; setSearch(""); go("runs"); };
 
   const stats = data?.stats;
   return <Page width="wide" className="runs-page">
@@ -89,7 +97,7 @@ function RunList() {
       </select>
       {filters.session && <span className="run-session-filter small">One conversation
         <Button variant="text" size="small" onClick={() => set({ session: "" })}>Show all</Button></span>}
-      {filtered && <Button variant="text" size="small" onClick={() => go("runs")}>Clear filters</Button>}
+      {filtered && <Button variant="text" size="small" onClick={clear}>Clear filters</Button>}
     </Toolbar>
     {error || !data ? <LoadState label="Loading runs…" error={error} retry={reload} />
       : data.runs.length === 0 ? <EmptyState>{filtered ? "No runs match these filters."
