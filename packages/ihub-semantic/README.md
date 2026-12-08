@@ -156,7 +156,15 @@ them.
    "in March 2024") to the one date field the question names or the dataset has,
    and say in the notes what they could not apply. The LLM planner sees the top
    four ranked datasets in full, with field types, codes and AI context, and
-   today's date; a plan that fails to parse or compile is sent back once.
+   today's date; a plan that fails to parse or compile is sent back once with
+   the reason, which for a plan that does not fit the schema names each field
+   at fault (`semantic_query.rejection_reason`). A key the model sends as
+   `null` is read as left out when its field has a default and null is not one
+   of its values. Either planner can decline: the model by answering
+   `{"type": "none", "reason": ...}`, which is final and not handed to the
+   rules, and the rules when no catalog text matched, no dataset is named and
+   no condition was found. Both raise `planner.Unanswerable`, which `ask`
+   returns as an error with `unanswerable: true` and the domain's `examples`.
 
 `tracing.py` records a run while a `collect()` block is active and does
 nothing otherwise. A record holds timed steps, each with a kind (`step`,
@@ -169,12 +177,16 @@ without bodies.
 ### Recorded runs
 
 `runlog.record(agent, account, user=..., session=..., input=...)` wraps one
-run of the modeling assistant or the answering agent and stores its record in
-`runs.db` through `run_store.py`. The run is added as `running` when it begins
+run of the modeling assistant (`assistant`), the answering agent (`answering`)
+or Knowledge Studio (`studio`) and stores its record in `runs.db` through
+`run_store.py`. `transport="background"` marks work that no request waits on. The run is added as `running` when it begins
 and completed when it ends, with the status the wrapped code gives it through
 `run.finish(status, output)`. An exception that leaves the block is recorded
-as `error`, `stopped` or `limit` and raised again. A recorder inside another
-does nothing, and storing never fails a run.
+as `error`, `stopped` or `limit` and raised again. Code that handles a failure
+itself and carries on calls `runlog.fail(error)` so the run still shows it. A
+recorder inside another does nothing, and storing never fails a run.
+`studio.workflow` records one run for each query it interprets, each in its
+own thread and context, and one for a validation.
 
 A stored run has a row of facts to list and filter by, a `meta` document and
 its `content`. `meta` holds no text: steps, calls, usage, limits, names of

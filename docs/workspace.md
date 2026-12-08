@@ -150,9 +150,9 @@ Follow a query from SQL evidence to two reviewable proposals in
    source. The API returns the results, their interpretation steps and how the
    question was routed. With `trace: true`, developers and reviewers also get
    `tracing.py`'s record of timed steps, retrieval candidates, planner context
-   and usage. `runlog.py` stores the whole record of every answer and every
-   assistant turn as a run, which developers and reviewers read under
-   **Agent runs**. Verify / ask streams the same steps by name
+   and usage. `runlog.py` stores the whole record of every answer, every
+   assistant turn and every query Knowledge Studio interprets or validates as
+   a run, which developers and reviewers read under **Agent runs**. Verify / ask streams the same steps by name
    while the answer runs, for every role. The page keeps each question and
    answer on screen as a conversation, but sends every question on its own.
 
@@ -501,6 +501,43 @@ selects an encoding and family for an internal deployment.
 | `safety_margin`, `factor_ceiling` | Cold-start margin defaults to 0.15 for OpenAI and 0.30 for Anthropic. At 20 eligible observations the rolling p95 ratio replaces the margin. The correction is bounded between 1 and the ceiling (default 3). |
 | `opaque_reserve` | Starting allowance per unknown continuation, default 1,024 tokens. Reported output and historical retention take precedence. |
 | `prices` | USD per million tokens. Supply `input` and `output` from the deployment contract. Optional `cached_input` and `cache_write` default to the ordinary input rate. |
+
+To show a cost on runs and usage, give every selected model its prices. This
+example prices an OpenAI chat model with its embedder, an Anthropic chat
+model and a MetIQ model. The rates are placeholders: use the ones in your
+contract.
+
+```json
+{
+  "openai:gpt-chat": {
+    "prices": {"input": 1.25, "cached_input": 0.125, "output": 10.0}
+  },
+  "openai:text-embedding-3-small": {
+    "prices": {"input": 0.02, "output": 0}
+  },
+  "anthropic:claude-chat": {
+    "prices": {"input": 3.0, "cached_input": 0.3, "cache_write": 3.75, "output": 15.0}
+  },
+  "metiq:internal-chat": {
+    "family": "openai",
+    "prices": {"input": 2.0, "output": 8.0}
+  }
+}
+```
+
+- Prices are USD per million tokens. `input` and `output` are required, and
+  an embedder's `output` is `0`.
+- A key is the model ID exactly as configured in `IHUB_CHAT_MODEL` or
+  `IHUB_EMBEDDING_MODEL`, with its provider prefix. A profile for another
+  spelling is not used, and a field the profile does not have stops startup.
+- Price the embedder as well as the chat model. A run that searched with an
+  unpriced embedder shows **Unpriced**, because part of its cost is unknown.
+- A cost is worked out when the call is made and stored with it. New prices
+  apply to calls made after a restart and never to earlier runs.
+
+`openai` and `anthropic` models take their tokenizer family from the provider
+prefix. For any other provider, such as MetIQ, name the `family` whose
+tokenizer is closest.
 
 | Environment setting | Default | Scope |
 | --- | ---: | --- |

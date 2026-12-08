@@ -778,7 +778,7 @@ Plan-level expectations (grain, operations, relationship use) are stable even wh
 
 ### 7.4 Answer trace and reporting an issue
 
-The prototype also records every answer and every assistant turn as a run that developers and reviewers can open: each step, each model call with its prompt and tools, each tool result and the usage. See [Agent runs](../apps/catalog/README.md#agent-runs).
+The prototype also records every answer and every assistant turn as a run that developers and reviewers can open: each step, each model call with its prompt and tools, each tool result, the rows an answer returned and the usage. Knowledge Studio's interpretation of each query and each validation are runs too. A question that nothing in the domain answers is declined with the domain's example questions, and recorded as unanswered. See [Agent runs](../apps/catalog/README.md#agent-runs).
 
 Every answer — in the runtime app and in the Verify playground — shows its interpretation as a numbered list of business-language steps, each linked to the element that produced it (Section 3.5). "Report issue" is available on the whole answer and on each step:
 

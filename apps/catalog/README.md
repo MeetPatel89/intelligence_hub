@@ -419,6 +419,12 @@ its context window, output reserve, encoding, initial margin, native counting an
 input allowance is 32,768 tokens when the window is unknown. `ASSISTANT_INPUT_TOKEN_BUDGET` is an
 optional ceiling. Restart the backend after changing settings.
 
+A run shows a cost only when every model it used has prices in that file,
+the embedder included; otherwise it shows **Unpriced**. Prices are USD per
+million tokens under the exact configured model ID, and apply to calls made
+after the restart, never to earlier runs.
+[A priced example for OpenAI, Anthropic and MetIQ](../../docs/workspace.md#token-accounting-and-run-limits)
+
 `GET /api/status` exposes the active counting method under `token_counting.chat` and
 `token_counting.embedding` for configured clients. Editors can query `GET /api/usage` with
 `group_by=feature|model|author|day` and an optional `domain`. The response contains `groups`
@@ -436,8 +442,9 @@ responses enter the existing assistant error handling or planner fallback.
 
 ## Agent runs
 
-Every turn of the modeling assistant and every answer from `POST /api/ask` is
-recorded as a run, without an external observability service. The catalog
+Every turn of the modeling assistant, every answer from `POST /api/ask` and
+every query Knowledge Studio interprets with the model is recorded as a run,
+and so is each Studio validation, without an external observability service. The catalog
 writes runs to its own SQLite file and serves them to developers and
 reviewers. `ihub_semantic.runlog` records a run and
 [the semantic guide](../../packages/ihub-semantic/README.md#recorded-runs)
@@ -445,9 +452,10 @@ describes what a record holds.
 
 A run keeps:
 
-- who asked, in which domain and change set, the conversation it belongs to,
-  the agent, and how it ended: `ok`, `unanswered` (an answer that was an error,
-  a list of suggestions or a request for inputs), `error`, `stopped` (by the
+- who asked, in which domain and change set, the conversation or Studio
+  session it belongs to, the agent (`assistant`, `answering` or `studio`), and
+  how it ended: `ok`, `unanswered` (an answer that was an error, a declined
+  question, a list of suggestions or a request for inputs), `error`, `stopped` (by the
   person), `limit` (a run limit was reached), `running`, or `interrupted` (the
   server stopped under it);
 - the question or message and the request settings;
@@ -456,14 +464,15 @@ A run keeps:
   each model call; each tool with its arguments, its result, the SQL it ran
   and whether the model saw a shortened result; refused tool calls; each
   search with its scored results; each rejected plan and why the planner fell
-  back; each reduction of the context;
+  back; a declined question and the reason; each reduction of the context;
 - each model call as sent: system prompt, messages, tools offered with their
   schemas, output limit, the reply, tool calls requested, reasoning summaries,
   finish reason, response ID, the model that served it, tokens, cost, attempts
   and bytes;
 - the output: the reply with the proposals and owner questions it created, or
   the plan, routing, SQL, parameters, columns, row count and rows of an
-  answer;
+  answer, or the observations Knowledge Studio kept from an interpretation,
+  or the outcome of each verified query a validation checked;
 - the run limits and prices in force, the context window's use, the catalog
   software version and whether the request was streamed.
 
@@ -474,6 +483,17 @@ rows. Developers and reviewers can read the rows of every run, including
 answers to questions that viewers asked. A tool result the model saw is
 stored, and can hold a few sample values. A provider's opaque continuation
 state is never stored.
+
+Knowledge Studio records one run for each query it interprets with the model:
+the question, the SQL, the prompt and reply, each observation that was
+discarded and why, a reply that did not fit the schema, and the searches
+around the call. A validation is one run with a step for the checks against
+the source, for each verified query with the statements it compared, and for
+each held-out question. The runs of a session share its ID, so they list
+together. A query analysed with interpretation off calls no model and is not
+recorded. Search indexing, the assistant's context preview and extraction
+compare are not agent work and are not runs; their tokens are in the usage
+ledger on Home.
 
 | Setting | Runs | Server logs with `IHUB_TELEMETRY=logging` |
 | --- | --- | --- |
@@ -496,14 +516,15 @@ Developers and reviewers read everyone's runs. Business owners and viewers
 get 403.
 
 - `GET /api/runs` lists runs newest first. Filter with `agent`
-  (`assistant`, `answering`), `status` (any status, or `failed` for error,
+  (`assistant`, `answering`, `studio`), `status` (any status, or `failed` for error,
   limit and interrupted), `author`, `q` (text in the question or message),
   `session` and `period` (`1h`, `24h`, `7d`, `30d`); page with `offset` and
   `limit`. `stats` totals everything the filters match: runs, failed, median
   and 95th-percentile duration, tokens and cost.
 - `GET /api/runs/{id}` returns one run: its facts, `meta` (the record without
   text, where each body is a reference with its size), `content` (the bodies,
-  absent when not captured or pruned), the other turns of its conversation,
+  absent when not captured or pruned), the other runs of its conversation or
+  Studio session,
   the problem reports filed against it and the current state of the proposals
   and questions it created.
 - `GET /api/status` reports `observability.capture_content`,
@@ -515,7 +536,9 @@ the result table it kept), Timeline (every step with a bar
 for when it ran, and the selected step in full), Prompt (system prompt,
 context sections, conversation and tools for any model call), Usage and Raw.
 Each assistant reply and each answer on Verify / ask has **Inspect run** for
-the two roles. The pages are in `ui/src/pages/Runs.tsx` and
+the two roles. In a Knowledge Studio session, **Agent runs** in the header
+lists the session's runs and a query's **Semantic observations** link to the
+run that produced them. The pages are in `ui/src/pages/Runs.tsx` and
 `ui/src/pages/runs`.
 
 ## Additional providers and retrieval
@@ -573,11 +596,20 @@ other questions go to the dataset retrieval ranks best. `planner` is `auto`
 (the chat model when one with JSON output is configured), `llm` or `rules`;
 only developers and reviewers can choose. In a change set, developers and
 reviewers can run draft verified queries, which answer with `approved: false`.
+A question nothing in the domain answers is declined, not guessed at: the
+answer has `unanswerable: true`, an `error` that names the domain's datasets
+and `examples`, the domain's example questions. The model planner declines by
+its own judgement, and the rules planner when no catalog text matched, the
+question names no dataset and it found no identifier, stored value or date to
+filter by. In a typed `query`, a key sent as `null` is read as left out when
+the key is optional, and a query that does not fit the schema is refused with
+each field at fault.
 `trace: true` from a developer or reviewer adds a trace of the answer's steps,
 retrieval candidates, planner context and usage. Every answer carries the
 `run_id` of its [recorded run](#agent-runs), and `session` names the
 conversation the question belongs to. **Verify / ask** shows the
-suggestions as "Did you mean…", marks draft answers "Unapproved draft", states
+suggestions as "Did you mean…", offers the example questions under a declined
+question, marks draft answers "Unapproved draft", states
 how each answer was routed, and gives developers and reviewers the planner
 choice and the trace panel. The page is a conversation: each question and its
 answer stay on screen until **New conversation**, a reload, or a change of

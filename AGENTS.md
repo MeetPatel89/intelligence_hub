@@ -32,8 +32,8 @@ separately for payload limits. Opt-in content capture includes continuation item
 [provider guide](packages/ihub-providers/README.md) for the wire contract,
 state ownership and fixture-based verification.
 
-Every assistant turn and every answer is recorded as a run by
-`ihub_semantic.runlog` into `runs.db`. Add a step with `tracing.span`, and put
+Every assistant turn, every answer and every Knowledge Studio interpretation
+and validation is recorded as a run by `ihub_semantic.runlog` into `runs.db`. Add a step with `tracing.span`, and put
 what it read or wrote in the step's data with `tracing.attach`, never in the
 live progress event. A run's `meta` must stay free of text: prompts, results
 and other bodies go through `runlog.Content`. `IHUB_CAPTURE_CONTENT` keeps run
