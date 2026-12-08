@@ -506,11 +506,12 @@ get 403.
   absent when not captured or pruned), the other turns of its conversation,
   the problem reports filed against it and the current state of the proposals
   and questions it created.
-- `GET /api/status` reports `observability.capture_content` and
-  `observability.retention_days`.
+- `GET /api/status` reports `observability.capture_content`,
+  `observability.retention_days` and `observability.result_rows`.
 
 **Agent runs** in the sidebar lists runs with totals and filters kept in the
-address. A run opens on five tabs: Overview, Timeline (every step with a bar
+address. A run opens on five tabs: Overview (input, output and, for an answer,
+the result table it kept), Timeline (every step with a bar
 for when it ran, and the selected step in full), Prompt (system prompt,
 context sections, conversation and tools for any model call), Usage and Raw.
 Each assistant reply and each answer on Verify / ask has **Inspect run** for

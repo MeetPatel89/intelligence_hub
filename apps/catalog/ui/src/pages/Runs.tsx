@@ -18,12 +18,14 @@ const FILTERS = ["q", "agent", "status", "author", "period", "session"] as const
 const PERIODS = { "1h": "Last hour", "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days" };
 
 /** How long a run's prompts and results are kept, from the server's settings. */
-export function retentionLine(observability?: { capture_content: boolean; retention_days: number | null }) {
+export function retentionLine(observability?: { capture_content: boolean; retention_days: number | null; result_rows?: number | null }) {
   if (!observability) return null;
   if (!observability.capture_content) return "Content capture is off. Runs keep their steps, timings, tokens and tool names, without prompts or results.";
-  return observability.retention_days
+  const rows = observability.result_rows;
+  const answers = rows === 0 ? " Rows of answers are not kept." : rows ? ` An answer keeps its first ${rows.toLocaleString()} rows.` : "";
+  return (observability.retention_days
     ? `Prompts and results are kept for ${observability.retention_days} day${observability.retention_days === 1 ? "" : "s"}. After that a run keeps its steps, timings and tokens.`
-    : "Prompts and results are kept with every run.";
+    : "Prompts and results are kept with every run.") + answers;
 }
 
 export function Runs() {

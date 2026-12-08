@@ -1,9 +1,9 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, download, qs } from "../../api";
-import { RichText } from "../../components";
+import { ResultTable, RichText } from "../../components";
 import { useApp } from "../../state";
 import { SqlBlock } from "../../studio/shared";
-import { Alert, Badge, Button, Card, CopyButton, DataTable, Disclosure, EmptyState, Link, LoadState, Metric, Page, PageHeader, TabNav } from "../../ui";
+import { Alert, Badge, Button, Card, CopyButton, DataTable, Disclosure, EmptyState, Link, LoadState, Metric, Page, PageHeader, Pager, TabNav } from "../../ui";
 import { Download, RefreshCw } from "../../ui/icons";
 import { duration, money, number, signed } from "../../usage";
 import { Body, Facts, RunContent, Transcript } from "./parts";
@@ -93,6 +93,37 @@ function Text({ value }: { value: any }) {
   if (value == null || value === "") return null;
   return <>{isStub(value) ? bodyText(content, value) ?? <span className="muted">{missingNote(value, state)}</span> : String(value)}</>;
 }
+const PAGE = 50;
+const cell = (value: unknown) => value === null || value === undefined ? "" : String(value).replace(/[\t\n]/g, " ");
+
+/** The rows the person was shown, as the run kept them. Runs recorded before rows were kept have none. */
+function Result({ output }: { output: any }) {
+  const { content, state } = useContext(RunContent);
+  const [offset, setOffset] = useState(0);
+  if (output.rows_kept == null) return null;
+  const stub = isStub(output.rows) && "$json" in output.rows ? output.rows : null;
+  const rows: any[][] | null = stub && content && stub.$json in content ? content[stub.$json] : null;
+  const kept: number = output.rows_kept, total: number = output.row_count ?? kept;
+  const columns: string[] = output.columns || [];
+  const count = `${number(total)} row${total === 1 ? "" : "s"}`;
+  return <Card className="run-wide">
+    <div className="row between">
+      <h2>Result</h2>
+      {rows && rows.length > 0 && <CopyButton label="Copy result"
+        text={[columns.map(cell), ...rows.map(row => row.map(cell))].map(row => row.join("\t")).join("\n")} />}
+    </div>
+    <p className="small muted">
+      {kept < total ? `The first ${number(kept)} of ${count} were kept with this run.` : `${count}.`}
+      {output.truncated && " The answer itself was cut at the row limit."}
+    </p>
+    {rows ? rows.length > 0 && <>
+      <ResultTable columns={columns} rows={rows.slice(offset, offset + PAGE)} max={PAGE} label="Result" />
+      <Pager offset={offset} total={rows.length} set={setOffset} size={PAGE} />
+    </> : stub ? <p className="run-missing small">{missingNote(stub, state)}</p>
+      : total > 0 && <p className="run-missing small">Rows were not kept for this run.</p>}
+  </Card>;
+}
+
 const has = (value: any) => value != null && value !== "" && !(isStub(value) && "$json" in value && value.bytes <= 2);
 
 function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
@@ -146,6 +177,7 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
       {output.sql && (sql != null ? <div><b className="small">SQL</b><SqlBlock sql={sql} /></div> : <Body title="SQL" value={output.sql} />)}
       {!output.reply && !output.error && !output.sql && !output.planner && <p className="muted small">The run ended without an output.</p>}
     </Card>
+    <Result output={output} />
     {(feedback.corrections.length > 0 || feedback.proposals.length > 0 || feedback.questions.length > 0) && <Card>
       <h2>What came of it</h2>
       {feedback.corrections.map(report => <div key={report.id} className="run-outcome">
