@@ -124,11 +124,13 @@ const cell = (value: unknown) => value === null || value === undefined ? "" : St
 /** The rows the person was shown, as the run kept them. Runs recorded before rows were kept have none. */
 function Result({ output }: { output: any }) {
   const { content, state } = useContext(RunContent);
-  const [offset, setOffset] = useState(0);
+  const [page, setOffset] = useState(0);
   if (output.rows_kept == null) return null;
   const stub = isStub(output.rows) && "$json" in output.rows ? output.rows : null;
   const rows: any[][] | null = stub && content && stub.$json in content ? content[stub.$json] : null;
   const kept: number = output.rows_kept, total: number = output.row_count ?? kept;
+  // The page is kept while moving between the runs of a conversation; a shorter result starts at its first row.
+  const offset = rows && page < rows.length ? page : 0;
   const columns: string[] = output.columns || [];
   const count = `${number(total)} row${total === 1 ? "" : "s"}`;
   return <Card className="run-wide">
