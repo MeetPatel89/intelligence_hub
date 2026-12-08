@@ -10,7 +10,7 @@ from . import tracing
 from .db import QueryRejected, run_source_query
 from .model import Model
 from .planner import plan_question
-from .semantic_query import Include, MetricQuery, Related, RowsQuery, VerifiedCall, parse_query
+from .semantic_query import Include, MetricQuery, Related, RowsQuery, VerifiedCall, parse_query, rejection_reason
 
 USE_LABEL = {"qualify": "keep rows that have a match", "exclude": "keep rows that have no match",
              "enrich": "add related columns", "expand": "show each related row"}
@@ -133,7 +133,7 @@ def ask_query(query: dict, model: Model, question: str = "", overrides: list[dic
                 notes.append(UNAPPROVED)
         result = execute_query(typed, model)
     except ValidationError as e:
-        return {"question": question, "error": f"Invalid semantic query: {e.errors()[0]['msg']}", "element": None}
+        return {"question": question, "error": f"Invalid semantic query: {rejection_reason(e)}", "element": None}
     except (PlanError, ValueError) as e:
         return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
     return {"question": question, "query": typed.model_dump(), "notes": notes, "planner": "typed",

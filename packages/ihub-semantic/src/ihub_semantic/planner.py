@@ -19,7 +19,8 @@ from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
 from .dates import find_dates
 from .routing import rank_datasets
-from .semantic_query import Filter, MetricQuery, Related, RowCount, RowsQuery, parse_query, schema_text
+from .semantic_query import (Filter, MetricQuery, Related, RowCount, RowsQuery, parse_query, rejection_reason,
+                             schema_text)
 
 COMPARISON = re.compile(r"\b(?:more than|less than|greater than|fewer than|over|under|at least|at most|above|below|"
                         r"exceeding)\s+\$?\d[\d,.]*", re.I)
@@ -270,9 +271,9 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
             try:
                 query = _validated(question, model, text)
             except (ValueError, TypeError, KeyError, PlanError) as exc:
-                error = str(exc).splitlines()[0][:500] or type(exc).__name__
+                error = rejection_reason(exc)
                 trace["attempts"].append({"output": text, "error": error})
-                # The run keeps the whole reason. The model and the person are told its first line.
+                # The run keeps the whole reason. The model and the person are told the fields at fault.
                 tracing.add_step("Plan rejected", status="error", attempt=attempt + 1,
                                  data={"output": text, "error": str(exc).strip()[:2000] or error})
                 if attempt:

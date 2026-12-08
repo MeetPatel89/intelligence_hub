@@ -79,6 +79,45 @@ def test_a_failed_plan_is_repaired_once_then_falls_back_to_rules():
     assert ("termination_date", "gte", ["2025-09-01"]) in [(f.field, f.op, f.values) for f in planned["query"].filters]
 
 
+def test_a_plan_with_null_for_keys_it_does_not_use_is_accepted_at_once():
+    # What a live model writes for a shape it was shown: every key, the unused ones as null.
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "columns": None, "distinct": None, "filters": [
+        {"field": "state", "op": "eq", "values": ["PA"], "resolved_from": None}], "related": None, "include": None,
+        "count": None, "order_by": [{"by": "license_id", "desc": None}], "limit": None})])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question("licenses in Pennsylvania", store.published_model(), DOMAIN, prefer_llm=True)
+    query = planned["query"]
+    assert planned["planner"] == "llm" and len(fake.requests) == 1 and len(planned["notes"]) == 1
+    assert (query.limit, query.distinct, query.columns, query.count, query.order_by[0].desc) == (200, False, [], None, False)
+    assert "limit is optional" in fake.requests[0].messages[0].text
+    # The same reading for a typed query a caller sends.
+    typed = TestClient(app).post("/api/ask", json={"domain": DOMAIN, "query": {
+        "type": "rows", "dataset": "licenses", "count": {"group_by": None}, "columns": None, "limit": None}}).json()
+    assert typed.get("error") is None and typed["row_count"] == 1
+    # A required key sent as null is still refused.
+    refused = TestClient(app).post("/api/ask", json={"domain": DOMAIN, "query": {"type": "rows", "dataset": None}}).json()
+    assert "dataset" in refused["error"]
+
+
+def test_a_plan_that_does_not_fit_the_schema_is_sent_back_with_the_fields_at_fault():
+    wrong = reply({"type": "rows", "dataset": "licenses", "limit": 0, "order": "license_id"})
+    right = reply({"type": "rows", "dataset": "licenses", "limit": 5})
+    fake = FakeChatModel([wrong, right])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question("five licenses", store.published_model(), DOMAIN, prefer_llm=True)
+    repair = fake.requests[1].messages[-1].text
+    reason = "limit: Input should be greater than or equal to 1; order: Extra inputs are not permitted"
+    assert repair.startswith(f"That plan failed: {reason}. Return a corrected JSON object only")
+    assert planned["query"].limit == 5 and planned["notes"][1].endswith(reason)
+    assert planned["llm"]["attempts"][0]["error"] == reason
+    # A reply that is not JSON, and one with no usable type, are named as plainly.
+    for text, expected in (("no plan", "Expecting value"), ('{"type": "table"}', "does not match any of the expected tags")):
+        fake = FakeChatModel([ChatResponse(Message.from_text("assistant", text)), right])
+        with ai.use(ai.Services(chat=fake)):
+            planned = plan_question("five licenses", store.published_model(), DOMAIN, prefer_llm=True)
+        assert expected in planned["llm"]["attempts"][0]["error"] and "\n" not in planned["llm"]["attempts"][0]["error"]
+
+
 def test_developers_and_reviewers_can_choose_the_rules_planner():
     http = TestClient(app)
     body = {"domain": DOMAIN, "question": "How many licenses"}

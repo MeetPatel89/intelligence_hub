@@ -17,9 +17,10 @@ measures and fields, structured filters, order and limit.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from types import NoneType
+from typing import Annotated, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field as PField, field_validator
+from pydantic import BaseModel, ConfigDict, Field as PField, ValidationError, field_validator, model_validator
 
 Scalar = str | int | float | bool
 FilterOp = Literal["in", "not_in", "eq", "ne", "gt", "gte", "lt", "lte", "between", "like", "is_null", "not_null"]
@@ -27,6 +28,17 @@ FilterOp = Literal["in", "not_in", "eq", "ne", "gt", "gte", "lt", "lte", "betwee
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def null_means_left_out(cls, data):
+        """A key sent as null is read as left out when its field has a default and null is not one of its
+        values. A model shown a shape tends to write every key of it."""
+        if not isinstance(data, dict):
+            return data
+        fields = cls.model_fields
+        return {key: value for key, value in data.items() if value is not None or key not in fields
+                or fields[key].is_required() or NoneType in get_args(fields[key].annotation)}
 
 
 class Filter(Strict):
@@ -125,8 +137,27 @@ def parse_query(data: dict) -> RowsQuery | MetricQuery | VerifiedCall:
     return _ADAPTER.validate_python(data)
 
 
+def rejection_reason(exc: Exception) -> str:
+    """Why a query was rejected, in one line its author can act on. A query that does not fit the schema names
+    each field at fault; pydantic's own first line gives only a count."""
+    if isinstance(exc, ValidationError):
+        found = exc.errors(include_url=False, include_context=False, include_input=False)
+        lines = []
+        for error in found[:3]:
+            where = [str(part) for part in error["loc"]]
+            if len(where) > 1 and where[0] in ("rows", "metric", "verified"):
+                where = where[1:]  # the query type it was read as
+            lines.append(f"{'.'.join(where)}: {error['msg']}" if where else error["msg"])
+        if len(found) > 3:
+            lines.append(f"and {len(found) - 3} more")
+        return "; ".join(lines)[:500]
+    return str(exc).splitlines()[0][:500] if str(exc).strip() else type(exc).__name__
+
+
 FILTER_TEXT = ('{"field": str, "op": "in"|"not_in"|"eq"|"ne"|"gt"|"gte"|"lt"|"lte"|"between"|"like"|"is_null"|'
                '"not_null", "values": [str|number]}')
+OPTIONAL_RULES = ("Leave out any key the question does not need. limit is optional: a whole number from 1 to "
+                  "50000, 200 when left out.")
 VALUE_RULES = ("Filter values follow the field type: stored codes for coded text, numbers for numeric fields, "
                "true or false for booleans, and ISO dates (YYYY-MM-DD, or YYYY-MM-DD HH:MM:SS) for date fields. "
                "A date on a date-time field means that whole day. between takes [low, high], both included. "
@@ -140,7 +171,7 @@ def schema_text(metrics: bool = True) -> str:
             '"include": [{"relationship": str, "columns": [str], "where": [filter]}], '
             '"count": null | {"group_by": [str]}, "order_by": [{"by": str, "desc": bool}], "limit": int}')
     if not metrics:
-        return f"{rows}. {VALUE_RULES}"
+        return f"{rows}. {OPTIONAL_RULES} {VALUE_RULES}"
     metric = ('{"type": "metric", "metrics": [str], "dimensions": [str | {"field": str, "grain": "day"|"week"|'
               '"month"|"quarter"|"year"}], "filters": [filter], "related": [...], "order_by": [...], "limit": int}')
-    return f"{rows} or {metric}. {VALUE_RULES}"
+    return f"{rows} or {metric}. {OPTIONAL_RULES} {VALUE_RULES}"

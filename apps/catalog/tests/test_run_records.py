@@ -122,17 +122,25 @@ def test_an_answer_records_retrieval_each_plan_attempt_and_the_sql():
     assert [c["request"].json_output for c in calls] == [True, True] and len(calls[1]["request"].messages) == 4
 
 
-def test_a_rejected_plan_keeps_the_whole_reason_while_the_model_is_told_its_first_line():
-    # What a live model returned: every key present, the unused limit as null.
-    fake = FakeChatModel([plan({"type": "rows", "dataset": "licenses", "count": {}, "limit": None}),
+def test_a_rejected_plan_keeps_the_whole_reason_while_the_model_is_told_the_field_at_fault():
+    fake = FakeChatModel([plan({"type": "rows", "dataset": "licenses", "count": {}, "limit": 0}),
                           plan({"type": "rows", "dataset": "licenses", "count": {}})])
     answer, trace = recorded_ask(fake)
     rejected = next(s for s in trace.spans if s["name"] == "Plan rejected")
     first, *rest = rejected["data"]["error"].splitlines()
-    assert "rows.limit" in rest[0] and "valid integer" in rest[1]
+    assert "1 validation error" in first and "rows.limit" in rest[0] and "greater than or equal to 1" in rest[1]
     assert trace.spans[-1]["name"] == "Run SQL" and answer["planner"] == "llm"
     told = next(s for s in trace.spans if s["name"] == "Plan")["data"]["planner"]["llm"]["attempts"][0]["error"]
-    assert told == first and "\n" not in told
+    assert told == "limit: Input should be greater than or equal to 1"
+    assert answer["notes"][1] == "The first plan was corrected after this error: " + told
+
+
+def test_a_plan_with_a_null_limit_needs_no_second_model_call():
+    # What a live model returned: every key present, the unused limit as null.
+    fake = FakeChatModel([plan({"type": "rows", "dataset": "licenses", "count": {}, "limit": None})])
+    answer, trace = recorded_ask(fake)
+    names = [s["name"] for s in trace.spans]
+    assert names.count("Model call") == 1 and "Plan rejected" not in names and answer["row_count"] == 1
 
 
 def test_a_fallback_to_the_rules_planner_records_why():
