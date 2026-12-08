@@ -7,6 +7,8 @@ const developer = { "X-User": "j.doe", "X-Role": "developer" };
 const shots = process.env.SHOTS; // set to a directory to keep screenshots of the run pages
 // A recorded assistant turn with three model calls, four tool calls (one refused) and a proposal.
 const recorded = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/assistant-run.json", import.meta.url)), "utf8"));
+// A recorded Knowledge Studio interpretation of one query of two: one observation kept, one discarded.
+const interpreted = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/studio-run.json", import.meta.url)), "utf8"));
 
 async function json(response: APIResponse) {
   expect(response.ok(), await response.text()).toBeTruthy();
@@ -27,7 +29,8 @@ test("developers open the run behind an answer and an assistant reply, and find 
   const domain = "run_review";
   const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Run review" } }));
   await json(await request.post("/api/edit", { headers: developer,
-    data: { kind: "domain", cs_id: cs, element_id: domain, after: { name: domain, label: "Run review" } } }));
+    data: { kind: "domain", cs_id: cs, element_id: domain,
+      after: { name: domain, label: "Run review", ai_context: { examples: ["producer licenses"] } } } }));
   await json(await request.post("/api/technical/publish", { headers: developer, data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
   await page.addInitScript(({ cs, domain }) => {
     localStorage.setItem("local.csId", cs);
@@ -51,7 +54,30 @@ test("developers open the run behind an answer and an assistant reply, and find 
   await expect(main.locator(".run-meta")).toContainText("Answering agent");
   await expect(main.getByRole("heading", { name: "Output" })).toBeVisible();
   await expect(main.locator("pre.sql")).toContainText(/select/i);
+  // The rows the person was shown are kept with the run, a page at a time.
+  const result = main.getByRole("table", { name: "Result" });
+  await expect(main.getByRole("heading", { name: "Result", exact: true })).toBeVisible();
+  const asked = await json(await request.get(`/api/runs/${page.url().split("/").pop()}`, { headers: developer }));
+  const kept: unknown[][] = asked.content[asked.meta.output.rows.$json];
+  expect(kept.length).toBe(asked.meta.output.row_count);
+  await expect(result.locator("tbody tr")).toHaveCount(kept.length);
+  await expect(result.locator("tbody tr").first()).toContainText(String(kept[0][0]));
+  await expect(main.getByRole("button", { name: "Copy result" })).toBeVisible();
   await readable(page, "run-overview");
+  // A long result pages, and a run that kept only its leading rows says so.
+  const long = Array.from({ length: 120 }, (_, index) => [`row ${index + 1}`, ...kept[index % kept.length].slice(1)]);
+  await page.route(`**/api/runs/${asked.id}`, route => route.fulfill({ json: { ...asked,
+    content: { ...asked.content, [asked.meta.output.rows.$json]: long },
+    meta: { ...asked.meta, output: { ...asked.meta.output, row_count: 500, rows_kept: 120 } } } }));
+  await main.getByRole("button", { name: "Refresh" }).click();
+  await expect(main).toContainText("The first 120 of 500 rows were kept with this run.");
+  await expect(result.locator("tbody tr")).toHaveCount(50);
+  await main.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(main).toContainText("51–100 of 120");
+  await expect(result.locator("tbody tr").first()).toContainText("row 51");
+  await page.unroute(`**/api/runs/${asked.id}`);
+  await main.getByRole("button", { name: "Refresh" }).click();
+  await expect(result.locator("tbody tr")).toHaveCount(kept.length);
 
   // Every step is listed, and the selected one shows what it ran.
   await main.getByRole("link", { name: /^Timeline/ }).click();
@@ -161,6 +187,82 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await main.getByRole("link", { name: /^Timeline/ }).click();
   await expect(steps.getByRole("link")).toHaveCount(9);
   await readable(page, "run-not-captured");
+  expect(errors).toEqual([]);
+});
+
+test("a question the catalog cannot answer is declined with questions it can, and recorded as unanswered", async ({ page, request }) => {
+  const domain = "decline_review";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Decline review" } }));
+  await json(await request.post("/api/edit", { headers: developer,
+    data: { kind: "domain", cs_id: cs, element_id: domain,
+      after: { name: domain, label: "Decline review", ai_context: { examples: ["producer licenses"] } } } }));
+  await json(await request.post("/api/technical/publish", { headers: developer, data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+  const main = page.getByRole("main");
+  await page.goto("/#/verify");
+  await page.getByLabel("Planner").selectOption("rules");
+  const bar = page.locator("form.question-bar");
+  await bar.getByLabel("Business question").fill("What is the weather in Paris tomorrow?");
+  await bar.getByRole("button", { name: "Ask" }).click();
+  await expect(main.getByRole("alert")).toContainText("Nothing in the question matches the Decline review catalog.");
+  await expect(main.getByRole("heading", { name: /^Result:/ })).toHaveCount(0);
+  const offered = main.getByRole("region", { name: "Questions this catalog answers" });
+  await expect(offered.getByRole("button", { name: "producer licenses" })).toBeVisible();
+  await readable(page, "verify-declined");
+  // An offered question is asked as the next turn.
+  await offered.getByRole("button", { name: "producer licenses" }).click();
+  await expect(main.getByRole("heading", { name: /^Result:/ })).toBeVisible();
+  await main.getByRole("link", { name: "Inspect run" }).first().click();
+  await expect(main.locator(".run-meta")).toContainText("Unanswered");
+  await expect(main).toContainText("Nothing in the catalog answers the question");
+  await main.getByRole("link", { name: /^Timeline/ }).click();
+  await expect(main.getByRole("list", { name: "Steps" })).toContainText("Declined");
+});
+
+test("a Knowledge Studio run shows the query, what the model proposed and what was discarded", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route(`**/api/runs/${interpreted.id}`, route => route.fulfill({ json: interpreted }));
+  const main = page.getByRole("main");
+  await page.goto(`/#/runs/${interpreted.id}`);
+  await expect(main.getByRole("heading", { level: 1, name: "List the Georgia license numbers" })).toBeVisible();
+  await expect(main.locator(".run-meta")).toContainText("Knowledge Studio");
+  const session = main.getByRole("navigation", { name: "Knowledge Studio session" });
+  await expect(session).toContainText("Run 1 of 2 in this Knowledge Studio session");
+  await expect(session.getByRole("link", { name: "Open the session" })).toHaveAttribute("href", `#/studio/${interpreted.session_id}`);
+  await expect(session.getByRole("link", { name: "All runs" })).toHaveAttribute("href", `#/runs?session=${interpreted.session_id}`);
+  await expect(main.locator("pre.sql")).toContainText("LIC_JURIS_ID_C = 'GA'");
+  await expect(main).toContainText("Interpret a query");
+  await expect(main).toContainText("inferred partial");
+  await expect(main.locator(".run-observation")).toHaveCount(1);
+  await expect(main.locator(".run-observation")).toContainText("A license issued by the state of Georgia.");
+  await expect(main).toContainText("Unknown target contract");
+  await expect(main).toContainText("Background task");
+  await readable(page, "studio-run-overview");
+
+  await main.getByRole("link", { name: /^Timeline/ }).click();
+  const steps = main.getByRole("list", { name: "Steps" });
+  for (const step of ["Analyze SQL", "Find approved definitions", "Interpret query", "Observation discarded", "Find similar concepts"])
+    await expect(steps).toContainText(step);
+  await steps.getByRole("link", { name: /Observation discarded/ }).click();
+  const detail = main.getByRole("region", { name: "Selected step" });
+  await expect(detail).toContainText("Issuing state");
+  await expect(detail).toContainText("Unknown target contract");
+  await steps.getByRole("link", { name: /Interpret query/ }).click();
+  await expect(detail).toContainText("Messages sent (2)");
+  await readable(page, "studio-run-timeline");
+  await main.getByRole("link", { name: "Prompt" }).click();
+  await expect(main.getByRole("heading", { name: "System prompt" })).toBeVisible();
+  await expect(main).toContainText("tentative business interpretations");
+
+  // The list offers Knowledge Studio among the agents and names a Studio session filter for what it is.
+  await page.goto(`/#/runs?session=${interpreted.session_id}`);
+  await expect(main).toContainText("One Knowledge Studio session");
+  await main.getByLabel("Agent", { exact: true }).selectOption("studio");
+  await expect(page).toHaveURL(/agent=studio/);
   expect(errors).toEqual([]);
 });
 
