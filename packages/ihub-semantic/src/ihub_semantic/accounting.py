@@ -281,12 +281,12 @@ _active = ContextVar[TokenAccountant | None]("model_usage_run", default=None)
 
 
 @contextmanager
-def run(feature, *, author=None, domain=None, run_id=None):
+def run(feature, *, author=None, domain=None, run_id=None, limits=None):
     active = _active.get()
     if active is not None:
         yield active
         return
-    accountant = TokenAccountant(feature, author=author, domain=domain, run_id=run_id)
+    accountant = TokenAccountant(feature, author=author, domain=domain, run_id=run_id, limits=limits)
     token = _active.set(accountant)
     seconds = accountant.limits.max_seconds
     deadline_token = run_deadline.set(accountant.started + seconds if seconds is not None else run_deadline.get())

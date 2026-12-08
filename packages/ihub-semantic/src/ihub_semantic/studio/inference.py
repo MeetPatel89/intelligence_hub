@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import Field, ValidationError
 from ihub_core import ChatRequest, ContextLengthError, Message
 
-from .. import accounting, ai
+from .. import accounting, ai, runlog, tracing
 from ..budgets import BudgetStop
 from .contracts import Contract
 
@@ -58,11 +58,13 @@ def infer(item, analysis, metadata, context, approved, history, targets):
                "ast": analysis.ast, "source_assets": analysis.tables, "metadata": metadata, "scope": context["scope"],
                "documentation": context["documentation"], "approved_definitions": approved, "prior_decisions": history, "candidate_contracts": targets}
     content = json.dumps(payload, ensure_ascii=False)
+    reply = None
     try:
         request = ChatRequest((Message.from_text("system", system), Message.from_text("user", content)), json_output=True)
-        with accounting.run("studio") as meter:
+        with accounting.run("studio") as meter, tracing.span("Interpret query", kind="model"):
             response = meter.complete(request)
-        result = Observations.model_validate_json(response.message.text)
+        reply = response.message.text
+        result = Observations.model_validate_json(reply)
         # inspect_query already rejected case ambiguous metadata. Resolve citations
         # against the bound physical names using the same identifier comparison.
         assets = {name.casefold(): name for name in analysis.tables}
@@ -71,6 +73,8 @@ def infer(item, analysis, metadata, context, approved, history, targets):
             reason = bind_observation(obs, assets, len(analysis.ast), targets)
             if reason:
                 rejected.append(reason)
+                tracing.add_step("Observation discarded", status="error",
+                                 data={"output": obs.model_dump_json(), "error": reason})
             else:
                 observations.append(obs.model_dump())
         status = "inferred" if not rejected else "inferred_partial" if observations else "inference_failed"
@@ -78,11 +82,17 @@ def infer(item, analysis, metadata, context, approved, history, targets):
         return {"status": status, "diagnostic": detail, "model": service.model_id, "usage_run_id": meter.run_id,
                 "observations": observations, "input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens}
     except BudgetStop as exc:
+        runlog.fail(exc)
         return {"status": f"{exc.reason}_limit", "observations": []}
-    except ContextLengthError:
+    except ContextLengthError as exc:
+        runlog.fail(exc)
         return {"status": "context_limit", "observations": []}
-    except ValidationError:
+    except ValidationError as exc:
+        # The run keeps the reply and why it did not fit. The session is told only that it did not.
+        tracing.add_step("Reply rejected", status="error", data={"output": reply, "error": str(exc).strip()[:2000]})
+        runlog.fail(exc)
         reason = "The model response did not match the observation schema."
     except Exception as exc:
+        runlog.fail(exc)
         reason = f"Interpretation call failed ({type(exc).__name__})."
     return {"status": "inference_failed", "diagnostic": reason, "observations": []}

@@ -1,4 +1,4 @@
-"""Read the recorded runs of the modeling assistant and the answering agent.
+"""Read the recorded runs of the modeling assistant, the answering agent and Knowledge Studio.
 
 Runs are written by `ihub_semantic.runlog` and read here by developers and reviewers, who see everyone's runs.
 Nothing here changes a run. Content leaves a run only through retention (`IHUB_RUN_RETENTION_DAYS`).
@@ -25,7 +25,7 @@ Status = Literal["running", "ok", "unanswered", "error", "stopped", "limit", "in
 
 
 @router.get("")
-def list_runs(agent: Literal["assistant", "answering"] | None = None,
+def list_runs(agent: Literal["assistant", "answering", "studio"] | None = None,
               status: Status | None = Query(default=None, description="`failed` is error, limit or interrupted."),
               author: str | None = Query(default=None, max_length=180),
               q: str | None = Query(default=None, max_length=200, description="Text in the question or message."),

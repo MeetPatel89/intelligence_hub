@@ -13,7 +13,7 @@ import time
 from sqlalchemy.exc import DBAPIError
 from sqlglot import exp
 
-from .. import store
+from .. import store, tracing
 from ..compiler import PlanError, bind_parameters, compile_semantic, literal_sql
 from ..model import field_column
 from ..semantic_query import parse_query
@@ -72,8 +72,13 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
             render = source.render_reviewed if reviewed_sql else source.render
             native, bound = render(sql, args, dialect)
             source.prepare_read(conn, max(0.001, deadline - time.monotonic()))
+            began = time.perf_counter()
             cursor = conn.exec_driver_sql(native, bound)
-            return list(cursor.keys()), cursor.fetchmany(limit + 1)
+            rows = cursor.fetchmany(limit + 1)
+            # These statements share one read transaction, so they do not pass through `Source.query`.
+            tracing.add_sql(native, bound, rows=min(len(rows), limit), truncated=len(rows) > limit,
+                            duration_ms=round((time.perf_counter() - began) * 1000, 2))
+            return list(cursor.keys()), rows
 
         results = []
         for role, sql, args, dialect, reviewed_sql in checks:

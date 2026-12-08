@@ -87,7 +87,7 @@ def launch(sid, revision, task, actor, tasks):
     services = ai.current()
     def worker():
         with ai.use(services):
-            workflow.work(sid, token, task, actor["name"])
+            workflow.work(sid, token, task, actor["name"], actor["role"])
     tasks.add_task(worker)
     return workflow.summary(db.session(sid))
 

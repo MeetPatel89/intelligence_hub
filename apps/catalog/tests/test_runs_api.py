@@ -41,7 +41,7 @@ def test_runs_are_listed_filtered_and_totalled_for_observers():
     assert (total(status="unanswered"), total(status="failed"), total(agent="assistant"), total(period="1h")) == (1, 0, 0, 3)
     assert [r["id"] for r in http.get("/api/runs", params={"status": "unanswered"}).json()["runs"]] == [refused["run_id"]]
     assert len(http.get("/api/runs", params={"limit": 2, "offset": 2}).json()["runs"]) == 1
-    for params in ({"status": "nope"}, {"period": "year"}, {"limit": 0}, {"limit": 500}, {"agent": "studio"}):
+    for params in ({"status": "nope"}, {"period": "year"}, {"limit": 0}, {"limit": 500}, {"agent": "indexing"}):
         assert http.get("/api/runs", params=params).status_code == 422
 
 
@@ -55,6 +55,7 @@ def test_a_run_opens_with_its_document_content_conversation_and_feedback():
     run = http.get(f"/api/runs/{answer['run_id']}", headers=REVIEWER).json()
     assert (run["id"], run["agent"], run["status"], run["title"]) == (answer["run_id"], "answering", "ok", "How many licenses")
     assert run["content"][run["meta"]["output"]["sql"]["$text"]] == answer["sql"]
+    assert run["content"][run["meta"]["output"]["rows"]["$json"]] == answer["rows"]
     assert [s["id"] for s in run["session"]] == [answer["run_id"], later["run_id"]]
     assert run["feedback"] == {"proposals": [], "questions": [], "corrections": [{
         "id": report["id"], "reported_by": "m.chen", "category": "wrong_filter", "observed": "Counts ended licenses",

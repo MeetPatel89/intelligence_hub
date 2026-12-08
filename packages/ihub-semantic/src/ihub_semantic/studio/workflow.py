@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from contextvars import copy_context
+from dataclasses import replace
 import json
 import uuid
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlglot.errors import SqlglotError
 
-from .. import accounting, ai, config, refs, store
-from ..budgets import BudgetStop
+from .. import accounting, ai, config, refs, runlog, store, tracing
+from ..budgets import BudgetStop, RunBudget
 from ..db import catalog_conn, catalog_transaction
 from ..models import normalize
 from ..retrieval import documents, search
@@ -263,29 +265,38 @@ def analyze_item(s, item, source, metadata, model, token):
     span = ai.current().telemetry.start_call("studio.analyze_query", "sqlglot", input={
         "session": s["id"], "artifact": item["artifact"]})
     try:
-        analysis = inspect_query(item["sql"], item["dialect"], source, metadata)
-        selected = [t for t in metadata if t["name"].casefold() in {a.casefold() for a in analysis.tables}]
+        with tracing.span("Analyze SQL") as step:
+            analysis = inspect_query(item["sql"], item["dialect"], source, metadata)
+            selected = [t for t in metadata if t["name"].casefold() in {a.casefold() for a in analysis.tables}]
+            step.update(tables=len(analysis.tables), problems=len(analysis.errors))
+            tracing.attach(tables=analysis.tables, problems=analysis.errors)
         approved, history, targets = [], [], {}
         if s["context"]["infer"] and ai.current().chat:
-            candidates = Candidates(model.copy(), s["domain"])
-            lower(candidates, analysis, item["sql"], item["questions"][0], selected)
-            targets = {r: refs.body_of(candidates.model, r) for r in sorted(candidates.used)}
-            hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "concept", "metric"],
-                          limit=6, tables=[])["hits"]
-            approved = [{"ref": h["ref"], "summary": h["summary"]} for h in hits]
-            for h in hits:
-                history.extend({"element": h["ref"], "text": d["text"][:400]} for d in store.list_decisions(h["ref"])[:2])
+            with tracing.span("Find approved definitions") as step:
+                candidates = Candidates(model.copy(), s["domain"])
+                lower(candidates, analysis, item["sql"], item["questions"][0], selected)
+                targets = {r: refs.body_of(candidates.model, r) for r in sorted(candidates.used)}
+                hits = search(model, item["questions"][0], domain=s["domain"], kinds=["dataset", "concept", "metric"],
+                              limit=6, tables=[])["hits"]
+                approved = [{"ref": h["ref"], "summary": h["summary"]} for h in hits]
+                for h in hits:
+                    history.extend({"element": h["ref"], "text": d["text"][:400]} for d in store.list_decisions(h["ref"])[:2])
+                step.update(definitions=len(approved), decisions=len(history), contracts=len(targets))
         inferred = infer(item, analysis, selected, s["context"], approved, history, targets)
-        for obs in inferred["observations"]:
-            if obs["candidate"] in ("concept", "property"):
-                hits = search(model, obs["label"] + " " + obs["meaning"], domain=s["domain"], kinds=["concept"],
-                              limit=4, tables=[])["hits"]
-                obs["similar"] = [h["ref"] for h in hits]
+        named = [obs for obs in inferred["observations"] if obs["candidate"] in ("concept", "property")]
+        if named:
+            with tracing.span("Find similar concepts") as step:
+                for obs in named:
+                    hits = search(model, obs["label"] + " " + obs["meaning"], domain=s["domain"], kinds=["concept"],
+                                  limit=4, tables=[])["hits"]
+                    obs["similar"] = [h["ref"] for h in hits]
+                step.update(observations=len(named))
         inferred["attempts"] = (item["inference"] or {}).get("attempts", 0) + 1
         span.finish(output={"coverage": not analysis.errors, "inference": inferred["status"]})
         return item["artifact"], analysis.model_dump(), selected, inferred
     except BudgetStop as exc:
         # Retrieval may reach the artifact budget before inference. Keep the verified SQL analysis.
+        runlog.fail(exc)
         inferred = {"status": f"{exc.reason}_limit", "observations": [],
                     "attempts": (item["inference"] or {}).get("attempts", 0) + 1}
         span.finish(output={"coverage": not analysis.errors, "inference": inferred["status"]})
@@ -335,7 +346,18 @@ def consolidate(sid, token, actor):
                   run_token=None, attempts=0)
 
 
-def analyze(sid, token, actor):
+def interpretation_status(status: str) -> str:
+    """How a query's interpretation ended, as the status of its recorded run."""
+    if status in ("inferred", "inferred_partial"):
+        return "ok"
+    if status == "inference_failed":
+        return "error"
+    if status.endswith("_limit"):
+        return "stopped" if status == "stopped_limit" else "limit"
+    return "unanswered"  # the SQL could not be bound, or the model cannot return JSON
+
+
+def analyze(sid, token, actor, role=None):
     s = db.session(sid)
     pending = [i for i in db.items(sid) if i["analysis"] is None or
                (i["inference"]["status"] == "inference_failed" and i["inference"].get("attempts", 1) < 3)]
@@ -348,12 +370,27 @@ def analyze(sid, token, actor):
     source = active_source()
     metadata = source.metadata(names)
     model = drafts.authoring_base(s)
+    interpreting = bool(s["context"]["infer"] and ai.current().chat)
+
     def analyze_artifact(item):
-        # Each independent query is one reasoning task, including its retrieval calls.
-        with accounting.run("studio", author=actor, domain=s["domain"]) as meter:
+        # Each independent query is one reasoning task, including its retrieval calls. With interpretation on
+        # it is also one recorded run: each runs in its own thread and context, so each has its own trace.
+        with accounting.run("studio", author=actor, domain=s["domain"]) as meter, ExitStack() as stack:
+            run = stack.enter_context(runlog.record(
+                "studio", meter, user={"name": actor, "role": role}, domain=s["domain"], cs_id=s["cs_id"], session=sid,
+                transport="background", input={"task": "interpret", "text": item["questions"][0],
+                                               "also_asked": item["questions"][1:], "sql": item["sql"],
+                                               "dialect": item["dialect"], "artifact": item["artifact"]})) if interpreting else None
             aid, analysis, selected, inference = analyze_item(s, item, source, metadata, model, token)
             if meter.calls:
                 inference["usage_run_id"] = meter.run_id
+            if run is not None:
+                discarded = sum(step["name"] == "Observation discarded" for step in run.trace.spans)
+                run.finish(interpretation_status(inference["status"]),
+                           {"status": inference["status"], "diagnostic": inference.get("diagnostic"),
+                            "observations": inference["observations"]},
+                           outcome=inference["status"], kept=len(inference["observations"]), discarded=discarded,
+                           attempt=inference["attempts"])
             return aid, analysis, selected, inference
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -450,7 +487,16 @@ def stage_findings(sid, body: db.StageInput, actor):
     return details(sid)
 
 
+def report_passed(r: dict) -> bool:
+    """Whether one verified query came through validation."""
+    return ((r["mode"] == "evidence_only" or (r["structural"] == "passed" and r["reference"] == "passed"))
+            and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") not in ("failed", "inconclusive")
+            and all(v == "passed" for v in r.get("group_tests", {}).values())
+            and all(case["passed"] for case in r["holdouts"]))
+
+
 def validate_session(sid, token, actor):
+    """Validate the staged draft and return the report."""
     with catalog_transaction():
         check_token(sid, token)
         s = db.session(sid)
@@ -474,14 +520,18 @@ def validate_session(sid, token, actor):
     source = active_source()
     scoped = {f["ref"][8:] for f in findings if f["type"] == "dataset"}
     physical_names = {ds["source"].split(".")[-1] for ds in model.datasets()}
-    structural = validate_structure(model, source.metadata(physical_names))
-    profiling = validate_data(model, None if shared else scoped)
-    try:
-        profiles = profile_rules(model, findings, source)
-    except (ValueError, SQLAlchemyError):
-        profiles = []
-        profiling.append({"element": s["id"], "level": "error", "message": "Source profiling could not complete within the configured permissions and limits."})
-    regression = [r for r in impact(store.published_model(), model) if r["after"] and not r["after"]["passed"]]
+    with tracing.span("Check the draft against the source") as step:
+        structural = validate_structure(model, source.metadata(physical_names))
+        profiling = validate_data(model, None if shared else scoped)
+        try:
+            profiles = profile_rules(model, findings, source)
+        except (ValueError, SQLAlchemyError):
+            profiles = []
+            profiling.append({"element": s["id"], "level": "error", "message": "Source profiling could not complete within the configured permissions and limits."})
+        step.update(problems=sum(i["level"] == "error" for i in structural + profiling), profiles=len(profiles))
+    with tracing.span("Run regression tests") as step:
+        regression = [r for r in impact(store.published_model(), model) if r["after"] and not r["after"]["passed"]]
+        step.update(failed=len(regression))
     reports = []
     queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "verified_query"
                and (not shared or f["ref"] in selection.staged)]
@@ -493,36 +543,38 @@ def validate_session(sid, token, actor):
         if not item or (q["dialect"], q["connection"]) != (item["dialect"], item["connection"]) or (
                 not q["parameters"] and q["sql"] != item["sql"]):
             raise Stale("The query input changed. Import and analyze the new SQL before validation.")
-        names = set(item["analysis"]["tables"])
-        meta = source.metadata(names)
-        mode = query_mode(q)
-        try:
-            if mode != "evidence_only":
-                current = inspect_query(item["sql"], q["dialect"], source, meta)
-                if current.errors or current.restrictions or schema_signature(meta) != schema_signature(item["metadata"]):
-                    raise ValueError("Source bindings changed. Analyze the query again.")
-            report = verify(q, model, source, expected=item["expected"], reference=item["sql"])
-            if mode == "evidence_only" and (item["analysis"]["errors"] or item["analysis"]["restrictions"]):
-                report.update(structural="unsupported", limitation=" ".join(item["analysis"]["errors"] + item["analysis"]["restrictions"]))
-        except (ValueError, SQLAlchemyError, SqlglotError) as exc:
-            message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, SQLAlchemyError) else "Source comparison could not complete on a consistent read"
-            report = {"query": q["name"], "mode": mode, "structural": "failed",
-                      "reference": "inconclusive", "equivalence": "inconclusive", "limitation": message[:300]}
-        if mode != "evidence_only" and report["reference"] == "passed" and report["equivalence"] in ("passed", "not_applicable"):
-            # No timestamp: an approval covers the exact draft, so validating again must not change it.
-            q.update(status="verified", result_columns=report["columns"], verified_by=actor)
-        report["holdouts"] = []
-        for case in item["holdouts"] or []:
-            route = select_recipe(case["question"], model, s["domain"])
-            outcome = "clarify" if route.clarification or route.suggestions else "select" if route.query and route.query["name"] == q["name"] else "other"
-            report["holdouts"].append({**case, "outcome": outcome, "passed": case["expect"] == outcome})
-        report["schema_hash"] = schema_signature(meta)
-        reports.append(report)
+        with tracing.span("Check a verified query", shown=q["name"]) as step:
+            names = set(item["analysis"]["tables"])
+            meta = source.metadata(names)
+            mode = query_mode(q)
+            try:
+                if mode != "evidence_only":
+                    current = inspect_query(item["sql"], q["dialect"], source, meta)
+                    if current.errors or current.restrictions or schema_signature(meta) != schema_signature(item["metadata"]):
+                        raise ValueError("Source bindings changed. Analyze the query again.")
+                report = verify(q, model, source, expected=item["expected"], reference=item["sql"])
+                if mode == "evidence_only" and (item["analysis"]["errors"] or item["analysis"]["restrictions"]):
+                    report.update(structural="unsupported", limitation=" ".join(item["analysis"]["errors"] + item["analysis"]["restrictions"]))
+            except (ValueError, SQLAlchemyError, SqlglotError) as exc:
+                message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, SQLAlchemyError) else "Source comparison could not complete on a consistent read"
+                report = {"query": q["name"], "mode": mode, "structural": "failed",
+                          "reference": "inconclusive", "equivalence": "inconclusive", "limitation": message[:300]}
+            if mode != "evidence_only" and report["reference"] == "passed" and report["equivalence"] in ("passed", "not_applicable"):
+                # No timestamp: an approval covers the exact draft, so validating again must not change it.
+                q.update(status="verified", result_columns=report["columns"], verified_by=actor)
+            report["holdouts"] = []
+            for case in item["holdouts"] or []:
+                with tracing.span("Route a held-out question") as routed:
+                    route = select_recipe(case["question"], model, s["domain"])
+                    outcome = "clarify" if route.clarification or route.suggestions else "select" if route.query and route.query["name"] == q["name"] else "other"
+                    report["holdouts"].append({**case, "outcome": outcome, "passed": case["expect"] == outcome})
+                    routed.update(outcome=outcome, passed=case["expect"] == outcome)
+                    tracing.attach(question=case["question"], expected=case["expect"])
+            report["schema_hash"] = schema_signature(meta)
+            reports.append(report)
+            step.update(mode=mode, outcome="passed" if report_passed(report) else "failed")
     passed = not regression and not any(i["level"] == "error" for i in structural + profiling) and all(
-        (r["mode"] == "evidence_only" or (r["structural"] == "passed" and r["reference"] == "passed"))
-        and r["equivalence"] in ("passed", "not_applicable") and r.get("business_test") not in ("failed", "inconclusive")
-        and all(v == "passed" for v in r.get("group_tests", {}).values())
-        and all(case["passed"] for case in r["holdouts"]) for r in reports)
+        report_passed(r) for r in reports)
     retrieval_mode = "not_run"
     if passed and queries:
         search_result = search(model, queries[0]["question"], domain=s["domain"], kinds=["verified_query"],
@@ -553,15 +605,37 @@ def validate_session(sid, token, actor):
             cs = stage(db.session(sid), model, findings, actor, base)
         db.update(sid, "validated", actor, {"passed": passed, "changeset": cs}, cs_id=cs, state="ready" if passed else "repair_required",
                   findings=findings, report=results, run_token=None)
+    return results
 
 
-def work(sid, token, task, actor):
+def validate_recorded(sid, token, actor, role=None):
+    """Validate the session as one recorded run: the checks against the source, each verified query and each
+    held-out question are its steps."""
+    s = db.session(sid)
+    # One accountant gathers the searches of the whole validation. It keeps the call limits and drops the
+    # limits on a run's time, tokens and cost, which were never applied across a validation.
+    limits = replace(ai.current().budget or RunBudget.from_env(), max_seconds=None, max_run_tokens=None,
+                     max_cost_micro_usd=None)
+    with accounting.run("studio", author=actor, domain=s["domain"], limits=limits) as meter, \
+            runlog.record("studio", meter, user={"name": actor, "role": role}, domain=s["domain"], cs_id=s["cs_id"],
+                          session=sid, transport="background",
+                          input={"task": "validate", "text": f"Validate {s['title']}"}) as run:
+        results = validate_session(sid, token, actor)
+        run.finish("ok", {"passed": results["passed"], "mode": results["retrieval_mode"],
+                          "queries": [{"name": r["query"], "mode": r["mode"],
+                                       "outcome": "passed" if report_passed(r) else "failed",
+                                       "limitation": r.get("limitation")} for r in results["queries"]],
+                          "regression_failures": len(results["regression_failures"])},
+                   outcome="passed" if results["passed"] else "repair_required", checked=len(results["queries"]))
+
+
+def work(sid, token, task, actor, role=None):
     span = ai.current().telemetry.start_call(f"studio.workflow.{task}", "workflow", input={"session": sid})
     try:
         if task == "analyze":
-            analyze(sid, token, actor)
+            analyze(sid, token, actor, role)
         else:
-            validate_session(sid, token, actor)
+            validate_recorded(sid, token, actor, role)
         span.finish(output={"session": sid})
     except Exception as exc:
         span.finish(error=type(exc).__name__)

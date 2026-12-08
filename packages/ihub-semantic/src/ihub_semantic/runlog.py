@@ -42,10 +42,11 @@ INLINE = frozenset({
     "tier", "trigger", "role", "ref", "id", "call_id", "tool_call_id", "model", "purpose", "title", "label",
     "domain", "change_set", "decision", "datasets", "type", "element", "target", "route", "verified_query",
     "columns", "names", "proposals", "questions", "suggestions", "inputs", "prompt_digest", "use", "finish_reason",
-    "response_id", "served_model", "dimension_id",
+    "response_id", "served_model", "dimension_id", "task", "artifact",
 })
 # Kept whole as one body: their structure belongs to whoever wrote them.
-BODIES = frozenset({"arguments", "result", "params", "parameters", "overrides", "query", "specs", "rows"})
+BODIES = frozenset({"arguments", "result", "params", "parameters", "overrides", "query", "specs", "rows",
+                    "observations"})
 # Already free of text: usage rows, limits and prices.
 RAW = frozenset({"usage", "window", "limits", "prices"})
 _STOPS = {"completed": "ok", "stopped": "stopped", "provider_error": "error"}
@@ -104,6 +105,7 @@ class Run:
         self.error: BaseException | None = None
         self.output: dict = {}
         self.facts: dict = {}
+        self.transport: str | None = None
 
     def fail(self, error: BaseException) -> None:
         """Keep an error the run handled itself."""
@@ -116,6 +118,13 @@ class Run:
 
 
 _recording = ContextVar[Run | None]("run_record", default=None)
+
+
+def fail(error: BaseException) -> None:
+    """Keep, on the run being recorded, an error that the code which met it handled itself."""
+    run = _recording.get()
+    if run is not None:
+        run.fail(error)
 
 
 def status_of(stop_reason: str) -> str:
@@ -153,8 +162,9 @@ def answer_summary(result: dict, keep: int | None = None) -> dict:
 
 @contextmanager
 def record(agent: str, account, *, user: dict, domain: str | None = None, cs_id: str | None = None,
-           session: str | None = None, input: dict | None = None):
-    """Record the run inside the block under the accountant's run ID.
+           session: str | None = None, input: dict | None = None, transport: str | None = None):
+    """Record the run inside the block under the accountant's run ID. `transport` says how the run was
+    started when no request waited on it, such as `background`.
 
     The yielded `Run` takes the outcome (`finish`) and errors the run handled itself (`fail`). An exception
     that leaves the block is recorded and raised again. Inside another recorded run this does nothing: the
@@ -163,6 +173,7 @@ def record(agent: str, account, *, user: dict, domain: str | None = None, cs_id:
         yield Run(None)
         return
     run = Run(account.run_id)
+    run.transport = transport
     capture = ai.current().run_content
     given = dict(input or {})
     text = given.get("text")
@@ -245,13 +256,13 @@ def _step(span: dict, content: Content) -> dict:
     return out
 
 
-def _environment(account) -> dict:
+def _environment(account, transport: str | None = None) -> dict:
     try:
         version = metadata.version("ihub-semantic")
     except metadata.PackageNotFoundError:
         version = None
     profile = account.profile
-    return {"version": version, "transport": "stream" if progress.listening() else "json",
+    return {"version": version, "transport": transport or ("stream" if progress.listening() else "json"),
             "abandoned": progress.cancelled(), "context_window": profile.context_window,
             "limits": json.loads(json.dumps(asdict(account.limits), default=str)),
             "prices": json.loads(json.dumps(asdict(profile.prices), default=str)) if profile.prices else None}
@@ -269,7 +280,7 @@ def _save(run: Run, account, given: dict, capture: bool, domain: str | None, cs_
     usage = {k: v for k, v in summary.items() if k != "calls"}
     meta = {"v": run_store.VERSION, "input": content.seal(given), "output": content.seal(run.output),
             "facts": content.seal(facts), "error": _error(run.error, content) if run.error is not None else None,
-            "steps": steps, "calls": calls, "usage": usage, "environment": _environment(account)}
+            "steps": steps, "calls": calls, "usage": usage, "environment": _environment(account, run.transport)}
     chat = next((c["usage"].get("model") for c in calls if c["operation"] == "chat"), None)
     provider = summary["provider_usage"]
     run_store.finish(run.id, {
