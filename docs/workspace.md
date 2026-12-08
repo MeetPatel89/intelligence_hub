@@ -199,7 +199,7 @@ The authoring database is `catalog.db` under the selected profile's data
 directory. Recorded agent runs are in `runs.db` beside it, apart from the
 catalog so that prompts and tool results stay out of the authoring database.
 `IHUB_CAPTURE_CONTENT` and `IHUB_RUN_RETENTION_DAYS` decide what a run keeps
-and for how long. [Agent runs](../apps/catalog/README.md#agent-runs)
+and for how long, and `IHUB_RUN_RESULT_ROWS` how many rows of an answer. [Agent runs](../apps/catalog/README.md#agent-runs)
 Licensing retains its original unsuffixed data path. The local
 ClinVar and licensing sources have separate SQLite files. The blank Azure
 profile stores authoring history locally and queries its configured database.

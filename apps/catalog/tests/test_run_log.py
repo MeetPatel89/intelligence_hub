@@ -162,7 +162,7 @@ def test_storing_a_run_never_fails_the_run(monkeypatch):
     assert out["reply"] == REPLY and run_store.get(out["run_id"]) is None
 
 
-def test_answers_carry_their_run_and_are_stored_without_rows():
+def test_answers_carry_their_run_and_are_stored_with_what_they_returned():
     http = TestClient(app)
     answer = http.post("/api/ask", json={"domain": DOMAIN, "question": "How many licenses", "session": "verify-1"},
                        headers={"X-User": "m.chen", "X-Role": "viewer"}).json()
@@ -173,7 +173,8 @@ def test_answers_carry_their_run_and_are_stored_without_rows():
     meta = run["meta"]
     assert (meta["input"]["planner"], meta["input"]["target"], meta["output"]["planner"]) == ("auto", "published", "rules")
     assert text_of(run, meta["output"]["sql"]) == answer["sql"] and meta["output"]["row_count"] == answer["row_count"]
-    assert "rows" not in meta["output"] and meta["output"]["routing"]["chosen"] == "dataset:licenses"
+    assert run["content"][meta["output"]["rows"]["$json"]] == answer["rows"]
+    assert meta["output"]["routing"]["chosen"] == "dataset:licenses"
     names = [s["name"] for s in meta["steps"]]
     assert names[0] == "Match verified queries" and names[-2:] == ["Compile", "Run SQL"]
     statement = meta["steps"][-1]["data"]["statements"][0]
@@ -189,6 +190,46 @@ def test_answers_carry_their_run_and_are_stored_without_rows():
     traced = http.post("/api/ask", json={"domain": DOMAIN, "question": "How many licenses", "trace": True}).json()
     assert [s["name"] for s in traced["trace"]["spans"]] == names and "data" not in traced["trace"]["spans"][-1]
     assert http.post("/api/ask", json={"question": "x", "session": "not a valid id"}).status_code == 422
+
+
+def asked(**services):
+    body = {"domain": DOMAIN, "question": "Terminated licenses in Pennsylvania", "planner": "rules"}
+    with ai.use(ai.Services(**services)):
+        answer = TestClient(app).post("/api/ask", json=body).json()
+    return answer, run_store.get(answer["run_id"])
+
+
+def test_an_answer_keeps_the_rows_the_person_saw_as_content_under_the_row_setting():
+    answer, run = asked()
+    output, cell = run["meta"]["output"], str(answer["rows"][0][0])
+    assert answer["row_count"] > 2 and output["rows_kept"] == output["row_count"] == answer["row_count"]
+    assert run["content"][output["rows"]["$json"]] == answer["rows"] and cell not in json.dumps(run["meta"])
+
+    answer, run = asked(run_result_rows=2)
+    output = run["meta"]["output"]
+    assert (output["rows_kept"], output["row_count"]) == (2, answer["row_count"]) and len(answer["rows"]) > 2
+    assert run["content"][output["rows"]["$json"]] == answer["rows"][:2]
+
+    answer, run = asked(run_result_rows=0)
+    assert "rows" not in run["meta"]["output"] and run["meta"]["output"]["rows_kept"] == 0
+    assert cell not in json.dumps(run["content"]) and answer["rows"]
+
+    answer, run = asked(run_content=False)
+    output = run["meta"]["output"]
+    assert run["content"] is None and output["rows_kept"] == answer["row_count"] and output["rows"]["bytes"] > 2
+    assert cell not in json.dumps(run["meta"])
+
+
+def test_a_result_too_large_to_keep_whole_keeps_its_leading_rows_as_a_table(monkeypatch):
+    monkeypatch.setattr(runlog, "ROWS_LIMIT", 100)
+    rows = [[n, "x" * 30] for n in range(10)]
+    summary = runlog.answer_summary({"rows": rows, "row_count": 10, "columns": ["n", "text"]})
+    assert summary["rows_kept"] == 2 and summary["rows"] == rows[:2]
+    content = runlog.Content(True)
+    sealed = content.seal(summary)
+    assert content.bodies[sealed["rows"]["$json"]] == rows[:2] and sealed["rows_kept"] == 2
+    # An answer without a result, such as a refusal, says nothing about rows.
+    assert "rows_kept" not in runlog.answer_summary({"error": "No such dataset"})
 
 
 def test_listing_filters_runs_and_totals_them():
@@ -243,8 +284,19 @@ def test_retention_is_a_number_of_days_or_never_and_a_mistyped_setting_stops_sta
             Settings.from_env({key: value})
 
 
+def test_kept_result_rows_are_all_or_a_whole_number_and_a_mistyped_setting_stops_startup():
+    assert Settings.from_env({}).run_result_rows is None and Settings.from_env({"IHUB_RUN_RESULT_ROWS": " "}).run_result_rows is None
+    assert Settings.from_env({"IHUB_RUN_RESULT_ROWS": " 50 "}).run_result_rows == 50
+    assert Settings.from_env({"IHUB_RUN_RESULT_ROWS": "0"}).run_result_rows == 0
+    for value in ("all", "-1", "1.5"):
+        with pytest.raises(ValueError, match="IHUB_RUN_RESULT_ROWS"):
+            Settings.from_env({"IHUB_RUN_RESULT_ROWS": value})
+
+
 def test_status_says_what_is_captured_and_for_how_long():
     http = TestClient(app)
-    assert http.get("/api/status").json()["observability"] == {"capture_content": True, "retention_days": None}
-    with ai.use(ai.Services(run_content=False, run_retention_days=14)):
-        assert http.get("/api/status").json()["observability"] == {"capture_content": False, "retention_days": 14}
+    assert http.get("/api/status").json()["observability"] == {
+        "capture_content": True, "retention_days": None, "result_rows": None}
+    with ai.use(ai.Services(run_content=False, run_retention_days=14, run_result_rows=100)):
+        assert http.get("/api/status").json()["observability"] == {
+            "capture_content": False, "retention_days": 14, "result_rows": 100}

@@ -145,7 +145,8 @@ def status(request: Request):
     index = services.index.status() if services.index is not None else {"state": "off"}
     result = {"version": store.published_version(), "llm": services.info(), "token_counting": counting, "users": USERS,
               "index": index,
-              "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days},
+              "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days,
+                                "result_rows": services.run_result_rows},
               "profile": config.PROFILE, "connection": config.CONNECTION,
               "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
     if config.PROFILE == "clinvar":
@@ -1063,7 +1064,8 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
                              overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
                              verified_query=body.verified_query, route=body.route, drafts=drafts)
             # An answer that is an error, a request for inputs or a list of suggestions answered nothing yet.
-            run.finish("unanswered" if result.get("error") else "ok", runlog.answer_summary(result))
+            run.finish("unanswered" if result.get("error") else "ok",
+                       runlog.answer_summary(result, ai.current().run_result_rows))
             result["run_id"] = run.id
             if body.trace and developer:
                 result["trace"] = tracing.export(run.trace, meter.summary())

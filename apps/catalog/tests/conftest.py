@@ -6,7 +6,7 @@ os.environ["CATALOG_PROFILE"] = "licensing"
 os.environ["CATALOG_SOURCE"] = "sqlite"
 # Empty exported selectors also override developer-machine settings loaded from .env.
 for key in ("IHUB_CHAT_MODEL", "IHUB_EMBEDDING_MODEL", "LLM_MODEL", "EMBEDDING_MODEL",
-            "IHUB_CAPTURE_CONTENT", "IHUB_RUN_RETENTION_DAYS"):
+            "IHUB_CAPTURE_CONTENT", "IHUB_RUN_RETENTION_DAYS", "IHUB_RUN_RESULT_ROWS"):
     os.environ[key] = ""
 
 import pytest  # noqa: E402

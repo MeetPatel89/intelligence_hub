@@ -357,6 +357,7 @@ The offline path builds neither HTTP pools nor vector files.
 | `IHUB_TELEMETRY` | `noop` by default. `logging` emits one JSON line per model call on the Uvicorn error logger. |
 | `IHUB_CAPTURE_CONTENT` | Blank or `true`: [agent runs](#agent-runs) keep their prompts, tool results and replies. `false` (`0`, `no`, `off`): runs keep steps, timings, tokens and tool names only. Logged telemetry includes request and response content only when this is explicitly `true`. Any other value stops startup. |
 | `IHUB_RUN_RETENTION_DAYS` | Days a run keeps its content. Blank or `NEVER` keeps it for good. Any other value that is not a positive whole number stops startup. |
+| `IHUB_RUN_RESULT_ROWS` | Rows of an answer its run keeps. Blank keeps every row the answer returned, a whole number keeps at most that many, `0` keeps none. Any other value stops startup. |
 | `IHUB_MAX_CONCURRENCY`, `IHUB_HTTP_TIMEOUT` | Shared in-process call limit (8) and HTTP timeout in seconds (90). The request retry budget also bounds attempts. |
 | `IHUB_HTTP_PROXY`, `IHUB_CA_BUNDLE` | Optional proxy URL and path to a trusted CA bundle. |
 
@@ -461,11 +462,16 @@ A run keeps:
   finish reason, response ID, the model that served it, tokens, cost, attempts
   and bytes;
 - the output: the reply with the proposals and owner questions it created, or
-  the plan, routing, SQL, parameters, columns and row count of an answer;
+  the plan, routing, SQL, parameters, columns, row count and rows of an
+  answer;
 - the run limits and prices in force, the context window's use, the catalog
   software version and whether the request was streamed.
 
-Result rows of an answer are never stored. A tool result the model saw is
+The rows of an answer are content, like its prompts: the run keeps the rows
+the person was shown, up to 2 MB, and past that the leading rows that fit.
+`IHUB_RUN_RESULT_ROWS` lowers that number, and `0` keeps prompts without
+rows. Developers and reviewers can read the rows of every run, including
+answers to questions that viewers asked. A tool result the model saw is
 stored, and can hold a few sample values. A provider's opaque continuation
 state is never stored.
 

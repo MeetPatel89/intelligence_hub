@@ -24,6 +24,8 @@ class Services:
     # Recorded agent runs (`runlog`): keep prompts, tool results and replies, and for how many days.
     run_content: bool = True
     run_retention_days: int | None = None
+    # How many rows of an answer its run keeps: None keeps every row the answer returned, 0 keeps none.
+    run_result_rows: int | None = None
 
     def __post_init__(self):
         if self.embedder is not None:

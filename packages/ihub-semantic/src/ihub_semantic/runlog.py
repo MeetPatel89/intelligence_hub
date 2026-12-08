@@ -9,12 +9,13 @@ A stored run has two parts:
 - `meta` holds no text: identifiers, names of tools and datasets, counts, sizes, durations, statuses, scores
   and error types. It is always stored.
 - `content` holds every body: prompts, messages, tool arguments and results, tool definitions, SQL and its
-  parameters, the question and the reply, error messages. In `meta` each body is a stub naming its size and
-  the key it is stored under, so a body repeated across model calls is stored once.
+  parameters, the question and the reply, the rows of an answer, error messages. In `meta` each body is a
+  stub naming its size and the key it is stored under, so a body repeated across model calls is stored once.
 
 With `Services.run_content` off, or after retention pruned it, a run has no content and is otherwise the
-same. A model's opaque continuation data (`Message.provider_data`) is never stored, only its size. Result
-rows of an answer are never stored.
+same. A model's opaque continuation data (`Message.provider_data`) is never stored, only its size. An answer
+keeps the rows the person was shown: all of them unless `Services.run_result_rows` says fewer, and never
+more than `ROWS_LIMIT` characters.
 """
 from __future__ import annotations
 
@@ -33,6 +34,8 @@ from .budgets import BudgetStop
 logger = logging.getLogger(__name__)
 
 TEXT_LIMIT = 200_000
+# The rows of one answer, encoded. Whole rows are kept up to this size, so a kept result is still a table.
+ROWS_LIMIT = 2_000_000
 # Values under these keys identify or classify something. They are not what a person or a model wrote.
 INLINE = frozenset({
     "name", "kind", "status", "tool", "mode", "dialect", "planner", "used", "requested", "outcome", "chosen",
@@ -42,7 +45,7 @@ INLINE = frozenset({
     "response_id", "served_model", "dimension_id",
 })
 # Kept whole as one body: their structure belongs to whoever wrote them.
-BODIES = frozenset({"arguments", "result", "params", "parameters", "overrides", "query", "specs"})
+BODIES = frozenset({"arguments", "result", "params", "parameters", "overrides", "query", "specs", "rows"})
 # Already free of text: usage rows, limits and prices.
 RAW = frozenset({"usage", "window", "limits", "prices"})
 _STOPS = {"completed": "ok", "stopped": "stopped", "provider_error": "error"}
@@ -61,10 +64,10 @@ class Content:
             value = value[:TEXT_LIMIT] + " …(truncated)"
         return {"$text": self._put(value, value), "chars": size}
 
-    def body(self, value) -> dict:
+    def body(self, value, limit: int = TEXT_LIMIT) -> dict:
         encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str, sort_keys=True)
-        if len(encoded) > TEXT_LIMIT:
-            value = encoded[:TEXT_LIMIT] + " …(truncated)"
+        if len(encoded) > limit:
+            value = encoded[:limit] + " …(truncated)"
         return {"$json": self._put(encoded, value), "bytes": len(encoded.encode("utf-8"))}
 
     def _put(self, encoded: str, value) -> str:
@@ -80,7 +83,8 @@ class Content:
         if key in RAW:
             return value
         if key in BODIES:
-            return self.text(value) if isinstance(value, str) else self.body(value)
+            # Result rows were already cut to whole rows that fit (see `answer_summary`).
+            return self.text(value) if isinstance(value, str) else self.body(value, ROWS_LIMIT if key == "rows" else TEXT_LIMIT)
         if isinstance(value, str):
             return value if key in INLINE else self.text(value)
         if isinstance(value, dict):
@@ -119,8 +123,19 @@ def status_of(stop_reason: str) -> str:
     return _STOPS.get(stop_reason, "limit")
 
 
-def answer_summary(result: dict) -> dict:
-    """What an answer was, without its rows."""
+def _leading(rows: list, keep: int | None) -> list:
+    """The first rows of a result: at most `keep` of them, and as many whole rows as fit in ROWS_LIMIT."""
+    kept, size = [], 2
+    for row in rows if keep is None else rows[:keep]:
+        size += len(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str)) + 1
+        if size > ROWS_LIMIT:
+            break
+        kept.append(row)
+    return kept
+
+
+def answer_summary(result: dict, keep: int | None = None) -> dict:
+    """What an answer was, with the rows the person was shown: all of them, or the first `keep`."""
     keys = ("error", "element", "planner", "routing", "sql", "params", "row_count", "truncated", "grain",
             "model_version", "notes", "approved", "dimension")
     out = {k: result[k] for k in keys if result.get(k) is not None}
@@ -128,6 +143,11 @@ def answer_summary(result: dict) -> dict:
     out["steps"] = [{k: s.get(k) for k in ("kind", "element", "text", "use")} for s in result.get("steps") or []]
     out["suggestions"] = [s.get("name") for s in result.get("suggestions") or []]
     out["inputs"] = [p.get("name") for p in result.get("inputs") or []]
+    if isinstance(result.get("rows"), list):
+        rows = _leading(result["rows"], keep)
+        out["rows_kept"] = len(rows)
+        if keep != 0:
+            out["rows"] = rows
     return out
 
 

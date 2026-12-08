@@ -37,7 +37,8 @@ Every assistant turn and every answer is recorded as a run by
 what it read or wrote in the step's data with `tracing.attach`, never in the
 live progress event. A run's `meta` must stay free of text: prompts, results
 and other bodies go through `runlog.Content`. `IHUB_CAPTURE_CONTENT` keeps run
-content unless it is false, and `IHUB_RUN_RETENTION_DAYS` prunes it. See
+content unless it is false, `IHUB_RUN_RETENTION_DAYS` prunes it, and
+`IHUB_RUN_RESULT_ROWS` limits the rows of an answer a run keeps. See
 [Agent runs](apps/catalog/README.md#agent-runs).
 
 Run `uv run tools/check.py` for import contracts, isolated package tests and

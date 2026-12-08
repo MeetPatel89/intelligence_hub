@@ -38,7 +38,8 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
             store = NumpyVectorStore(directory if directory is not None else config.DATA_DIR / "vectors")
         with ai.use(ai.Services(chat, embedder, store, telemetry, namespace, settings.budget, settings.profiles,
                                 run_content=settings.run_content,
-                                run_retention_days=settings.run_retention_days)) as services:
+                                run_retention_days=settings.run_retention_days,
+                                run_result_rows=settings.run_result_rows)) as services:
             yield services
 
 

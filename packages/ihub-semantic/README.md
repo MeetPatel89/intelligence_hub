@@ -184,8 +184,11 @@ with its size, `{"$text": key, "chars": n}` or `{"$json": key, "bytes": n}`,
 and stored once in `content` under that key, so a system prompt sent on every
 call of a run is stored once. With `Services.run_content` false, or after
 `run_store.prune(days)`, a run has no `content` and is otherwise the same.
-`Message.provider_data` is never stored, only its size, and an answer's result
-rows are never stored. `seed.seed_catalog` clears the runs with the catalog.
+`Message.provider_data` is never stored, only its size.
+`runlog.answer_summary(result, keep)` keeps the rows of an answer as one body:
+every row, or the first `Services.run_result_rows`, and never more than
+`runlog.ROWS_LIMIT` characters. `seed.seed_catalog` clears the runs with the
+catalog.
 
 `progress.py` reports a run to a person waiting on it, as it happens. Inside
 `progress.listen(callback, cancelled)` each step sends

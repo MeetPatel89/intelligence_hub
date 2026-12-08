@@ -14,7 +14,7 @@ export default defineConfig({
     cwd: root, url: baseURL + "/api/status", reuseExistingServer: false,
     env: {
       CATALOG_IDENTITY_MODE: "demo", IHUB_CHAT_MODEL: "", IHUB_EMBEDDING_MODEL: "", LLM_MODEL: "", EMBEDDING_MODEL: "",
-      IHUB_CAPTURE_CONTENT: "", IHUB_RUN_RETENTION_DAYS: "",
+      IHUB_CAPTURE_CONTENT: "", IHUB_RUN_RETENTION_DAYS: "", IHUB_RUN_RESULT_ROWS: "",
     },
   },
 });

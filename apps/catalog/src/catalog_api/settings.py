@@ -48,6 +48,8 @@ class Settings:
     # Recorded agent runs keep their content unless capture is turned off, for this many days (None: for good).
     run_content: bool = True
     run_retention_days: int | None = None
+    # How many rows of an answer its run keeps (None: every row the answer returned).
+    run_result_rows: int | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
@@ -82,6 +84,9 @@ class Settings:
             days = int(retention)
         else:
             raise ValueError("IHUB_RUN_RETENTION_DAYS must be a positive whole number of days, or NEVER")
+        kept = env.get("IHUB_RUN_RESULT_ROWS", "").strip()
+        if kept and not (kept.isascii() and kept.isdigit()):
+            raise ValueError("IHUB_RUN_RESULT_ROWS must be a whole number of rows, or blank to keep them all")
         profiles = load_profiles(env.get("IHUB_MODEL_PROFILES_FILE"))
         budget = RunBudget.from_env(env)
         for name in (chat, embed):
@@ -90,4 +95,5 @@ class Settings:
         return cls(chat, embed, chat_env, embed_env, telemetry, capture in ("true", "1", "yes"),
                    int(env.get("IHUB_MAX_CONCURRENCY", "8")), float(env.get("IHUB_HTTP_TIMEOUT", "90")),
                    env.get("IHUB_HTTP_PROXY"), env.get("IHUB_CA_BUNDLE"), profiles, budget,
-                   run_content=capture not in ("false", "0", "no", "off"), run_retention_days=days)
+                   run_content=capture not in ("false", "0", "no", "off"), run_retention_days=days,
+                   run_result_rows=int(kept) if kept else None)
