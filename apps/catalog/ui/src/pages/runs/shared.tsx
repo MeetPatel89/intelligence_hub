@@ -3,14 +3,14 @@ import { duration, money } from "../../usage";
 
 /** The facts of one recorded run, as listed (see ihub_semantic.run_store). */
 export type RunRow = {
-  id: string; agent: "assistant" | "answering"; status: string; started_at: string; duration_ms: number | null;
+  id: string; agent: "assistant" | "answering" | "studio"; status: string; started_at: string; duration_ms: number | null;
   author: string | null; role: string | null; domain: string | null; change_set_id: string | null; session_id: string | null;
   model: string | null; model_calls: number; tool_calls: number; tool_errors: number;
   input_tokens: number | null; output_tokens: number | null; execution_tokens: number; cost_micro_usd: number | null;
   error: string | null; title: string | null; content_state: "captured" | "off" | "pruned";
 };
 
-export const AGENTS: Record<string, string> = { assistant: "Modeling assistant", answering: "Answering agent" };
+export const AGENTS: Record<string, string> = { assistant: "Modeling assistant", answering: "Answering agent", studio: "Knowledge Studio" };
 const STATUSES: Record<string, [string, Tone]> = {
   running: ["Running", "draft"], ok: ["Completed", "success"], unanswered: ["Unanswered", "warning"],
   error: ["Failed", "danger"], stopped: ["Stopped", "neutral"], limit: ["Limit reached", "warning"],

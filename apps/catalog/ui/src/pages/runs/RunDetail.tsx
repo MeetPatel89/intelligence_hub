@@ -38,6 +38,7 @@ export function RunDetail({ id }: { id: string }) {
   const meta = run.meta;
   const turn = run.session.findIndex(other => other.id === run.id);
   const window = meta?.facts.window;
+  const studio = run.agent === "studio";
   return <RunContent.Provider value={{ content: run.content, state: run.content_state }}>
     <Page width="wide" className="run-detail">
       <PageHeader back={back} title={<span className={run.title ? undefined : "muted"}>{runTitle(run)}</span>}
@@ -55,7 +56,14 @@ export function RunDetail({ id }: { id: string }) {
           <Button onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
           <Button onClick={() => download(`/api/runs/${encodeURIComponent(run.id)}`, `${run.id}.json`)}><Download aria-hidden="true" />Download JSON</Button>
         </>} />
-      {run.session.length > 1 && turn >= 0 && <nav className="cluster small run-turns" aria-label="Conversation">
+      {studio && run.session_id && turn >= 0 && <nav className="cluster small run-turns" aria-label="Knowledge Studio session">
+        <span>Run {turn + 1} of {run.session.length} in this Knowledge Studio session</span>
+        {turn > 0 && <Link path={`runs/${run.session[turn - 1].id}`}>Previous run</Link>}
+        {turn < run.session.length - 1 && <Link path={`runs/${run.session[turn + 1].id}`}>Next run</Link>}
+        {run.session.length > 1 && <Link path={`runs${qs({ session: run.session_id })}`}>All runs</Link>}
+        <Link path={`studio/${run.session_id}`}>Open the session</Link>
+      </nav>}
+      {!studio && run.session.length > 1 && turn >= 0 && <nav className="cluster small run-turns" aria-label="Conversation">
         <span>Turn {turn + 1} of {run.session.length} in this conversation</span>
         {turn > 0 && <Link path={`runs/${run.session[turn - 1].id}`}>Previous turn</Link>}
         {turn < run.session.length - 1 && <Link path={`runs/${run.session[turn + 1].id}`}>Next turn</Link>}
@@ -93,6 +101,23 @@ function Text({ value }: { value: any }) {
   if (value == null || value === "") return null;
   return <>{isStub(value) ? bodyText(content, value) ?? <span className="muted">{missingNote(value, state)}</span> : String(value)}</>;
 }
+const TASKS: Record<string, string> = { interpret: "Interpret a query", validate: "Validate the draft" };
+
+/** What the model proposed about a query and Knowledge Studio kept. */
+function Observations({ stub }: { stub: any }) {
+  const { content, state } = useContext(RunContent);
+  const kept: any[] | null = isStub(stub) && "$json" in stub && content && stub.$json in content ? content[stub.$json] : null;
+  if (!kept) return isStub(stub) ? <div><b className="small">Observations</b><p className="run-missing small">{missingNote(stub, state)}</p></div> : null;
+  if (!kept.length) return <p className="muted small">No observation was kept.</p>;
+  return <div className="stack"><b className="small">Observations</b>
+    {kept.map((observation, index) => <div key={index} className="run-observation">
+      <div className="cluster"><b>{observation.label}</b><Badge>{words(observation.candidate || "")}</Badge>
+        {observation.target && <span className="mono small">{observation.target}</span>}</div>
+      <p className="run-prose">{observation.meaning}</p>
+      {observation.uncertainty && <p className="small muted">{observation.uncertainty}</p>}
+    </div>)}</div>;
+}
+
 const PAGE = 50;
 const cell = (value: unknown) => value === null || value === undefined ? "" : String(value).replace(/[\t\n]/g, " ");
 
@@ -133,6 +158,7 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
     + (input.selection.sub ? `/${reveal(content, input.selection.sub)}` : "");
   const reply = isStub(output.reply) ? bodyText(content, output.reply) : null;
   const sql = isStub(output.sql) ? bodyText(content, output.sql) : null;
+  const asked = isStub(input.sql) ? bodyText(content, input.sql) : null;
   const failed = meta.steps.find(step => step.status === "error" && step.live);
   const feedback = run.feedback;
   return <div className="run-overview">
@@ -140,8 +166,12 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
       {failed && <> <Link path={`runs/${run.id}${qs({ tab: "timeline", step: failed.id })}`}>Open the step that failed</Link></>}</Alert>}
     <Card>
       <h2>Input</h2>
-      <Body title={run.agent === "assistant" ? "Message" : "Question"} value={input.text} code={false} />
+      <Body title={run.agent === "assistant" ? "Message" : input.task === "validate" ? "Task" : "Question"} value={input.text} code={false} />
+      {input.also_asked?.length > 0 && <div><b className="small">Also asked as</b>
+        <ul className="small run-notes">{input.also_asked.map((text: any, index: number) => <li key={index}><Text value={text} /></li>)}</ul></div>}
       <Facts items={[
+        ["Studio task", input.task && (TASKS[input.task] || words(input.task))],
+        ["Dialect", input.sql && input.dialect],
         ["Mode", input.mode && (facts.mode && facts.mode !== input.mode ? `${words(input.mode)}, run as ${words(facts.mode)}` : words(input.mode))],
         ["Selection", selection && <span className="mono">{selection}</span>],
         ["Earlier messages", input.history?.length > 1 && number(input.history.length - 1)],
@@ -151,6 +181,7 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         ["Verified query chosen", input.verified_query],
         ["Grouping", has(input.dimension) && <Text value={input.dimension} />],
       ]} />
+      {input.sql && (asked != null ? <div><b className="small">SQL</b><SqlBlock sql={asked} /></div> : <Body title="SQL" value={input.sql} />)}
       {has(input.query) && <Body title="Structured query" value={input.query} />}
       {has(input.parameters) && <Body title="Parameters" value={input.parameters} />}
       {has(input.overrides) && <Body title="Adjustments for this conversation" value={input.overrides} />}
@@ -161,6 +192,13 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
       {output.reply && (reply != null ? <div className="run-reply"><RichText text={reply} /></div> : <Body value={output.reply} />)}
       {output.error && <Alert><Text value={output.error} /></Alert>}
       <Facts items={[
+        ["Interpretation", output.status && words(output.status)],
+        ["Observations kept", output.status && facts.kept != null && number(facts.kept)],
+        ["Observations discarded", facts.discarded > 0 && number(facts.discarded)],
+        ["Attempt", facts.attempt > 1 && number(facts.attempt)],
+        ["Validation", output.passed != null && (output.passed ? "Passed" : "Needs repair")],
+        ["Regression tests failed", output.regression_failures > 0 && number(output.regression_failures)],
+        ["Search", output.passed != null && output.mode && output.mode !== "not_run" && words(output.mode)],
         ["Planner that answered", output.planner && words(output.planner)],
         ["Answered from", output.routing?.chosen && <span className="mono">{output.routing.chosen}</span>],
         ["Why", has(output.routing?.reason) && <Text value={output.routing.reason} />],
@@ -175,7 +213,17 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         <ol className="steps">{output.steps.map((step: any, index: number) => <li key={index}><Text value={step.text} /></li>)}</ol></div>}
       {output.notes?.length > 0 && <ul className="small muted run-notes">{output.notes.map((note: any, index: number) => <li key={index}><Text value={note} /></li>)}</ul>}
       {output.sql && (sql != null ? <div><b className="small">SQL</b><SqlBlock sql={sql} /></div> : <Body title="SQL" value={output.sql} />)}
-      {!output.reply && !output.error && !output.sql && !output.planner && <p className="muted small">The run ended without an output.</p>}
+      {has(output.diagnostic) && <Alert><Text value={output.diagnostic} /></Alert>}
+      {output.observations && <Observations stub={output.observations} />}
+      {output.queries?.length > 0 && <DataTable dense aria-label="Verified queries checked">
+        <thead><tr><th>Verified query</th><th>Checked as</th><th>Outcome</th><th>Limitation</th></tr></thead>
+        <tbody>{output.queries.map((query: any) => <tr key={query.name}>
+          <td className="mono">{query.name}</td><td>{words(query.mode || "")}</td>
+          <td><Badge tone={query.outcome === "passed" ? "success" : "danger"}>{words(query.outcome)}</Badge></td>
+          <td><Text value={query.limitation} /></td></tr>)}</tbody>
+      </DataTable>}
+      {!output.reply && !output.error && !output.sql && !output.planner && !output.status && output.passed == null
+        && <p className="muted small">The run ended without an output.</p>}
     </Card>
     <Result output={output} />
     {(feedback.corrections.length > 0 || feedback.proposals.length > 0 || feedback.questions.length > 0) && <Card>
@@ -194,7 +242,8 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
       <h2>Environment</h2>
       <Facts items={[
         ["Catalog software", environment.version && `v${environment.version}`],
-        ["Request", environment.transport === "stream" ? "Streamed with live progress" : "Plain request"],
+        ["Request", environment.transport === "stream" ? "Streamed with live progress"
+          : environment.transport === "background" ? "Background task" : "Plain request"],
         ["Person left before the end", environment.abandoned],
         ["Stop reason", meta.usage.stop_reason && words(meta.usage.stop_reason)],
         ["Assistant prompt", facts.prompt_digest && <span className="mono">{facts.prompt_digest}</span>],
@@ -211,7 +260,8 @@ function Prompt({ run, meta }: { run: RunDoc; meta: RunMeta }) {
   const { content, state } = useContext(RunContent);
   const chats = meta.calls.filter(call => call.operation === "chat" && call.messages);
   if (!chats.length) return <EmptyState>No model was called in this run, so there is no prompt. {run.agent === "answering"
-    ? "The rule-based planner or a verified query answered from the catalog." : "The assistant answered offline."}</EmptyState>;
+    ? "The rule-based planner or a verified query answered from the catalog."
+    : run.agent === "studio" ? "Knowledge Studio checked the draft against the source." : "The assistant answered offline."}</EmptyState>;
   const index = Math.min(Math.max(Number(route.query.get("call")) || 1, 1), chats.length) - 1;
   const call = chats[index];
   const system = call.messages!.filter(message => message.role === "system");

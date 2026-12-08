@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { useApp, useLoad, useStudioFocus } from "../state";
 import { Import } from "./Import";
+import { InspectRun } from "../pages/runs/InspectRun";
 import { date, objectPath, ObjectDetail, pretty, SqlBlock, Status,
   type Decision, type Workspace } from "./shared";
 
@@ -21,7 +22,7 @@ function ArtifactDetail({ sid, id }: { sid: string; id: string }) {
     {item.analysis && <><p>Source assets: {item.analysis.tables.join(", ") || "None bound"}</p>
       {[...item.analysis.errors, ...item.analysis.restrictions].map(v => <Alert key={v}>{v}</Alert>)}
       <Disclosure title="SQL structure and source bindings"><pre className="code-block">{JSON.stringify({scopes:item.analysis.scopes, metadata:item.metadata, ast:item.analysis.ast}, null, 2)}</pre></Disclosure>
-      <Disclosure title="Semantic observations"><p>{pretty(item.inference.status)}</p>{item.inference.observations.map((o, i) => <section key={i}><h3>{o.label}</h3><p>{o.meaning}</p><p>{o.uncertainty}</p><small>SQL evidence nodes {o.ast_nodes.join(", ")}</small></section>)}</Disclosure></>}
+      <Disclosure title="Semantic observations"><p>{pretty(item.inference.status)} <InspectRun runId={item.inference.usage_run_id} /></p>{item.inference.observations.map((o, i) => <section key={i}><h3>{o.label}</h3><p>{o.meaning}</p><p>{o.uncertainty}</p><small>SQL evidence nodes {o.ast_nodes.join(", ")}</small></section>)}</Disclosure></>}
   </Card>;
 }
 function Queries({ s, act, busy, selected }: StageProps) {
@@ -254,7 +255,7 @@ export function SessionPage({ id, stage, selected }: { id:string; stage:string; 
   return <Page className="studio">
     <PageHeader title={s.title} back={<Link path="studio">Knowledge Studio</Link>}
       meta={`${s.domain} · ${s.owner} · ${s.cs_id || "New draft on first save"} · Saved ${date(s.updated_at)}`}
-      actions={<Status value={s.state} />} />
+      actions={<><InspectRun session={s.id} label="Agent runs" /><Status value={s.state} /></>} />
     {(!s.staged || csId !== s.cs_id) && <Toolbar>
       {s.cs_id && csId !== s.cs_id && !["published","cancelled"].includes(s.state) && <Button onClick={()=>setCsId(s.cs_id)}>Use draft {s.cs_id}</Button>}
       <Link path={"studio/import?copy="+s.id}>Reopen inputs in selected change set</Link>

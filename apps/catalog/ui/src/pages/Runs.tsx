@@ -97,7 +97,7 @@ function RunList() {
         <option value="">Any time</option>
         {Object.entries(PERIODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
-      {filters.session && <span className="run-session-filter small">One conversation
+      {filters.session && <span className="run-session-filter small">{filters.session.startsWith("S-") ? "One Knowledge Studio session" : "One conversation"}
         <Button variant="text" size="small" onClick={() => set({ session: "" })}>Show all</Button></span>}
       {filtered && <Button variant="text" size="small" onClick={clear}>Clear filters</Button>}
     </Toolbar>
