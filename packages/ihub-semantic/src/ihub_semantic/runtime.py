@@ -9,7 +9,7 @@ from .compiler import PlanError, compile_semantic
 from . import tracing
 from .db import QueryRejected, run_source_query
 from .model import Model
-from .planner import plan_question
+from .planner import Unanswerable, plan_question
 from .semantic_query import Include, MetricQuery, Related, RowsQuery, VerifiedCall, parse_query, rejection_reason
 
 USE_LABEL = {"qualify": "keep rows that have a match", "exclude": "keep rows that have no match",
@@ -99,6 +99,8 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
         planned = plan_question(question, model, domain_id, prefer_llm)
         override_notes = apply_overrides(planned["query"], model, overrides or [])
         result = execute_query(planned["query"], model)
+    except Unanswerable as e:
+        return {"question": question, "error": str(e), "element": None, "unanswerable": True, "examples": e.examples}
     except (PlanError, ValueError) as e:
         return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
     return {

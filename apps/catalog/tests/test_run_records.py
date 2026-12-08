@@ -143,6 +143,19 @@ def test_a_plan_with_a_null_limit_needs_no_second_model_call():
     assert names.count("Model call") == 1 and "Plan rejected" not in names and answer["row_count"] == 1
 
 
+def test_a_declined_question_records_the_decline_and_the_one_model_call():
+    fake = FakeChatModel([plan({"type": "none", "reason": "Nothing here is about weather."})])
+    answer, trace = recorded_ask(fake, "What is the weather in Paris tomorrow?")
+    assert answer["unanswerable"] is True
+    names = [s["name"] for s in trace.spans]
+    assert names.count("Model call") == 1 and "Plan rejected" not in names and "Run SQL" not in names
+    declined = next(s for s in trace.spans if s["name"] == "Declined")
+    assert (declined["live"], declined["status"], declined["data"]["reason"]) == (False, "ok", "Nothing here is about weather.")
+    planned = next(s for s in trace.spans if s["name"] == "Plan")
+    assert (planned["detail"]["planner"], planned["detail"]["declined"]) == ("llm", True)
+    assert planned["data"]["planner"]["llm"]["attempts"] == [{"output": declined["data"]["output"], "error": None, "declined": True}]
+
+
 def test_a_fallback_to_the_rules_planner_records_why():
     fake = FakeChatModel([plan({"type": "rows", "dataset": "no_such_dataset"})] * 2)
     answer, trace = recorded_ask(fake)

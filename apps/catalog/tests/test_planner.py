@@ -118,6 +118,21 @@ def test_a_plan_that_does_not_fit_the_schema_is_sent_back_with_the_fields_at_fau
         assert expected in planned["llm"]["attempts"][0]["error"] and "\n" not in planned["llm"]["attempts"][0]["error"]
 
 
+def test_the_model_declining_is_final_and_is_not_made_up_for_by_the_rules():
+    fake = FakeChatModel([reply({"type": "none", "reason": "The catalog holds licensing records, not weather"})])
+    with ai.use(ai.Services(chat=fake)):
+        answer = ask("How many licenses will it rain on in Ohio?", store.published_model(), DOMAIN, prefer_llm=True)
+    # The rules planner would have counted Ohio licenses.
+    assert answer["error"] == ("The catalog holds licensing records, not weather. "
+                               "The Producer Licensing catalog holds License product lines, Licenses and Producers.")
+    assert len(fake.requests) == 1 and answer["unanswerable"] and len(answer["examples"]) == 4
+    assert '{"type": "none", "reason": str}' in fake.requests[0].messages[0].text
+    # A decline that gives no reason still says what the catalog holds.
+    with ai.use(ai.Services(chat=FakeChatModel([reply({"type": "none"})]))):
+        answer = ask("How many licenses", store.published_model(), DOMAIN, prefer_llm=True)
+    assert answer["error"].startswith("Nothing in the question matches the Producer Licensing catalog.")
+
+
 def test_developers_and_reviewers_can_choose_the_rules_planner():
     http = TestClient(app)
     body = {"domain": DOMAIN, "question": "How many licenses"}

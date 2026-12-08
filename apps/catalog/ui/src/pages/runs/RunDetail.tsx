@@ -199,6 +199,7 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         ["Validation", output.passed != null && (output.passed ? "Passed" : "Needs repair")],
         ["Regression tests failed", output.regression_failures > 0 && number(output.regression_failures)],
         ["Search", output.passed != null && output.mode && output.mode !== "not_run" && words(output.mode)],
+        ["Declined", output.unanswerable && "Nothing in the catalog answers the question"],
         ["Planner that answered", output.planner && words(output.planner)],
         ["Answered from", output.routing?.chosen && <span className="mono">{output.routing.chosen}</span>],
         ["Why", has(output.routing?.reason) && <Text value={output.routing.reason} />],

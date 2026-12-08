@@ -87,10 +87,27 @@ def test_ai_context_lets_meaning_find_a_verified_query(approved):
     assert answer["trace"]["retrieval"][0]["mode"] == "hybrid"
 
 
-def test_nothing_matched_falls_back_to_the_identifier_dataset_with_a_note(approved):
-    answer = ask("xyzzy plugh", planner="rules")
-    assert answer["routing"]["fallback"] and answer["routing"]["chosen"] == "dataset:licenses"
-    assert answer["notes"][0].startswith("No catalog text matched the question")
+def test_a_question_nothing_in_the_catalog_matches_is_declined_with_what_can_be_asked(approved):
+    for question in ("xyzzy plugh", "Tell me a joke", "What is the weather in Paris tomorrow?"):
+        answer = ask(question, planner="rules")
+        assert answer["error"] == ("Nothing in the question matches the Producer Licensing catalog. "
+                                   "The Producer Licensing catalog holds License product lines, Licenses and Producers.")
+        assert answer["unanswerable"] is True and "rows" not in answer and "sql" not in answer
+        assert answer["examples"] == store.published_model().get("domain", DOMAIN)["ai_context"]["examples"]
+    run = http.get("/api/runs/" + answer["run_id"], headers=DEVELOPER).json()
+    assert run["status"] == "unanswered" and run["meta"]["output"]["unanswerable"] is True
+    planned = next(step for step in run["meta"]["steps"] if step["name"] == "Plan")
+    assert (planned["detail"]["planner"], planned["detail"]["declined"], planned["status"]) == ("rules", True, "error")
+    assert "Declined" in [step["name"] for step in run["meta"]["steps"]]
+
+
+def test_a_question_with_only_an_identifier_or_only_a_dataset_name_is_still_answered(approved):
+    # No catalog text matches a bare identifier, but it becomes a condition on the identifier dataset.
+    bare = ask("Z1234567", planner="rules")
+    assert bare["routing"]["fallback"] and bare["routing"]["chosen"] == "dataset:licenses"
+    assert bare["notes"][0].startswith("No catalog text matched the question") and bare["query"]["filters"]
+    listed = ask("show licenses", planner="rules")
+    assert listed.get("error") is None and listed["routing"]["chosen"] == "dataset:licenses" and listed["row_count"] > 1
 
 
 def test_declining_suggestions_answers_from_datasets(approved):

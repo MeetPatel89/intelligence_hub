@@ -39,9 +39,9 @@ function Inputs({ inputs, request, busy, onRun }: {
 
 /** One answer in the Verify conversation: the result first, then how the question was read and the SQL behind it.
  * Its controls ask again with the same question, so the answer changes in place. */
-export function Answer({ n, request, res, busy, onRefine, onSave, onReport }: {
+export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onReport }: {
   n: number; request: AskRequest; res: any; busy: boolean; onRefine: (change: Partial<AskRequest>) => void;
-  onSave: () => void; onReport: (step: number | null) => void;
+  onAsk: (question: string) => void; onSave: () => void; onReport: (step: number | null) => void;
 }) {
   const { model, user, failing, setSelection, setRightTab } = useApp();
   // A conversation holds several answers: from the second on, each names its regions so they stay distinguishable.
@@ -93,6 +93,11 @@ export function Answer({ n, request, res, busy, onRefine, onSave, onReport }: {
       <Button variant="text" disabled={busy} onClick={() => onRefine({ pick: { route: "catalog" }, parameters: {} })}>None of these, answer from the catalog</Button>
     </section>}
     {res.error && !res.suggestions?.length && <Alert tone="danger">Could not answer: {res.error} {res.element && <span className="mono small">({res.element})</span>}</Alert>}
+    {res.unanswerable && res.examples?.length > 0 && <section aria-label={"Questions this catalog answers" + which}>
+      <p className="muted small">Questions this catalog answers:</p>
+      <div className="chips">{res.examples.map((question: string) =>
+        <Button key={question} className="chip" disabled={busy} onClick={() => onAsk(question)}>{question}</Button>)}</div>
+    </section>}
     {!!res.inputs?.length && <Inputs inputs={res.inputs} request={request} busy={busy} onRun={parameters => onRefine({ parameters })} />}
     {res.error && res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} />}
     {res.error && canObserve(user) && res.run_id && <div className="chat-actions pinned"><InspectRun runId={res.run_id} /></div>}

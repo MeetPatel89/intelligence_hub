@@ -145,7 +145,7 @@ def _leading(rows: list, keep: int | None) -> list:
 
 def answer_summary(result: dict, keep: int | None = None) -> dict:
     """What an answer was, with the rows the person was shown: all of them, or the first `keep`."""
-    keys = ("error", "element", "planner", "routing", "sql", "params", "row_count", "truncated", "grain",
+    keys = ("error", "element", "unanswerable", "planner", "routing", "sql", "params", "row_count", "truncated", "grain",
             "model_version", "notes", "approved", "dimension")
     out = {k: result[k] for k in keys if result.get(k) is not None}
     out["columns"] = [str(c.get("label", c.get("key")) if isinstance(c, dict) else c) for c in result.get("columns") or []]

@@ -38,12 +38,13 @@ def named_at(question: str, ds: dict) -> int | None:
 def rank_datasets(question: str, model: Model, domain: str | None = None, *, dense: bool = True) -> dict:
     """Rank the datasets in scope for a question and choose one.
 
-    Returns {dataset, reason, fallback, mode, warnings, candidates}; each candidate has its ref, label,
+    Returns {dataset, reason, fallback, named, mode, warnings, candidates}; `fallback` says no catalog text
+    matched the question and `named` that the question names the chosen dataset. Each candidate has its ref, label,
     relative score, raw lexical and vector scores, the card that matched best, and tied/chosen flags."""
     datasets = model.datasets(domain)
     if not datasets:
         return {"dataset": None, "reason": "No datasets are published in this domain yet.", "fallback": True,
-                "mode": "lexical", "warnings": [], "candidates": []}
+                "named": False, "mode": "lexical", "warnings": [], "candidates": []}
     names = {ds["name"]: ds for ds in datasets}
     size = len(datasets) + sum(len(ds["fields"]) for ds in datasets)
     result = search(model, question, domain=domain, kinds=["dataset", "field"], limit=size, cap=size, tables=[],
@@ -108,5 +109,6 @@ def rank_datasets(question: str, model: Model, domain: str | None = None, *, den
                    "via": via[n][1] if n in via else None, "named": positions[n] is not None,
                    "tied": n in tied and len(tied) > 1, "chosen": n == chosen} for n in ranked]
     tracing.add_retrieval("datasets", result, candidates, reason=reason, tie_margin=DATASET_TIE_MARGIN)
-    return {"dataset": names[chosen], "reason": reason, "fallback": fallback, "mode": result["mode"],
+    return {"dataset": names[chosen], "reason": reason, "fallback": fallback, "named": positions[chosen] is not None,
+            "mode": result["mode"],
             "warnings": result["warnings"], "candidates": candidates}

@@ -148,7 +148,7 @@ export function Verify() {
             <AssistantTurn label="Answer" busy={live} meta={res && !res.error
               && `${res.planner} planner · ${request.target === "draft" ? `draft ${request.csId}` : `v${res.model_version}`}`}>
               {live ? <Activity key="live" run={activity.run} live /> : <Activity key="done" run={turn.activity} />}
-              {res && <Answer n={i + 1} request={request} res={res} busy={busy} onRefine={change => run(turn.id, { ...request, ...change })}
+              {res && <Answer n={i + 1} request={request} res={res} busy={busy} onRefine={change => run(turn.id, { ...request, ...change })} onAsk={ask}
                 onSave={() => save(res)} onReport={step => setReport({ turn: turn.id, step })} />}
               {failure && !live && <ChatError alert={!failure.stopped} onRetry={() => run(turn.id, failure.request)}>{failure.message}{" "}
                 <InspectRun session={conversation.current} /></ChatError>}

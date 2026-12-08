@@ -184,9 +184,37 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None, *
                 notes.append(f'Could not find a field for "by {phrase}".')
         aggregate = RowCount(group_by=group_by)
 
+    if ranking["fallback"] and not ranking["named"] and not (base_filters or date_filters or relations):
+        # Nothing was understood: no catalog text matched, no dataset is named and no condition was found.
+        # Listing every row of a default dataset would read as an answer to a question that was not asked.
+        tracing.add_step("Declined", data={"reason": ranking["reason"]})
+        raise unanswerable(domain, ranking, "rules")
     query = RowsQuery(dataset=base["name"], filters=[*base_filters.values(), *date_filters], related=relations,
                       count=aggregate)
     return {"query": query, "notes": notes, "planner": "rules", "routing": routing_of(ranking)}
+
+
+class Unanswerable(PlanError):
+    """Nothing in the domain answers the question. Carries questions the domain does answer."""
+    def __init__(self, message: str, planner: str, examples: list[str], trace: dict | None = None):
+        super().__init__(message)
+        self.planner, self.examples, self.trace = planner, examples, trace
+
+
+class _Declined(Exception):
+    """The model answered that the listed datasets cannot answer the question."""
+
+
+def unanswerable(domain: dict, ranking: dict, planner: str, reason: str = "", trace: dict | None = None) -> Unanswerable:
+    labels = [c["label"] for c in sorted(ranking["candidates"], key=lambda c: c["label"])]
+    holds = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
+    catalog = f"the {domain['label']} catalog" if domain.get("label") else "this catalog"
+    reason = " ".join(reason.split())[:300]
+    if reason and reason[-1] not in ".!?":
+        reason += "."
+    message = f"{reason or f'Nothing in the question matches {catalog}.'} {catalog[0].upper() + catalog[1:]} holds {holds}."
+    examples = [text for text in (domain.get("ai_context") or {}).get("examples") or [] if isinstance(text, str)][:4]
+    return Unanswerable(message, planner, examples, trace)
 
 
 class PlannerFailed(ValueError):
@@ -203,12 +231,17 @@ SYSTEM = (
     "`include` only to show the related rows' columns. Filters on a related dataset go in that step's "
     "`where`. Use a metric query when a listed metric measures what is asked. Any field can be filtered: "
     "use gt, gte, lt, lte or between for numbers and dates, and resolve written or relative dates against "
-    "today's date. Schema: {schema}. Respond with the JSON object only."
+    "today's date. Schema: {schema}. When the listed datasets cannot answer the question, do not pick the "
+    'nearest one: respond with {{"type": "none", "reason": str}}, the reason one sentence on what the catalog '
+    "lacks. Respond with the JSON object only."
 )
 
 
 def _validated(question: str, model: Model, text: str):
-    query = parse_query(json.loads(text))
+    plan = json.loads(text)
+    if isinstance(plan, dict) and plan.get("type") == "none":
+        raise _Declined(plan["reason"] if isinstance(plan.get("reason"), str) else "")
+    query = parse_query(plan)
     if not isinstance(query, (RowsQuery, MetricQuery)):
         raise ValueError("The planner proposes rows or metric queries")
     if isinstance(query, MetricQuery):
@@ -242,7 +275,8 @@ def _validated(question: str, model: Model, text: str):
 def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[dict], *,
              ranking: dict | None = None, today: str | None = None) -> dict:
     """Ask the chat model for a typed query. The context leads with the datasets retrieval ranked best for
-    the question. A plan that fails to parse or compile is sent back once with the error."""
+    the question. A plan that fails to parse or compile is sent back once with the error. The model may
+    decline a question the datasets cannot answer; that is final and raises Unanswerable."""
     from datetime import date
     from .cards import planner_context
     if ranking is None:
@@ -270,6 +304,11 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
                 text = reply.text
             try:
                 query = _validated(question, model, text)
+            except _Declined as exc:
+                trace["attempts"].append({"output": text, "error": None, "declined": True})
+                tracing.add_step("Declined", attempt=attempt + 1, data={"output": text, "reason": str(exc)})
+                domain = model.get("domain", domain_id or model.default_domain() or "") or {}
+                raise unanswerable(domain, ranking, "llm", str(exc), trace) from None
             except (ValueError, TypeError, KeyError, PlanError) as exc:
                 error = rejection_reason(exc)
                 trace["attempts"].append({"output": text, "error": error})
@@ -300,7 +339,12 @@ def plan_question(question: str, model: Model, domain_id: str | None = None, pre
         ranking = rank_datasets(question, model, domain.get("name"), dense=dense)
         step.update(chosen=ranking["dataset"]["name"] if ranking["dataset"] else None)
     with tracing.span("Plan") as step:
-        planned = _plan(question, model, domain_id, prefer_llm, ranking)
+        try:
+            planned = _plan(question, model, domain_id, prefer_llm, ranking)
+        except Unanswerable as exc:
+            step.update(planner=exc.planner, declined=True)
+            tracing.set_planner({"used": exc.planner, "requested": "llm" if prefer_llm else "rules", "llm": exc.trace})
+            raise
         step.update(planner=planned["planner"])
         tracing.set_planner({"used": planned["planner"], "requested": "llm" if prefer_llm else "rules",
                              "llm": planned.get("llm")})
@@ -317,6 +361,8 @@ def _plan(question: str, model: Model, domain_id: str | None, prefer_llm: bool, 
             chosen = model.ref(query.dataset) if isinstance(query, RowsQuery) else None
             planned["routing"] = routing_of(ranking, chosen, "The model chose from the ranked datasets.")
             return planned
+        except Unanswerable:
+            raise  # a decline is an answer, not a failure for the rules to make up for
         except PlannerFailed as exc:
             res = plan_rule_based(question, model, domain_id, ranking=ranking)
             res["notes"].insert(0, f"The model's plan failed twice ({exc}). Used the rule-based planner.")
