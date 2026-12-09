@@ -27,6 +27,23 @@ import json
 import sys
 
 
+def check_source(source, *, discover: bool = False) -> dict:
+    """Who the connection is (the database, user and login on Azure SQL; the file on SQLite), how large the
+    schema is, and how far the saved snapshot is read. With `discover`, also time a full read of the schema into
+    memory, printing progress to stderr; the saved snapshot is left as it is."""
+    if source.vendor == "azure-sql":
+        result = source.query("SELECT DB_NAME() AS database_name, USER_NAME() AS database_user, "
+                              "ORIGINAL_LOGIN() AS login_name", dialect="tsql")
+    else:
+        result = {"columns": ["path"], "rows": [[str(source.path)]], "truncated": False}
+    result.update(scale=source.scale(), discovery=source.discovery_status())
+    if discover:
+        def progress(state):
+            print(f"read {state.get('done', 0):,} of {state.get('total', 0):,} tables", file=sys.stderr, flush=True)
+        result["timed_discovery"] = source.time_discovery(progress)
+    return result
+
+
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--reset", action="store_true", help="Reseed the catalog before serving")
@@ -39,7 +56,9 @@ def _parser():
     sub.add_parser("load-sample", help="Load the ClinVar sample into the configured source")
     login = sub.add_parser("login", help="Sign in to Azure SQL")
     login.add_argument("--device-code", action="store_true", help="Use device-code sign-in")
-    sub.add_parser("check-source", help="Check the Azure SQL connection")
+    check = sub.add_parser("check-source", help="Check the source connection and how large its schema is")
+    check.add_argument("--discover", action="store_true",
+                       help="Also read the whole schema into memory and report how long it took")
     migrate = sub.add_parser("migrate", help="Upgrade a catalog database stored in an older object format")
     migrate.add_argument("--no-backup", action="store_true", help="Do not copy the database file first")
     migrate.add_argument("--dry-run", action="store_true", help="Print the report without changing the database")
@@ -240,21 +259,23 @@ def main():
         print(json.dumps(migrate(backup=not args.no_backup, dry_run=args.dry_run), indent=2))
         return
 
-    if command in ("login", "check-source"):
+    if command == "login":
         from sqlalchemy.exc import SQLAlchemyError
-        from ihub_semantic.sources import active_source
         try:
             if config.VENDOR != "azure-sql":
                 raise ValueError("Set CATALOG_SOURCE=azure-sql in .env or the environment.")
-            if command == "login":
-                from ihub_semantic.azure_auth import login
-                login(device_code=args.device_code)
-            else:
-                result = active_source().query(
-                    "SELECT DB_NAME() AS database_name, USER_NAME() AS database_user, "
-                    "ORIGINAL_LOGIN() AS login_name", dialect="tsql")
-                print(json.dumps(result, indent=2, default=str))
+            from ihub_semantic.azure_auth import login
+            login(device_code=args.device_code)
         except (OSError, ValueError, SQLAlchemyError) as exc:
+            parser.exit(1, f"{exc}\n")
+        return
+
+    if command == "check-source":
+        from sqlalchemy.exc import SQLAlchemyError
+        from ihub_semantic.sources import SourceTimeout, active_source
+        try:
+            print(json.dumps(check_source(active_source(), discover=args.discover), indent=2, default=str))
+        except (OSError, ValueError, SQLAlchemyError, SourceTimeout) as exc:
             parser.exit(1, f"{exc}\n")
         return
 

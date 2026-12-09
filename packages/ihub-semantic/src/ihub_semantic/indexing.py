@@ -6,7 +6,9 @@ embeds the cards its proposals changed, and publishing embeds nothing new.
 
 `sync` makes one pass over the whole corpus and is what the `catalog index` command runs. `Indexer` runs in the
 server: one background thread that indexes everything at start, again shortly after each catalog change
-(`db.on_change`), and every `refresh_s` seconds, when it also re-reads the source schema. A pass skips a source
+(`db.on_change`), and every `refresh_s` seconds, which picks up source schema changes the server's discovery has
+saved. While the source schema is still being read, a pass indexes catalog definitions and another follows after
+`retry_s`. A pass skips a source
 (published or one draft) whose inputs have not changed since it was last indexed. Failures back off and are
 reported by `status()`; they never reach a request.
 """
@@ -25,6 +27,7 @@ import time
 from ihub_core import ProviderError
 from ihub_retrieval import Document, collection_name, index_documents, prune
 from . import accounting, ai, db, retrieval, store
+from .sources import SourceNotReady
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +146,6 @@ class Indexer:
                  retry_s: float = 30, tables: Callable[[], list[dict]] = db.source_schema):
         self.services, self.refresh_s, self.debounce_s, self.retry_s = services, refresh_s, debounce_s, retry_s
         self._discover = tables
-        self._tables: list[dict] | None = None
         self._failure: tuple[float, Exception] | None = None
         self._tables_lock = threading.Lock()
         self._wake = threading.Condition()
@@ -153,6 +155,7 @@ class Indexer:
         self._thread: threading.Thread | None = None
         self._unsubscribe: Callable[[], None] | None = None
         self._failures = 0
+        self._schema_pending = False  # the last pass ran while the source schema was still being read
 
     # ------------------------------------------------------------ public
 
@@ -179,22 +182,26 @@ class Indexer:
             self._wake.notify_all()
 
     def tables(self) -> list[dict]:
-        """The source schema as last discovered. The first call discovers it.
+        """The source schema as saved (`db.source_schema`): shared, read-only and never older than the source's
+        own snapshot. The indexer keeps no copy of its own.
 
-        A failed discovery is raised again without retrying for `DISCOVERY_RETRY_S`, so searches do not each wait
-        for a source that is unreachable (a login timeout can take many seconds)."""
+        A failure is raised again without asking the source for `DISCOVERY_RETRY_S`, so searches do not each wait
+        for a source that is unreachable (a login timeout can take many seconds). A schema still being read is
+        not a failure: `SourceNotReady` passes through and the next call asks again."""
         with self._tables_lock:
-            if self._tables is not None:
-                return self._tables
             if self._failure and time.monotonic() - self._failure[0] < DISCOVERY_RETRY_S:
                 raise self._failure[1]
-            try:
-                self._tables = self._discover()
-            except Exception as exc:
+        try:
+            found = self._discover()
+        except SourceNotReady:
+            raise
+        except Exception as exc:
+            with self._tables_lock:
                 self._failure = (time.monotonic(), exc)
-                raise
+            raise
+        with self._tables_lock:
             self._failure = None
-            return self._tables
+        return found
 
     def status(self) -> dict:
         s = self._status
@@ -218,7 +225,6 @@ class Indexer:
                     if self._stop:
                         return
                 if not self._dirty:  # Periodic: the source schema, or a catalog changed by another process.
-                    self._refresh_tables()
                     next_refresh = time.monotonic() + self.refresh_s
                     self.nudge(prune=True)
                     continue
@@ -230,6 +236,8 @@ class Indexer:
                 try:
                     self._pass(prune_now)
                     self._failures = 0
+                    if self._schema_pending:  # Index the source tables soon after their first read finishes.
+                        next_refresh = min(next_refresh, time.monotonic() + self.retry_s)
                 except Exception as exc:
                     self._failures += 1
                     self._status.state, self._status.error = "error", _describe(exc)
@@ -245,19 +253,15 @@ class Indexer:
             self._wake.wait_for(lambda: self._stop, timeout=seconds)
             return self._stop
 
-    def _refresh_tables(self) -> None:
-        try:
-            fresh = self._discover()
-        except Exception:
-            logger.warning("Source discovery failed; keeping the last table snapshot", exc_info=True)
-            return
-        with self._tables_lock:
-            self._tables, self._failure = fresh, None
-
     def _pass(self, prune_now: bool) -> None:
         services, status = self.services, self._status
+        self._schema_pending = False
         try:
             tables = self.tables()
+        except SourceNotReady:
+            logger.info("The source schema is still being read; indexing catalog definitions until it is")
+            tables = []
+            self._schema_pending = True
         except Exception:
             logger.warning("Source discovery failed; indexing catalog definitions only", exc_info=True)
             tables = []

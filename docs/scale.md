@@ -184,7 +184,9 @@ load after a restart.
 Docker timings are not Azure SQL timings: the query shapes and parameter limits
 carry over, the durations do not. Before raising the batch size or the number of
 connections for a production database, measure there with
-`tools/scale_source.py measure --dsn "..." --schema ... --kinds source`.
+`uv run catalog check-source --discover`, which uses the server's own connection
+settings and sign-in, or with `tools/scale_source.py measure --kinds source` and a
+DSN.
 
 ## Register of known violations
 
@@ -206,7 +208,7 @@ the item stands.
 | B-7 | Assistant `list_source_tables`, `describe_table` | Enumerates the whole schema by paging, beyond the run's tool budget | `test_scale.py` B-7 | open |
 | B-8 | Assistant required context | Stops the run before any model call when a wide or highly related dataset is selected | `test_scale.py` B-8 | open |
 | B-9 | Knowledge Studio inference, validation and verification | Unbounded metadata in prompts; whole-model checks; one 5 s deadline for a whole verification | `test_scale.py` B-9 | open |
-| B-10 | Search index, `catalog index` | The first search waited on whole-schema discovery; it now covers catalog definitions while the schema is read. The indexer still keeps its own copy of the tables | `test_scale.py` B-10 | enforced |
+| B-10 | Search index, `catalog index` | The first search waited on whole-schema discovery; it now covers catalog definitions while the schema is read, and the indexer reads the saved snapshot instead of keeping its own copy | `test_scale.py` B-10, `test_indexing.py` | enforced |
 | B-11 | Verified query answers | Each answer listed the whole schema twice; a named lookup now reads only the named objects | `test_scale_source.py` | enforced |
 | D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | `test_scale.py` D-1 | backlog |
 | D-2 | `retrieval.documents` | Serializes and hashes the model and every table on each search | none yet | backlog |

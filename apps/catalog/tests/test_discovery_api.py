@@ -58,3 +58,18 @@ def test_startup_survives_a_source_that_cannot_be_read(monkeypatch):
     monkeypatch.setattr(discovery, "active_source", broken)
     with TestClient(app) as client:
         assert client.get("/api/model").status_code == 200
+
+
+def test_check_source_reports_the_connection_the_scale_and_discovery(tmp_path):
+    import sqlite3
+    from catalog_api.cli import check_source
+    from ihub_semantic.sources import SQLiteSource
+
+    path = tmp_path / "source.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("CREATE TABLE A(ID INTEGER PRIMARY KEY, NAME TEXT); CREATE VIEW V AS SELECT ID FROM A;")
+    found = check_source(SQLiteSource(path, "local", cache_dir=tmp_path), discover=True)
+    assert found["columns"] == ["path"] and found["rows"] == [[str(path)]]
+    assert found["scale"] == {"tables": 1, "views": 1, "columns": 3, "widest_table_columns": 2}
+    assert found["discovery"]["state"] == "empty"
+    assert (found["timed_discovery"]["state"], found["timed_discovery"]["tables"]) == ("ready", 1)

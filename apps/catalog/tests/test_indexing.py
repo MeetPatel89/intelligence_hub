@@ -176,6 +176,51 @@ def test_an_unreachable_source_is_not_retried_by_every_search(monkeypatch):
     assert indexer.tables() == TABLES
 
 
+def test_the_indexer_reads_the_saved_schema_each_time_and_keeps_no_copy():
+    schema = [TABLES]
+    indexer = indexing.Indexer(services(), tables=lambda: schema[0])  # Not started.
+    assert indexer.tables() == TABLES
+    schema[0] = []
+    assert indexer.tables() == []
+
+
+def test_a_schema_still_being_read_is_not_remembered_as_a_failure():
+    from ihub_semantic.sources import SourceNotReady
+    answers = [SourceNotReady({"state": "reading", "done": 0, "total": 10}), TABLES]
+
+    def reading_then_ready():
+        found = answers.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+    indexer = indexing.Indexer(services(), tables=reading_then_ready)
+    with pytest.raises(SourceNotReady):
+        indexer.tables()
+    assert indexer.tables() == TABLES
+
+
+def test_the_source_tables_are_indexed_soon_after_their_first_read():
+    from ihub_semantic.sources import SourceNotReady
+    ready = threading.Event()
+
+    def tables():
+        if not ready.is_set():
+            raise SourceNotReady({"state": "reading", "done": 0, "total": 1})
+        return TABLES
+    s = services()
+    with ai.use(s):
+        expected = indexing.status(TABLES)["documents"]
+    indexer = indexing.Indexer(s, debounce_s=0.01, retry_s=0.05, tables=tables)
+    indexer.start()
+    try:
+        wait(lambda: indexer.status()["state"] == "ready")
+        assert indexer.status()["documents"] == expected - 1  # catalog definitions only
+        ready.set()
+        wait(lambda: indexer.status()["documents"] == expected)  # long before refresh_s (600 s)
+    finally:
+        indexer.stop()
+
+
 def test_search_covers_the_catalog_while_the_source_schema_is_read(monkeypatch):
     from ihub_semantic import db
     from ihub_semantic.sources import SourceNotReady

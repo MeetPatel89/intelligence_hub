@@ -109,7 +109,7 @@ Run `CREATE USER` for a principal that still needs to be provisioned. The backen
 uv run --package catalog-app --extra azure-sql catalog check-source
 ```
 
-The result shows the connected database, database user and login name. A successful result confirms the network path and authenticated database session. Opening Technical catalog in the next step checks table access and discovery.
+The result shows the connected database, database user and login name. A successful result confirms the network path and authenticated database session. It also shows how large the schema is under `scale` and how far the server has read it under `discovery`. Add `--discover` to time a full read of the schema, which shows whether the defaults suit a large database. Opening Technical catalog in the next step checks table access and discovery.
 
 The blank UI can start and retain local authoring access before the SQL source
 is available. Technical catalog shows a persistent error with recovery steps

@@ -342,3 +342,22 @@ def test_validation_reads_only_the_tables_and_views_the_model_reads(db, tmp_path
     missing = [i["message"] for i in validation.validate_structure(model) if "does not exist" in i["message"]]
     assert missing == ["Source table GONE does not exist"]
     assert asked == [{"T001", "NAMES_V", "GONE"}]  # one lookup of the model's sources, not the schema
+
+
+def test_scale_counts_the_schema_in_one_statement(tmp_path):
+    source = make(sf.cached_sqlite("tiny"), tmp_path)
+    plan = sf.layout(*sf.PROFILES["tiny"])
+    sent = statements(source)
+    found = source.scale()
+    assert len(sent) == 1
+    assert (found["tables"], found["views"]) == (len(plan["tables"]), len(plan["views"]))
+    assert found["widest_table_columns"] == max(len(t["columns"]) for t in plan["tables"])
+    assert found["columns"] >= sum(len(t["columns"]) for t in plan["tables"])  # views' columns too
+
+
+def test_a_timed_discovery_leaves_the_saved_snapshot_alone(db, tmp_path):
+    source = make(db, tmp_path)
+    timed = source.time_discovery()
+    assert (timed["state"], timed["tables"], timed["workers"]) == ("ready", 30, 1)
+    assert timed["slowest_batch_s"] >= 0 and timed["seconds"] is not None
+    assert source.discovery_status()["state"] == "empty" and not (tmp_path / "source_schema.db").exists()

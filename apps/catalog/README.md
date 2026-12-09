@@ -34,6 +34,16 @@ that answers too slowly returns HTTP 504 saying so, not sign-in guidance.
 `seconds`. An editor's `POST /api/technical/refresh` starts a read now and returns
 the same status. [Schema discovery and its settings](../../docs/scale.md#schema-discovery)
 
+`uv run catalog check-source` checks the configured source of either kind. It
+prints the connected database, user and login on Azure SQL (the file on SQLite)
+under `columns` and `rows`, the schema's size under `scale` (tables, views,
+columns and the widest table's columns, from one catalog statement) and the saved
+snapshot's `discovery` status. `--discover` also reads the whole schema into
+memory, printing progress to stderr, and reports that read under
+`timed_discovery` with its seconds and slowest batch; the saved snapshot is left
+as it is. Run it on a production database before changing
+`CATALOG_DISCOVERY_BATCH` or `CATALOG_DISCOVERY_WORKERS`.
+
 From the workspace root, run `npm --prefix apps/catalog/ui ci` and
 `npm --prefix apps/catalog/ui run build` before serving the UI or building
 the application wheel. Hatch includes the Vite output as `catalog_api/static`.

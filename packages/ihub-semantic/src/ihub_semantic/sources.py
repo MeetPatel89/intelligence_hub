@@ -396,6 +396,29 @@ class SqlSource:
                             "ref_columns": list(fk["ref_columns"]), "unique": any(key <= held for key in unique)})
         return sorted(out, key=lambda k: (k["table"], k["ref_table"], k["columns"], k["name"]))
 
+    def scale(self) -> dict:
+        """How large the source schema is, from one catalog statement: tables, views, columns and the widest
+        table's columns. Reads no rows and reflects nothing."""
+        with self.reader.connect() as conn:
+            self.prepare_read(conn, config.DISCOVERY_STATEMENT_TIMEOUT_S)
+            rows = self._object_columns(conn)
+        tables = [n for kind, n in rows if kind == "table"]
+        return {"tables": len(tables), "views": len(rows) - len(tables), "columns": sum(n for _, n in rows),
+                "widest_table_columns": max(tables, default=0)}
+
+    def _object_columns(self, conn) -> list[tuple[str, int]]:
+        """(kind, column count) for every table and view of the schema."""
+        raise NotImplementedError
+
+    def time_discovery(self, on_progress: Callable[[dict], None] | None = None) -> dict:
+        """Read the whole schema again into memory, apart from the saved snapshot, and report how it went: the
+        discovery status of that read, with its seconds and slowest batch. For tuning the batch size."""
+        fresh = copy.copy(self)
+        fresh.__dict__.pop("_discovery_state", None)
+        fresh.cache_dir = None
+        fresh.refresh(on_progress)
+        return {**fresh.discovery_status(), "workers": config.DISCOVERY_WORKERS}
+
     def discovery_status(self) -> dict:
         """How far the saved schema is read: state (empty, reading, ready, partial or error), tables done of total
         in the current pass, counts of what is saved, when it was last read and how long that took."""
@@ -465,14 +488,21 @@ class SqlSource:
         workers = config.DISCOVERY_WORKERS
         timeout_s = config.DISCOVERY_STATEMENT_TIMEOUT_S
         queue = iter(work)
+        slowest = 0.0
 
-        def finished(chunk, result) -> bool:
+        def read(chunk, kind, conn=None):
+            began_batch = time.monotonic()
+            result = self._read_batch(chunk, kind, fingerprints, timeout_s, conn=conn)
+            return result, time.monotonic() - began_batch
+
+        def finished(chunk, timed) -> bool:
             """Save one batch. False once the budget is spent: running batches finish, no more start, and the
             next refresh resumes."""
-            nonlocal done, skipped, stopped
-            entries, missed = result
+            nonlocal done, skipped, stopped, slowest
+            (entries, missed), seconds = timed
             done += len(chunk)
             skipped += missed
+            slowest = max(slowest, seconds)
             snap.put(entries, done=done)
             if on_progress:
                 on_progress(dict(snap.state))
@@ -485,7 +515,7 @@ class SqlSource:
             # One connection for every batch: a new SQLite connection parses the whole schema again.
             with self.reader.connect() as conn:
                 for chunk, kind in queue:
-                    if not finished(chunk, self._read_batch(chunk, kind, fingerprints, timeout_s, conn=conn)):
+                    if not finished(chunk, read(chunk, kind, conn)):
                         break
         elif work:
             with ThreadPoolExecutor(min(workers, len(work)), thread_name_prefix="source-discovery") as pool:
@@ -493,7 +523,7 @@ class SqlSource:
 
                 def submit():
                     for chunk, kind in queue:
-                        running[pool.submit(self._read_batch, chunk, kind, fingerprints, timeout_s)] = chunk
+                        running[pool.submit(read, chunk, kind)] = chunk
                         return
 
                 for _ in range(workers):
@@ -504,7 +534,8 @@ class SqlSource:
                             submit()
         seconds = round(time.monotonic() - began, 1)
         snap.update_state(state="partial" if stopped or skipped else "ready", skipped=skipped,
-                          refreshed_at=schema_store.now(), seconds=seconds, error=None)
+                          refreshed_at=schema_store.now(), seconds=seconds, slowest_batch_s=round(slowest, 2),
+                          error=None)
         if stopped:
             logger.warning("Source discovery stopped after its %ss budget with %d of %d tables read; it resumes on the "
                            "next refresh", config.DISCOVERY_BUDGET_S, done, len(changed))
@@ -719,6 +750,12 @@ class SQLiteSource(SqlSource):
     def _source_id(self, conn) -> str:
         return hashlib.sha256(str(self.path.resolve()).encode()).hexdigest()
 
+    def _object_columns(self, conn):
+        rows = conn.exec_driver_sql(
+            "SELECT m.type, COUNT(p.name) FROM sqlite_master AS m LEFT JOIN pragma_table_info(m.name) AS p "
+            "WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' GROUP BY m.name, m.type").all()
+        return [(kind, int(n)) for kind, n in rows]
+
     def snapshot_key(self) -> str:
         return f"sqlite:{self.path.resolve()}"
 
@@ -893,6 +930,13 @@ class AzureSqlSource(SqlSource):
         else:
             target = ";".join(os.environ.get(k, "").casefold() for k in ("CATALOG_AZURE_SERVER", "CATALOG_AZURE_DATABASE"))
         return f"azure-sql:{hashlib.sha256(target.encode()).hexdigest()[:16]}:{self.schema}"
+
+    def _object_columns(self, conn):
+        rows = conn.exec_driver_sql(
+            "SELECT o.type, (SELECT COUNT(*) FROM sys.columns AS c WHERE c.object_id = o.object_id) "
+            "FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id "
+            "WHERE s.name = ? AND o.type IN ('U', 'V')", (self.schema,)).all()
+        return [("view" if kind.strip() == "V" else "table", int(n)) for kind, n in rows]
 
     def _source_id(self, conn) -> str:
         server, database = conn.exec_driver_sql(
