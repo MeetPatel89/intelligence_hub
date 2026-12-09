@@ -37,7 +37,7 @@ CHECKS = {
     "B-5 technical tables": None,
     "B-6 publish table": None,
     "B-7 assistant tables": None,
-    "B-8 assistant context": "a highly related dataset blocks the assistant",
+    "B-8 assistant context": None,
     "B-9 studio inference": "inference sends every column of the tables a query reads",
     "B-10 search": None,
     "D-1 routing candidates": "routing keeps every dataset as a candidate",

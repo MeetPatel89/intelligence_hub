@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from ihub_core import ChatRequest, Message, ToolSpec
 from .accounting import TokenAccountant
@@ -12,6 +13,11 @@ from .model import Model
 
 
 CANDIDATES = 8  # Catalog candidates offered beyond the selection and its required dependencies.
+PROSE = ("description", "ai_context")  # what a shortened definition leaves to get_element
+SHORTENED = ("## Shortened definitions\nSome required definitions below are shortened to fit the context budget: "
+             "without prose, to names, or to counts. Call get_element with a definition's ref for all of it.")
+# Shorter renderings of a required definition, tried in turn when the whole definitions do not fit the budget.
+LEVELS = ("whole", "key_fields", "names_only", "counts_only")
 
 
 def _selection_ref(selection: dict | None) -> str | None:
@@ -65,6 +71,39 @@ def _dependencies(model: Model, ref: str) -> list[tuple[str, dict]]:
     return list(found.items())
 
 
+def _plain(body: dict) -> dict:
+    return {k: v for k, v in body.items() if k not in PROSE}
+
+
+def _renderings(ref: str, body: dict, keep: set[str]) -> list[dict]:
+    """One required definition at each of `LEVELS`: whole; without prose, with only the fields in `keep` (keys,
+    join fields, fields the message or SQL names) and the other fields by name; names only; counts. The section
+    title carries the ref, and one `SHORTENED` section says how to read the rest, so a hub with hundreds of
+    dependencies costs a line each. A definition without fields keeps its identifying keys."""
+    plain = _plain(body)
+    fields = body.get("fields")
+    if isinstance(fields, list):
+        kept = [_plain(f) for f in fields if f.get("name") in keep]
+        others = [f.get("name") for f in fields if f.get("name") not in keep]
+        keys = {**plain, "fields": kept} | ({"other_fields": others} if others else {})
+        names = {k: plain[k] for k in ("name", "label", "domain", "source", "primary_key") if k in plain} | {
+            "fields": [f.get("name") for f in fields]}
+        counts = {"field_count": len(fields)}
+        return [body, keys, names, counts]
+    names = {k: plain[k] for k in ("name", "label", "domain", "from", "to", "from_columns", "to_columns",
+                                    "cardinality", "dataset", "field") if k in plain}
+    for k, v in plain.items():
+        if isinstance(v, list) and k not in names:
+            names[f"{k}_count"] = len(v)
+    counts = {k: plain[k] for k in ("from", "to") if k in plain}
+    return [body, plain, names, counts]
+
+
+def _named(*texts: str) -> set[str]:
+    """Casefolded words of the message and the workbench SQL, to keep the fields they name."""
+    return {w.casefold() for text in texts if isinstance(text, str) for w in re.findall(r"[A-Za-z_][\w]*", text)}
+
+
 def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *,
           system: str, tools: tuple[ToolSpec, ...], accountant: TokenAccountant, messages: list[dict] | None = None,
           workbench: dict | None = None) -> dict:
@@ -79,9 +118,15 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
     soft = int(budget * accountant.limits.soft_ratio)
     sections: list[dict] = []
 
-    def add(priority: int, title: str, content, required: bool = False):
-        body = content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, separators=(",", ":"))
-        sections.append({"priority": priority, "title": title, "text": f"## {title}\n{body}", "required": required})
+    def text(content) -> str:
+        return content if isinstance(content, str) else json.dumps(content, ensure_ascii=False, separators=(",", ":"))
+
+    def add(priority: int, title: str, content, required: bool = False, *, part: str | None = None,
+            renderings: list | None = None):
+        section = {"priority": priority, "title": title, "text": f"## {title}\n{text(content)}", "required": required}
+        if renderings:  # a required definition that may shrink: `part` says which group it shrinks with
+            section |= {"part": part, "level": 0, "renderings": [f"## {title}\n{text(r)}" for r in renderings]}
+        sections.append(section)
 
     add(1, "Current user", user, True)
     ref = _selection_ref(selection)
@@ -101,6 +146,21 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         add(2, "Empty catalog", f"Domain {domain} has no datasets yet. Start with tables used in trusted SQL.", True)
     published = store.published_model()
     certs = store.certification_status(published)
+    # Fields a shortened definition keeps whole: keys, fields joining the selection to what it needs, and fields
+    # the person's message or the workbench SQL names.
+    named = _named(query, (workbench or {}).get("sql", ""))
+    needed = _dependencies(model, ref) if selected else []
+
+    def keep(name: str, body: dict) -> set[str]:
+        fields = {f["name"] for f in body.get("fields") or [] if isinstance(f, dict) and "name" in f}
+        out = set(body.get("primary_key") or []) | {f for key in body.get("unique_keys") or [] for f in key}
+        out |= {f for f in fields if f.casefold() in named}
+        for _, rel in [(ref, selected)] + needed:
+            if isinstance(rel, dict) and "from_columns" in rel:
+                out |= set(rel["from_columns"]) if rel.get("from") == name else set()
+                out |= set(rel["to_columns"]) if rel.get("to") == name else set()
+        return out & fields
+
     if selected:
         kind, eid, _, _ = refs.parse(ref)
         if kind == "domain":
@@ -110,7 +170,9 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
         certification = certs.get(ref, {"state": "uncertified"})
         if refs.body_of(published, ref) != selected:
             certification = {"state": "draft", "published": certification}
-        add(2, f"Current selection ({ref})", {"definition": selected, "certification": certification}, True)
+        add(2, f"Current selection ({ref})", {"definition": selected, "certification": certification}, True,
+            part="selection", renderings=[{"definition": r, "certification": certification}
+                                          for r in _renderings(ref, selected, keep(eid, selected))])
     elif ref:
         add(2, "Current selection", {"ref": ref, "note": "No definition exists in this model"}, True)
     if cs_id:
@@ -124,8 +186,9 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
                 "about", "text", "ask_role", "blocking", "options")})
     shown = {ref} if selected else set()  # Definitions already in the prompt are not repeated as candidates.
     if selected:
-        for dep_ref, body in _dependencies(model, ref):
-            add(4, f"Required dependency {dep_ref}", body, True)
+        for dep_ref, body in needed:
+            add(4, f"Required dependency {dep_ref}", body, True, part="dependencies",
+                renderings=_renderings(dep_ref, body, keep(refs.parse(dep_ref.split(" ")[0])[1], body)))
             shown.add(dep_ref.split(" ")[0])
         for decision in store.list_decisions(ref, limit=20):
             add(5, f"Decision log (memory) {decision['id']}", {k: decision[k] for k in (
@@ -159,13 +222,32 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
 
     required = [s for s in sections if s["required"]]
     minimum = estimate(required, latest)
+    omitted, events = [], []
+    # Required definitions too large for the budget shrink, dependencies before the selection, one level at a time
+    # for the whole group; the workbench, the user and a reported issue stay whole. Only the smallest rendering
+    # that still does not fit blocks the turn.
+    for part in ("dependencies", "selection"):
+        group = [s for s in required if s.get("part") == part]
+        for level in range(1, len(LEVELS)):
+            if minimum.tokens <= budget or not group:
+                break
+            if not events:  # say once, ahead of the first shortened definition, how to read them
+                note = {"priority": group[0]["priority"], "title": "Shortened definitions", "text": SHORTENED,
+                        "required": True}
+                first = min(i for i, s in enumerate(required) if s.get("part"))
+                required.insert(first, note)
+                sections.insert(sections.index(required[first + 1]), note)
+            for s in group:
+                s["level"], s["text"] = level, s["renderings"][level]
+            before, minimum = minimum.tokens, estimate(required, latest)
+            events.append({"tier": "required_context", "reason": f"{part}_{LEVELS[level]}", "before": before,
+                           "after": minimum.tokens})
     if minimum.tokens > budget and getattr(accountant.model, "native_count", False):
         # Check an optional native counter only for a real admission decision.
         request = ChatRequest(tuple(Message.from_text(m["role"], m["content"]) for m in [prompt(required), *latest]), tools)
         if accountant.request_bytes(request) <= accountant.limits.max_request_bytes:
             minimum = estimate(required, latest, native=True)
     blocked = minimum.tokens > budget
-    omitted, events = [], []
     history = list(latest)
     recent_start = len(messages) - 1
     if not blocked:
@@ -208,7 +290,7 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
             "sections": [s["title"] for s in selected_sections], "messages": history,
             # Every section considered, for the run's record: how large it was and whether it went in.
             "parts": [{"title": s["title"], "chars": len(s["text"]), "required": s["required"], "kept": id(s) in kept}
-                      for s in sections],
+                      | ({"rendering": LEVELS[s["level"]]} if s.get("level") else {}) for s in sections],
             "required_context": "\n\n".join(s["text"] for s in required),
             "required_sections": [s["title"] for s in required],
             "retrieval": {"mode": retrieved["mode"], "refs": [h["ref"] for h in retrieved["hits"]],

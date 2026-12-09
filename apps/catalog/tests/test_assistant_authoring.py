@@ -62,6 +62,54 @@ def test_oversized_required_context_stops_before_calling_llm(monkeypatch):
     assert not out["tool_log"]
 
 
+def test_required_context_too_large_shrinks_dependencies_before_the_selection(monkeypatch):
+    model = store.published_model()
+    selection = {"kind": "dataset", "id": "licenses"}
+    message = [{"role": "user", "content": "Explain the status field"}]
+    whole = assistant.build_context(selection, None, model, DEV, messages=message)
+    assert not whole["budget"]["compactions"] and "rendering" not in str(whole["parts"])
+    full = whole["budget"]["required"]
+    # A budget between the selection alone and everything required: the dependencies shrink, the selection does not.
+    monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", str(full - 100))
+    built = assistant.build_context(selection, None, model, DEV, messages=message)
+    events = [e for e in built["budget"]["compactions"] if e["tier"] == "required_context"]
+    assert events and all(e["reason"].startswith("dependencies_") for e in events)
+    assert not built["budget"]["blocked"] and built["budget"]["required"] <= built["budget"]["limit"]
+    shortened = {p["title"]: p["rendering"] for p in built["parts"] if p.get("rendering")}
+    assert shortened and all(t.startswith("Required dependency") for t in shortened)
+    assert "Current selection (dataset:licenses)" in built["sections"]
+    assert '"description"' in next(s for s in built["required_context"].split("\n\n## ") if "Current selection" in s) \
+        or not model.dataset("licenses").get("description")
+    assert built["required_sections"].index("Shortened definitions") < min(
+        built["required_sections"].index(t) for t in shortened)
+    assert "get_element" in built["required_context"]
+
+
+def test_a_shortened_definition_keeps_keys_join_fields_and_named_fields():
+    from ihub_semantic.assistant_context import _renderings
+    body = {"name": "wide", "label": "Wide", "description": "long prose", "primary_key": ["id"],
+            "fields": [{"name": n, "label": n, "description": "x" * 50} for n in ("id", "parent_id", "status", "other")]}
+    whole, keys, names, counts = _renderings("dataset:wide", body, {"id", "parent_id", "status"})
+    assert whole == body and "description" not in keys
+    assert [f["name"] for f in keys["fields"]] == ["id", "parent_id", "status"] and keys["other_fields"] == ["other"]
+    assert all("description" not in f for f in keys["fields"])
+    assert names["fields"] == ["id", "parent_id", "status", "other"] and names["primary_key"] == ["id"]
+    assert counts == {"field_count": 4}
+    relationship = {"name": "r", "label": "R", "description": "why", "from": "a", "to": "b",
+                    "from_columns": ["x"], "to_columns": ["y"]}
+    _, plain, ends, short = _renderings("relationship:r", relationship, set())
+    assert "description" not in plain and ends["from_columns"] == ["x"] and short["to"] == "b"
+
+
+def test_workbench_sql_is_never_shortened(monkeypatch):
+    sql = "SELECT " + ", ".join(f"col_{i}" for i in range(400)) + " FROM licenses"
+    selection = {"kind": "dataset", "id": "licenses"}
+    whole = assistant.build_context(selection, None, store.published_model(), DEV, workbench={"sql": sql})
+    monkeypatch.setenv("ASSISTANT_INPUT_TOKEN_BUDGET", str(whole["budget"]["required"] - 50))
+    built = assistant.build_context(selection, None, store.published_model(), DEV, workbench={"sql": sql})
+    assert built["budget"]["compactions"] and sql in built["required_context"]
+
+
 def test_long_conversation_keeps_current_turn_and_required_data_with_bounded_history():
     history = [{"role": "user" if i % 2 == 0 else "assistant", "content": f"Turn {i}: " + "past detail " * 500}
                for i in range(20)] + [{"role": "user", "content": "Explain current status mappings"}]

@@ -309,8 +309,17 @@ the same, and the API answers 409.
 
 Pass `workbench={"sql": ..., "dialect": ..., "question": ...}` to
 `assistant.chat` to discuss the editor's query. The context builder includes
-this section in full or stops the model call if required context exceeds the
-budget. An empty catalog or an active domain with no datasets gets guidance
+this section in full. When the required context (the selection, its required
+dependencies, the workbench, the user and a reported issue) exceeds the budget,
+the dependencies and then the selection shrink a level at a time
+(`assistant_context.LEVELS`): without prose and with only key, join and named
+fields whole and the other fields by name, then names only, then counts. One
+"Shortened definitions" section ahead of them points the model to `get_element`,
+so a dataset with hundreds of relationships costs a line per dependency. Each
+step is a `required_context` compaction in the budget and each shortened part
+names its `rendering`. The workbench SQL is
+never shortened, and the model call stops only when the smallest renderings
+still exceed the budget. An empty catalog or an active domain with no datasets gets guidance
 for the first authoring step. Local catalog context remains available if the
 source cannot be discovered.
 

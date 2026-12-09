@@ -186,7 +186,8 @@ sending anything.
 `workbench` object with `sql`, `dialect` and `question`. Studio supplies it from
 the active import row, SQL evidence, or the source query selected in a session.
 Object editors also provide the catalog reference. The full query counts
-against the required context budget. Extraction and Technical catalog discovery use the backend's
+against the required context budget; a selection and its dependencies shrink
+before the turn is refused (see the semantic guide). Extraction and Technical catalog discovery use the backend's
 configured source identity. Applying an extracted option writes to the
 local catalog. [Semantic tool contracts](../packages/ihub-semantic/README.md#workbench-authoring)
 
