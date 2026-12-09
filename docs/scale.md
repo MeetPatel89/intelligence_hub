@@ -66,36 +66,69 @@ A known violation is an expected failure that names its register ID. Fixing it
 makes the check pass, which fails the run until the marker is removed and the
 register is updated, so no fix or regression goes unnoticed.
 
+## Running the scale checks
+
+`uv run tools/check.py` runs them on the `small` schema (1,200 tables and views,
+15,000 columns), the size of the incident. `IHUB_SCALE=reference` runs them on
+10,000 tables and 150,000 columns; there, discovery as it stands times out on
+SQLite too, as it did on the production database. A count past a limit fails at
+either size.
+
+- `packages/ihub-semantic/tests/test_scale_source.py` checks discovery: how many
+  names each reflection call is given, bind parameters per statement, whether a
+  named lookup lists the whole schema, and whether a restarted source reflects
+  again.
+- `apps/catalog/tests/test_scale.py` runs in a fresh process on the generated
+  schema with a catalog of the reference size published on it. It counts the
+  statements each request path sends to the source and checks response sizes,
+  prompt budgets and catalog query plans. A path that sends more than 200
+  statements stops there, since it has already failed.
+
+`ihub_semantic.scale_fixture` generates the schema and the catalog. The first run
+builds the SQLite schema into the temp directory (about 5 s for `small`, about a
+minute for `reference`) and later runs reuse it until the generator changes. Run a
+single size with, for example,
+`IHUB_SCALE=reference uv run pytest apps/catalog/tests/test_scale.py`.
+`uv run tools/scale_source.py build` creates the schema on another database and
+`measure` times batched reflection there.
+
+Set `CATALOG_TEST_SCALE_DSN` to an ODBC connection string to run the discovery
+checks against SQL Server too, on a database where `tools/scale_source.py build`
+has created the schema in `CATALOG_TEST_SCALE_SCHEMA` (default `dbo`). The
+SQLite checks cannot catch SQL Server's parameter limit or its reflection
+queries; run this before changing discovery.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
 **enforced**. **Backlog** items degrade cost or answer quality at the reference
 scale without failing; each is tracked by an expected-failure check where one can
-be written deterministically.
+be written deterministically. The check column names the test that fails while
+the item stands.
 
-| ID | Where | What happens at the reference scale | Status |
-| --- | --- | --- | --- |
-| B-0 | `SqlSource._discover` | Binds every table name into each reflection statement; times out at 1,198 tables and exceeds the 2,100-parameter limit above about 2,100 | open |
-| B-1 | `GET /api/health` | Runs every source-data check and every test on each UI change | open |
-| B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | open |
-| B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship; a correlated subquery per relationship | open |
-| B-4 | Change set review and publish | Re-validates and re-runs every test on each view | open |
-| B-5 | `GET /api/technical/tables`, Technical page | Returns and renders every table with every column in one response | open |
-| B-6 | Table publish and extraction | Reflects every foreign key, unique key and index of the schema | open |
-| B-7 | Assistant `list_source_tables`, `describe_table` | Enumerates the whole schema by paging, beyond the run's tool budget | open |
-| B-8 | Assistant required context | Stops the run before any model call when a wide or highly related dataset is selected | open |
-| B-9 | Knowledge Studio inference, validation and verification | Unbounded metadata in prompts; whole-model checks; one 5 s deadline for a whole verification | open |
-| B-10 | Search index, `catalog index` | The first search waits on whole-schema discovery | open |
-| B-11 | Verified query answers | Each answer lists the whole schema twice | open |
-| D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | backlog |
-| D-2 | `retrieval.documents` | Serializes and hashes the model and every table on each search | backlog |
-| D-3 | `ihub_retrieval` | Lexical and dense search score every document | backlog |
-| D-4 | `numpy_store` | Rewrites the whole vector file at each checkpoint | backlog |
-| D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | backlog |
-| D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | backlog |
-| D-7 | `store.py` schema | No indexes on history, proposals, questions, corrections or decisions | backlog |
-| D-8 | `store.py` | The published and draft models are reloaded per call; bulk proposal merges are quadratic | backlog |
-| D-9 | `/api/model`, `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections` | Unpaged | backlog |
-| D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | backlog |
-| D-11 | `/api/validate` | The issue list for a whole model is unbounded | backlog |
-| D-12 | Schema snapshot | Held whole in memory for search | backlog |
+| ID | Where | What happens at the reference scale | Check | Status |
+| --- | --- | --- | --- | --- |
+| B-0 | `SqlSource._discover` | Binds every table name into each reflection statement; times out at 1,198 tables and exceeds the 2,100-parameter limit above about 2,100 | `test_scale_source.py`, `test_scale.py` B-0 | open |
+| B-1 | `GET /api/health` | Runs every source-data check and every test on each UI change | `test_scale.py` B-1 | open |
+| B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | `test_scale.py` B-2 | open |
+| B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship; a correlated subquery per relationship | `test_scale.py` B-3 | open |
+| B-4 | Change set review and publish | Re-validates and re-runs every test on each view | `test_scale.py` B-4 | open |
+| B-5 | `GET /api/technical/tables`, Technical page | Returns and renders every table with every column in one response | `test_scale.py` B-5 | open |
+| B-6 | Table publish and extraction | Reflects every foreign key, unique key and index of the schema | `test_scale_source.py`, `test_scale.py` B-6 | open |
+| B-7 | Assistant `list_source_tables`, `describe_table` | Enumerates the whole schema by paging, beyond the run's tool budget | `test_scale.py` B-7 | open |
+| B-8 | Assistant required context | Stops the run before any model call when a wide or highly related dataset is selected | `test_scale.py` B-8 | open |
+| B-9 | Knowledge Studio inference, validation and verification | Unbounded metadata in prompts; whole-model checks; one 5 s deadline for a whole verification | `test_scale.py` B-9 | open |
+| B-10 | Search index, `catalog index` | The first search waits on whole-schema discovery | `test_scale.py` B-10 | open |
+| B-11 | Verified query answers | Each answer lists the whole schema twice | `test_scale_source.py` | open |
+| D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | `test_scale.py` D-1 | backlog |
+| D-2 | `retrieval.documents` | Serializes and hashes the model and every table on each search | none yet | backlog |
+| D-3 | `ihub_retrieval` | Lexical and dense search score every document | none yet | backlog |
+| D-4 | `numpy_store` | Rewrites the whole vector file at each checkpoint | none yet | backlog |
+| D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |
+| D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
+| D-7 | `store.py` schema | No indexes on history, proposals, questions, corrections or decisions | `test_scale.py` D-7 | backlog |
+| D-8 | `store.py` | The published and draft models are reloaded per call; bulk proposal merges are quadratic | none yet | backlog |
+| D-9 | `/api/model`, `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections` | Unpaged | `test_scale.py` D-9 (`/api/model`) | backlog |
+| D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
+| D-11 | `/api/validate` | The issue list for a whole model is unbounded | none yet | backlog |
+| D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |

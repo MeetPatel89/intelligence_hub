@@ -234,6 +234,21 @@ def catalog_elements(tables: list[dict], foreign_keys: list[dict], domain: str =
             relationships.append(body)
             if len(relationships) >= RELATIONSHIPS - 1:
                 break
+    # Few foreign keys join two modelled tables, so declare the rest the way a modeller joins tables by hand: a
+    # dataset's integer field to the next keyed dataset's key.
+    keyed = [d for d in datasets if d["primary_key"] == ["id"] and d["source"] != HUB]
+    joined = {(r["from"], r["to"]) for r in relationships}
+    for frm, to in zip(keyed, keyed[1:] + keyed[:1]):
+        if len(relationships) >= RELATIONSHIPS - 1:
+            break
+        field = next((f["name"] for f in frm["fields"] if f["name"].startswith("int_")), None)
+        if not field or (frm["name"], to["name"]) in joined:
+            continue
+        body = {"name": f"{frm['name']}_{field}_to_{to['name']}"[:120], "domain": domain,
+                "label": f"{frm['label']} to {to['label']}", "from": frm["name"], "to": to["name"],
+                "from_columns": [field], "to_columns": ["id"], "cardinality": "many_to_one"}
+        model.put("relationship", body["name"], body)
+        relationships.append(body)
     parent, child = (next(d for d in datasets if d["source"] == n) for n in (PARENT, CHILD))
     declared = {"name": "rows_child_to_rows_parent", "domain": domain, "label": "Child to parent",
                 "from": child["name"], "to": parent["name"], "from_columns": ["parent_id"],

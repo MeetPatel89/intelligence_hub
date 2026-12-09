@@ -1,0 +1,317 @@
+"""Request paths stay bounded on a production-sized source and catalog (docs/scale.md).
+
+The checks run in a fresh process on the generated `small` schema (1,200 tables), or the reference one when
+IHUB_SCALE=reference, with a catalog of the reference size published on it. They count work rather than time it:
+statements sent to the source, reflection of the whole schema, items and bytes per response, prompt size and
+whether a required prompt fits. Each result is keyed by the register ID it enforces. A known violation is a strict
+expected failure, so fixing one fails the run until its marker is removed and the register updated.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+import pytest
+
+from ihub_semantic import scale_fixture as sf
+from ihub_semantic.config import PATHS
+
+PROFILE = os.environ.get("IHUB_SCALE") or "small"
+IMPLICIT = 8  # source statements a page load or an edit may send (CATALOG_IMPLICIT_CHECKS)
+STOP_AFTER = 200  # statements after which a check stops early: it has already failed
+PAGE_ITEMS, PAGE_BYTES = 200, 256 * 1024
+OPEN = {
+    "B-0 discovery status": "the app reports no discovery progress",
+    "B-1 health": "health runs every source check and test",
+    "B-2 validate": "validation checks the whole model against source data",
+    "B-3 data checks": "data checks scan whole tables",
+    "B-4 review": "reviewing a change set re-runs every check and test",
+    "B-4 publish": "publishing re-runs every check and test",
+    "B-5 technical tables": "every table and column is returned at once",
+    "B-6 publish table": "publishing a table reflects every key of the schema",
+    "B-7 assistant tables": "the assistant pages through the whole schema",
+    "B-8 assistant context": "a highly related dataset blocks the assistant",
+    "B-9 studio inference": "inference sends every column of the tables a query reads",
+    "B-10 search": "a search waits for whole-schema discovery",
+    "D-1 routing candidates": "routing keeps every dataset as a candidate",
+    "D-5 table card": "wide tables' cards are cut before embedding",
+    "D-6 planner context": "the planner context is cut without saying what was dropped",
+    "D-7 catalog indexes": "catalog lookups scan whole tables",
+    "D-9 model bytes": "the whole model is returned in one response",
+}
+
+
+# ---------------------------------------------------------------- in the checked process
+
+class Overrun(RuntimeError):
+    pass
+
+
+class Meter:
+    """Statements sent to the source and whole-schema reflection, in the current window."""
+
+    def __init__(self, source):
+        import sqlalchemy as sa
+        from sqlalchemy.engine.reflection import Inspector
+
+        self.statements: list[str] = []
+        self.unbounded: list[str] = []
+        self.threads: set[int] | None = None
+        meter = self
+
+        def statement(conn, cursor, text, *rest):
+            meter.statements.append(text)
+            if len(meter.statements) > STOP_AFTER:
+                raise Overrun(f"more than {STOP_AFTER} source statements")
+        sa.event.listen(source.reader, "before_cursor_execute", statement)
+        for name in ("get_table_names", "get_view_names", "get_multi_columns", "get_multi_pk_constraint",
+                     "get_multi_foreign_keys", "get_multi_indexes", "get_multi_unique_constraints"):
+            original = getattr(Inspector, name)
+
+            def wrapped(self_, *args, _name=name, _original=original, **kwargs):
+                names = kwargs.get("filter_names")
+                if (meter.threads is None or threading.get_ident() in meter.threads) and \
+                        (_name.startswith("get_multi") and (names is None or len(names) > 500)):
+                    meter.unbounded.append(_name)
+                return _original(self_, *args, **kwargs)
+            setattr(Inspector, name, wrapped)
+
+    def reset(self):
+        self.statements.clear()
+        self.unbounded.clear()
+
+
+def main():
+    from fastapi.testclient import TestClient
+    from ihub_core import ChatResponse, Message
+    from ihub_core.testing import FakeChatModel
+    from ihub_semantic import ai, assistant, cards, config, db, retrieval, routing, seed, store, validation
+    from ihub_semantic.sources import SQLiteSource, active_source
+    from ihub_semantic.studio.analysis import inspect_query
+    from ihub_semantic.studio.inference import infer
+    from catalog_api.app import app
+
+    source = active_source()
+    seed.ensure_seeded()
+    began = time.perf_counter()
+    tables = source.discover()
+    keys = source.foreign_keys()
+    elements = sf.catalog_elements(tables, keys)
+    sf.publish(elements)
+    model = store.published_model()
+    setup = {"tables": len(tables), "columns": sum(len(t["columns"]) for t in tables),
+             "datasets": len(model.datasets()), "fields": sum(len(d["fields"]) for d in model.datasets()),
+             "relationships": len(model.all("relationship")), "tests": len(model.all("test")),
+             "seconds": round(time.perf_counter() - began, 1)}
+    by_source = {d["source"]: d for d in model.datasets()}
+    hub, child = by_source[sf.HUB], by_source[sf.CHILD]
+    plain = next(d for d in model.datasets() if 3 < len(d["fields"]) < 20 and not any(
+        hub["name"] in (r["from"], r["to"]) for r in model.all("relationship") if d["name"] in (r["from"], r["to"])))
+    unmodelled = sorted(t["name"] for t in tables if t["name"] not in by_source)
+    late = unmodelled[-1]
+    referring = next(k["table"] for k in keys if k["ref_table"] == sf.HUB and k["table"] not in by_source)
+    widest = max(tables, key=lambda t: len(t["columns"]))
+    meter = Meter(source)
+    results: dict[str, dict] = {}
+    reviewer = {"X-User": "r.kim", "X-Role": "reviewer"}
+    editor = {"X-User": "j.doe", "X-Role": "developer"}
+
+    def check(name, limit=IMPLICIT):
+        def run(fn):
+            meter.reset()
+            meter.threads = {threading.get_ident()} if name == "B-10 search" else None
+            try:
+                ok, detail = fn()
+            except Exception as exc:  # noqa: BLE001 - a failing check reports why
+                ok, detail = False, f"{type(exc).__name__}: {str(exc)[:300]}"
+            sent = len(meter.statements)
+            if limit is not None and sent > limit:
+                ok, detail = False, f"{sent} source statements (limit {limit}); {detail}"
+            if meter.unbounded:
+                ok, detail = False, f"reflected the whole schema ({meter.unbounded[0]}); {detail}"
+            results[name] = {"ok": bool(ok), "detail": detail, "statements": sent}
+        return run
+
+    with TestClient(app) as client:
+        for _ in range(100):  # Let a discovery started at startup finish before counting.
+            state = client.get("/api/status").json().get("discovery", {}).get("state")
+            if state in (None, "ready", "error"):
+                break
+            time.sleep(0.1)
+
+        @check("B-0 discovery status", limit=None)
+        def _():
+            found = client.get("/api/status").json().get("discovery")
+            return bool(found) and found.get("state") == "ready" and found.get("tables") == len(tables), found
+
+        @check("B-1 health")
+        def _():
+            r = client.get("/api/health")
+            return r.status_code == 200, r.status_code
+
+        @check("B-2 validate")
+        def _():
+            whole = client.get("/api/validate")
+            one = client.get("/api/validate", params={"ref": f"dataset:{plain['name']}"})
+            return whole.status_code == one.status_code == 200, (whole.status_code, one.status_code)
+
+        @check("B-3 data checks", limit=20)
+        def _():
+            issues = validation.validate_data(model, only={child["name"]})
+            sql = [s.lower() for s in meter.statements]
+            bounded = all(" limit " in s or " top " in s for s in sql)
+            correlated = any("(select count(*) from" in s for s in sql)
+            return bool(sql) and bounded and not correlated, {"issues": len(issues), "bounded": bounded,
+                                                            "correlated": correlated}
+
+        cs = store.create_change_set("Scale review", "j.doe")["id"]
+        changed = {**plain, "label": plain["label"] + " (renamed)"}
+
+        @check("B-4 review")
+        def _():
+            r = client.post("/api/edit", headers=editor, json={
+                "cs_id": cs, "kind": "dataset", "element_id": plain["name"], "after": changed})
+            assert r.status_code == 200, r.text
+            r = client.get(f"/api/changesets/{cs}", headers=reviewer)
+            return r.status_code == 200, r.status_code
+
+        @check("B-4 publish", limit=50)
+        def _():
+            for p in store.list_proposals(cs):
+                store.decide_proposal(p["id"], "accept", "r.kim", "reviewer")
+            r = client.post(f"/api/changesets/{cs}/publish", headers=reviewer, json={})
+            return r.status_code == 200, r.json()
+
+        @check("B-5 technical tables")
+        def _():
+            r = client.get("/api/technical/tables")
+            body = r.json()
+            items = body["tables"] if isinstance(body, dict) else body
+            q = client.get("/api/technical/tables", params={"q": late}).json()
+            found = [t["name"] for t in (q["tables"] if isinstance(q, dict) else q)]
+            return (r.status_code == 200 and len(items) <= PAGE_ITEMS and len(r.content) <= PAGE_BYTES
+                    and late in found), {"items": len(items), "bytes": len(r.content)}
+
+        @check("B-6 publish table", limit=20)
+        def _():
+            r = client.post("/api/technical/publish", headers=editor,
+                            json={"table": referring, "domain": sf.DOMAIN})
+            body = r.json()
+            return r.status_code == 200 and bool(body.get("relationships")), {
+                "status": r.status_code, "relationships": len(body.get("relationships") or [])}
+
+        @check("B-7 assistant tables")
+        def _():
+            ctx = assistant.Ctx(None, {"name": "j.doe", "role": "developer"})
+            ctx.domain = sf.DOMAIN
+            listed = assistant.run_tool("list_source_tables", {"query": late}, ctx)
+            described = assistant.run_tool("describe_table", {"table": widest["name"]}, ctx)
+            names = [t["name"] for t in listed.get("tables", [])]
+            return late in names and described.get("name") == widest["name"], {
+                "listed": len(names), "error": listed.get("error") or described.get("error")}
+
+        @check("B-8 assistant context", limit=None)
+        def _():
+            built = assistant.build_context({"kind": "dataset", "id": hub["name"]}, None, model,
+                                            {"name": "j.doe", "role": "developer"})
+            budget = built["budget"]
+            return not budget["blocked"], {k: budget[k] for k in ("limit", "required", "used", "blocked")}
+
+        @check("B-9 studio inference")
+        def _():
+            columns = [c["name"] for c in widest["columns"][:3]]
+            sql = f"SELECT {', '.join(columns)} FROM \"{widest['name']}\""
+            metadata = source.metadata({widest["name"]})
+            analysis = inspect_query(sql, "sqlite", source, metadata)
+            reply = ChatResponse(Message.from_text("assistant", '{"observations": []}'))
+            fake = FakeChatModel([reply])
+            item = {"questions": ["Which rows?"], "sql": sql}
+            with ai.use(ai.Services(chat=fake)):
+                infer(item, analysis, metadata, {"infer": True, "scope": None, "documentation": ""}, [], [], {})
+            sent = len(fake.requests[0].messages[1].text.encode()) if fake.requests else 0
+            return 0 < sent <= 32 * 1024, {"payload_bytes": sent}
+
+        @check("B-10 search")
+        def _():
+            fresh = SQLiteSource(source.path, "local", cache_dir=config.DATA_DIR / "fresh")
+            saved = db.active_source
+            db.active_source = lambda: fresh
+            try:
+                found = retrieval.search(model, "party", domain=sf.DOMAIN)
+            finally:
+                db.active_source = saved
+            return bool(found["hits"]), {"warnings": found["warnings"]}
+
+        @check("D-1 routing candidates", limit=None)
+        def _():
+            ranked = routing.rank_datasets("list parties", model, sf.DOMAIN, dense=False)
+            return len(ranked["candidates"]) <= 50, {"candidates": len(ranked["candidates"])}
+
+        @check("D-5 table card", limit=None)
+        def _():
+            from ihub_retrieval import MAX_EMBED_CHARS
+            text = cards.table_card(widest)
+            return len(text) <= MAX_EMBED_CHARS, {"chars": len(text), "limit": MAX_EMBED_CHARS}
+
+        @check("D-6 planner context", limit=None)
+        def _():
+            ranked = [d["name"] for d in model.datasets(sf.DOMAIN)]
+            text, full = cards.planner_context(model, sf.DOMAIN, ranked, "2026-12-09")
+            whole = len(text) < cards.PLANNER_CONTEXT_TOKENS * 4
+            return whole or "omitted" in text.lower(), {"chars": len(text), "full": len(full)}
+
+        @check("D-7 catalog indexes", limit=None)
+        def _():
+            queries = {"decisions": "SELECT * FROM decisions WHERE element = ?",
+                       "proposals": "SELECT * FROM proposals WHERE change_set_id = ?",
+                       "history": "SELECT * FROM element_history WHERE kind = ? AND id = ?"}
+            with db.catalog_conn() as c:
+                plans = {k: " ".join(str(r[-1]) for r in c.execute(f"EXPLAIN QUERY PLAN {q}", ("x",) * q.count("?")))
+                         for k, q in queries.items()}
+            scans = [k for k, p in plans.items() if p.startswith("SCAN")]
+            return not scans, {"scans": scans}
+
+        @check("D-9 model bytes", limit=None)
+        def _():
+            r = client.get("/api/model")
+            return len(r.content) <= 1024 * 1024, {"bytes": len(r.content)}
+
+    print(json.dumps({"setup": setup, "results": results}))
+
+
+# ---------------------------------------------------------------- pytest side
+
+@pytest.fixture(scope="module")
+def outcome(tmp_path_factory):
+    path = sf.cached_sqlite(PROFILE)
+    env = dict(os.environ, CATALOG_PROFILE="local", CATALOG_SOURCE="sqlite", CATALOG_SQLITE_PATH=str(path),
+               CATALOG_DATA_DIR=str(tmp_path_factory.mktemp("scale-data")))
+    run = subprocess.run([sys.executable, __file__], cwd=PATHS.home, env=env, capture_output=True, text=True,
+                         timeout=1800 if PROFILE == "reference" else 600)
+    assert run.returncode == 0, run.stderr[-6000:]
+    return json.loads(run.stdout.strip().splitlines()[-1])
+
+
+def test_the_catalog_has_the_reference_size(outcome):
+    setup = outcome["setup"]
+    assert setup["datasets"] == sf.DATASETS and setup["tests"] == sf.TESTS
+    assert setup["relationships"] == sf.RELATIONSHIPS
+    assert setup["fields"] >= 0.9 * sf.FIELDS
+    assert setup["tables"] == len(sf.layout(*sf.PROFILES[PROFILE])["tables"])
+
+
+@pytest.mark.parametrize("check", [
+    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=f"{name.split()[0]}: {why}")) if why else name
+    for name, why in OPEN.items()])
+def test_scale(outcome, check):
+    result = outcome["results"][check]
+    assert result["ok"], result
+
+
+if __name__ == "__main__":
+    main()
