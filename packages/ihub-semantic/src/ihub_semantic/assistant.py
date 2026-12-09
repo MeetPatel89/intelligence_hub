@@ -104,9 +104,9 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
          "dataset": {"type": "string"}, "target": {"type": "string"},
          "match": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}}},
          "required": ["dataset", "target", "match"]}},
-    {"name": "list_source_tables", "description": "List discovered tables, row counts and mapped datasets. row_count_estimated marks a count read from database statistics, which can lag recent changes.",
-     "parameters": {"type": "object", "properties": {"offset": OFFSET}}},
-    {"name": "describe_table", "description": "Get a source table's columns, primary key and foreign key references.",
+    {"name": "list_source_tables", "description": "Find source tables by part of a table or column name, with row counts and mapped datasets. Without query it lists tables by name; total counts the matches, and a large schema needs query rather than paging through it. matched_columns names columns that matched. row_count_estimated marks a count read from database statistics, which can lag recent changes.",
+     "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "offset": OFFSET}}},
+    {"name": "describe_table", "description": "Get one source table's columns, primary key and foreign key references.",
      "parameters": {"type": "object", "properties": {"table": {"type": "string"}, "offset": OFFSET}, "required": ["table"]}},
     {"name": "parse_reference_query", "description": "Inspect findings and numbered options. Defaults to the workbench SQL, dialect and question.",
      "parameters": {"type": "object", "properties": {"sql": {"type": "string"}, "dialect": {"type": "string"},
@@ -235,19 +235,37 @@ def apply_edits(doc: dict | None, edits: list[dict]) -> dict | None:
     return doc
 
 
-def _page(key: str, items: list, offset: int, byte_limit: int, **metadata) -> dict:
-    """Send complete entries under the tool-loop budget, with a cursor for larger schemas or queries."""
+TABLES_PER_CALL = 50  # source tables one list_source_tables call returns at most, before the byte budget
+TABLE_KEYS = ("name", "column_count", "row_count", "row_count_estimated", "dataset", "matched_columns")
+
+
+def _offset(args: dict) -> int:
+    offset = args.get("offset", 0)
     if type(offset) is not int or offset < 0:
         raise ValueError("offset must be a non-negative integer")
-    page = {**metadata, key: [], "total": len(items), "next_offset": None}
-    size = payload_bytes(page) + len(str(len(items)))
-    for index, item in enumerate(items[offset:], offset):
+    return offset
+
+
+def _page(key: str, items: list, offset: int, byte_limit: int, *, total: int | None = None, **metadata) -> dict:
+    """Send complete entries under the tool-loop budget, with a cursor for larger schemas or queries.
+
+    `items` is the whole list, or with `total` the entries from `offset` on of `total` in all, as a search
+    returns them a page at a time."""
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    window = items[offset:] if total is None else items
+    total = len(items) if total is None else total
+    page = {**metadata, key: [], "total": total, "next_offset": None}
+    size = payload_bytes(page) + len(str(total))
+    for index, item in enumerate(window, offset):
         cost = payload_bytes(item) + 1
         if page[key] and size + cost > byte_limit:
             page["next_offset"] = index
-            break
+            return page
         page[key].append(item)
         size += cost
+    if offset + len(window) < total:
+        page["next_offset"] = offset + len(window)
     return page
 
 
@@ -344,17 +362,27 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
         if name == "check_cardinality":
             return technical.dataset_match_stats(m, args["dataset"], args["target"], [tuple(p) for p in args["match"]])
         if name == "list_source_tables":
-            return _page("tables", [{k: t[k] for k in ("name", "row_count", "row_count_estimated", "dataset")} for t in technical.tables(m, ctx.domain)],
-                         args.get("offset", 0), ctx.limits.tool_result_bytes)
+            query, offset = args.get("query", ""), _offset(args)
+            if not isinstance(query, str):
+                raise ValueError("query must be text")
+            # One page searched on the server, counting rows for its tables only, however large the schema.
+            found = technical.table_page(m, ctx.domain, query=query, offset=offset, limit=TABLES_PER_CALL)
+            rows = [{k: t[k] for k in TABLE_KEYS if k in t} for t in found["tables"]]
+            status = found["discovery"]
+            extra = {} if status.get("state") in (None, "ready") else {
+                "discovery": {k: status.get(k) for k in ("state", "done", "total")}}
+            return _page("tables", rows, offset, ctx.limits.tool_result_bytes, total=found["total"], **extra)
         if name == "describe_table":
             name_requested = args["table"]
             if not isinstance(name_requested, str):
                 raise ValueError("Supply a source table name.")
-            table = next((t for t in technical.tables(m, ctx.domain) if t["name"].casefold() == name_requested.casefold()), None)
-            if not table:
-                raise ValueError("Unknown source table. Use list_source_tables to find its name.")
-            return _page("columns", table["columns"], args.get("offset", 0), ctx.limits.tool_result_bytes,
-                         **{k: table[k] for k in ("name", "row_count", "row_count_estimated", "dataset", "foreign_keys")})
+            try:
+                table = technical.table_detail(name_requested, m, ctx.domain)
+            except ValueError:
+                raise ValueError("Unknown source table. Use list_source_tables to find its name.") from None
+            return _page("columns", table["columns"], _offset(args), ctx.limits.tool_result_bytes,
+                         **{k: table.get(k) for k in ("name", "column_count", "row_count", "row_count_estimated",
+                                                      "dataset", "foreign_keys")})
         if name == "parse_reference_query":
             return _parse_query(args, ctx, m)
         if name == "apply_extraction_option":

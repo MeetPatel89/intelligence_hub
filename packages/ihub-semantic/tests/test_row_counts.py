@@ -46,25 +46,28 @@ def test_spent_budget_leaves_tables_unknown(source, monkeypatch):
     assert source.row_counts() == {}
 
 
+def listed():
+    return {t["name"]: t for t in technical.table_page()["tables"]}
+
+
 def test_tables_attach_counts_and_survive_a_failed_count(source, monkeypatch):
     monkeypatch.setattr(technical, "active_source", lambda: source)
     monkeypatch.setattr(technical, "source_schema", source.discover)
-    listed = {t["name"]: t for t in technical.tables()}
-    assert {n: (t["row_count"], t["row_count_estimated"]) for n, t in listed.items()} == {
+    assert {n: (t["row_count"], t["row_count_estimated"]) for n, t in listed().items()} == {
         "CUSTOMERS": (3, False), "ORDERS": (1, False)}
 
-    def fail():
+    def fail(names=None):
         raise sa.exc.OperationalError("SELECT", (), Exception("permission denied"))
     monkeypatch.setattr(source, "row_counts", fail)
-    assert {t["name"]: t["row_count"] for t in technical.tables()} == {"CUSTOMERS": None, "ORDERS": None}
+    assert {n: t["row_count"] for n, t in listed().items()} == {"CUSTOMERS": None, "ORDERS": None}
 
 
 def test_estimated_flag_follows_the_source(source, monkeypatch):
     monkeypatch.setattr(technical, "active_source", lambda: source)
     monkeypatch.setattr(technical, "source_schema", source.discover)
     monkeypatch.setattr(source, "row_counts_estimated", True)
-    monkeypatch.setattr(source, "row_counts", lambda: {"CUSTOMERS": 3})
-    listed = {t["name"]: t for t in technical.tables()}
+    monkeypatch.setattr(source, "row_counts", lambda names=None: {"CUSTOMERS": 3})
+    listed = globals()["listed"]()
     assert (listed["CUSTOMERS"]["row_count"], listed["CUSTOMERS"]["row_count_estimated"]) == (3, True)
     assert (listed["ORDERS"]["row_count"], listed["ORDERS"]["row_count_estimated"]) == (None, False)
 

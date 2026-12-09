@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import re
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -24,30 +23,6 @@ def datatype(sql_type: str | None) -> str | None:
     """Ossie datatype for a discovered column type, when it is clear."""
     t = (sql_type or "").lower().strip()
     return next((name for pattern, name in TYPE_PATTERNS if re.search(pattern, t)), None)
-
-
-def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
-    """Source tables, each with the dataset that publishes it in `domain` (any domain when omitted).
-
-    Each column carries its source `type` and the Ossie `datatype` it reads as, the default for fields bound to it.
-    `row_count` is None when the source cannot say; `row_count_estimated` marks a figure read from engine statistics
-    instead of counted. Counts never fail the listing: tables stay useful without them."""
-    out = copy.deepcopy(source_schema())
-    source = active_source()
-    try:
-        counts = source.row_counts()
-    except SQLAlchemyError:
-        counts = {}
-    for t in out:
-        t["row_count"] = counts.get(t["name"])
-        t["row_count_estimated"] = source.row_counts_estimated and t["row_count"] is not None
-        for c in t["columns"]:
-            c["datatype"] = datatype(c.get("type"))
-    if model:
-        for t in out:
-            ds = model.dataset_for_table(t["name"], domain)
-            t["dataset"] = ds["name"] if ds else None
-    return out
 
 
 PAGE_LIMIT = 200  # most tables one page of the listing returns

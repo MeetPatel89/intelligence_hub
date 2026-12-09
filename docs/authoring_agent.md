@@ -188,7 +188,7 @@ user and assistant text again, and the backend rebuilds catalog context from sto
 | Tool | What its result or action means |
 | --- | --- |
 | `search_catalog`, `get_element`, `get_memory` | Find candidates, read an exact draft definition with certification and dependents, or read decisions for an element. Decision records can flag a definition that has changed since a rejection or answer. |
-| `list_source_tables`, `describe_table` | Look up physical tables, counts, mapped datasets, columns and keys through the configured source. Large metadata listings can be paged with `next_offset`. |
+| `list_source_tables`, `describe_table` | Find physical tables by part of a table or column name, with counts and mapped datasets, then read one table's columns and keys. Both read the saved schema snapshot and return one page at a time with `next_offset`; a large schema is searched, not paged through. |
 | `sample_values`, `profile_column`, `check_cardinality` | Gather evidence from source data. Examples include up to 50 distinct values, null and distinct counts, and observed match rates between datasets. A measured relationship can support a proposal that a reviewer then confirms. |
 | `parse_reference_query` | Turn trusted SQL into findings with source spans, evidence and indexed options. Explicit SQL can also be supplied to this tool. |
 | `run_question`, `run_query` | Try a natural-language question through the answering runtime, or execute a typed semantic query against the draft. Both return up to five example rows. `run_query` also returns the compiled SQL, parameters and interpretation steps. |

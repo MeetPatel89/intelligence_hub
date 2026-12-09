@@ -36,7 +36,7 @@ CHECKS = {
     "B-4 publish": None,
     "B-5 technical tables": None,
     "B-6 publish table": None,
-    "B-7 assistant tables": "the assistant pages through the whole schema",
+    "B-7 assistant tables": None,
     "B-8 assistant context": "a highly related dataset blocks the assistant",
     "B-9 studio inference": "inference sends every column of the tables a query reads",
     "B-10 search": None,
@@ -214,8 +214,9 @@ def main():
             listed = assistant.run_tool("list_source_tables", {"query": late}, ctx)
             described = assistant.run_tool("describe_table", {"table": widest["name"]}, ctx)
             names = [t["name"] for t in listed.get("tables", [])]
-            return late in names and described.get("name") == widest["name"], {
-                "listed": len(names), "error": listed.get("error") or described.get("error")}
+            size = len(json.dumps(listed)) + len(json.dumps(described))
+            return late in names and described.get("name") == widest["name"] and size <= 2 * PAGE_BYTES, {
+                "listed": len(names), "bytes": size, "error": listed.get("error") or described.get("error")}
 
         @check("B-8 assistant context", limit=None)
         def _():

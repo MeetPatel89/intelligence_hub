@@ -1,8 +1,11 @@
-"""The technical catalog lists source tables a page at a time, searched on the server (docs/scale.md, B-5)."""
+"""The technical catalog and the assistant list source tables a page at a time, searched on the server
+(docs/scale.md, B-5 and B-7)."""
+from types import SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 
-from ihub_semantic import db, scale_fixture as sf, technical
+from ihub_semantic import assistant, db, scale_fixture as sf, sources, technical
 from ihub_semantic.extract import discovered_dataset
 from ihub_semantic.model import Model
 from ihub_semantic.models import normalize
@@ -76,3 +79,55 @@ def test_detail_has_one_tables_columns_and_keys(source):
     assert all("datatype" in c for c in found["columns"]) and found["foreign_keys"]
     with pytest.raises(ValueError, match="Unknown table"):
         technical.table_detail("NO_SUCH_TABLE")
+
+
+def assistant_ctx(model=None):
+    ctx = assistant.Ctx(None, {"name": "j.doe", "role": "developer"})
+    ctx.model, ctx.domain = (lambda: model), sf.DOMAIN
+    return ctx
+
+
+def test_the_assistant_lists_one_page_and_counts_rows_for_it_only(source):
+    ctx, seen = assistant_ctx(model_over(sf.HUB)), counted(source)
+    first = assistant.run_tool("list_source_tables", {}, ctx)
+    shown = [t["name"] for t in first["tables"]]
+    assert first["total"] == len(NAMES) > len(shown) and shown == NAMES[:len(shown)]
+    assert len(shown) <= assistant.TABLES_PER_CALL and first["next_offset"] == len(shown)
+    # Rows are counted for the page's tables only, in as few statements as the source groups them.
+    assert len(seen) == -(-len(shown) // sources.COUNTS_PER_STATEMENT)
+    assert set(first["tables"][0]) >= {"name", "column_count", "row_count", "dataset"}
+    rest = assistant.run_tool("list_source_tables", {"offset": first["next_offset"]}, ctx)
+    assert [t["name"] for t in rest["tables"]] == NAMES[len(shown):] and rest["next_offset"] is None
+
+
+def test_the_assistant_finds_a_table_by_part_of_its_name_or_a_column(source):
+    ctx = assistant_ctx(model_over(sf.HUB))
+    hub = assistant.run_tool("list_source_tables", {"query": sf.HUB.lower()}, ctx)["tables"][0]
+    assert hub["name"] == sf.HUB and hub["dataset"]
+    table = next(t for t in PLAN["tables"] if t["columns"][-1][0].casefold() not in t["name"].casefold())
+    column = table["columns"][-1][0]
+    found = assistant.run_tool("list_source_tables", {"query": column}, ctx)
+    assert any(t["name"] == table["name"] and column in t["matched_columns"] for t in found["tables"])
+    assert "error" in assistant.run_tool("list_source_tables", {"query": 3}, ctx)
+    assert "error" in assistant.run_tool("list_source_tables", {"offset": -1}, ctx)
+
+
+def test_the_assistant_page_stays_under_the_tool_result_budget(source):
+    ctx = assistant_ctx()
+    ctx.limits = SimpleNamespace(tool_result_bytes=400)
+    page = assistant.run_tool("list_source_tables", {}, ctx)
+    assert 0 < len(page["tables"]) < assistant.TABLES_PER_CALL and page["next_offset"] == len(page["tables"])
+    after = assistant.run_tool("list_source_tables", {"offset": page["next_offset"]}, ctx)
+    assert after["tables"][0]["name"] == NAMES[page["next_offset"]]
+
+
+def test_the_assistant_describes_one_table_with_its_columns_paged(source):
+    widest = max(PLAN["tables"], key=lambda t: len(t["columns"]))
+    ctx = assistant_ctx()
+    ctx.limits = SimpleNamespace(tool_result_bytes=2_000)
+    found = assistant.run_tool("describe_table", {"table": widest["name"].lower()}, ctx)
+    assert found["name"] == widest["name"] and found["column_count"] == found["total"] == len(widest["columns"])
+    assert 0 < len(found["columns"]) < found["total"] and found["next_offset"] == len(found["columns"])
+    assert "foreign_keys" in found
+    assert assistant.run_tool("describe_table", {"table": "NO_SUCH_TABLE"}, ctx) == {
+        "error": "Unknown source table. Use list_source_tables to find its name."}

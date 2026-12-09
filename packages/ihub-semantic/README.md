@@ -65,9 +65,8 @@ published=)` returns one page of source tables (at most `PAGE_LIMIT`, 200) searc
 table name and then column name, with each table's column count, row count and binding,
 the matching total, the domain's published and draft counts over the schema, and the
 discovery status. `technical.table_detail(name, ...)` returns one table with its columns
-and keys. They, `technical.tables()` (every table, for callers that need the whole
-schema) and `technical.columns(table)` attach the datatype to each column; `columns`
-reads metadata only.
+and keys. They and `technical.columns(table)` attach the datatype to each column; `columns`
+reads metadata only. Nothing lists every table with its columns and row counts at once.
 
 The source adapter reads structure into a saved snapshot (`schema_store`,
 `source_schema.db` in the source's `cache_dir`, which `active_source()` sets to the data
@@ -106,8 +105,8 @@ the table, and sets `row_counts_estimated`. The figure can lag in-flight changes
 keeps no row statistics, so it counts exactly within a shared `ROW_COUNT_BUDGET_S` (2 s)
 and leaves the remaining tables out once the budget is spent. `row_counts(names)` counts
 only the named tables (on Azure SQL in statements of at most `CATALOG_DISCOVERY_BATCH`
-names), which is what `table_page` and `table_detail` ask for. They and
-`technical.tables()` attach `row_count` (or `None`) and `row_count_estimated`. A failed count leaves the
+names), which is what `table_page` and `table_detail` ask for. They attach `row_count`
+(or `None`) and `row_count_estimated`. A failed count leaves the
 counts empty instead of failing the listing. `COUNT(*)` evidence in extraction counts its
 one table within the query budget, so it is always exact.
 
@@ -328,10 +327,14 @@ source cannot be discovered.
   one option is staged together. Assistant options default to developer
   confirmation when the extractor specifies no role. Explain mode refuses
   this tool. Follow-up turns begin with fresh workbench context.
-- `list_source_tables` returns names, row counts and dataset mappings.
+- `list_source_tables` searches source tables by part of a table or column
+  name (`query`) and returns one page of at most `TABLES_PER_CALL` (50) with
+  column and row counts, dataset mappings, `matched_columns` and the matching
+  `total`, through `technical.table_page`; rows are counted for that page only.
   `row_count_estimated` marks a count read from database statistics.
   `describe_table` returns discovered columns, keys and references for one
-  table. For paged results, pass `next_offset` back as `offset`.
+  table (`technical.table_detail`). For paged results, pass `next_offset` back
+  as `offset`; every page fits the tool result budget.
 
 `accounting.run` scopes a `TokenAccountant` to an assistant turn, planner invocation or Studio artifact.
 Nested retrieval and metered embedding batches contribute to the same run. Studio queries in a batch
