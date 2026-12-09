@@ -17,7 +17,7 @@ from . import expressions as ex, refs, store
 from .compiler import PlanError, field_tree, q, source_tree
 from .config import CONNECTION
 from .sources import active_source, read_tree
-from .db import QueryRejected, catalog_transaction, run_source_query, source_foreign_keys, source_schema
+from .db import QueryRejected, catalog_transaction, run_source_query, source_foreign_keys, source_table
 from .diff import diff, item_key
 from .model import Model, field_column, is_raw, value_groups
 from .studio.analysis import fingerprint
@@ -187,6 +187,22 @@ def seed_relationships(cs_id: str, dataset: str, constraints: list[dict], *, aut
     return created
 
 
+class _SourceTables:
+    """Source tables by lowercased name, each looked up once when the extractor first asks for it."""
+
+    def __init__(self):
+        self._found: dict[str, dict | None] = {}
+
+    def get(self, name: str) -> dict | None:
+        key = name.lower()
+        if key not in self._found:
+            self._found[key] = source_table(name)
+        return self._found[key]
+
+    def __contains__(self, name: str) -> bool:
+        return self.get(name) is not None
+
+
 class Extractor:
     def __init__(self, sql: str, dialect: str, model: Model, question: str = "", domain: str | None = None):
         self.sql, self.dialect, self.model, self.question = sql, dialect, model, question
@@ -196,7 +212,7 @@ class Extractor:
         self.cte_names: set[str] = set()
         self.findings: list[dict] = []
         self.ids = count(1)
-        self.schema = {t["name"].lower(): t for t in source_schema()}
+        self.schema = _SourceTables()
         self.aliases: dict[str, dict] = {}
         self.base_alias: str | None = None
         self.left_joined: set[str] = set()
@@ -952,7 +968,10 @@ def apply_option(cs_id: str | None, option: dict, evidence: list, user: str, *, 
     author = f"assistant (for {user})" if as_assistant else user
     # A new dataset brings the relationships its table's foreign keys declare; read them before taking the lock.
     adds_dataset = any(p["kind"] == "dataset" and p.get("base") is None for p in option["proposals"])
-    constraints = source_foreign_keys() if adds_dataset else []
+    # An invalid body is refused when its proposal is added; it only contributes no table here.
+    new_tables = {str(p["after"].get("source") or "").split(".")[-1] for p in option["proposals"]
+                  if p["kind"] == "dataset" and p.get("base") is None} - {""}
+    constraints = source_foreign_keys(new_tables) if adds_dataset else []
     created = []
     with catalog_transaction():
         cs_id = cs_id or store.create_change_set("Reference query extraction", user)["id"]

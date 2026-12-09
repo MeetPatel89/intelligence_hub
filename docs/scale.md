@@ -128,10 +128,16 @@ read the snapshot, or look up the tables they name; none reflects the whole sche
    or a restart resumes there, and a restarted server reads the file instead of
    the source.
 
-While the first discovery runs, requests that need the schema fail with
-`SourceNotReady` and its progress; search covers catalog definitions meanwhile.
+The server starts a discovery at startup and every
+`CATALOG_DISCOVERY_REFRESH_S`; `POST /api/technical/refresh` starts one at once.
+While the first discovery runs, requests that need the schema answer HTTP 503
+with `Retry-After` and the progress (`SourceNotReady`); search covers catalog
+definitions meanwhile. A statement past its time limit answers HTTP 504
+(`SourceTimeout`). `GET /api/status` reports the progress under `discovery`.
 Afterwards Azure SQL serves the saved schema and checks for changes in the
 background at most once a minute. SQLite notices a change from the file itself.
+A failed read of a remote source is reported for a minute before it is tried
+again; a local file is tried again at once.
 
 | Setting | Default | Bounds |
 | --- | --- | --- |
@@ -140,6 +146,7 @@ background at most once a minute. SQLite notices a change from the file itself.
 | `CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S` | 30 | Time limit of one discovery statement, 1 to 600 s |
 | `CATALOG_DISCOVERY_WORKERS` | 1 | Connections reading batches at once, 1 to 16 |
 | `CATALOG_DISCOVERY_BUDGET_S` | 1800 | Time one discovery may take before it stops and resumes later |
+| `CATALOG_DISCOVERY_REFRESH_S` | 600 | How often the server reads what changed while it runs, 10 s to a day |
 
 An invalid value stops the server at startup with the setting's name and bounds.
 
@@ -189,7 +196,7 @@ the item stands.
 
 | ID | Where | What happens at the reference scale | Check | Status |
 | --- | --- | --- | --- | --- |
-| B-0 | `SqlSource._discover` | Binds every table name into each reflection statement; times out at 1,198 tables and exceeds the 2,100-parameter limit above about 2,100. Discovery is now bounded, resumable and saved; `/api/status` does not report its progress yet | `test_scale_source.py`, `test_discovery.py`, `test_scale.py` B-0 | open |
+| B-0 | `SqlSource._discover` | Bound every table name into each reflection statement; timed out at 1,198 tables and exceeded the 2,100-parameter limit above about 2,100. Discovery is now bounded, resumable and saved, and `/api/status` reports its progress | `test_scale_source.py`, `test_discovery.py`, `test_scale.py` B-0 | enforced |
 | B-1 | `GET /api/health` | Runs every source-data check and every test on each UI change | `test_scale.py` B-1 | open |
 | B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | `test_scale.py` B-2 | open |
 | B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship; a correlated subquery per relationship | `test_scale.py` B-3 | open |

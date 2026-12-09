@@ -21,6 +21,19 @@ action. Missing dependencies and expired CLI sign-in return recovery steps as
 JSON errors. Database discovery failures return HTTP 503 with connection and
 sign-in guidance, without raw driver details. A successful retry reloads tables.
 
+The server reads the source schema in the background from startup, and again
+every `CATALOG_DISCOVERY_REFRESH_S` seconds (600), into `source_schema.db` in the
+data directory. Startup never waits for it. While the first read runs, a request
+that needs the schema returns HTTP 503 with `Retry-After: 5`, a `detail` such as
+"The source schema is still being read (400 of 10,000 tables read)" and the
+progress under `discovery`; search covers catalog definitions meanwhile. A source
+that answers too slowly returns HTTP 504 saying so, not sign-in guidance.
+`GET /api/status` reports `discovery`: its `state` (`empty`, `reading`, `ready`,
+`partial` or `error`), tables `done` of `total` in the current pass, the saved
+`tables`, `views` and `columns`, `skipped` tables, `error`, `refreshed_at` and
+`seconds`. An editor's `POST /api/technical/refresh` starts a read now and returns
+the same status. [Schema discovery and its settings](../../docs/scale.md#schema-discovery)
+
 From the workspace root, run `npm --prefix apps/catalog/ui ci` and
 `npm --prefix apps/catalog/ui run build` before serving the UI or building
 the application wheel. Hatch includes the Vite output as `catalog_api/static`.

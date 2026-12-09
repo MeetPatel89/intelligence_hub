@@ -71,3 +71,5 @@ DISCOVERY_BATCH = _setting("CATALOG_DISCOVERY_BATCH", 200, 1, 400, int)
 DISCOVERY_STATEMENT_TIMEOUT_S = _setting("CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S", 30.0, 1, 600)
 DISCOVERY_WORKERS = _setting("CATALOG_DISCOVERY_WORKERS", 1, 1, 16, int)
 DISCOVERY_BUDGET_S = _setting("CATALOG_DISCOVERY_BUDGET_S", 1800.0, 10, 86_400)
+# How often the server reads what changed in the source schema while it runs, besides at startup.
+DISCOVERY_REFRESH_S = _setting("CATALOG_DISCOVERY_REFRESH_S", 600.0, 10, 86_400)

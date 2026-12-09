@@ -314,13 +314,24 @@ class SqlSource:
 
     def table(self, name: str, *, views: bool = False, wait_s: float = 2.0) -> dict | None:
         """One table of the snapshot, or a view with `views`, as a copy; None when the source has none."""
+        return self.lookup({name}, views=views, wait_s=wait_s).get(name.casefold())
+
+    def lookup(self, names: set[str], *, views: bool = False, wait_s: float = 2.0) -> dict[str, dict]:
+        """The named tables (and views, with `views`) of the snapshot as copies, by casefolded name. A name the
+        source does not have is left out. On Azure SQL a name missing from the snapshot is looked up, since it
+        may have been created since the last check."""
         self._ensure_current(wait_s)
-        found = self._discovery().snapshot.get(name, views=views)
-        if found is None and self.vendor != "sqlite":
-            # Created since the last check: look it up rather than wait for the next refresh.
-            looked = next(iter(self.metadata({name})), None)
-            if looked and (views or looked["asset_type"] == "table"):
-                found = {k: looked[k] for k in ("name", "columns", "foreign_keys")}
+        snap = self._discovery().snapshot
+        found = {}
+        for name in names:
+            body = snap.get(name, views=views)
+            if body is not None:
+                found[name.casefold()] = body
+        missing = {n for n in names if n.casefold() not in found}
+        if missing and self.vendor != "sqlite":
+            for looked in self.metadata(missing):
+                if views or looked["asset_type"] == "table":
+                    found[looked["name"].casefold()] = {k: looked[k] for k in ("name", "columns", "foreign_keys")}
         return found
 
     def metadata(self, names: set[str]):
@@ -609,7 +620,7 @@ class SqlSource:
             if not serve_stale:
                 self._wait_for(d, wait_s)
             return
-        if d.failure and time.monotonic() - d.failure[0] < DISCOVERY_RETRY_S:
+        if d.failure and self.vendor != "sqlite" and time.monotonic() - d.failure[0] < DISCOVERY_RETRY_S:
             if serve_stale:
                 return
             raise d.failure[1]

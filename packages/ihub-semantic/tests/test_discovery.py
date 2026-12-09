@@ -170,17 +170,52 @@ def test_requests_never_wait_for_the_first_discovery(db, tmp_path, monkeypatch):
     assert source.snapshot(wait_s=0) == oracle(db)
 
 
-def test_a_failed_discovery_is_reported_until_it_is_retried(db, tmp_path, monkeypatch):
+def test_a_failed_sqlite_read_is_reported_and_retried_at_once(db, tmp_path, monkeypatch):
+    # A local file is cheap to read again, and a test or a loader may be rewriting it.
     source = make(db, tmp_path)
     monkeypatch.setattr(source, "_reflect", lambda *a: (_ for _ in ()).throw(ValueError("no grant")))
     with pytest.raises(ValueError, match="no grant"):
         source.snapshot()
     assert source.discovery_status()["state"] == "error" and source.discovery_status()["error"] == "no grant"
     monkeypatch.setattr(source, "_reflect", SQLiteSource._reflect.__get__(source))
-    with pytest.raises(ValueError, match="no grant"):  # not retried at once
-        source.snapshot()
-    monkeypatch.setattr(sources, "DISCOVERY_RETRY_S", 0)
     assert source.snapshot() == oracle(db)
+
+
+def test_an_unreachable_remote_source_is_tried_again_after_a_minute(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
+    attempts = []
+
+    def unreachable(conn, names=None):
+        attempts.append(1)
+        raise sa.exc.OperationalError("SELECT", (), Exception("Login timeout expired"))
+    source = fake_azure(tmp_path, monkeypatch, unreachable)
+    for _ in range(3):
+        with pytest.raises(sa.exc.OperationalError):
+            source.snapshot()
+    assert len(attempts) == 1
+    assert source.discovery_status()["error"] == "Could not read the source schema (Exception)."
+    monkeypatch.setattr(source, "_fingerprints", lambda conn, names=None: {"t": ("T", "table", "v1")})
+    clock[0] += 61
+    assert [t["name"] for t in source.snapshot()] == ["T"]
+
+
+def test_lookup_returns_the_named_tables_as_copies(db, tmp_path):
+    source = make(db, tmp_path)
+    found = source.lookup({"t001", "T002", "MISSING"})
+    assert sorted(found) == ["t001", "t002"] and found["t001"]["name"] == "T001"
+    found["t001"]["columns"].clear()
+    assert source.table("T001")["columns"] and source.table("missing") is None
+
+
+def test_azure_looks_up_a_table_created_since_the_last_check(tmp_path, monkeypatch):
+    schema = {"customers": ("CUSTOMERS", "table", "v1")}
+    source = fake_azure(tmp_path, monkeypatch, lambda conn, names=None: {
+        k: v for k, v in schema.items() if names is None or k in {n.casefold() for n in names}})
+    source.refresh()
+    schema["orders"] = ("ORDERS", "table", "v1")
+    assert source.table("orders")["name"] == "ORDERS"  # within the minute between checks
+    assert [t["name"] for t in source.snapshot()] == ["CUSTOMERS", "ORDERS"]
 
 
 def test_a_listing_timeout_says_so(db, tmp_path, monkeypatch):
@@ -191,13 +226,25 @@ def test_a_listing_timeout_says_so(db, tmp_path, monkeypatch):
         source.refresh()
 
 
+def reflect_ids(conn, names, kind):
+    return {n: ({"name": n, "columns": [{"name": "ID", "type": "INTEGER", "nullable": False, "pk": True}],
+                 "foreign_keys": []}, {"constraints": [], "unique": [["id"]]}) for n in names}
+
+
+def fake_azure(tmp_path, monkeypatch, fingerprints, reflect=reflect_ids):
+    """An Azure SQL source whose catalog answers come from `fingerprints` and `reflect`."""
+    source = AzureSqlSource("blank", "dbo", cache_dir=tmp_path)
+    source.__dict__["reader"] = sa.create_engine("sqlite://")
+    monkeypatch.setattr(source, "prepare_read", lambda conn, timeout_s: None)
+    monkeypatch.setattr(source, "_source_id", lambda conn: "test")
+    monkeypatch.setattr(source, "_fingerprints", fingerprints)
+    monkeypatch.setattr(source, "_reflect", reflect)
+    return source
+
+
 def test_azure_serves_the_saved_schema_while_it_checks_at_most_once_a_minute(tmp_path, monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
-    source = AzureSqlSource("blank", "dbo", cache_dir=tmp_path)
-    engine = sa.create_engine("sqlite://")
-    source.__dict__["reader"] = engine
-    monkeypatch.setattr(source, "prepare_read", lambda conn, timeout_s: None)
     schema = {"customers": ("CUSTOMERS", "table", "v1")}
     checks, release = [], threading.Event()
 
@@ -208,10 +255,8 @@ def test_azure_serves_the_saved_schema_while_it_checks_at_most_once_a_minute(tmp
     def reflect(conn, names, kind):
         if "ORDERS" in names:
             release.wait(5)
-        return {n: ({"name": n, "columns": [{"name": "ID", "type": "INTEGER", "nullable": False, "pk": True}],
-                     "foreign_keys": []}, {"constraints": [], "unique": [["id"]]}) for n in names}
-    monkeypatch.setattr(source, "_fingerprints", fingerprints)
-    monkeypatch.setattr(source, "_reflect", reflect)
+        return reflect_ids(conn, names, kind)
+    source = fake_azure(tmp_path, monkeypatch, fingerprints, reflect)
     source.refresh()
     assert [t["name"] for t in source.snapshot()] == ["CUSTOMERS"] and len(checks) == 1
     clock[0] += 59
@@ -267,3 +312,33 @@ def test_several_connections_read_the_same_schema_and_stop_at_the_budget(db, tmp
     stopped = make(db, tmp_path / "budget")
     assert stopped.refresh()["state"] == "partial"
     assert stopped.discovery_status()["tables"] == 12  # the batches already running finish; no more start
+
+
+def test_views_are_looked_up_only_when_asked(tmp_path):
+    source = make(sf.cached_sqlite("tiny"), tmp_path)
+    view = sf.layout(*sf.PROFILES["tiny"])["views"][0]["name"]
+    assert source.lookup({view}) == {} and source.table(view) is None
+    assert source.lookup({view}, views=True)[view.casefold()]["name"] == view
+
+
+def test_validation_reads_only_the_tables_and_views_the_model_reads(db, tmp_path, monkeypatch):
+    from ihub_semantic import db as source_db, validation
+    from ihub_semantic.extract import discovered_dataset
+    from ihub_semantic.model import Model
+    from ihub_semantic.models import normalize
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE VIEW NAMES_V AS SELECT ID, NAME FROM T001")
+    source = make(db, tmp_path)
+    monkeypatch.setattr(source_db, "active_source", lambda: source)
+    asked, lookup = [], source.lookup
+    monkeypatch.setattr(source, "lookup", lambda names, **kw: asked.append(set(names)) or lookup(names, **kw))
+    found = source.lookup({"T001", "NAMES_V"}, views=True)
+    datasets = [discovered_dataset(found["t001"], "sales"), discovered_dataset(found["names_v"], "sales"),
+                {**discovered_dataset(found["t001"], "sales"), "name": "gone", "source": "GONE"}]
+    model = Model({"dataset": {d["name"]: normalize("dataset", d) for d in datasets},
+                   "domain": {"sales": normalize("domain", {"name": "sales", "label": "Sales"})}})
+    asked.clear()
+    missing = [i["message"] for i in validation.validate_structure(model) if "does not exist" in i["message"]]
+    assert missing == ["Source table GONE does not exist"]
+    assert asked == [{"T001", "NAMES_V", "GONE"}]  # one lookup of the model's sources, not the schema

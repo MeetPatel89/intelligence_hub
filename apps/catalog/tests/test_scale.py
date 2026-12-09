@@ -28,7 +28,7 @@ PAGE_ITEMS, PAGE_BYTES = 200, 256 * 1024
 # Every check, with the reason it still fails for a known violation (a strict expected failure naming its register
 # ID), or None once the violation is fixed and the check must pass. Never delete a fixed check.
 CHECKS = {
-    "B-0 discovery status": "the app reports no discovery progress",
+    "B-0 discovery status": None,
     "B-1 health": "health runs every source check and test",
     "B-2 validate": "validation checks the whole model against source data",
     "B-3 data checks": "data checks scan whole tables",

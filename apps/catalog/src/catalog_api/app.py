@@ -19,7 +19,7 @@ from ihub_semantic import (
 )
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
-from ihub_semantic.sources import active_source
+from ihub_semantic.sources import SourceNotReady, SourceTimeout, active_source
 from ihub_semantic.compiler import q
 from ihub_semantic.compare import compare
 from ihub_semantic.db import QueryRejected, catalog_transaction, run_source_query, source_foreign_keys
@@ -32,7 +32,7 @@ from ihub_semantic.runtime import ask, ask_query, example_from_answer, impact, r
 from ihub_semantic.validation import validate, validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
-from . import streaming
+from . import discovery, streaming
 from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .runs import housekeeping, router as runs_router
@@ -45,10 +45,12 @@ from ihub_semantic.studio.persistence import MissingSession, active_sessions
 async def lifespan(app: FastAPI):
     with open_services() as services:
         seed.ensure_seeded()
-        # Indexing starts once the catalog exists and runs beside requests; searches never wait for it.
-        with background_index(services) as services:
-            async with housekeeping(services.run_retention_days):
-                yield {"services": services}
+        # Discovery and indexing start once the catalog exists and run beside requests; startup never waits for
+        # them, and requests read the saved schema or say it is still being read.
+        async with discovery.background_discovery():
+            with background_index(services) as services:
+                async with housekeeping(services.run_retention_days):
+                    yield {"services": services}
 
 
 app = FastAPI(title="Semantic Catalog Prototype", lifespan=lifespan)
@@ -124,6 +126,19 @@ def _budget_stop(_: Request, e: BudgetStop):
     return JSONResponse(status_code=422, content={"detail": str(e), "stop_reason": e.reason})
 
 
+@app.exception_handler(SourceNotReady)
+def _source_not_ready(_: Request, e: SourceNotReady):
+    return JSONResponse(status_code=503, headers={"Retry-After": "5"},
+                        content={"detail": str(e), "discovery": e.progress})
+
+
+@app.exception_handler(SourceTimeout)
+def _source_timeout(_: Request, e: SourceTimeout):
+    return JSONResponse(status_code=504, content={"detail": (
+        f"{e} The source answered, but too slowly. Saved tables are still served; see "
+        "CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S and CATALOG_DISCOVERY_BATCH in docs/scale.md.")})
+
+
 @app.exception_handler(DBAPIError)
 def _database(_: Request, e: DBAPIError):
     return JSONResponse(status_code=503, content={"detail": (
@@ -148,7 +163,8 @@ def status(request: Request):
               "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days,
                                 "result_rows": services.run_result_rows},
               "profile": config.PROFILE, "connection": config.CONNECTION,
-              "source": source.vendor, "dialect": source.dialect, "schema": source.schema}
+              "source": source.vendor, "dialect": source.dialect, "schema": source.schema,
+              "discovery": source.discovery_status()}
     if config.PROFILE == "clinvar":
         from ihub_semantic.clinvar_model import workbench_samples
         result["workbench_samples"] = workbench_samples()
@@ -795,6 +811,13 @@ def tables(cs: str | None = None, domain: str | None = None):
     return rows
 
 
+@app.post("/api/technical/refresh")
+def refresh_schema(user=Depends(editor)):
+    """Read what changed in the source schema now, in the background. Returns the discovery status."""
+    discovery.start()
+    return active_source().discovery_status()
+
+
 @app.get("/api/technical/tables/{name}/columns")
 def table_columns(name: str):
     """A table's columns and the type fields bound to them read as, without counting rows."""
@@ -878,7 +901,7 @@ def publish_table(body: PublishTableIn, user=Depends(editor)):
     if not finding:
         raise ValueError(f"{body.table} is already published or unknown")
     prop = finding["options"][0]["proposals"][0]
-    constraints = source_foreign_keys()
+    constraints = source_foreign_keys({prop["after"]["source"].split(".")[-1]})
     with catalog_transaction():
         cs_id = body.cs_id or store.create_change_set(f"Onboard {body.table}", user["name"])["id"]
         p = store.add_proposal(cs_id, "dataset", prop["element_id"], after=prop["after"], channel="ui",

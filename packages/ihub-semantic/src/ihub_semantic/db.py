@@ -97,6 +97,12 @@ def source_table(name: str, *, views: bool = False) -> dict | None:
     return active_source().table(name, views=views)
 
 
+def source_tables(names: set[str], *, views: bool = False) -> dict[str, dict]:
+    """The named source tables (and views, with `views`) as copies, by casefolded name; names the source lacks
+    are left out."""
+    return active_source().lookup(names, views=views)
+
+
 def source_foreign_keys(tables: set[str] | None = None):
     """Declared foreign keys of the source schema, or only those that start or end at one of `tables`."""
     return active_source().foreign_keys(tables)

@@ -8,7 +8,7 @@ import re
 from sqlalchemy.exc import SQLAlchemyError
 
 from .compiler import dataset_select, q
-from .db import run_source_query, source_schema
+from .db import run_source_query, source_schema, source_table
 from .sources import active_source
 from .model import Model
 
@@ -59,8 +59,7 @@ def columns(table: str) -> list[dict]:
 
 
 def sample(table: str, n: int = 20) -> dict:
-    names = {t["name"] for t in source_schema()}
-    if table not in names:
+    if not _known(table):
         raise ValueError(f"Unknown table {table}")
     return run_source_query(f"SELECT * FROM {q(table)} LIMIT {int(n)}", max_rows=n)
 
@@ -68,10 +67,15 @@ def sample(table: str, n: int = 20) -> dict:
 def _from_for(table: str | None = None, dataset: dict | None = None) -> str:
     if dataset:
         return f"({dataset_select(dataset)})"
-    names = {t["name"] for t in source_schema()}
-    if table not in names:
+    if not _known(table):
         raise ValueError(f"Unknown table {table}")
     return q(table)
+
+
+def _known(table: str | None) -> dict | None:
+    """The source table spelled exactly `table`, or None."""
+    found = source_table(table) if table else None
+    return found if found and found["name"] == table else None
 
 
 def profile(column: str, table: str | None = None, dataset: dict | None = None, top: int = 15) -> dict:
@@ -151,7 +155,7 @@ def _differences(src: str, dataset: dict, fields: list[str], cols: str, repeated
 
 def _check_column(column: str, table: str | None, dataset: dict | None):
     names = {f["name"] for f in dataset["fields"]} if dataset else {
-        c["name"] for t in source_schema() if t["name"] == table for c in t["columns"]}
+        c["name"] for c in (_known(table) or {}).get("columns", [])}
     if column not in names:
         raise ValueError(f"Unknown column {column}")
 

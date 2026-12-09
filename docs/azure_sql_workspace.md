@@ -116,9 +116,17 @@ is available. Technical catalog shows a persistent error with recovery steps
 when sign-in or source access fails. After fixing the connection or renewing
 sign-in, use **Retry connection** to reload the tables. An empty table list is
 shown only after a successful discovery that found no tables in the schema.
-A successful discovery is reused for 60 seconds so repeated requests do not
-reflect every table again. Tables created or dropped in the database appear
-within a minute.
+
+The server reads the schema in the background from startup and saves it in
+`source_schema.db` in the data directory, so a restart does not read it again.
+A large schema takes a while the first time: about 17 seconds for 10,000 tables
+on a local SQL Server, longer on a busy Azure database. Until then Technical
+catalog says the schema is still being read and how many tables are done;
+retry after a few seconds. Afterwards the saved schema is served at once and
+checked for changes in the background at most once a minute, so tables created,
+altered or dropped in the database appear within about a minute, and only the
+changed tables are read again. If a read times out, the message says so rather
+than pointing at sign-in. [Schema discovery and its settings](scale.md#schema-discovery)
 
 Row counts on this page are estimates, shown as `~N`. They come from one query on
 `sys.partitions` for the configured schema rather than a `COUNT(*)` per table, so a large

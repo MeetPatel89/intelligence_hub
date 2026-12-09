@@ -204,7 +204,7 @@ The source schema as discovery last read it is in `source_schema.db` beside
 them, so a restarted server does not read the source's catalog again.
 `CATALOG_QUERY_TIMEOUT_S` limits each request-path source statement, and the
 `CATALOG_DISCOVERY_*` settings size discovery's batches, time limits, connections
-and budget. Each setting has bounds, and a value outside them stops the server at
+and budget, and how often the server runs it. Each setting has bounds, and a value outside them stops the server at
 startup. [Schema discovery](scale.md#schema-discovery)
 Licensing retains its original unsuffixed data path. The local
 ClinVar and licensing sources have separate SQLite files. The blank Azure

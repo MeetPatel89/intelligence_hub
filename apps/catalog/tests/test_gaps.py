@@ -381,8 +381,18 @@ LICENSING_KEYS = [
 ]
 
 
+def licensing_keys(asked: list):
+    """`source_foreign_keys` over LICENSING_KEYS, recording the tables each call asks about."""
+    def keys(tables=None):
+        asked.append(tables)
+        wanted = {t.casefold() for t in tables or ()}
+        return [k for k in LICENSING_KEYS if tables is None or {k["table"].casefold(), k["ref_table"].casefold()} & wanted]
+    return keys
+
+
 def test_publishing_tables_adds_the_relationships_their_foreign_keys_declare(monkeypatch):
-    monkeypatch.setattr("catalog_api.app.source_foreign_keys", lambda: LICENSING_KEYS)
+    asked = []
+    monkeypatch.setattr("catalog_api.app.source_foreign_keys", licensing_keys(asked))
     with TestClient(app) as client:
         def publish(table, cs=None):
             return client.post("/api/technical/publish", headers=DEV,
@@ -414,6 +424,7 @@ def test_publishing_tables_adds_the_relationships_their_foreign_keys_declare(mon
         assert rels[third["relationships"][0]]["to"] == licenses
     # The home domain already relates licenses to producers on these fields, so nothing is added there.
     assert store.published_model().relationships_between("licenses", "producers")
+    assert asked == [{"PRODUCERS"}, {"PRODUCER_LICENSES"}, {"PRODUCER_LOA"}]  # never every key of the schema
 
 
 def test_two_relationships_on_the_same_fields_fail_validation():
@@ -430,7 +441,8 @@ def test_two_relationships_on_the_same_fields_fail_validation():
 
 
 def test_dataset_added_by_extraction_brings_its_foreign_key_relationships(monkeypatch):
-    monkeypatch.setattr("ihub_semantic.extract.source_foreign_keys", lambda: LICENSING_KEYS)
+    asked = []
+    monkeypatch.setattr("ihub_semantic.extract.source_foreign_keys", licensing_keys(asked))
     model = store.published_model()
     option = extract('SELECT * FROM "PRODUCERS"', model, domain="contracting")["findings"][0]["options"][0]
     out = apply_option(None, option, [], "j.doe")
@@ -440,6 +452,7 @@ def test_dataset_added_by_extraction_brings_its_foreign_key_relationships(monkey
     out = apply_option(out["change_set_id"], option, [], "j.doe")
     assert [p["kind"] for p in out["proposals"]] == ["dataset", "relationship"]
     assert out["proposals"][1]["channel"] == "reference_query"
+    assert asked == [{"PRODUCERS"}, {"PRODUCER_LICENSES"}]
 
 
 # ---------------------------------------------------------------- memory and review

@@ -9,10 +9,10 @@ from pydantic import ValidationError
 from . import config, refs
 from . import expressions as ex
 from .compiler import PlanError, compile_semantic, dataset_select, metric_home, q
-from .db import QueryRejected, run_source_query, source_schema
+from .db import QueryRejected, run_source_query, source_tables
 from .model import Model, value_groups
 from .models import normalize
-from .sources import active_source, read_tree
+from .sources import read_tree
 from .technical import dataset_match_stats
 
 
@@ -98,12 +98,10 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
     issues = []
     schema: dict[str, set[str]] = {}
     if physical:
-        tables = source_schema() if physical_schema is None else physical_schema
+        # Only the tables and views the model reads: never the whole schema.
+        tables = source_tables({ds["source"].split(".")[-1] for ds in model.datasets()}, views=True).values() \
+            if physical_schema is None else physical_schema
         schema = {t["name"].casefold(): {c["name"].casefold() for c in t["columns"]} for t in tables}
-        missing = {ds["source"] for ds in model.datasets() if ds["source"].split(".")[-1].casefold() not in schema}
-        if missing and physical_schema is None:
-            schema.update({t["name"].casefold(): {c["name"].casefold() for c in t["columns"]}
-                           for t in active_source().metadata({m.split(".")[-1] for m in missing})})
     for kind, items in model.elements.items():
         for eid, body in items.items():
             try:
