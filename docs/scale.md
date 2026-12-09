@@ -256,3 +256,5 @@ the item stands.
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
 | D-11 | `/api/validate` | The issue list for a whole model is unbounded | none yet | backlog |
 | D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |
+| D-13 | `technical.profile`, `technical.key_check` | The Profile button and the assistant's key evidence read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they time out instead of answering | none yet | backlog |
+| D-14 | Knowledge Studio inference | Candidate contracts go into the prompt as whole definitions, so a 400-field dataset among them is sent with every field | none yet | backlog |

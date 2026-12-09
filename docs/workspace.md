@@ -206,10 +206,16 @@ catalog so that prompts and tool results stay out of the authoring database.
 and for how long, and `IHUB_RUN_RESULT_ROWS` how many rows of an answer. [Agent runs](../apps/catalog/README.md#agent-runs)
 The source schema as discovery last read it is in `source_schema.db` beside
 them, so a restarted server does not read the source's catalog again.
-`CATALOG_QUERY_TIMEOUT_S` limits each request-path source statement, and the
+The same file keeps each data check's and test's last result, under a key of the
+definitions it read and its tables' fingerprints, for 30 days.
+`CATALOG_QUERY_TIMEOUT_S` limits each request-path source statement. The
 `CATALOG_DISCOVERY_*` settings size discovery's batches, time limits, connections
-and budget, and how often the server runs it. Each setting has bounds, and a value outside them stops the server at
-startup. [Schema discovery](scale.md#schema-discovery)
+and budget, and how often the server runs it. `CATALOG_CHECK_MAX_ROWS`,
+`CATALOG_CHECK_BUDGET_S` and `CATALOG_IMPLICIT_CHECKS` bound data checks: the
+rows one reads, the time a run of them takes and what a page may spend
+unasked. Each setting has bounds, and a value outside them stops the server at
+startup. [Settings](../apps/catalog/README.md#workspace-configuration),
+[Designing for production scale](scale.md)
 Licensing retains its original unsuffixed data path. The local
 ClinVar and licensing sources have separate SQLite files. The blank Azure
 profile stores authoring history locally and queries its configured database.

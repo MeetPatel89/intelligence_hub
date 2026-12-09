@@ -356,6 +356,23 @@ root and standalone installs default to the working directory.
 precedence over values in `.env`. See the repository README for SQL
 credentials, available profiles and the authoring workflow.
 
+The app is built for a source of 10,000 tables and 150,000 columns, tables of
+100M+ rows and a catalog of 500 datasets ([Designing for production
+scale](../../docs/scale.md)). These settings bound its work against the source. A
+value outside its range stops the server at startup.
+
+| Setting | Default | What it bounds |
+| --- | ---: | --- |
+| `CATALOG_QUERY_TIMEOUT_S` | 5 | One request-path source statement, 0.5 to 60 s |
+| `CATALOG_DISCOVERY_BATCH` | 200 | Tables per schema reflection statement, 1 to 400 |
+| `CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S` | 30 | One discovery statement, 1 to 600 s |
+| `CATALOG_DISCOVERY_WORKERS` | 1 | Connections reading discovery batches at once, 1 to 16 |
+| `CATALOG_DISCOVERY_BUDGET_S` | 1800 | One discovery pass, which then stops and resumes later |
+| `CATALOG_DISCOVERY_REFRESH_S` | 600 | How often the server rereads what changed, 10 s to a day |
+| `CATALOG_CHECK_MAX_ROWS` | 1,000,000 | Rows of a dataset one data check reads, 1,000 to 100,000,000 |
+| `CATALOG_CHECK_BUDGET_S` | 120 | One run of checks, publish's affected checks and a Studio comparison, 5 s to an hour |
+| `CATALOG_IMPLICIT_CHECKS` | 8 | Source statements a page about one element spends on its checks, 0 to 50 |
+
 Open **Knowledge Studio → Add queries** to preview SQL, inspect evidence, compare
 variants or analyze a batch. **Create object** opens catalog forms directly. From a
 finding, open the proposed object or one of its dependencies, save into the selected
