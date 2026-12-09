@@ -203,7 +203,7 @@ the item stands.
 | B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | `test_scale.py` B-2 | open |
 | B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship; a correlated subquery per relationship | `test_scale.py` B-3 | open |
 | B-4 | Change set review and publish | Re-validates and re-runs every test on each view | `test_scale.py` B-4 | open |
-| B-5 | `GET /api/technical/tables`, Technical page | Returns and renders every table with every column in one response | `test_scale.py` B-5 | open |
+| B-5 | `GET /api/technical/tables`, Technical page | Returned and rendered every table with every column in one response. Now a page of at most 200 tables (50 by default) searched by table and column name on the server, with row counts for that page only; columns and keys load for the selected table. While the first read runs the page lists the tables read so far with the progress | `test_scale.py` B-5, `test_technical_tables.py` | enforced |
 | B-6 | Table publish and extraction | Reflected every foreign key, unique key and index of the schema; foreign keys now come from the snapshot | `test_scale_source.py`, `test_scale.py` B-6 | enforced |
 | B-7 | Assistant `list_source_tables`, `describe_table` | Enumerates the whole schema by paging, beyond the run's tool budget | `test_scale.py` B-7 | open |
 | B-8 | Assistant required context | Stops the run before any model call when a wide or highly related dataset is selected | `test_scale.py` B-8 | open |

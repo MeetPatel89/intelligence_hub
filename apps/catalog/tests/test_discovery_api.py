@@ -21,9 +21,9 @@ def test_status_reports_discovery_once_the_schema_is_read():
 def test_a_schema_still_being_read_is_a_retryable_503_with_progress(monkeypatch):
     progress = {"state": "reading", "done": 400, "total": 10_000}
 
-    def reading(*_):
+    def reading(*_, **__):
         raise SourceNotReady(progress)
-    monkeypatch.setattr(technical, "tables", reading)
+    monkeypatch.setattr(technical, "table_page", reading)
     with TestClient(app) as client:
         response = client.get("/api/technical/tables")
     assert response.status_code == 503 and response.headers["Retry-After"] == "5"
@@ -33,9 +33,9 @@ def test_a_schema_still_being_read_is_a_retryable_503_with_progress(monkeypatch)
 
 
 def test_a_slow_source_is_a_504_that_says_so(monkeypatch):
-    def slow(*_):
+    def slow(*_, **__):
         raise SourceTimeout("Listing the source schema took longer than 30s")
-    monkeypatch.setattr(technical, "tables", slow)
+    monkeypatch.setattr(technical, "table_page", slow)
     with TestClient(app) as client:
         response = client.get("/api/technical/tables")
     assert response.status_code == 504

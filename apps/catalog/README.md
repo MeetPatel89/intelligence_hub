@@ -75,14 +75,26 @@ trace) its own accessible name.
 
 **Datasets** lists the semantic datasets for the selected domain and change set.
 Use **Technical catalog** to discover source tables and add them to a draft.
-The page is a list and a detail pane: filter and pick a table on the left, then
+The page is a list and a detail pane: search and pick a table on the left, then
 read its **Columns** (profile a column inline) or **Sample data** on the right.
-Sample rows are queried only when that tab is opened. Publication status and the
-publish action are scoped to the selected domain: a table that another domain
-publishes shows as not published here and can be published again as this
-domain's own dataset (`GET /api/technical/tables?domain=`). With a change set
-selected, each row's `draft` flag marks a dataset that exists only in that
-change set; the page shows it as a draft until the change set merges.
+The list is searched and paged on the server, so it stays small however large the
+schema is. `GET /api/technical/tables?q=&offset=&limit=` returns one page of
+`tables` (`limit` 50 by default, at most 200), each with `name`, `column_count`,
+`row_count`, `row_count_estimated`, `dataset` and `draft`, plus the `total` that
+match, the domain's `published_count` and `draft_count` over the whole schema, and
+the source's `discovery` status. `q` matches table names first, then column names;
+a table found by a column lists up to three `matched_columns`. Row counts are read
+for the page's tables only. `GET /api/technical/tables/{name}` returns one table
+with its columns, keys and the same fields, and the page loads it when a table is
+selected. Until the first read of the schema finishes, the list holds the tables
+read so far and the page shows the progress, refreshing every few seconds; before
+any table is read the listing answers 503 with the progress. Sample rows are
+queried only when that tab is opened. Publication status and the publish action
+are scoped to the selected domain: a table that another domain publishes shows as
+not published here and can be published again as this domain's own dataset
+(`domain=`). With a change set selected (`cs=`), each row's `draft` flag marks a
+dataset that exists only in that change set; the page shows it as a draft until
+the change set merges.
 
 Publishing a table carries over what the database declares. The table's primary
 key becomes the dataset's key fields, so the **Model view** marks them `ID`. Each

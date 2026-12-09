@@ -33,6 +33,7 @@ from . import config, schema_store, tracing
 DEFAULT_MAX_ROWS = 1000
 DEFAULT_TIMEOUT_S = config.QUERY_TIMEOUT_S
 ROW_COUNT_BUDGET_S = 2.0  # shared by every exact count when a source keeps no row statistics
+COUNTS_PER_STATEMENT = 25  # tables one exact-count statement covers
 SAMPLE_SCHEMA = "clinvar_sample"
 # A source that reports no change token is asked for its fingerprints at most this often per process.
 SCHEMA_CHECK_S = 60.0
@@ -773,18 +774,22 @@ class SQLiteSource(SqlSource):
 
     def row_counts(self, names: list[str] | None = None) -> dict[str, int]:
         """Exact counts: SQLite keeps no row statistics unless ANALYZE has run. All tables share one short
-        budget; once it is spent the remaining tables are left out rather than failing the caller."""
+        budget; once it is spent the remaining tables are left out rather than failing the caller. Tables are
+        counted `COUNTS_PER_STATEMENT` at a time, so a page of the technical catalog costs a statement or two."""
         counts: dict[str, int] = {}
         deadline = time.monotonic() + ROW_COUNT_BUDGET_S
         with self.reader.connect() as conn:
             self.prepare_read(conn, ROW_COUNT_BUDGET_S)
             try:
                 listed = sorted(names) if names is not None else sorted(sa.inspect(conn).get_table_names(schema=self.schema))
-                for name in listed:
-                    # COUNT(*) is one b-tree walk the progress handler cannot interrupt, so check between tables.
+                for chunk in _chunks(listed, COUNTS_PER_STATEMENT):
+                    # COUNT(*) is one b-tree walk the progress handler cannot interrupt, so check between statements.
                     if time.monotonic() > deadline:
                         break
-                    counts[name] = conn.scalar(sa.select(sa.func.count()).select_from(sa.table(name, schema=self.schema)))
+                    counted = sa.union_all(*(
+                        sa.select(sa.literal_column(str(i)), sa.func.count()).select_from(sa.table(name, schema=self.schema))
+                        for i, name in enumerate(chunk)))
+                    counts.update((chunk[int(i)], int(n)) for i, n in conn.execute(counted))
             except sa.exc.OperationalError as exc:
                 if "interrupted" not in str(exc.orig):
                     raise
@@ -948,13 +953,20 @@ class AzureSqlSource(SqlSource):
     def row_counts(self, names: list[str] | None = None) -> dict[str, int]:
         """Rows the engine records per table (heap or clustered index, summed over partitions), in one catalog
         query. sys.partitions needs no grant beyond seeing the table; the figure can lag in-flight changes."""
+        counted = ("SELECT t.name, SUM(p.rows) FROM sys.tables AS t "
+                   "JOIN sys.schemas AS s ON s.schema_id = t.schema_id "
+                   "JOIN sys.partitions AS p ON p.object_id = t.object_id AND p.index_id IN (0, 1) "
+                   "WHERE s.name = ?{names} GROUP BY t.name")
         with self.reader.connect() as conn:
             self.prepare_read(conn, DEFAULT_TIMEOUT_S)
-            rows = conn.exec_driver_sql(
-                "SELECT t.name, SUM(p.rows) FROM sys.tables AS t "
-                "JOIN sys.schemas AS s ON s.schema_id = t.schema_id "
-                "JOIN sys.partitions AS p ON p.object_id = t.object_id AND p.index_id IN (0, 1) "
-                "WHERE s.name = ? GROUP BY t.name", (self.schema,)).all()
+            if names is None:
+                rows = conn.exec_driver_sql(counted.format(names=""), (self.schema,)).all()
+            else:
+                rows = []
+                for chunk in _chunks(sorted(set(names)), config.DISCOVERY_BATCH):
+                    marks = ", ".join("?" for _ in chunk)
+                    rows += conn.exec_driver_sql(counted.format(names=f" AND t.name IN ({marks})"),
+                                                 (self.schema, *chunk)).all()
         wanted = None if names is None else {n.casefold() for n in names}
         return {name: int(n) for name, n in rows if wanted is None or name.casefold() in wanted}
 

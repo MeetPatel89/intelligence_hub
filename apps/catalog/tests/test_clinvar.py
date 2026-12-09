@@ -54,10 +54,10 @@ def check_api():
 
         status = client.get("/api/status").json()
         assert status["profile"] == "clinvar" and status["source"] == os.environ["CATALOG_SOURCE"]
-        schema = client.get("/api/technical/tables").json()
+        schema = client.get("/api/technical/tables").json()["tables"]
         assert {t["name"]: t["row_count"] for t in schema} == {
             p.stem: len(fixture_rows(p.stem)) for p in BUNDLE.glob("*.csv")}
-        bridge = next(t for t in schema if t["name"] == "interpretation_conditions")
+        bridge = client.get("/api/technical/tables/interpretation_conditions").json()
         assert [c["name"] for c in bridge["columns"] if c["pk"]] == ["rcv_accession", "condition_id"]
         assert {k["ref_table"] for k in bridge["foreign_keys"]} == {"interpretations", "conditions"}
         assert client.get("/api/technical/tables/submissions/sample").status_code == 200
@@ -138,7 +138,7 @@ def check_api():
         bounded = source.query("SELECT * FROM submissions", max_rows=2)
         assert len(bounded["rows"]) == 2 and bounded["truncated"]
         assert client.post("/api/admin/reset").status_code == 200
-        assert client.get("/api/technical/tables").json() == schema
+        assert client.get("/api/technical/tables").json()["tables"] == schema
 
 
 @pytest.mark.parametrize("vendor", ["sqlite", "azure-sql"])

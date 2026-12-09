@@ -1,11 +1,13 @@
 import { Check, Search } from "../ui/icons";
-import { Alert, Badge, Button, DataTable, EmptyState, Link, LoadState, Page, PageHeader, Tabs } from "../ui";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Badge, Button, DataTable, EmptyState, Link, LoadState, Page, PageHeader, Pager, Tabs } from "../ui";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api, qs } from "../api";
-import { useApp, useLoad } from "../state";
+import { useApp } from "../state";
 import { DomainNotice, ResultTable } from "../components";
 
 const TABS = ["Columns", "Sample data"];
+// Tables per page of the list. The server searches and pages the schema, which can hold thousands of tables.
+const PAGE = 50;
 const count = (n: unknown) => (typeof n === "number" ? n.toLocaleString() : "—");
 // Large sources report the row count their engine records rather than counting rows; mark those as estimates.
 const ESTIMATED = "Estimated from database statistics";
@@ -15,22 +17,73 @@ const rowsLabel = (t: any) => `${t.row_count_estimated ? "about " : ""}${count(t
 const shortType = (type: string) => type.replace(/\s+COLLATE\s+\S+/i, "");
 
 export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => void} = {}) {
-  const { csId, setCsId, go, toast, refreshAll, setRightTab, status, domain } = useApp();
-  const [tables, reloadTables, loading, error] = useLoad(() => api.get(`/api/technical/tables${qs({ cs: csId, domain })}`), [csId, domain]);
+  const { csId, setCsId, go, toast, refreshAll, setRightTab, status, domain, bump } = useApp();
   const [sel, setSel] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [attempt, setAttempt] = useState(0);
+  const [list, setList] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState<any>(null);
+  const [detail, setDetail] = useState<{ name: string; data?: any; error?: string } | null>(null);
   const [tab, setTab] = useState(TABS[0]);
   const [samples, setSamples] = useState<Record<string, any>>({});
   const [profile, setProfile] = useState<{ column: string; data?: any; error?: string } | null>(null);
-  const all: any[] = tables || [];
-  const t = all.find(x => x.name === sel);
-  const shown = useMemo(() => all.filter(x => x.name.toLowerCase().includes(filter.trim().toLowerCase())), [all, filter]);
-  const published = all.filter(x => x.dataset && !x.draft).length;
-  const drafts = all.filter(x => x.draft).length;
+  const listRef = useRef<HTMLUListElement>(null);
+  const shownKey = useRef("");
+  const items: any[] = list?.tables || [];
+  // Until the first read of the schema finishes, the list holds the tables read so far.
+  const progress = reading || (list?.discovery?.state === "reading" ? list.discovery : null);
+  const t = detail?.name === sel ? detail?.data : null;
   const sample = sel ? samples[sel] : null;
 
-  // Keep a table selected so the detail pane is never blank.
-  useEffect(() => { if (all.length && !all.some(x => x.name === sel)) setSel(all[0].name); }, [tables]);
+  // Search runs on the server, a moment after typing stops, from the first page of matches.
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setQuery(filter.trim()); setOffset(0); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [filter]);
+  useEffect(() => {
+    let live = true, timer: number | undefined;
+    setLoading(true);
+    api.get(`/api/technical/tables${qs({ cs: csId, domain, q: query, offset, limit: PAGE })}`)
+      .then(page => {
+        if (!live) return;
+        setList(page); setError(null); setReading(null);
+        // A new search or page starts at the top; a refresh of the same page keeps its place.
+        if (shownKey.current !== `${query}\u0000${offset}`) listRef.current?.scrollTo(0, 0);
+        shownKey.current = `${query}\u0000${offset}`;
+        if (page.discovery?.state === "reading") timer = window.setTimeout(() => setAttempt(n => n + 1), 5000);
+      })
+      .catch((e: any) => {
+        if (!live) return;
+        if (e.status === 503 && e.body?.discovery) {
+          // The source schema is still being read: show how far it has got and ask again shortly.
+          setReading(e.body.discovery);
+          timer = window.setTimeout(() => setAttempt(n => n + 1), 5000);
+        } else {
+          setError(e.message);
+          toast(e.message, "err");
+        }
+      })
+      .finally(() => live && setLoading(false));
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [csId, domain, query, offset, attempt, bump]);
+
+  // Keep a table selected so the detail pane is never blank. It stays selected while searching other names.
+  useEffect(() => { if (!sel && items.length) setSel(items[0].name); }, [list]);
+  // Columns and keys load for the selected table only.
+  useEffect(() => {
+    if (!sel) return;
+    let live = true;
+    const name = sel;
+    setDetail(d => (d?.name === name ? d : { name }));
+    api.get(`/api/technical/tables/${encodeURIComponent(name)}${qs({ cs: csId, domain })}`)
+      .then(data => live && setDetail({ name, data }))
+      .catch((e: any) => live && setDetail({ name, error: e.message }));
+    return () => { live = false; };
+  }, [sel, csId, domain, bump]);
   // Sample rows cost a source query, so fetch them only when asked for, once per table.
   useEffect(() => {
     if (tab !== "Sample data" || !sel || samples[sel]) return;
@@ -86,26 +139,53 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
         <Alert tone="danger">
           <h3>Could not load source tables</h3>
           <p className="err-text">{error}</p>
-          <Button onClick={reloadTables}>Retry connection</Button>
+          <Button onClick={() => setAttempt(n => n + 1)}>Retry connection</Button>
         </Alert>
       )}
-      {loading && <LoadState label="Loading source tables…" />}
-      {!error && !loading && tables?.length === 0 && <EmptyState>No tables found in the configured schema.</EmptyState>}
-      {!error && all.length > 0 && (
+      {progress && (
+        <Alert tone="neutral" role="status">
+          <h3>Reading the source schema</h3>
+          <p>{progress.total
+            ? `${count(progress.done)} of ${count(progress.total)} tables read.`
+            : "Listing the source's tables."} {reading
+            ? "The tables appear here as they are read; this page checks again every few seconds."
+            : "The list shows the tables read so far and updates every few seconds."}</p>
+        </Alert>
+      )}
+      {list?.discovery?.state === "partial" && (
+        <Alert tone="warning">
+          <p>Part of the source schema could not be read
+            {list.discovery.skipped > 0 ? `: ${count(list.discovery.skipped)} tables timed out` : " within the discovery time budget"}.
+            The list shows the tables that were read; the next refresh tries the rest.</p>
+        </Alert>
+      )}
+      {loading && !list && !reading && <LoadState label="Loading source tables…" />}
+      {!error && list?.total === 0 && !query && <EmptyState>No tables found in the configured schema.</EmptyState>}
+      {!error && list && (list.total > 0 || query) && (
         <div className="catalog-browser">
           <aside className="catalog-list" aria-label="Source tables">
             <label className="catalog-filter">
               <Search aria-hidden="true" />
-              <input type="search" aria-label="Filter tables" placeholder="Filter tables…" value={filter}
+              <input type="search" aria-label="Filter tables" placeholder="Filter tables or columns…" value={filter}
                 onChange={e => setFilter(e.target.value)} />
             </label>
-            <div className="muted tiny">{all.length} tables · {published} published{drafts > 0 && ` · ${drafts} in draft`}</div>
-            <ul>
-              {shown.map(x => (
+            <div className="muted tiny">
+              {query ? `${count(list.total)} ${list.total === 1 ? "table matches" : "tables match"}`
+                : <>{count(list.total)} tables · {count(list.published_count)} published{list.draft_count > 0 && ` · ${count(list.draft_count)} in draft`}</>}
+            </div>
+            <ul ref={listRef} aria-busy={loading || undefined}>
+              {items.map(x => (
                 <li key={x.name}>
                   <button type="button" className="catalog-item" aria-current={x.name === sel || undefined}
                     onClick={() => setSel(x.name)}>
-                    <span className="mono catalog-item-name" title={x.name}>{x.name}</span>
+                    <span className="catalog-item-text">
+                      <span className="mono catalog-item-name" title={x.name}>{x.name}</span>
+                      {x.matched_columns?.length > 0 && (
+                        <small className="mono catalog-item-match" title={x.matched_columns.join(", ")}>
+                          <span className="sr-only">columns </span>{x.matched_columns.join(", ")}
+                        </small>
+                      )}
+                    </span>
                     {x.draft ? <span className="dot" role="img" aria-label={`Draft dataset ${x.dataset}`} title="Draft dataset, not yet published" />
                       : x.dataset && <Check className="catalog-item-published" role="img" aria-label={`Published as ${x.dataset}`} />}
                     <span className="catalog-item-count" aria-label={rowsLabel(x)}
@@ -113,17 +193,24 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
                   </button>
                 </li>
               ))}
-              {shown.length === 0 && <li className="muted small">No tables match “{filter}”.</li>}
+              {items.length === 0 && <li className="muted small">No table or column matches “{query}”.</li>}
             </ul>
+            <Pager offset={offset} total={list.total} set={setOffset} size={PAGE} />
           </aside>
 
+          {sel && !t && (
+            <section className="catalog-detail" aria-label={`Table ${sel}`}>
+              {detail?.error ? <Alert tone="danger"><p className="err-text">{detail.error}</p></Alert>
+                : <LoadState label={`Loading ${sel}…`} />}
+            </section>
+          )}
           {t && (
             <section className="catalog-detail" aria-label={`Table ${t.name}`}>
               <header className="catalog-detail-header">
                 <div className="grow">
                   <h2 className="mono">{t.name}</h2>
                   <div className="muted small">
-                    <span title={t.row_count_estimated ? ESTIMATED : undefined}>{rows(t)} rows</span> · {t.columns.length} columns
+                    <span title={t.row_count_estimated ? ESTIMATED : undefined}>{rows(t)} rows</span> · {count(t.column_count)} columns
                   </div>
                 </div>
                 {t.draft

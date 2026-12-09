@@ -68,8 +68,8 @@ def test_profile_returns_more_top_values_on_request_and_profiles_drafts():
 
 def test_source_columns_carry_the_datatype_fields_read_as():
     with TestClient(app) as client:
-        tables = client.get("/api/technical/tables").json()
-        columns = {c["name"]: c for t in tables if t["name"] == "PRODUCER_LICENSES" for c in t["columns"]}
+        table = client.get("/api/technical/tables/PRODUCER_LICENSES").json()
+        columns = {c["name"]: c for c in table["columns"]}
         assert columns and all("datatype" in c for c in columns.values())
         typed = [c for c in columns.values() if "char" in c["type"].lower() or "text" in c["type"].lower()]
         assert typed and all(c["datatype"] == "String" for c in typed)

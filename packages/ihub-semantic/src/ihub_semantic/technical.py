@@ -10,7 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from .compiler import dataset_select, q
 from .db import run_source_query, source_schema, source_table
 from .sources import active_source
-from .model import Model
+from .model import Model, is_raw
 
 
 TYPE_PATTERNS = [(r"bool|bit\b", "Boolean"), (r"datetimeoffset|timestamptz|with time zone", "DateTimeTz"),
@@ -47,6 +47,101 @@ def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
             ds = model.dataset_for_table(t["name"], domain)
             t["dataset"] = ds["name"] if ds else None
     return out
+
+
+PAGE_LIMIT = 200  # most tables one page of the listing returns
+
+
+def table_page(model: Model | None = None, domain: str | None = None, *, query: str = "", offset: int = 0,
+               limit: int = 50, published: Model | None = None) -> dict:
+    """One page of source tables, searched on the server, so a response never grows with the schema.
+
+    Tables whose name contains `query` come first, then tables with a column whose name contains it (with up to
+    three `matched_columns`), each group by name. A row has the table's `name`, `column_count`, `row_count` where
+    known and `row_count_estimated`, the `dataset` that publishes it in `domain` and `draft` when that dataset exists
+    only in the change set (`published` is the published model; None means nothing is a draft). `total` counts the
+    tables that match; `published_count` and `draft_count` count the schema's tables bound in `domain`. `discovery`
+    is the source's discovery status: while the first read runs (`reading`) or after a read that stopped early
+    (`partial`) the page covers only the tables read so far. Columns and keys are in `table_detail`. Row counts are
+    read for the page's tables only."""
+    limit, offset = max(1, min(int(limit), PAGE_LIMIT)), max(0, int(offset))
+    tables = source_schema()
+    names, columns_text = _search_index(tables)
+    needle = query.strip().casefold()
+    if needle:
+        by_name = [i for i, name in enumerate(names) if needle in name]
+        matched = by_name + [i for i, text in enumerate(columns_text) if needle in text and needle not in names[i]]
+    else:
+        matched = range(len(tables))
+    rows = []
+    for i in matched[offset:offset + limit]:
+        t = tables[i]
+        row = {"name": t["name"], "column_count": len(t["columns"])}
+        if needle and needle not in names[i]:
+            row["matched_columns"] = [c["name"] for c in t["columns"] if needle in c["name"].casefold()][:3]
+        rows.append(row)
+    _annotate(rows, model, domain, published)
+    bound = _bindings(model, domain)
+    present = set(names)
+    in_schema = {t: d for t, d in bound.items() if t.casefold() in present}
+    drafts = sum(1 for d in in_schema.values() if published is not None and not published.dataset(d["name"]))
+    return {"tables": rows, "total": len(matched), "offset": offset, "limit": limit,
+            "published_count": len(in_schema) - drafts, "draft_count": drafts,
+            "discovery": active_source().discovery_status()}
+
+
+def table_detail(name: str, model: Model | None = None, domain: str | None = None,
+                 published: Model | None = None) -> dict:
+    """One source table with its columns (each with its Ossie `datatype`), keys, row count, column count and the
+    dataset that publishes it, as in `table_page`."""
+    t = source_table(name)
+    if t is None:
+        raise ValueError(f"Unknown table {name}")
+    for c in t["columns"]:
+        c["datatype"] = datatype(c.get("type"))
+    t["column_count"] = len(t["columns"])
+    _annotate([t], model, domain, published)
+    return t
+
+
+def _annotate(rows: list[dict], model: Model | None, domain: str | None, published: Model | None) -> None:
+    """Add row counts and dataset bindings to rows of the listing, reading counts for these tables only."""
+    source = active_source()
+    try:
+        counts = source.row_counts([r["name"] for r in rows]) if rows else {}
+    except SQLAlchemyError:
+        counts = {}
+    bound = _bindings(model, domain)
+    for r in rows:
+        r["row_count"] = counts.get(r["name"])
+        r["row_count_estimated"] = source.row_counts_estimated and r["row_count"] is not None
+        ds = bound.get(r["name"].lower())
+        r["dataset"] = ds["name"] if ds else None
+        r["draft"] = bool(ds and published is not None and not published.dataset(ds["name"]))
+
+
+def _bindings(model: Model | None, domain: str | None) -> dict[str, dict]:
+    """The dataset bound to each source table in `domain`, by lowercased table name, as
+    `Model.dataset_for_table` chooses it: a raw binding first."""
+    if model is None:
+        return {}
+    found: dict[str, list[dict]] = {}
+    for d in model.datasets(domain):
+        found.setdefault(d["source"].lower().split(".")[-1], []).append(d)
+    return {t: next(iter([d for d in ds if is_raw(d)] + ds)) for t, ds in found.items()}
+
+
+_INDEX: tuple[list, tuple[list[str], list[str]]] | None = None
+
+
+def _search_index(tables: list[dict]) -> tuple[list[str], list[str]]:
+    """Casefolded table names and column names, kept while the snapshot's table list is the same object."""
+    global _INDEX
+    cached = _INDEX
+    if cached is None or cached[0] is not tables:
+        cached = _INDEX = (tables, ([t["name"].casefold() for t in tables],
+                                    ["\x00".join(c["name"].casefold() for c in t["columns"]) for t in tables]))
+    return cached[1]
 
 
 def columns(table: str) -> list[dict]:

@@ -34,7 +34,7 @@ CHECKS = {
     "B-3 data checks": "data checks scan whole tables",
     "B-4 review": "reviewing a change set re-runs every check and test",
     "B-4 publish": "publishing re-runs every check and test",
-    "B-5 technical tables": "every table and column is returned at once",
+    "B-5 technical tables": None,
     "B-6 publish table": None,
     "B-7 assistant tables": "the assistant pages through the whole schema",
     "B-8 assistant context": "a highly related dataset blocks the assistant",
@@ -192,12 +192,12 @@ def main():
         @check("B-5 technical tables")
         def _():
             r = client.get("/api/technical/tables")
-            body = r.json()
-            items = body["tables"] if isinstance(body, dict) else body
-            q = client.get("/api/technical/tables", params={"q": late}).json()
-            found = [t["name"] for t in (q["tables"] if isinstance(q, dict) else q)]
+            items = r.json()["tables"]
+            found = [t["name"] for t in client.get("/api/technical/tables", params={"q": late}).json()["tables"]]
+            detail = client.get(f"/api/technical/tables/{late}")
             return (r.status_code == 200 and len(items) <= PAGE_ITEMS and len(r.content) <= PAGE_BYTES
-                    and late in found), {"items": len(items), "bytes": len(r.content)}
+                    and r.json()["total"] >= len(items) and late in found and detail.status_code == 200), {
+                "items": len(items), "bytes": len(r.content), "total": r.json()["total"]}
 
         @check("B-6 publish table", limit=20)
         def _():

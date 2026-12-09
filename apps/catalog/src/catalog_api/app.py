@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt
@@ -802,13 +802,18 @@ async def import_files(file: UploadFile = File(...), base_version: int | None = 
 # ---------------------------------------------------------------- technical catalog
 
 @app.get("/api/technical/tables")
-def tables(cs: str | None = None, domain: str | None = None):
-    rows = technical.tables(store.get_model(cs), domain)
+def tables(cs: str | None = None, domain: str | None = None, q: str = "", offset: int = Query(0, ge=0),
+           limit: int = Query(50, ge=1, le=technical.PAGE_LIMIT)):
+    """One page of source tables, searched by name and column name on the server."""
     # A dataset that exists only in the change set is a draft until the change set merges.
-    published = store.published_model() if cs else None
-    for t in rows:
-        t["draft"] = bool(published and t.get("dataset") and not published.dataset(t["dataset"]))
-    return rows
+    return technical.table_page(store.get_model(cs), domain, query=q, offset=offset, limit=limit,
+                                published=store.published_model() if cs else None)
+
+
+@app.get("/api/technical/tables/{name}")
+def table_detail(name: str, cs: str | None = None, domain: str | None = None):
+    """One source table with its columns, keys, row count and the dataset that publishes it."""
+    return technical.table_detail(name, store.get_model(cs), domain, published=store.published_model() if cs else None)
 
 
 @app.post("/api/technical/refresh")

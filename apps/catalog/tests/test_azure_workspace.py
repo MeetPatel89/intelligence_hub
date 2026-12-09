@@ -195,8 +195,9 @@ def check_blank_api():
         assert all(not elements for elements in client.get("/api/model").json()["elements"].values())
         query = {"dialect": "tsql", "sql": "SELECT PRODUCER_IND_ID, COUNT(*) AS n FROM dbo.PRODUCER_KEY GROUP BY PRODUCER_IND_ID ORDER BY PRODUCER_IND_ID"}
         assert post("/api/extract/run", query)["rows"] == [[1001, 1000], [1002, 100]]
-        schema = client.get("/api/technical/tables").json()
-        assert len(schema) == 7
+        page = client.get("/api/technical/tables").json()
+        schema = page["tables"]
+        assert len(schema) == page["total"] == 7
         assert all(t["dataset"] is None for t in schema)
         # Counts come from sys.partitions statistics, which a freshly loaded table reports exactly.
         assert all(t["row_count_estimated"] for t in schema)
@@ -228,7 +229,7 @@ def check_blank_api():
         post("/api/admin/reset", {})
         assert all(not elements for elements in client.get("/api/model").json()["elements"].values())
         assert post("/api/extract/run", query)["rows"] == [[1001, 1000], [1002, 100]]
-        assert client.get("/api/technical/tables").json() == schema
+        assert client.get("/api/technical/tables").json()["tables"] == schema
 
 
 def test_blank_workspace_api(tmp_path):

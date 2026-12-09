@@ -353,7 +353,7 @@ def test_technical_catalog_reports_publication_per_domain():
     home = store.published_model().dataset("licenses")["domain"]
     with TestClient(app) as client:
         def published(domain, cs=None):
-            rows = client.get("/api/technical/tables", params={"cs": cs, "domain": domain}, headers=DEV).json()
+            rows = client.get("/api/technical/tables", params={"cs": cs, "domain": domain}, headers=DEV).json()["tables"]
             return next(t["dataset"] for t in rows if t["name"] == "PRODUCER_LICENSES")
 
         assert published(home) == "licenses"
@@ -363,10 +363,15 @@ def test_technical_catalog_reports_publication_per_domain():
         cs_id, ds_id = r["change_set_id"], r["dataset_id"]
         assert ds_id != "licenses" and ds_id.startswith("producer_licenses")
         assert (published(home, cs_id), published("contracting", cs_id)) == ("licenses", ds_id)
-        rows = client.get("/api/technical/tables", params={"cs": cs_id, "domain": "contracting"}, headers=DEV).json()
-        assert next(t for t in rows if t["name"] == "PRODUCER_LICENSES")["draft"]  # not published until merged
-        home_rows = client.get("/api/technical/tables", params={"cs": cs_id, "domain": home}, headers=DEV).json()
-        assert not next(t for t in home_rows if t["name"] == "PRODUCER_LICENSES")["draft"]
+        page = client.get("/api/technical/tables", params={"cs": cs_id, "domain": "contracting"}, headers=DEV).json()
+        assert next(t for t in page["tables"] if t["name"] == "PRODUCER_LICENSES")["draft"]  # not published until merged
+        assert page["draft_count"] == 1
+        home = client.get("/api/technical/tables", params={"cs": cs_id, "domain": home}, headers=DEV).json()
+        assert not next(t for t in home["tables"] if t["name"] == "PRODUCER_LICENSES")["draft"]
+        assert home["draft_count"] == 0 and home["published_count"] >= 1
+        detail = client.get("/api/technical/tables/PRODUCER_LICENSES", headers=DEV,
+                            params={"cs": cs_id, "domain": "contracting"}).json()
+        assert (detail["dataset"], detail["draft"]) == (ds_id, True)
         overview = client.get("/api/studio", params={"domain": "contracting", "cs_id": cs_id}, headers=DEV).json()
         assert overview["pending"]["dataset"] == 1
         assert client.get("/api/studio", params={"domain": "contracting"}, headers=DEV).json()["counts"] == {

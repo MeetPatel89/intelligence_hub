@@ -40,8 +40,14 @@ because SQL Server and SQLite cannot run it. `technical.key_check(dataset, field
 counts a dataset's rows and repeated key values, says whether the repeats are identical
 copies and returns the most repeated values. When the repeats differ, `differences`
 names the other fields that tell them apart, and whether one alone completes the key. `technical.datatype(sql_type)` maps a
-source column type to an Ossie datatype. `technical.tables()` and
-`technical.columns(table)` attach it to each column; `columns` reads metadata only.
+source column type to an Ossie datatype. `technical.table_page(model, domain, query=, offset=, limit=,
+published=)` returns one page of source tables (at most `PAGE_LIMIT`, 200) searched by
+table name and then column name, with each table's column count, row count and binding,
+the matching total, the domain's published and draft counts over the schema, and the
+discovery status. `technical.table_detail(name, ...)` returns one table with its columns
+and keys. They, `technical.tables()` (every table, for callers that need the whole
+schema) and `technical.columns(table)` attach the datatype to each column; `columns`
+reads metadata only.
 
 The source adapter reads structure into a saved snapshot (`schema_store`,
 `source_schema.db` in the source's `cache_dir`, which `active_source()` sets to the data
@@ -78,8 +84,10 @@ has no known count. Azure SQL reads the rows the engine records in `sys.partitio
 or clustered index, summed over partitions) in one query that needs no grant beyond seeing
 the table, and sets `row_counts_estimated`. The figure can lag in-flight changes. SQLite
 keeps no row statistics, so it counts exactly within a shared `ROW_COUNT_BUDGET_S` (2 s)
-and leaves the remaining tables out once the budget is spent. Only `technical.tables()`
-attaches `row_count` (or `None`) and `row_count_estimated`. A failed count leaves the
+and leaves the remaining tables out once the budget is spent. `row_counts(names)` counts
+only the named tables (on Azure SQL in statements of at most `CATALOG_DISCOVERY_BATCH`
+names), which is what `table_page` and `table_detail` ask for. They and
+`technical.tables()` attach `row_count` (or `None`) and `row_count_estimated`. A failed count leaves the
 counts empty instead of failing the listing. `COUNT(*)` evidence in extraction counts its
 one table within the query budget, so it is always exact.
 
