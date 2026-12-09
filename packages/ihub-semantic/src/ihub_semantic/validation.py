@@ -6,14 +6,13 @@ import re
 
 from pydantic import ValidationError
 
-from . import config, refs
+from . import checks, config, refs
 from . import expressions as ex
-from .compiler import PlanError, compile_semantic, dataset_select, metric_home, q
-from .db import QueryRejected, run_source_query, source_tables
-from .model import Model, value_groups
+from .compiler import PlanError, compile_semantic, metric_home
+from .db import QueryRejected, source_tables
+from .model import Model
 from .models import normalize
 from .sources import read_tree
-from .technical import dataset_match_stats
 
 
 def _issue(level: str, element: str, message: str, check: str) -> dict:
@@ -211,55 +210,8 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
 
 
 def validate_data(model: Model, only: set[str] | None = None) -> list[dict]:
-    """Bounded checks against source data: key uniqueness, declared cardinality, unmapped values."""
-    issues = []
-    for ds in model.datasets():
-        if only is not None and ds["name"] not in only:
-            continue
-        ref = model.ref(ds["name"])
-        try:
-            sel = dataset_select(ds)
-            if ds["primary_key"]:
-                cols = ", ".join(q(i) for i in ds["primary_key"])
-                dup = run_source_query(
-                    f"SELECT COUNT(*) FROM (SELECT 1 AS duplicate_key FROM ({sel}) AS d GROUP BY {cols} HAVING COUNT(*) > 1) AS duplicates"
-                )["rows"][0][0]
-                if dup:
-                    issues.append(_issue("error", ref, f"Primary key ({', '.join(ds['primary_key'])}) is not unique: "
-                                                       f"{dup} duplicated key(s)", "identity"))
-            for f in ds["fields"]:
-                mapping = model.value_mapping(f.get("value_mapping"))
-                if not mapping:
-                    continue
-                known = {str(c) for codes in value_groups(mapping).values() for c in codes}
-                rows = run_source_query(
-                    f"SELECT {q(f['name'])}, COUNT(*) AS frequency FROM ({sel}) AS d WHERE {q(f['name'])} IS NOT NULL "
-                    f"GROUP BY {q(f['name'])} ORDER BY frequency DESC LIMIT 50"
-                )["rows"]
-                unknown = [(v, n) for v, n in rows if str(v) not in known]
-                if unknown:
-                    desc = ", ".join(f"{v} ({n} rows)" for v, n in unknown[:5])
-                    issues.append(_issue("warning", f"{ref}/fields/{f['name']}",
-                                         f"Values in data with no mapping in “{mapping['label']}”: {desc}", "values"))
-        except (QueryRejected, PlanError) as e:
-            issues.append(_issue("error", ref, f"Data check failed: {e}", "data"))
-    for rel in model.all("relationship"):
-        if only is not None and not ({rel["from"], rel["to"]} & only):
-            continue
-        if not model.dataset(rel["from"]) or not model.dataset(rel["to"]):
-            continue
-        rref = f"relationship:{rel['name']}"
-        try:
-            stats = dataset_match_stats(model, rel["from"], rel["to"], list(zip(rel["from_columns"], rel["to_columns"])))
-        except (QueryRejected, PlanError) as e:
-            issues.append(_issue("error", rref, f"Data check failed: {e}", "data"))
-            continue
-        declared = rel["cardinality"]
-        if declared in ("many_to_one", "one_to_one") and not stats["right_key_unique"]:
-            issues.append(_issue("error", rref, f"Declared {declared.replace('_', ' ')} but "
-                                                f"{model.dataset(rel['to'])['label']} has several rows per key "
-                                                f"(max {stats['matches_per_left']['max']})", "cardinality"))
-    return issues
+    """Bounded checks against source data: key uniqueness, declared cardinality, unmapped values (`checks`)."""
+    return checks.data_issues(model, only)
 
 
 def validate(model: Model, data: bool = True, only: set[str] | None = None) -> list[dict]:

@@ -374,7 +374,7 @@ export function Issues({ issues }: { issues: any[] }) {
     <ul className="issues">
       {issues.map((i, n) => (
         <li key={n} className={i.level}>
-          <Badge kind={i.level === "error" ? "err" : "warn"}>{i.level}</Badge>{" "}
+          <Badge kind={i.level === "error" ? "err" : i.level === "info" ? "info" : "warn"}>{i.level}</Badge>{" "}
           <RefLink targetRef={i.element} tab={i.check === "values" ? "Values" : undefined} title={`${i.element} — open where this is fixed`}>
             {refLabel(model, i.element)}
           </RefLink>{" "}

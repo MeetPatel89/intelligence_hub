@@ -147,6 +147,7 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
               Observed: <b>{stats.observed_cardinality.replaceAll("_", " ")}</b> · {stats.unmatched_left} of {stats.left_rows} rows have no match (
               {(stats.unmatched_share * 100).toFixed(0)}%) · matches per row min {stats.matches_per_left.min}, avg {stats.matches_per_left.avg}, max{" "}
               {stats.matches_per_left.max}.{" "}
+              {(stats.left_truncated || stats.right_truncated) && <>Measured on the first {stats.rows_limit.toLocaleString()} rows of each side.{" "}</>}
               <Button variant="text" onClick={() => setObserved(stats.observed_cardinality)}>Use observed</Button>
               <div className="muted small">Observed data is evidence; the cardinality you choose is your assertion and becomes a check.</div>
             </div>

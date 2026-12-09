@@ -188,6 +188,28 @@ connections for a production database, measure there with
 settings and sign-in, or with `tools/scale_source.py measure --kinds source` and a
 DSN.
 
+## Source data checks
+
+Data checks (`ihub_semantic.checks`: primary key uniqueness, values without a
+mapping and declared many-to-one or one-to-one cardinality) read at most
+`CATALOG_CHECK_MAX_ROWS` rows of each dataset, its first rows after its filter
+and de-duplication. A violation among those rows is reported as usual and says
+it was found in the first rows. A check that reached the limit never passes
+silently: the dataset or relationship gets an `info` issue saying how many rows
+were checked. Relationship evidence (`technical.match_stats`) joins the left side
+against the right side grouped by its key, three statements per relationship, and
+says when either side stopped at the limit. A relationship declared many-to-many
+reads nothing, since the data cannot contradict it.
+
+| Setting | Default | Bounds |
+| --- | --- | --- |
+| `CATALOG_CHECK_MAX_ROWS` | 1,000,000 | Rows of a dataset one data check reads, 1,000 to 100,000,000 |
+
+The column profile and `technical.key_check` (the Profile button and the
+assistant's key evidence) still read whole tables within
+`CATALOG_QUERY_TIMEOUT_S`; on a very large table they time out instead of
+answering.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -201,7 +223,7 @@ the item stands.
 | B-0 | `SqlSource._discover` | Bound every table name into each reflection statement; timed out at 1,198 tables and exceeded the 2,100-parameter limit above about 2,100. Discovery is now bounded, resumable and saved, and `/api/status` reports its progress | `test_scale_source.py`, `test_discovery.py`, `test_scale.py` B-0 | enforced |
 | B-1 | `GET /api/health` | Runs every source-data check and every test on each UI change | `test_scale.py` B-1 | open |
 | B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | `test_scale.py` B-2 | open |
-| B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship; a correlated subquery per relationship | `test_scale.py` B-3 | open |
+| B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship, and a correlated subquery per relationship. Every data check now reads a bounded prefix and says when it stopped there, and match statistics join a grouped derived table. The column profile and key check still read whole tables within the query time limit | `test_scale.py` B-3, `test_checks.py` | enforced |
 | B-4 | Change set review and publish | Re-validates and re-runs every test on each view | `test_scale.py` B-4 | open |
 | B-5 | `GET /api/technical/tables`, Technical page | Returned and rendered every table with every column in one response. Now a page of at most 200 tables (50 by default) searched by table and column name on the server, with row counts for that page only; columns and keys load for the selected table. While the first read runs the page lists the tables read so far with the progress | `test_scale.py` B-5, `test_technical_tables.py` | enforced |
 | B-6 | Table publish and extraction | Reflected every foreign key, unique key and index of the schema; foreign keys now come from the snapshot | `test_scale_source.py`, `test_scale.py` B-6 | enforced |

@@ -39,7 +39,16 @@ aggregate over several distinct fields, such as `COUNT(DISTINCT a, b)`, is rejec
 because SQL Server and SQLite cannot run it. `technical.key_check(dataset, fields)`
 counts a dataset's rows and repeated key values, says whether the repeats are identical
 copies and returns the most repeated values. When the repeats differ, `differences`
-names the other fields that tell them apart, and whether one alone completes the key. `technical.datatype(sql_type)` maps a
+names the other fields that tell them apart, and whether one alone completes the key. `checks.data_issues(model, only=None, rows=None)` runs the data checks behind
+`validation.validate_data`: primary key uniqueness, values without a mapping and declared
+many-to-one or one-to-one cardinality. Each reads at most `rows`
+(`config.CHECK_MAX_ROWS`, `CATALOG_CHECK_MAX_ROWS`) rows of a dataset, after its filter
+and de-duplication. A violation found there says so, and a dataset or relationship whose
+check reached the limit gets an `info` issue saying how many rows were checked.
+`technical.match_stats(left, right, pairs, max_rows=None)` measures a join in three
+statements, with no correlated subquery; `dataset_match_stats` and `table_match_stats`
+read each side's first `CHECK_MAX_ROWS` rows and report `left_truncated`,
+`right_truncated`, `right_rows` and `rows_limit`. `technical.datatype(sql_type)` maps a
 source column type to an Ossie datatype. `technical.table_page(model, domain, query=, offset=, limit=,
 published=)` returns one page of source tables (at most `PAGE_LIMIT`, 200) searched by
 table name and then column name, with each table's column count, row count and binding,

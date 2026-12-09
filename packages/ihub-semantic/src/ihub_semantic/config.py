@@ -73,3 +73,5 @@ DISCOVERY_WORKERS = _setting("CATALOG_DISCOVERY_WORKERS", 1, 1, 16, int)
 DISCOVERY_BUDGET_S = _setting("CATALOG_DISCOVERY_BUDGET_S", 1800.0, 10, 86_400)
 # How often the server reads what changed in the source schema while it runs, besides at startup.
 DISCOVERY_REFRESH_S = _setting("CATALOG_DISCOVERY_REFRESH_S", 600.0, 10, 86_400)
+# A data check (key uniqueness, mapped values, relationship cardinality) reads at most this many rows of a dataset.
+CHECK_MAX_ROWS = _setting("CATALOG_CHECK_MAX_ROWS", 1_000_000, 1_000, 100_000_000, int)

@@ -31,7 +31,7 @@ CHECKS = {
     "B-0 discovery status": None,
     "B-1 health": "health runs every source check and test",
     "B-2 validate": "validation checks the whole model against source data",
-    "B-3 data checks": "data checks scan whole tables",
+    "B-3 data checks": None,
     "B-4 review": "reviewing a change set re-runs every check and test",
     "B-4 publish": "publishing re-runs every check and test",
     "B-5 technical tables": None,

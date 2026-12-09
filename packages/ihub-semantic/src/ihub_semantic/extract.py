@@ -555,6 +555,9 @@ class Extractor:
                 f"({stats['unmatched_share']:.0%}); matches per row: min {stats['matches_per_left']['min']}, "
                 f"max {stats['matches_per_left']['max']}, avg {stats['matches_per_left']['avg']}")
             evidence.append(f"Observed cardinality: {stats['observed_cardinality'].replace('_', ' ')}")
+            if stats["left_truncated"] or stats["right_truncated"]:
+                evidence.append(f"Measured on the first {stats['rows_limit']:,} rows of each side; the rows after "
+                                "them were not read.")
         if effective != join_type:
             evidence.append("The WHERE clause filters on the LEFT-joined table, so it behaves like an INNER JOIN.")
         join_text = f"{join_type} JOIN" + (" (effectively INNER)" if effective != join_type else "")

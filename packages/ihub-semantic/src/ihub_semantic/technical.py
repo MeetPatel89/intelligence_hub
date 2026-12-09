@@ -7,6 +7,7 @@ import re
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import config
 from .compiler import dataset_select, q
 from .db import run_source_query, source_schema, source_table
 from .sources import active_source
@@ -262,18 +263,28 @@ def sample_values(column: str, table: str | None = None, dataset: dict | None = 
     return {"column": column, "values": [row[0] for row in result["rows"]], "limit": n}
 
 
-def match_stats(left_from: str, right_from: str, pairs: list[tuple[str, str]]) -> dict:
-    """Evidence for a relationship: uniqueness on each side, match rate, and matches per left row."""
+def match_stats(left_from: str, right_from: str, pairs: list[tuple[str, str]], max_rows: int | None = None) -> dict:
+    """Evidence for a relationship: uniqueness on each side, match rate, and matches per left row.
+
+    Three statements, none correlated: matches per left row come from a join against the right side grouped by its
+    key. With `max_rows`, each side is read only up to its first `max_rows` rows; `left_truncated` and
+    `right_truncated` say a side reached the limit, so the figures describe those rows only (a left row whose match
+    lies past the right side's limit counts as unmatched)."""
+    if max_rows is not None:
+        left_from = f"(SELECT * FROM {left_from} AS p LIMIT {int(max_rows)})"
+        right_from = f"(SELECT * FROM {right_from} AS p LIMIT {int(max_rows)})"
     lcols = ", ".join(q(a) for a, _ in pairs)
-    rcols = ", ".join(q(b) for _, b in pairs)
+    rcols = ", ".join(q(b) for b in dict.fromkeys(b for _, b in pairs))
     on = " AND ".join(f"r.{q(b)} = l.{q(a)}" for a, b in pairs)
     left_max = run_source_query(
-        f"SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) n FROM {left_from} AS s GROUP BY {lcols}) AS grouped_left")["rows"][0][0]
-    right_max = run_source_query(
-        f"SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) n FROM {right_from} AS s GROUP BY {rcols}) AS grouped_right")["rows"][0][0]
+        f"SELECT COALESCE(MAX(n), 0) FROM (SELECT COUNT(*) AS n FROM {left_from} AS s GROUP BY {lcols}) AS grouped_left")["rows"][0][0]
+    right_max, right_rows = run_source_query(
+        f"SELECT COALESCE(MAX(n), 0), COALESCE(SUM(n), 0) FROM "
+        f"(SELECT COUNT(*) AS n FROM {right_from} AS s GROUP BY {rcols}) AS grouped_right")["rows"][0]
     per_left = run_source_query(
-        f"""SELECT COUNT(*), SUM(CASE WHEN m = 0 THEN 1 ELSE 0 END), MIN(m), MAX(m), AVG(CAST(m AS FLOAT)) FROM (
-              SELECT (SELECT COUNT(*) FROM {right_from} AS r WHERE {on}) AS m FROM {left_from} AS l) AS per_row"""
+        f"SELECT COUNT(*), SUM(CASE WHEN r.n IS NULL THEN 1 ELSE 0 END), MIN(COALESCE(r.n, 0)), MAX(COALESCE(r.n, 0)), "
+        f"AVG(CAST(COALESCE(r.n, 0) AS FLOAT)) FROM {left_from} AS l LEFT JOIN "
+        f"(SELECT {rcols}, COUNT(*) AS n FROM {right_from} AS s GROUP BY {rcols}) AS r ON {on}"
     )["rows"][0]
     total, unmatched, mn, mx, avg = per_left
     left_unique, right_unique = left_max <= 1, right_max <= 1
@@ -287,6 +298,10 @@ def match_stats(left_from: str, right_from: str, pairs: list[tuple[str, str]]) -
         observed = "many_to_many"
     return {
         "left_rows": total,
+        "right_rows": int(right_rows or 0),
+        "left_truncated": max_rows is not None and total >= max_rows,
+        "right_truncated": max_rows is not None and int(right_rows or 0) >= max_rows,
+        "rows_limit": max_rows,
         "unmatched_left": unmatched or 0,
         "unmatched_share": round((unmatched or 0) / total, 3) if total else 0,
         "matches_per_left": {"min": mn, "max": mx, "avg": round(avg or 0, 2)},
@@ -296,10 +311,16 @@ def match_stats(left_from: str, right_from: str, pairs: list[tuple[str, str]]) -
     }
 
 
-def dataset_match_stats(model: Model, ds_id: str, target_id: str, pairs: list[tuple[str, str]]) -> dict:
+def dataset_match_stats(model: Model, ds_id: str, target_id: str, pairs: list[tuple[str, str]],
+                        max_rows: int | None = None) -> dict:
+    """`match_stats` between two datasets, reading each one's first `max_rows` rows (`config.CHECK_MAX_ROWS` when
+    omitted)."""
     ds, target = model.dataset(ds_id), model.dataset(target_id)
-    return match_stats(_from_for(dataset=ds), _from_for(dataset=target), pairs)
+    return match_stats(_from_for(dataset=ds), _from_for(dataset=target), pairs, max_rows or config.CHECK_MAX_ROWS)
 
 
-def table_match_stats(left_table: str, right_table: str, pairs: list[tuple[str, str]]) -> dict:
-    return match_stats(_from_for(left_table), _from_for(right_table), pairs)
+def table_match_stats(left_table: str, right_table: str, pairs: list[tuple[str, str]],
+                      max_rows: int | None = None) -> dict:
+    """`match_stats` between two source tables, reading each one's first `max_rows` rows (`config.CHECK_MAX_ROWS`
+    when omitted)."""
+    return match_stats(_from_for(left_table), _from_for(right_table), pairs, max_rows or config.CHECK_MAX_ROWS)
