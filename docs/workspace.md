@@ -270,6 +270,11 @@ npm --prefix apps/catalog/ui run build
 uv run python -m ihub_semantic.evaluate
 ```
 
+A change must also hold at the reference scale in
+[Designing for production scale](scale.md): 10,000 source tables, 150,000
+columns and a 500-dataset catalog. That guide lists the rules, the scale checks
+and the register of known violations.
+
 The UI build runs `npm --prefix apps/catalog/ui run check:styles` before
 TypeScript and Vite. The check rejects hex colors, color functions, numeric
 font weights and pixel font sizes outside `ui/src/styles/tokens.css`. Run it on

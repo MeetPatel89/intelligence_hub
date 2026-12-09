@@ -41,6 +41,15 @@ content unless it is false, `IHUB_RUN_RETENTION_DAYS` prunes it, and
 `IHUB_RUN_RESULT_ROWS` limits the rows of an answer a run keeps. See
 [Agent runs](apps/catalog/README.md#agent-runs).
 
+The app serves production databases: plan for 10,000 tables, 150,000 columns,
+tables of 100M+ rows and a 500-dataset catalog. No request reflects the whole
+schema or sends more than 500 bind parameters in one statement. Every source
+statement has a time and row limit. Page loads and edits do bounded source work,
+list endpoints page on the server, and prompt sections shrink to fit their
+budget. Work that grows with tables, columns, rows or catalog elements needs a
+scale check. Record what a change fixes or leaves in the register in
+[Designing for production scale](docs/scale.md).
+
 Run `uv run tools/check.py` for import contracts, isolated package tests and
 the complete regression suite. Run `npm --prefix apps/catalog/ui run build`
 after changing the React UI. Update the owning package guide and the workspace
