@@ -120,6 +120,9 @@ Inference uses the injected JSON-capable ChatModel. A tool-free request receives
 the submitted question, SQL, verified schema, proposed bindings, domain-scoped
 catalog context, earlier decisions and any submitted documentation. Its output
 must match the observation schema and cite real AST ordinals and assets.
+Of each table the query reads, the schema sent holds the columns the query names
+and the key and foreign key columns, with the other columns by name, or only
+their count when the tables together pass `inference.METADATA_BYTES` (16 KB).
 Invalid responses produce an inference-failure status. Source data
 rows and expected test results stay outside this prompt. With generation off,
 the workflow produces deterministic findings and human decisions.
@@ -181,13 +184,18 @@ change requests in the shared change set require ordinary review. All contributi
 sessions must approve the same draft before publication.
 
 Validation rebinds the source, checks shared contracts and catalog regression
-cases, profiles relevant data and compiles the reviewed definitions. Reference
+cases, profiles relevant data and compiles the reviewed definitions. Of the
+catalog's data checks and tests it runs those the draft affects, reusing kept
+results (`checks.affected`), within `CATALOG_CHECK_BUDGET_S`; checks that do not
+finish keep the draft from passing until it is validated again. Reference
 and compiled executions share a SQLite read transaction or SQL Server SNAPSHOT
 isolation. On SQL Server the reviewed native T-SQL keeps its original expressions,
 comments and bindings. The adapter qualifies physical table names against the
 configured schema. A report identifies reference and engine dialects when
 validation uses a translated query. The comparison checks columns and typed rows, retains duplicates,
-and respects an explicit output order. Oversized results, unavailable snapshots
+and respects an explicit output order. Each statement has the source's statement
+limit and the whole comparison `CATALOG_CHECK_BUDGET_S`; a comparison that runs
+past either is inconclusive, not failed. Oversized results, unavailable snapshots
 and failed source reads block equivalence approval. Optional
 business expectations are compared independently against the reference.
 Profile counts describe the visible source at the recorded time.

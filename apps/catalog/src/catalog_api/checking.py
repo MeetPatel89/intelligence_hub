@@ -88,7 +88,7 @@ def run(model: Model, ref: str | None = None, domain: str | None = None, kinds=N
 def run_affected(published: Model, draft: Model) -> dict:
     """Run again the checks a change set affects (`review`'s `required`), and the published results of its tests
     for comparison."""
-    required = _affected(published, checks.plan(draft))
+    required = checks.affected(published, checks.plan(draft))
     done = _run(required)
     tests = {c.ref for c in required if c.kind == "test"}
     _, before = checks.cached([c for c in checks.plan(published, kinds=("test",)) if c.ref in tests])
@@ -112,7 +112,7 @@ def review(published: Model, draft: Model) -> dict:
     plan = checks.plan(draft)
     kept, _ = checks.cached(plan)
     before, _ = checks.cached(checks.plan(published, kinds=("test",)))
-    required = _affected(published, plan)
+    required = checks.affected(published, plan)
     return {"validation": validate_structure(draft) + checks.issues_of(kept),
             "impact": _impact(published, draft, before, kept),
             "checks": {**checks.summary(plan, kept), "required": [c.ref for c in required],
@@ -123,19 +123,12 @@ def gate(published: Model, draft: Model) -> dict:
     """What stops a change set from publishing. The checks it affects run first, within
     `CATALOG_CHECK_BUDGET_S`; those left unfinished are `pending_checks`."""
     plan = checks.plan(draft)
-    _, missing = checks.cached(_affected(published, plan))
+    _, missing = checks.cached(checks.affected(published, plan))
     pending = checks.run(missing)["pending"]
     kept, _ = checks.cached(plan)
     errors = [i for i in validate_structure(draft) + checks.issues_of(kept) if i["level"] == "error"]
     failing = [{"id": r["id"], "question": r["question"], "after": r} for r in _test_results(kept) if not r["passed"]]
     return {"errors": errors, "failing_examples": failing, "pending_checks": pending}
-
-
-def _affected(published: Model, plan: list[checks.Check]) -> list[checks.Check]:
-    """The checks of a draft whose result may differ from the published model's: new ones, and those whose
-    definitions or tables changed."""
-    known = {c.key for c in checks.plan(published)}
-    return [c for c in plan if c.key not in known]
 
 
 def _impact(published: Model, draft: Model, before: dict, after: dict) -> list[dict]:

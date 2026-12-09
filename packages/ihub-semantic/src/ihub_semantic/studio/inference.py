@@ -9,6 +9,8 @@ from .. import accounting, ai, runlog, tracing
 from ..budgets import BudgetStop
 from .contracts import Contract
 
+METADATA_BYTES = 16 * 1024  # most bytes of source metadata one interpretation call sends
+
 
 class Observation(Contract):
     label: str = Field(min_length=1, max_length=180)
@@ -38,6 +40,30 @@ def bind_observation(obs, assets, ast_length, targets):
     return None
 
 
+def prompt_metadata(metadata: list[dict], analysis) -> list[dict]:
+    """The tables a query reads as the model sees them: the columns the query names, key columns and foreign key
+    columns whole, the others by name. When that exceeds `METADATA_BYTES` the widest tables give their other
+    column names up for a count, so a 1,000-column table costs what the query uses of it."""
+    used = {c.rsplit(".", 1)[-1].strip('"[]`').casefold() for scope in analysis.scopes for c in scope.columns}
+    out = []
+    for t in metadata:
+        joined = {fk.get("column") for fk in t.get("foreign_keys") or []}
+        whole = [c for c in t["columns"] if c.get("pk") or c["name"] in joined or c["name"].casefold() in used]
+        named = {c["name"] for c in whole}
+        entry = {k: v for k, v in t.items() if k != "columns"} | {
+            "column_count": len(t["columns"]), "columns": whole,
+            "other_columns": [c["name"] for c in t["columns"] if c["name"] not in named]}
+        out.append(entry)
+    size = len(json.dumps(out, ensure_ascii=False))
+    for entry in sorted(out, key=lambda e: -len(e["other_columns"])):
+        if size <= METADATA_BYTES:
+            break
+        dropped = entry.pop("other_columns")
+        size -= len(json.dumps(dropped, ensure_ascii=False))
+        entry["other_columns_omitted"] = len(dropped)
+    return out
+
+
 def infer(item, analysis, metadata, context, approved, history, targets):
     service = ai.current().chat
     if not context["infer"] or not service or not service.capabilities.json_output:
@@ -55,7 +81,8 @@ def infer(item, analysis, metadata, context, approved, history, targets):
               "questions from evidence. Return one JSON object conforming to this schema: "
               + json.dumps(Observations.model_json_schema()))
     payload = {"questions": item["questions"], "sql": item["sql"], "scopes": [s.model_dump() for s in analysis.scopes],
-               "ast": analysis.ast, "source_assets": analysis.tables, "metadata": metadata, "scope": context["scope"],
+               "ast": analysis.ast, "source_assets": analysis.tables, "metadata": prompt_metadata(metadata, analysis),
+               "scope": context["scope"],
                "documentation": context["documentation"], "approved_definitions": approved, "prior_decisions": history, "candidate_contracts": targets}
     content = json.dumps(payload, ensure_ascii=False)
     reply = None

@@ -11,14 +11,13 @@ import uuid
 from sqlalchemy.exc import SQLAlchemyError
 from sqlglot.errors import SqlglotError
 
-from .. import accounting, ai, config, refs, runlog, store, tracing
+from .. import accounting, ai, checks, config, refs, runlog, store, tracing
 from ..budgets import BudgetStop, RunBudget
 from ..db import catalog_conn, catalog_transaction
 from ..models import normalize
 from ..retrieval import documents, search
-from ..runtime import impact
 from ..sources import active_source
-from ..validation import validate_data, validate_structure
+from ..validation import validate_structure
 from . import persistence as db
 from . import drafts
 from .drafts import Stale
@@ -522,7 +521,17 @@ def validate_session(sid, token, actor):
     physical_names = {ds["source"].split(".")[-1] for ds in model.datasets()}
     with tracing.span("Check the draft against the source") as step:
         structural = validate_structure(model, source.metadata(physical_names))
-        profiling = validate_data(model, None if shared else scoped)
+        # Only the checks this draft affects, reusing kept results, within CATALOG_CHECK_BUDGET_S. What does not
+        # finish keeps the draft from passing; validating again continues from the kept results.
+        affected = checks.affected(store.published_model(), checks.plan(model))
+        kept, missing = checks.cached(affected)
+        done = checks.run(missing)
+        results = kept | done["results"]
+        profiling = checks.issues_of({r: b for r, b in results.items() if not r.startswith("test:")})
+        if done["pending"]:
+            profiling.append(checks.issue("error", s["id"], (
+                f"{len(done['pending'])} checks did not finish within {config.CHECK_BUDGET_S:g}s "
+                "(CATALOG_CHECK_BUDGET_S). Validate again to continue."), "data"))
         try:
             profiles = profile_rules(model, findings, source)
         except (ValueError, SQLAlchemyError):
@@ -530,8 +539,9 @@ def validate_session(sid, token, actor):
             profiling.append({"element": s["id"], "level": "error", "message": "Source profiling could not complete within the configured permissions and limits."})
         step.update(problems=sum(i["level"] == "error" for i in structural + profiling), profiles=len(profiles))
     with tracing.span("Run regression tests") as step:
-        regression = [r for r in impact(store.published_model(), model) if r["after"] and not r["after"]["passed"]]
-        step.update(failed=len(regression))
+        regression = [{"id": ref.removeprefix("test:")} for ref, body in sorted(results.items())
+                      if ref.startswith("test:") and not body["result"]["passed"]]
+        step.update(failed=len(regression), pending=len(done["pending"]))
     reports = []
     queries = [refs.body_of(model, f["ref"]) for f in findings if f["type"] == "verified_query"
                and (not shared or f["ref"] in selection.staged)]

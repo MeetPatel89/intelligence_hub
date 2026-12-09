@@ -210,6 +210,13 @@ def plan(model: Model, about: set[str] | None = None, kinds=("dataset", "relatio
     return out
 
 
+def affected(published: Model, checks: list[Check]) -> list[Check]:
+    """The checks of a draft whose result may differ from the published model's: new ones, and those whose
+    definitions or tables changed (their key is not among the published model's)."""
+    known = {c.key for c in plan(published)}
+    return [c for c in checks if c.key not in known]
+
+
 def cached(checks: list[Check]) -> tuple[dict[str, dict], list[Check]]:
     """The kept results of `checks` by ref, and the checks that have none."""
     found = active_source().saved().results([c.key for c in checks])

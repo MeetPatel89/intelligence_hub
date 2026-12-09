@@ -1,4 +1,5 @@
 """The supplied business questions against an isolated synthetic source."""
+import json
 import sqlite3
 
 import pytest
@@ -215,3 +216,31 @@ JOIN DBO.[Lookup] b ON a.code = b.code -- include all matches"""
     assert source.render_reviewed(sql, ("X",), "tsql") == (expected, ("X",))
     with pytest.raises(QueryRejected, match="configured source schema"):
         source.render_reviewed("SELECT * FROM unrelated.[Lookup]", dialect="tsql")
+
+
+def test_a_slow_comparison_is_inconclusive_not_failed(source, monkeypatch):
+    from ihub_semantic.studio import verification
+    sql = "select count(AGENT_AGENCY_LIC_ID_C) from dbo.PRODUCER_LICENSES where LIC_STATUS_C in ('7011')"
+    candidates, query = model_query(source, sql)
+    monkeypatch.setattr(verification.config, "CHECK_BUDGET_S", -1)
+    report = verify(query, candidates.model, source)
+    assert (report["reference"], report["equivalence"]) == ("inconclusive", "inconclusive")
+    assert report["structural"] == "passed" and "inconclusive, not failed" in report["limitation"]
+
+
+def test_interpretation_sends_the_columns_a_query_uses_and_the_keys():
+    from types import SimpleNamespace
+    from ihub_semantic.studio.inference import METADATA_BYTES, prompt_metadata
+    wide = {"name": "WIDE", "asset_type": "table",
+            "columns": [{"name": "ID", "type": "INTEGER", "nullable": False, "pk": True}]
+            + [{"name": f"COLUMN_WITH_A_LONG_NAME_{i:04}", "type": "VARCHAR(40)", "nullable": True, "pk": False}
+               for i in range(2_000)],
+            "foreign_keys": [{"column": "COLUMN_WITH_A_LONG_NAME_0007", "ref_table": "OTHER", "ref_column": "ID"}]}
+    analysis = SimpleNamespace(scopes=[SimpleNamespace(columns=["w.COLUMN_WITH_A_LONG_NAME_1999"])])
+    [sent] = prompt_metadata([wide], analysis)
+    assert [c["name"] for c in sent["columns"]] == [
+        "ID", "COLUMN_WITH_A_LONG_NAME_0007", "COLUMN_WITH_A_LONG_NAME_1999"]
+    assert sent["column_count"] == 2_001 and sent["other_columns_omitted"] == 1_998
+    assert len(json.dumps(sent)) <= METADATA_BYTES and sent["foreign_keys"] == wide["foreign_keys"]
+    narrow = {**wide, "columns": wide["columns"][:20]}
+    assert len(prompt_metadata([narrow], analysis)[0]["other_columns"]) == 18

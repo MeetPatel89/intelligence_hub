@@ -505,3 +505,26 @@ def test_draft_verified_queries_run_unapproved_for_developers_and_reviewers():
     assert post("/api/ask", typed, developer)["approved"] is False
     assert "approved published implementation" in post("/api/ask", typed, OWNER)["error"]
 
+
+
+def test_validation_runs_only_the_affected_checks_within_the_budget(monkeypatch):
+    from ihub_semantic import checks
+    from ihub_semantic.sources import active_source
+    some = checks.plan(store.published_model(), {"dataset:licenses"})
+    asked, ran, real = [], [], checks.run
+    # Stand in for a draft that changes the licenses dataset: these are the checks it affects.
+    monkeypatch.setattr(checks, "affected", lambda published, plan: asked.append(published) or some)
+    monkeypatch.setattr(checks, "run", lambda plan, budget_s=None: ran.extend(c.ref for c in plan) or real(plan, budget_s))
+    active_source().saved().clear_results()
+    s = ready(resolve(analyze(create(key="affected-checks"))))
+    assert asked and some and sorted(ran) == sorted(c.ref for c in some)
+    ran.clear()
+    s = ready(detail(s))
+    assert not ran  # kept results are reused
+    # Checks that do not finish in CATALOG_CHECK_BUDGET_S keep the draft from passing, and say so.
+    active_source().saved().clear_results()
+    monkeypatch.setattr(checks.config, "CHECK_BUDGET_S", -1)
+    action(detail(s), "validate", status=202)
+    s = detail(s)
+    assert s["state"] == "repair_required" and not s["report"]["passed"]
+    assert any("did not finish" in i["message"] for i in s["report"]["profiling"])

@@ -38,7 +38,7 @@ CHECKS = {
     "B-6 publish table": None,
     "B-7 assistant tables": None,
     "B-8 assistant context": None,
-    "B-9 studio inference": "inference sends every column of the tables a query reads",
+    "B-9 studio inference": None,
     "B-10 search": None,
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
     "D-5 table card": "wide tables' cards are cut before embedding",

@@ -52,7 +52,9 @@ data. `checks.cached(plan)` returns the results kept under those keys in the
 snapshot file and the checks without one; `checks.run(plan, budget_s)` runs checks
 in order, keeps each result and starts none after the budget
 (`config.CHECK_BUDGET_S`), reporting each as a `progress` step. `checks.summary`
-counts what is pending. Kept results are dropped after 30 days, and
+counts what is pending. `checks.affected(published, plan)` keeps the checks of a
+draft whose key the published model lacks: what a change can alter, which change
+set review, publishing and Knowledge Studio validation run. Kept results are dropped after 30 days, and
 `seed.reset()` clears them with the demo data. A test's key covers what it
 references and the datasets and value mappings behind them; a change elsewhere in
 its domain that alters how its question is routed shows when the checks run again.

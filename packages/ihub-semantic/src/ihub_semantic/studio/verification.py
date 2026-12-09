@@ -13,11 +13,11 @@ import time
 from sqlalchemy.exc import DBAPIError
 from sqlglot import exp
 
-from .. import store, tracing
+from .. import config, store, tracing
 from ..compiler import PlanError, bind_parameters, compile_semantic, literal_sql
 from ..model import field_column
 from ..semantic_query import parse_query
-from ..sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, SqlSource
+from ..sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, SqlSource, timed_out
 from .analysis import parsed
 from .reconcile import query_mode
 
@@ -66,12 +66,16 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
             except DBAPIError:
                 report.update(equivalence="inconclusive", limitation="Snapshot isolation is unavailable")
                 return report
-        deadline = time.monotonic() + DEFAULT_TIMEOUT_S
+        # Each statement gets the source's statement limit, and all of them together the check budget.
+        deadline = time.monotonic() + config.CHECK_BUDGET_S
 
         def read(sql, args, dialect, reviewed_sql):
             render = source.render_reviewed if reviewed_sql else source.render
             native, bound = render(sql, args, dialect)
-            source.prepare_read(conn, max(0.001, deadline - time.monotonic()))
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            source.prepare_read(conn, min(DEFAULT_TIMEOUT_S, left))
             began = time.perf_counter()
             cursor = conn.exec_driver_sql(native, bound)
             rows = cursor.fetchmany(limit + 1)
@@ -81,28 +85,40 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
             return list(cursor.keys()), rows
 
         results = []
-        for role, sql, args, dialect, reviewed_sql in checks:
-            columns, rows = read(sql, args, dialect, reviewed_sql)
-            if len(rows) > limit:
-                report.update(equivalence="inconclusive", reference="inconclusive",
-                              limitation=f"Result exceeded the {limit}-row comparison limit")
-                return report
-            typed = _typed(rows)
-            results.append((role, len(columns), typed if ordered else Counter(typed)))
-            if role == "reference":
-                report.update(columns=columns, rows=len(rows), reference="passed")
-                if expected is not None:
-                    values = _typed(expected["rows"])
-                    match = values == typed if expected["ordered"] else Counter(values) == Counter(typed)
-                    report["business_test"] = "passed" if match and expected["columns"] == columns else "failed"
-                    if expected["ordered"] and not ordered:
-                        report.update(business_test="inconclusive", limitation="An ordered expectation requires an explicit ORDER BY")
-                    report["expected_rows"] = len(values)
-                if is_metric and rows:
-                    report["reference_count"] = rows[0][0]
-            elif role == "compiled" and is_metric and rows:
-                report["compiled_count"] = rows[0][-1]
-        report["group_tests"] = _group_tests(query, model, source, tree, read, limit) if query.get("dimensions") else {}
+        try:
+            for role, sql, args, dialect, reviewed_sql in checks:
+                columns, rows = read(sql, args, dialect, reviewed_sql)
+                if len(rows) > limit:
+                    report.update(equivalence="inconclusive", reference="inconclusive",
+                                  limitation=f"Result exceeded the {limit}-row comparison limit")
+                    return report
+                typed = _typed(rows)
+                results.append((role, len(columns), typed if ordered else Counter(typed)))
+                if role == "reference":
+                    report.update(columns=columns, rows=len(rows), reference="passed")
+                    if expected is not None:
+                        values = _typed(expected["rows"])
+                        match = values == typed if expected["ordered"] else Counter(values) == Counter(typed)
+                        report["business_test"] = "passed" if match and expected["columns"] == columns else "failed"
+                        if expected["ordered"] and not ordered:
+                            report.update(business_test="inconclusive", limitation="An ordered expectation requires an explicit ORDER BY")
+                        report["expected_rows"] = len(values)
+                    if is_metric and rows:
+                        report["reference_count"] = rows[0][0]
+                elif role == "compiled" and is_metric and rows:
+                    report["compiled_count"] = rows[0][-1]
+            report["group_tests"] = _group_tests(query, model, source, tree, read, limit) if query.get("dimensions") else {}
+        except (TimeoutError, DBAPIError) as exc:
+            if isinstance(exc, DBAPIError) and not timed_out(exc):
+                raise
+            # Too slow is not wrong: the draft can be validated again, or the query narrowed.
+            report.update(equivalence="inconclusive", limitation=(
+                f"The comparison took longer than its limits ({DEFAULT_TIMEOUT_S:g}s a statement, "
+                f"{config.CHECK_BUDGET_S:g}s in all), so it is inconclusive, not failed."))
+            report["reference"] = report["reference"] if report["reference"] == "passed" else "inconclusive"
+            if report["business_test"] == "not_run":
+                report["business_test"] = "inconclusive"
+            return report
     others = results[1:]
     if others:
         reference = results[0][1:]
