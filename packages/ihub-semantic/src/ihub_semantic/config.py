@@ -47,3 +47,27 @@ SOURCE_DB = DATA_DIR / ("demo_source.db" if PROFILE == "licensing" else "clinvar
 if PROFILE == "local":
     SOURCE_DB = local_path
 CONNECTION = "demo" if PROFILE == "licensing" else PROFILE
+
+
+def _setting(name: str, default, low, high, cast=float):
+    """A bounded number from the environment; blank means the default. See docs/scale.md."""
+    raw = (os.environ.get(name) or "").strip()
+    try:
+        value = cast(raw) if raw else default
+    except ValueError:
+        raise ValueError(f"{name} must be a number between {low} and {high}.") from None
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low} and {high}.")
+    return value
+
+
+# Time limit of one source query, unless a caller asks for less.
+QUERY_TIMEOUT_S = _setting("CATALOG_QUERY_TIMEOUT_S", 5.0, 0.5, 60)
+# Discovery reflects the schema in batches of this many tables, each statement with its own time limit, on this
+# many connections at once, and stops after the budget to resume later. A batch statement binds its names and up to
+# three more values, so 400 keeps it under the 500-parameter rule. The defaults are the fastest measured on SQL
+# Server at the reference scale (docs/scale.md); more connections were slower there.
+DISCOVERY_BATCH = _setting("CATALOG_DISCOVERY_BATCH", 200, 1, 400, int)
+DISCOVERY_STATEMENT_TIMEOUT_S = _setting("CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S", 30.0, 1, 600)
+DISCOVERY_WORKERS = _setting("CATALOG_DISCOVERY_WORKERS", 1, 1, 16, int)
+DISCOVERY_BUDGET_S = _setting("CATALOG_DISCOVERY_BUDGET_S", 1800.0, 10, 86_400)

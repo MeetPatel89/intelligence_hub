@@ -1,0 +1,269 @@
+"""Discovery reads the schema in bounded, resumable batches into a saved snapshot (docs/scale.md, B-0)."""
+import sqlite3
+import threading
+
+import pytest
+import sqlalchemy as sa
+
+from ihub_semantic import config, scale_fixture as sf, sources
+from ihub_semantic.sources import AzureSqlSource, SourceNotReady, SourceTimeout, SQLiteSource
+from ihub_semantic.studio.provenance import schema_signature
+
+
+def oracle(path):
+    """Discovery as it was before batching: one inspector over the whole schema. The snapshot must match it."""
+    engine = sa.create_engine(f"sqlite:///{path}")
+    with engine.connect() as conn:
+        ins = sa.inspect(conn)
+        names = sorted(ins.get_table_names())
+        columns = {t: v for (_, t), v in ins.get_multi_columns(filter_names=names).items()}
+        pks = {t: v for (_, t), v in ins.get_multi_pk_constraint(filter_names=names).items()}
+        references = {t: v for (_, t), v in ins.get_multi_foreign_keys(filter_names=names).items()}
+    engine.dispose()
+    out = []
+    for name in names:
+        pk = (pks.get(name) or {}).get("constrained_columns") or []
+        out.append({"name": name,
+                    "columns": [{"name": c["name"], "type": str(c["type"]), "nullable": c["nullable"],
+                                 "pk": c["name"] in pk} for c in columns.get(name, [])],
+                    "foreign_keys": [{"column": a, "ref_table": fk["referred_table"], "ref_column": b}
+                                     for fk in references.get(name, [])
+                                     for a, b in zip(fk["constrained_columns"], fk["referred_columns"])]})
+    return out
+
+
+@pytest.fixture()
+def db(tmp_path):
+    path = tmp_path / "source.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("".join(
+            f"CREATE TABLE T{i:03d}(ID INTEGER PRIMARY KEY, NAME TEXT, REF INTEGER REFERENCES T000(ID));"
+            for i in range(30)))
+    return path
+
+
+def make(path, cache):
+    return SQLiteSource(path, "local", cache_dir=cache)
+
+
+def reflected(monkeypatch, source):
+    """Names each batch reflection was given, in order."""
+    seen = []
+    original = source._reflect
+
+    def spy(conn, names, kind):
+        seen.append(list(names))
+        return original(conn, names, kind)
+    monkeypatch.setattr(source, "_reflect", spy)
+    return seen
+
+
+def statements(source):
+    seen = []
+    sa.event.listen(source.reader, "before_cursor_execute", lambda *a: seen.append(a[2]))
+    return seen
+
+
+def test_batches_follow_the_setting_and_the_result_matches_the_oracle(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DISCOVERY_BATCH", 7)
+    source = make(db, tmp_path)
+    seen = reflected(monkeypatch, source)
+    assert source.discover() == oracle(db)
+    assert sorted(len(b) for b in seen) == [2, 7, 7, 7, 7]
+    status = source.discovery_status()
+    assert (status["state"], status["tables"], status["done"], status["total"]) == ("ready", 30, 30, 30)
+
+
+def test_generated_schema_matches_the_oracle_with_views_and_keys(tmp_path):
+    path = sf.cached_sqlite("tiny")
+    source = make(path, tmp_path)
+    assert source.discover() == oracle(path)
+    view = sf.layout(*sf.PROFILES["tiny"])["views"][0]["name"]
+    meta = source.metadata({view, sf.HUB})
+    assert [(m["name"], m["asset_type"]) for m in meta] == sorted([(sf.HUB, "table"), (view, "view")])
+    assert schema_signature(meta) == schema_signature(make(path, None).metadata({view, sf.HUB}))
+
+
+def test_unchanged_schema_costs_one_statement_and_changes_reflect_only_themselves(db, tmp_path, monkeypatch):
+    source = make(db, tmp_path)
+    source.discover()
+    sent = statements(source)
+    seen = reflected(monkeypatch, source)
+    source.refresh()
+    assert len(sent) == 1 and not seen
+    assert source.snapshot() and len(sent) == 1  # nothing changed on disk: not even a fingerprint check
+    with sqlite3.connect(db) as conn:
+        conn.executescript("ALTER TABLE T005 ADD COLUMN EXTRA TEXT; DROP TABLE T006; CREATE TABLE NEW(ID INTEGER);")
+    tables = {t["name"]: t for t in source.snapshot()}
+    assert seen == [["NEW", "T005"]]
+    assert "T006" not in tables and [c["name"] for c in tables["T005"]["columns"]][-1] == "EXTRA"
+    assert source.discover() == oracle(db)
+
+
+def test_a_restart_reads_the_saved_snapshot(db, tmp_path, monkeypatch):
+    make(db, tmp_path).discover()
+    restarted = make(db, tmp_path)
+    seen = reflected(monkeypatch, restarted)
+    assert restarted.snapshot() == oracle(db) and not seen
+
+
+def test_a_failed_discovery_keeps_what_it_read_and_resumes(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DISCOVERY_BATCH", 10)
+    source = make(db, tmp_path)
+    original, calls = source._reflect, []
+
+    def flaky(conn, names, kind):
+        calls.append(names)
+        if len(calls) == 2:
+            raise sa.exc.OperationalError("SELECT", (), Exception("connection reset"))
+        return original(conn, names, kind)
+    monkeypatch.setattr(source, "_reflect", flaky)
+    with pytest.raises(sa.exc.OperationalError):
+        source.refresh()
+    assert source.discovery_status()["tables"] == 10 and source.discovery_status()["state"] == "partial"
+    assert "connection" not in source.discovery_status()["error"]  # no connection detail in the status
+    restarted = make(db, tmp_path)
+    again = reflected(monkeypatch, restarted)
+    assert restarted.discover() == oracle(db)
+    assert sum(len(b) for b in again) == 20  # the first batch was saved
+
+
+def test_timeouts_halve_the_batch_and_skip_what_still_times_out(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DISCOVERY_BATCH", 8)
+    source = make(db, tmp_path)
+    original = source._reflect
+
+    def slow(conn, names, kind):
+        if len(names) > 2 or "T013" in names:
+            raise sa.exc.OperationalError("SELECT", (), Exception("interrupted"))
+        return original(conn, names, kind)
+    monkeypatch.setattr(source, "_reflect", slow)
+    state = source.refresh()
+    assert state["state"] == "partial" and state["skipped"] == ["T013"]
+    assert [t["name"] for t in source.snapshot(wait_s=0)] == [t["name"] for t in oracle(db) if t["name"] != "T013"]
+
+
+def test_the_budget_stops_a_discovery_that_the_next_one_finishes(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DISCOVERY_BATCH", 5)
+    monkeypatch.setattr(config, "DISCOVERY_BUDGET_S", -1)
+    source = make(db, tmp_path)
+    assert source.refresh()["state"] == "partial"
+    assert source.discovery_status()["tables"] == 5
+    monkeypatch.setattr(config, "DISCOVERY_BUDGET_S", 600)
+    assert source.refresh()["state"] == "ready" and source.discover() == oracle(db)
+
+
+def test_requests_never_wait_for_the_first_discovery(db, tmp_path, monkeypatch):
+    source = make(db, tmp_path)
+    release = threading.Event()
+    original = source._reflect
+
+    def held(conn, names, kind):
+        release.wait(5)
+        return original(conn, names, kind)
+    monkeypatch.setattr(source, "_reflect", held)
+    with pytest.raises(SourceNotReady) as raised:
+        source.snapshot(wait_s=0)
+    assert raised.value.progress["state"] == "reading" and "being read" in str(raised.value)
+    release.set()
+    source._discovery().job.join(5)
+    assert source.snapshot(wait_s=0) == oracle(db)
+
+
+def test_a_failed_discovery_is_reported_until_it_is_retried(db, tmp_path, monkeypatch):
+    source = make(db, tmp_path)
+    monkeypatch.setattr(source, "_reflect", lambda *a: (_ for _ in ()).throw(ValueError("no grant")))
+    with pytest.raises(ValueError, match="no grant"):
+        source.snapshot()
+    assert source.discovery_status()["state"] == "error" and source.discovery_status()["error"] == "no grant"
+    monkeypatch.setattr(source, "_reflect", SQLiteSource._reflect.__get__(source))
+    with pytest.raises(ValueError, match="no grant"):  # not retried at once
+        source.snapshot()
+    monkeypatch.setattr(sources, "DISCOVERY_RETRY_S", 0)
+    assert source.snapshot() == oracle(db)
+
+
+def test_a_listing_timeout_says_so(db, tmp_path, monkeypatch):
+    source = make(db, tmp_path)
+    monkeypatch.setattr(source, "_fingerprints", lambda conn, names=None: (_ for _ in ()).throw(
+        sa.exc.OperationalError("SELECT", (), Exception("interrupted"))))
+    with pytest.raises(SourceTimeout, match="Listing the source schema took longer"):
+        source.refresh()
+
+
+def test_azure_serves_the_saved_schema_while_it_checks_at_most_once_a_minute(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
+    source = AzureSqlSource("blank", "dbo", cache_dir=tmp_path)
+    engine = sa.create_engine("sqlite://")
+    source.__dict__["reader"] = engine
+    monkeypatch.setattr(source, "prepare_read", lambda conn, timeout_s: None)
+    schema = {"customers": ("CUSTOMERS", "table", "v1")}
+    checks, release = [], threading.Event()
+
+    def fingerprints(conn, names=None):
+        checks.append(names)
+        return {k: v for k, v in schema.items() if names is None or k in names}
+
+    def reflect(conn, names, kind):
+        if "ORDERS" in names:
+            release.wait(5)
+        return {n: ({"name": n, "columns": [{"name": "ID", "type": "INTEGER", "nullable": False, "pk": True}],
+                     "foreign_keys": []}, {"constraints": [], "unique": [["id"]]}) for n in names}
+    monkeypatch.setattr(source, "_fingerprints", fingerprints)
+    monkeypatch.setattr(source, "_reflect", reflect)
+    source.refresh()
+    assert [t["name"] for t in source.snapshot()] == ["CUSTOMERS"] and len(checks) == 1
+    clock[0] += 59
+    source.snapshot()
+    assert len(checks) == 1
+    schema["orders"] = ("ORDERS", "table", "v1")
+    clock[0] += 2
+    stale = source.snapshot()  # the saved schema is served while the source is checked and the change read
+    assert [t["name"] for t in stale] == ["CUSTOMERS"]
+    release.set()
+    source._discovery().job.join(5)
+    assert len(checks) == 2
+    assert [t["name"] for t in source.snapshot()] == ["CUSTOMERS", "ORDERS"]
+
+
+def test_sources_sharing_a_cache_directory_keep_their_own_snapshot(db, tmp_path):
+    other = tmp_path / "other.db"
+    with sqlite3.connect(other) as conn:
+        conn.execute("CREATE TABLE ONLY_HERE(ID INTEGER PRIMARY KEY)")
+    cache = tmp_path / "cache"
+    make(db, cache).discover()
+    make(other, cache).discover()
+    assert [t["name"] for t in make(other, cache).snapshot()] == ["ONLY_HERE"]
+    assert len(make(db, cache).snapshot()) == 30
+
+
+def test_each_batch_reads_the_catalog_once(db, tmp_path, monkeypatch):
+    # SQLAlchemy would scan sqlite_master two or three times per table, which is quadratic in the schema.
+    monkeypatch.setattr(config, "DISCOVERY_BATCH", 10)
+    source = make(db, tmp_path)
+    sent = statements(source)
+    source.refresh()
+    # The fingerprints, then per batch its DDL and SQLAlchemy's list of names: never one per table.
+    assert sum("sqlite_master" in s for s in sent) == 1 + 2 * 3
+
+
+def test_settings_are_bounded_numbers(monkeypatch):
+    monkeypatch.setenv("CATALOG_DISCOVERY_BATCH", "")
+    assert config._setting("CATALOG_DISCOVERY_BATCH", 50, 1, 400, int) == 50
+    monkeypatch.setenv("CATALOG_DISCOVERY_BATCH", "900")
+    with pytest.raises(ValueError, match="between 1 and 400"):
+        config._setting("CATALOG_DISCOVERY_BATCH", 50, 1, 400, int)
+    monkeypatch.setenv("CATALOG_DISCOVERY_BATCH", "many")
+    with pytest.raises(ValueError, match="must be a number"):
+        config._setting("CATALOG_DISCOVERY_BATCH", 50, 1, 400, int)
+
+
+def test_several_connections_read_the_same_schema_and_stop_at_the_budget(db, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DISCOVERY_BATCH", 4)
+    monkeypatch.setattr(config, "DISCOVERY_WORKERS", 3)
+    assert make(db, tmp_path / "all").discover() == oracle(db)
+    monkeypatch.setattr(config, "DISCOVERY_BUDGET_S", -1)
+    stopped = make(db, tmp_path / "budget")
+    assert stopped.refresh()["state"] == "partial"
+    assert stopped.discovery_status()["tables"] == 12  # the batches already running finish; no more start

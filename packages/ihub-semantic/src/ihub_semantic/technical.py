@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import re
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -30,7 +31,7 @@ def tables(model: Model | None = None, domain: str | None = None) -> list[dict]:
     Each column carries its source `type` and the Ossie `datatype` it reads as, the default for fields bound to it.
     `row_count` is None when the source cannot say; `row_count_estimated` marks a figure read from engine statistics
     instead of counted. Counts never fail the listing: tables stay useful without them."""
-    out = source_schema()
+    out = copy.deepcopy(source_schema())
     source = active_source()
     try:
         counts = source.row_counts()

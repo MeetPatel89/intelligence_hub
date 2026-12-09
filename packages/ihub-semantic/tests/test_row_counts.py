@@ -77,22 +77,7 @@ def test_metadata_reflects_named_views_and_tables_together(source):
     assert source.metadata({"missing"}) == []
 
 
-def test_azure_discovery_is_reused_briefly_and_returned_as_copies(monkeypatch):
-    clock = [1000.0]
-    calls = []
-
-    def reflect(self):
-        calls.append(self)
-        return [{"name": "CUSTOMERS", "columns": [{"name": "CUSTOMER_ID"}]}]
-
-    monkeypatch.setattr(sources.SqlSource, "discover", reflect)
-    monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
-    source = sources.AzureSqlSource("blank", "dbo")
+def test_discovered_tables_are_copies_callers_may_change(source):
     first = source.discover()
-    first[0]["columns"].clear()  # Callers may mutate their copy without changing the cache.
-    clock[0] += 59
-    assert source.discover() == [{"name": "CUSTOMERS", "columns": [{"name": "CUSTOMER_ID"}]}]
-    assert len(calls) == 1
-    clock[0] += 2
-    source.discover()
-    assert len(calls) == 2
+    first[0]["columns"].clear()
+    assert source.discover()[0]["columns"] and source.snapshot()[0]["columns"]

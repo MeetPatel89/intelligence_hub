@@ -25,7 +25,9 @@ PROFILE = os.environ.get("IHUB_SCALE") or "small"
 IMPLICIT = 8  # source statements a page load or an edit may send (CATALOG_IMPLICIT_CHECKS)
 STOP_AFTER = 200  # statements after which a check stops early: it has already failed
 PAGE_ITEMS, PAGE_BYTES = 200, 256 * 1024
-OPEN = {
+# Every check, with the reason it still fails for a known violation (a strict expected failure naming its register
+# ID), or None once the violation is fixed and the check must pass. Never delete a fixed check.
+CHECKS = {
     "B-0 discovery status": "the app reports no discovery progress",
     "B-1 health": "health runs every source check and test",
     "B-2 validate": "validation checks the whole model against source data",
@@ -33,11 +35,11 @@ OPEN = {
     "B-4 review": "reviewing a change set re-runs every check and test",
     "B-4 publish": "publishing re-runs every check and test",
     "B-5 technical tables": "every table and column is returned at once",
-    "B-6 publish table": "publishing a table reflects every key of the schema",
+    "B-6 publish table": None,
     "B-7 assistant tables": "the assistant pages through the whole schema",
     "B-8 assistant context": "a highly related dataset blocks the assistant",
     "B-9 studio inference": "inference sends every column of the tables a query reads",
-    "B-10 search": "a search waits for whole-schema discovery",
+    "B-10 search": None,
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
     "D-5 table card": "wide tables' cards are cut before embedding",
     "D-6 planner context": "the planner context is cut without saying what was dropped",
@@ -305,9 +307,13 @@ def test_the_catalog_has_the_reference_size(outcome):
     assert setup["tables"] == len(sf.layout(*sf.PROFILES[PROFILE])["tables"])
 
 
+def test_every_check_is_listed(outcome):
+    assert set(outcome["results"]) == set(CHECKS)
+
+
 @pytest.mark.parametrize("check", [
     pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=f"{name.split()[0]}: {why}")) if why else name
-    for name, why in OPEN.items()])
+    for name, why in CHECKS.items()])
 def test_scale(outcome, check):
     result = outcome["results"][check]
     assert result["ok"], result

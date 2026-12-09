@@ -1,6 +1,7 @@
 """Run workspace lint, architecture checks and each distribution's tests on this Python version."""
 
 import ast
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,9 +15,9 @@ def read_toml(path):
         return tomllib.load(stream)
 
 
-def run(*args):
-    print("+", " ".join(args), flush=True)
-    subprocess.run(args, cwd=ROOT, check=True)
+def run(*args, env=None):
+    print("+", *(f"{k}={v}" for k, v in (env or {}).items()), " ".join(args), flush=True)
+    subprocess.run(args, cwd=ROOT, check=True, env=dict(os.environ, **(env or {})))
 
 
 def check_core():
@@ -57,7 +58,8 @@ def main():
             run(*isolated, *tests)
             if project["name"] == "ihub-vectorstore":
                 run(*isolated, "--extra", "numpy", *tests)
-    run(*uv, "--all-packages", "--all-extras", "python", "-m", "pytest", "-q")
+    # The isolated passes run the scale checks on a 1,200-table schema; the full suite on the reference one.
+    run(*uv, "--all-packages", "--all-extras", "python", "-m", "pytest", "-q", env={"IHUB_SCALE": "reference"})
 
 
 if __name__ == "__main__":

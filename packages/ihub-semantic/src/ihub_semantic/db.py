@@ -85,9 +85,18 @@ def source_scalar(sql, params=()):
     return result["rows"][0][0] if result["rows"] else None
 
 
-def source_schema():
-    return active_source().discover()
+def source_schema(wait_s: float = 2.0):
+    """The source schema's physical tables as last read (`SqlSource.snapshot`). Shared: do not change the result.
+
+    Raises `SourceNotReady` while the first discovery is still running."""
+    return active_source().snapshot(wait_s)
 
 
-def source_foreign_keys():
-    return active_source().foreign_keys()
+def source_table(name: str, *, views: bool = False) -> dict | None:
+    """One source table (or view, with `views`) by name, as a copy; None when the source has none."""
+    return active_source().table(name, views=views)
+
+
+def source_foreign_keys(tables: set[str] | None = None):
+    """Declared foreign keys of the source schema, or only those that start or end at one of `tables`."""
+    return active_source().foreign_keys(tables)

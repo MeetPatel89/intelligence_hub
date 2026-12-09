@@ -43,10 +43,34 @@ names the other fields that tell them apart, and whether one alone completes the
 source column type to an Ossie datatype. `technical.tables()` and
 `technical.columns(table)` attach it to each column; `columns` reads metadata only.
 
-The source adapter's `discover()` and `metadata(names)` read structure only and never
-count rows, so `db.source_schema()` stays cheap for callers that need names or columns.
-Each kind of metadata is reflected for the whole schema in one batch where the dialect
-supports it. `row_counts()` returns `{table: rows}` in a separate call; a table left out
+The source adapter reads structure into a saved snapshot (`schema_store`,
+`source_schema.db` in the source's `cache_dir`, which `active_source()` sets to the data
+directory). Discovery reads one fingerprint per table and view in one statement, then
+reflects only the objects whose fingerprint changed, in batches of
+`CATALOG_DISCOVERY_BATCH` names, each statement limited by
+`CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S`. One connection reads every batch unless
+`CATALOG_DISCOVERY_WORKERS` asks for more, each with its own. A batch that times out
+is halved; a single table that still times out is skipped and reported. SQL Server
+foreign keys are read from `sys.foreign_key_columns`, because SQLAlchemy's query costs
+seconds per batch at scale. [Schema discovery](../../docs/scale.md#schema-discovery) Every batch is saved as it finishes, so a discovery stopped by
+`CATALOG_DISCOVERY_BUDGET_S`, a failure or a restart resumes where it was, and a
+restarted server reads the file instead of the source. One discovery runs at a time.
+
+Request paths never reflect the whole schema. `snapshot(wait_s)` (and
+`db.source_schema()`) returns the saved tables, shared and read-only. When they may be
+stale it checks the fingerprints and starts a background discovery for what changed.
+SQLite notices a change from the file itself; Azure SQL checks at most once a minute and
+serves the saved schema while a change is read. While the first discovery runs it
+raises `SourceNotReady` with the progress; a listing that times out raises
+`SourceTimeout`; any other failure is raised again for a minute before discovery is
+retried. `table(name)` (or `db.source_table`) returns one table as a copy, and on Azure
+SQL looks up a table created since the last check. `metadata(names)` reads the named
+objects' fingerprints in one statement and reflects only the changed ones, so it is
+current and bounded by the names. `discover()` refreshes and returns a copy the caller
+may change; it blocks while reading, so request paths do not call it.
+`discovery_status()` reports the state (`empty`, `reading`, `ready`, `partial` or
+`error`), tables done of total in the current pass, counts of what is saved and when it
+was read. None of these count rows. `row_counts()` returns `{table: rows}` in a separate call; a table left out
 has no known count. Azure SQL reads the rows the engine records in `sys.partitions` (heap
 or clustered index, summed over partitions) in one query that needs no grant beyond seeing
 the table, and sets `row_counts_estimated`. The figure can lag in-flight changes. SQLite
@@ -56,8 +80,9 @@ attaches `row_count` (or `None`) and `row_count_estimated`. A failed count leave
 counts empty instead of failing the listing. `COUNT(*)` evidence in extraction counts its
 one table within the query budget, so it is always exact.
 
-The source adapter's `foreign_keys()` (or `db.source_foreign_keys()`) lists
-declared foreign keys with one entry per constraint:
+The source adapter's `foreign_keys(tables=None)` (or `db.source_foreign_keys()`) lists
+declared foreign keys from the snapshot, with one entry per constraint, or only the keys
+that start or end at one of `tables`:
 `{name, table, columns, ref_table, ref_columns, unique}`, with columns in
 constraint order. `unique` says the key columns include the table's primary key,
 a unique constraint or an unfiltered unique index. SQL Server reports unique

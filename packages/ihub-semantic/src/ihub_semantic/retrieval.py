@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ihub_retrieval import PENDING_WARNING, Document, search as search_documents, terms
 from . import accounting, ai, cards, refs, tracing
 from .db import source_schema
+from .sources import SourceNotReady, SourceTimeout
 from .model import Model
 
 # A search embeds at most this many missing cards itself while an indexer runs (`indexing.Indexer`).
@@ -87,7 +88,10 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
     try:
         if tables is None:
             tables = index.tables() if index is not None else source_schema()
-    except (ValueError, SQLAlchemyError):
+    except SourceNotReady:
+        tables = []
+        warnings.append("The source schema is still being read. Search covers local catalog definitions until it is.")
+    except (ValueError, SQLAlchemyError, SourceTimeout):
         tables = []
         warnings.append("Source discovery is unavailable. Search covers local catalog definitions.")
     visible = {d["ref"]: d for d in documents(model, tables)

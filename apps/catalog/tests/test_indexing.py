@@ -176,6 +176,21 @@ def test_an_unreachable_source_is_not_retried_by_every_search(monkeypatch):
     assert indexer.tables() == TABLES
 
 
+def test_search_covers_the_catalog_while_the_source_schema_is_read(monkeypatch):
+    from ihub_semantic import db
+    from ihub_semantic.sources import SourceNotReady
+
+    def reading(wait_s=2.0):
+        raise SourceNotReady({"state": "reading", "done": 50, "total": 10_000})
+    monkeypatch.setattr(retrieval, "source_schema", reading)
+    monkeypatch.setattr(db, "source_schema", reading)
+    with ai.use(dataclasses.replace(services(), index=None)):
+        result = retrieval.search(store.published_model(), "license status", domain="producer_licensing")
+    assert result["hits"]
+    assert "The source schema is still being read. Search covers local catalog definitions until it is." in \
+        result["warnings"]
+
+
 def test_a_failing_provider_is_reported_and_retried_without_reaching_requests():
     healthy = {"up": False}
 

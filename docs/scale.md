@@ -69,15 +69,18 @@ register is updated, so no fix or regression goes unnoticed.
 ## Running the scale checks
 
 `uv run tools/check.py` runs them on the `small` schema (1,200 tables and views,
-15,000 columns), the size of the incident. `IHUB_SCALE=reference` runs them on
-10,000 tables and 150,000 columns; there, discovery as it stands times out on
-SQLite too, as it did on the production database. A count past a limit fails at
-either size.
+15,000 columns), the size of the incident, in each package's isolated pass, and on
+the `reference` schema (10,000 tables and 150,000 columns) in the final full-suite
+pass. A count past a limit fails at either size.
 
 - `packages/ihub-semantic/tests/test_scale_source.py` checks discovery: how many
   names each reflection call is given, bind parameters per statement, whether a
   named lookup lists the whole schema, and whether a restarted source reflects
-  again.
+  again. On SQL Server it also compares discovery with SQLAlchemy's reflection and
+  checks that each kind of schema change moves a table's fingerprint.
+- `packages/ihub-semantic/tests/test_discovery.py` checks the snapshot on small
+  schemas: results equal to SQLAlchemy's, incremental refresh, resume after a
+  failure, the budget, timeouts and progress.
 - `apps/catalog/tests/test_scale.py` runs in a fresh process on the generated
   schema with a catalog of the reference size published on it. It counts the
   statements each request path sends to the source and checks response sizes,
@@ -96,7 +99,85 @@ Set `CATALOG_TEST_SCALE_DSN` to an ODBC connection string to run the discovery
 checks against SQL Server too, on a database where `tools/scale_source.py build`
 has created the schema in `CATALOG_TEST_SCALE_SCHEMA` (default `dbo`). The
 SQLite checks cannot catch SQL Server's parameter limit or its reflection
-queries; run this before changing discovery.
+queries; run this before changing discovery. A local SQL Server in Docker is
+enough:
+
+```bash
+docker run -d --name ihub-scale-mssql -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD="$PASSWORD" \
+  -p 127.0.0.1:14333:1433 mcr.microsoft.com/mssql/server:2022-latest
+DSN="Driver={ODBC Driver 18 for SQL Server};Server=127.0.0.1,14333;UID=sa;PWD=$PASSWORD;TrustServerCertificate=yes"
+uv run tools/scale_source.py build --dsn "$DSN" --create-database ihub_scale --profile reference
+CATALOG_TEST_SCALE_DSN="$DSN;Database=ihub_scale" uv run pytest packages/ihub-semantic/tests/test_scale_source.py
+uv run tools/scale_source.py measure --dsn "$DSN;Database=ihub_scale" --schema dbo --kinds source
+```
+
+## Schema discovery
+
+The source schema is read by a background job into a saved snapshot,
+`source_schema.db` in the data directory (`ihub_semantic.schema_store`). Requests
+read the snapshot, or look up the tables they name; none reflects the whole schema.
+
+1. One statement reads a fingerprint of every table and view: on SQL Server its
+   `modify_date` and checksums of its columns, foreign keys and indexes; on
+   SQLite a hash of its DDL and its indexes' DDL.
+2. Only objects whose fingerprint changed are reflected, in batches of
+   `CATALOG_DISCOVERY_BATCH` names. Each batch has its own connection and
+   statement time limit. A batch that times out is halved; a single table that
+   still times out is skipped and named in the status.
+3. Each batch is saved as it finishes. A discovery stopped by its budget, a failure
+   or a restart resumes there, and a restarted server reads the file instead of
+   the source.
+
+While the first discovery runs, requests that need the schema fail with
+`SourceNotReady` and its progress; search covers catalog definitions meanwhile.
+Afterwards Azure SQL serves the saved schema and checks for changes in the
+background at most once a minute. SQLite notices a change from the file itself.
+
+| Setting | Default | Bounds |
+| --- | --- | --- |
+| `CATALOG_QUERY_TIMEOUT_S` | 5 | Time limit of one request-path source statement, 0.5 to 60 s |
+| `CATALOG_DISCOVERY_BATCH` | 200 | Tables per reflection statement, 1 to 400 |
+| `CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S` | 30 | Time limit of one discovery statement, 1 to 600 s |
+| `CATALOG_DISCOVERY_WORKERS` | 1 | Connections reading batches at once, 1 to 16 |
+| `CATALOG_DISCOVERY_BUDGET_S` | 1800 | Time one discovery may take before it stops and resumes later |
+
+An invalid value stops the server at startup with the setting's name and bounds.
+
+SQLAlchemy's SQL Server foreign key query rebuilds `INFORMATION_SCHEMA` key
+usage and every index of the database for each statement, so it cost seconds per
+batch whatever the batch size. SQL Server discovery reads foreign keys from
+`sys.foreign_key_columns` instead, and the SQL Server checks compare the result
+with SQLAlchemy's. On SQLite, SQLAlchemy scans `sqlite_master` two or three times
+per table; discovery reads each batch's DDL in one statement and keeps one
+connection for the whole pass, because each new connection parses the whole
+schema again.
+
+### Measured at the reference scale
+
+On SQL Server 2022 in Docker, on a 16-core machine, with 9,900 tables, 100 views
+and 150,000 columns (`tools/scale_source.py measure`):
+
+| What | Seconds | Slowest batch |
+| --- | --- | --- |
+| Fingerprints of all 10,000 objects, one statement | 0.25 | |
+| Discovery in batches of 50, one connection | 22.5 | 0.26 |
+| Discovery in batches of 200, one connection | 16.8 | 0.54 |
+| Discovery in batches of 400, one connection | 23.9 | 3.7 |
+| Discovery in batches of 50, 200 and 400, four connections | 95, 56 and 41 | 7.4, 10 and 13.5 |
+| SQLAlchemy's foreign key query in batches of 50, one connection | 646 | 7.7 |
+| The same on four connections | 164 | 6.9 |
+| SQLAlchemy's foreign key query in batches of 200, one connection | stopped after 340 | |
+
+Batches of 200 on one connection were fastest, so they are the defaults. Four
+connections were slower at every batch size although the server had cores to
+spare: concurrent catalog queries contend there. On SQLite the same schema takes
+5.6 s to read the first time, 0.14 s to check when nothing changed and 0.33 s to
+load after a restart.
+
+Docker timings are not Azure SQL timings: the query shapes and parameter limits
+carry over, the durations do not. Before raising the batch size or the number of
+connections for a production database, measure there with
+`tools/scale_source.py measure --dsn "..." --schema ... --kinds source`.
 
 ## Register of known violations
 
@@ -108,18 +189,18 @@ the item stands.
 
 | ID | Where | What happens at the reference scale | Check | Status |
 | --- | --- | --- | --- | --- |
-| B-0 | `SqlSource._discover` | Binds every table name into each reflection statement; times out at 1,198 tables and exceeds the 2,100-parameter limit above about 2,100 | `test_scale_source.py`, `test_scale.py` B-0 | open |
+| B-0 | `SqlSource._discover` | Binds every table name into each reflection statement; times out at 1,198 tables and exceeds the 2,100-parameter limit above about 2,100. Discovery is now bounded, resumable and saved; `/api/status` does not report its progress yet | `test_scale_source.py`, `test_discovery.py`, `test_scale.py` B-0 | open |
 | B-1 | `GET /api/health` | Runs every source-data check and every test on each UI change | `test_scale.py` B-1 | open |
 | B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | `test_scale.py` B-2 | open |
 | B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship; a correlated subquery per relationship | `test_scale.py` B-3 | open |
 | B-4 | Change set review and publish | Re-validates and re-runs every test on each view | `test_scale.py` B-4 | open |
 | B-5 | `GET /api/technical/tables`, Technical page | Returns and renders every table with every column in one response | `test_scale.py` B-5 | open |
-| B-6 | Table publish and extraction | Reflects every foreign key, unique key and index of the schema | `test_scale_source.py`, `test_scale.py` B-6 | open |
+| B-6 | Table publish and extraction | Reflected every foreign key, unique key and index of the schema; foreign keys now come from the snapshot | `test_scale_source.py`, `test_scale.py` B-6 | enforced |
 | B-7 | Assistant `list_source_tables`, `describe_table` | Enumerates the whole schema by paging, beyond the run's tool budget | `test_scale.py` B-7 | open |
 | B-8 | Assistant required context | Stops the run before any model call when a wide or highly related dataset is selected | `test_scale.py` B-8 | open |
 | B-9 | Knowledge Studio inference, validation and verification | Unbounded metadata in prompts; whole-model checks; one 5 s deadline for a whole verification | `test_scale.py` B-9 | open |
-| B-10 | Search index, `catalog index` | The first search waits on whole-schema discovery | `test_scale.py` B-10 | open |
-| B-11 | Verified query answers | Each answer lists the whole schema twice | `test_scale_source.py` | open |
+| B-10 | Search index, `catalog index` | The first search waited on whole-schema discovery; it now covers catalog definitions while the schema is read. The indexer still keeps its own copy of the tables | `test_scale.py` B-10 | enforced |
+| B-11 | Verified query answers | Each answer listed the whole schema twice; a named lookup now reads only the named objects | `test_scale_source.py` | enforced |
 | D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | `test_scale.py` D-1 | backlog |
 | D-2 | `retrieval.documents` | Serializes and hashes the model and every table on each search | none yet | backlog |
 | D-3 | `ihub_retrieval` | Lexical and dense search score every document | none yet | backlog |

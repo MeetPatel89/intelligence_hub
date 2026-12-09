@@ -1,11 +1,13 @@
 """Build the generated scale schema on a database, or measure how its metadata reflects in batches.
 
     uv run tools/scale_source.py build --sqlite /tmp/scale.db --profile reference
-    uv run tools/scale_source.py build --dsn "Driver={ODBC Driver 18 for SQL Server};..." --schema dbo
+    uv run tools/scale_source.py build --dsn "Driver={ODBC Driver 18 for SQL Server};..." --create-database ihub_scale
     uv run tools/scale_source.py measure --dsn "..." --schema dbo --batch 50 200 500 --workers 1 4
 
-`measure` prints, for each batch size and worker count, the seconds and statements each kind of reflection took
-and the slowest single statement. It reads metadata only. See docs/scale.md.
+`measure` prints how long the source's fingerprint statement takes, then for each batch size and worker count the
+seconds and statements each kind of SQLAlchemy reflection took, and the same for the source's own batch reflection
+(`source`, what discovery runs), with the slowest batch. `--kinds source` measures discovery alone. It reads
+metadata only. See docs/scale.md.
 """
 
 from __future__ import annotations
@@ -13,13 +15,16 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
+from pathlib import Path
 import time
 
 import sqlalchemy as sa
 
 from ihub_semantic import scale_fixture
+from ihub_semantic.sources import AzureSqlSource, SQLiteSource
 
-KINDS = ("columns", "pk_constraint", "foreign_keys", "indexes")
+KINDS = ("columns", "pk_constraint", "foreign_keys", "indexes", "source")
 
 
 def engine_for(args) -> sa.Engine:
@@ -29,7 +34,20 @@ def engine_for(args) -> sa.Engine:
     return sa.create_engine(url, fast_executemany=True, connect_args={"timeout": 10})
 
 
+def create_database(args) -> None:
+    """Create the database the DSN does not name yet, with the snapshot isolation Studio verification uses."""
+    engine = engine_for(args).execution_options(isolation_level="AUTOCOMMIT")
+    name = args.create_database.replace("]", "]]")
+    with engine.connect() as conn:
+        conn.exec_driver_sql(f"IF DB_ID(N'{name}') IS NULL CREATE DATABASE [{name}]")
+        conn.exec_driver_sql(f"ALTER DATABASE [{name}] SET ALLOW_SNAPSHOT_ISOLATION ON")
+    engine.dispose()
+    args.dsn = f"{args.dsn.rstrip(';')};Database={args.create_database}"
+
+
 def build(args) -> None:
+    if args.create_database:
+        create_database(args)
     engine = engine_for(args)
     began = time.perf_counter()
     with engine.begin() as conn:
@@ -37,24 +55,38 @@ def build(args) -> None:
     print(json.dumps({"profile": args.profile, "seconds": round(time.perf_counter() - began, 1)}))
 
 
+def source_for(args):
+    if args.sqlite:
+        return SQLiteSource(Path(args.sqlite), "local")
+    os.environ.update(CATALOG_AZURE_AUTH="dsn", CATALOG_SOURCE_DSN=args.dsn)
+    return AzureSqlSource("blank", args.schema or "dbo")
+
+
 def measure(args) -> None:
     engine = engine_for(args)
-    with engine.connect() as conn:
-        names = sorted(sa.inspect(conn).get_table_names(schema=args.schema))
+    source = source_for(args)
+    with source.reader.connect() as conn:
+        began = time.perf_counter()
+        found = source._fingerprints(conn)
+        print(json.dumps({"fingerprints": len(found), "seconds": round(time.perf_counter() - began, 2)}), flush=True)
+    names = sorted(f[0] for f in found.values() if f[1] == "table")
     for batch in args.batch:
         chunks = [names[i:i + batch] for i in range(0, len(names), batch)]
         for workers in args.workers:
-            for kind in KINDS:
+            for kind in args.kinds:
                 slowest = [0.0]
                 statements = [0]
 
                 def reflect(chunk, kind=kind):
-                    with engine.connect() as conn:
+                    with (source.reader if kind == "source" else engine).connect() as conn:
                         seen = []
                         listener = lambda *a: seen.append(time.perf_counter())  # noqa: E731
                         sa.event.listen(conn, "before_cursor_execute", listener)
                         began = time.perf_counter()
-                        getattr(sa.inspect(conn), f"get_multi_{kind}")(schema=args.schema, filter_names=chunk)
+                        if kind == "source":
+                            source._reflect(conn, chunk, "table")
+                        else:
+                            getattr(sa.inspect(conn), f"get_multi_{kind}")(schema=args.schema, filter_names=chunk)
                         took = time.perf_counter() - began
                         statements[0] += len(seen)
                         slowest[0] = max(slowest[0], took)
@@ -78,9 +110,11 @@ def main() -> None:
         p.add_argument("--schema", default=None, help="Source schema (SQL Server)")
         if name == "build":
             p.add_argument("--profile", choices=sorted(scale_fixture.PROFILES), default="reference")
+            p.add_argument("--create-database", metavar="NAME", help="Create this SQL Server database first and use it")
         else:
             p.add_argument("--batch", type=int, nargs="+", default=[50, 200, 500])
             p.add_argument("--workers", type=int, nargs="+", default=[1, 4])
+            p.add_argument("--kinds", nargs="+", choices=KINDS, default=list(KINDS))
     args = parser.parse_args()
     {"build": build, "measure": measure}[args.command](args)
 

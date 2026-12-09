@@ -4,7 +4,6 @@ The checks count work, not time: the names each reflection call is given, bind p
 whether a lookup lists the whole schema. They run on the generated `small` schema (1,200 tables), or on the
 reference one when IHUB_SCALE=reference. With CATALOG_TEST_SCALE_DSN set they also run on SQL Server, against a
 database where `tools/scale_source.py build` has created the schema in CATALOG_TEST_SCALE_SCHEMA (default dbo).
-A known violation is a strict expected failure naming its register ID.
 """
 import os
 
@@ -18,10 +17,6 @@ from ihub_semantic.sources import AzureSqlSource, SQLiteSource
 PROFILE = os.environ.get("IHUB_SCALE") or "small"
 BATCH_LIMIT = 500  # names in one reflection call, and bind parameters in one statement
 VENDORS = ["sqlite", "azure-sql"]
-
-
-def known(register_id: str, reason: str):
-    return pytest.mark.xfail(strict=True, reason=f"{register_id}: {reason}")
 
 
 def make(vendor: str, cache_dir):
@@ -43,12 +38,7 @@ def cache_dir(request, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def source(cache_dir):
-    vendor, directory = cache_dir
-    try:
-        return make(vendor, directory)
-    except TypeError:  # A source that keeps no snapshot.
-        return SQLiteSource(sf.cached_sqlite(PROFILE), "local") if vendor == "sqlite" else \
-            AzureSqlSource("blank", os.environ.get("CATALOG_TEST_SCALE_SCHEMA", "dbo"))
+    return make(*cache_dir)
 
 
 class Recorder:
@@ -107,21 +97,18 @@ def test_the_schema_is_discovered_whole(source, discovered):
     assert sum(len(t["columns"]) for t in discovered) == sum(len(t["columns"]) for t in plan["tables"])
 
 
-@known("B-0", "discovery reflects every table in one call")
-def test_discovery_reflects_in_bounded_batches(source, recorder):
-    source.discover()
+def test_discovery_reflects_in_bounded_batches(cache_dir, tmp_path, monkeypatch):
+    first = make(cache_dir[0], tmp_path)  # nothing saved yet: every table is reflected
+    recorder = Recorder(first, monkeypatch)
+    try:
+        first.discover()
+    finally:
+        recorder.close()
     assert recorder.calls and not recorder.unbounded
+    if first.vendor != "sqlite":  # SQLite reflection binds no names; the limit is SQL Server's.
+        assert max(n for _, n in recorder.statements) <= BATCH_LIMIT
 
 
-@known("B-0", "discovery binds every table name into one statement")
-def test_no_statement_binds_more_than_the_limit(source, recorder):
-    if source.vendor == "sqlite":
-        pytest.skip("SQLite reflection binds no names; the limit is SQL Server's")
-    source.discover()
-    assert max(n for _, n in recorder.statements) <= BATCH_LIMIT
-
-
-@known("B-0", "a restarted server reflects the whole schema again")
 def test_a_restarted_source_reuses_the_saved_schema(cache_dir, discovered, monkeypatch):
     restarted = make(*cache_dir)
     recorder = Recorder(restarted, monkeypatch)
@@ -132,7 +119,6 @@ def test_a_restarted_source_reuses_the_saved_schema(cache_dir, discovered, monke
     assert not [c for c, _ in recorder.calls if c.startswith("get_multi")]
 
 
-@known("B-11", "a named lookup lists every table and view of the schema")
 def test_named_metadata_does_not_list_the_schema(source, discovered, recorder):
     name = discovered[len(discovered) // 2]["name"]
     found = source.metadata({name})
@@ -140,8 +126,73 @@ def test_named_metadata_does_not_list_the_schema(source, discovered, recorder):
     assert not recorder.listings and not recorder.unbounded
 
 
-@known("B-6", "foreign keys are reflected for the whole schema on every call")
 def test_foreign_keys_read_no_whole_schema_metadata(source, discovered, recorder):
     keys = source.foreign_keys()
     assert sum(1 for k in keys if k["ref_table"] == sf.HUB) >= 250
     assert not recorder.unbounded
+
+
+def sqlalchemy_tables(source, names: list[str]) -> list[dict]:
+    """The named tables as SQLAlchemy's own reflection describes them: the oracle for the source's queries."""
+    with source.reader.connect() as conn:
+        source.prepare_read(conn, 600)  # SQLAlchemy's foreign key query takes about a minute for 500 tables
+        ins = sa.inspect(conn)
+        scope = dict(schema=source.schema, filter_names=names)
+        columns = {t: v for (_, t), v in ins.get_multi_columns(**scope).items()}
+        pks = {t: v for (_, t), v in ins.get_multi_pk_constraint(**scope).items()}
+        references = {t: v for (_, t), v in ins.get_multi_foreign_keys(**scope).items()}
+    out = []
+    for name in sorted(names):
+        pk = (pks.get(name) or {}).get("constrained_columns") or []
+        fks = references.get(name, [])  # in SQLAlchemy's order: release receipts fingerprint it
+        out.append({"name": name,
+                    "columns": [{"name": c["name"], "type": str(c["type"]), "nullable": c["nullable"],
+                                 "pk": c["name"] in pk} for c in columns.get(name, [])],
+                    "foreign_keys": [{"column": a, "ref_table": fk["referred_table"], "ref_column": b}
+                                     for fk in fks for a, b in zip(fk["constrained_columns"], fk["referred_columns"])]})
+    return out
+
+
+def test_sql_server_discovery_matches_sqlalchemy(source, discovered):
+    """SQL Server foreign keys come from the catalog views rather than SQLAlchemy's query (test_discovery compares
+    SQLite with SQLAlchemy). The first tables of the schema include composite and self-referencing keys."""
+    if source.vendor == "sqlite":
+        pytest.skip("test_discovery compares SQLite discovery with SQLAlchemy")
+    by_name = {t["name"]: t for t in discovered}
+    names = sorted(by_name)[:BATCH_LIMIT - 1] + [sf.HUB]
+    assert [by_name[n] for n in sorted(names)] == sqlalchemy_tables(source, names)
+
+
+def test_sql_server_fingerprints_see_every_kind_of_change(source):
+    if source.vendor == "sqlite":
+        pytest.skip("test_discovery covers SQLite changes")
+    name, schema = "ZZ_FINGERPRINT_CHECK", source.schema
+    table, parent = f"[{schema}].[{name}]", f"[{schema}].[{name}_PARENT]"
+
+    def fingerprint():
+        with source.reader.connect() as conn:
+            return source._fingerprints(conn, {name})[name.casefold()][2]
+
+    engine = sa.create_engine(sa.URL.create("mssql+pyodbc", query={"odbc_connect": os.environ["CATALOG_TEST_SCALE_DSN"]}))
+    changes = [f"ALTER TABLE {table} ADD EXTRA int NULL",
+               f"EXEC sp_rename '{schema}.{name}.EXTRA', 'RENAMED', 'COLUMN'",
+               f"ALTER TABLE {table} ALTER COLUMN RENAMED bigint NULL",
+               f"CREATE INDEX IX_ZZ ON {table} (RENAMED)",
+               f"DROP INDEX IX_ZZ ON {table}",
+               f"ALTER TABLE {table} ADD CONSTRAINT FK_ZZ FOREIGN KEY (REF) REFERENCES {parent} (ID)",
+               f"ALTER TABLE {table} DROP CONSTRAINT FK_ZZ"]
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"CREATE TABLE {parent} (ID int PRIMARY KEY)")
+            conn.exec_driver_sql(f"CREATE TABLE {table} (ID int PRIMARY KEY, REF int NULL)")
+        seen = [fingerprint()]
+        for change in changes:
+            with engine.begin() as conn:
+                conn.exec_driver_sql(change)
+            seen.append(fingerprint())
+        unchanged = [changes[i] for i in range(len(changes)) if seen[i] == seen[i + 1]]
+        assert not unchanged, f"Fingerprint unchanged by: {unchanged}"
+    finally:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(f"DROP TABLE IF EXISTS {table}; DROP TABLE IF EXISTS {parent}")
+        engine.dispose()
