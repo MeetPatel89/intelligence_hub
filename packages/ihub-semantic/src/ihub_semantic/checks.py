@@ -5,14 +5,27 @@ de-duplication) and says how many it read, so a check costs the same on a table 
 hundred million. A violation among the rows read is reported as usual, saying which rows it was found in. A check
 that stops at the limit never passes silently: the dataset gets an `info` issue saying how many rows were checked,
 since the rows after them may still break a rule. See docs/scale.md (B-3).
+
+Pages never run the whole model's checks (B-1, B-2, B-4). `plan` lists every data check and test with a content key:
+a digest of the definitions it reads and of the saved fingerprints of the tables behind them, so a key changes
+exactly when a change could change the result. Results are kept under their key in the source's saved snapshot
+(`SqlSource.saved`). `cached` splits a plan into the results kept for it and the checks still pending, without
+touching the source; `run` runs checks within a time budget, reporting each as a progress step. A kept result
+describes the data when it was checked: running the checks again on request refreshes it.
 """
 
 from __future__ import annotations
 
-from . import config
+from collections.abc import Callable
+from dataclasses import dataclass
+import time
+
+from . import config, deps, progress, refs
 from .compiler import PlanError, dataset_select, q
 from .db import QueryRejected, run_source_query
 from .model import Model, value_groups
+from .schema_store import key_of
+from .sources import active_source
 from .technical import dataset_match_stats
 
 
@@ -125,3 +138,149 @@ def data_issues(model: Model, only: set[str] | None = None, rows: int | None = N
 def _within(read: int, rows: int) -> str:
     return f" in the first {rows:,} rows" if read >= rows else ""
 
+
+# ---------------------------------------------------------------- plans, kept results and runs
+
+DATA_KINDS = ("dataset", "relationship")
+
+
+@dataclass
+class Check:
+    """One check of one element: a dataset's own data checks, a relationship's cardinality, or a test."""
+    ref: str
+    kind: str  # "dataset", "relationship" or "test"
+    key: str
+    statements: int  # source statements it is expected to send
+    run: Callable[[], dict]  # {"issues": [...]} for data checks, {"result": runtime.run_example(...)} for tests
+
+
+def plan(model: Model, about: set[str] | None = None, kinds=("dataset", "relationship", "test"),
+         rows: int | None = None) -> list[Check]:
+    """The model's checks of the given kinds, or only those about the refs in `about`: an element's own checks, a
+    relationship's when it joins a dataset in `about`, and a test's when it reads one. Reads no data: table
+    fingerprints come from the saved snapshot, brought up to date first as any request does (`SqlSource.snapshot`),
+    so a key never stands for a table as it was before discovery read it."""
+    rows = int(rows or config.CHECK_MAX_ROWS)
+    source = active_source()
+    source.snapshot()
+    saved = source.saved()
+    fingerprints: dict[str, str | None] = {}
+
+    def fingerprint(ds: dict) -> str | None:
+        table = key_of(ds["source"].split(".")[-1])
+        if table not in fingerprints:
+            fingerprints[table] = saved.fingerprint(table)
+        return fingerprints[table]
+
+    def mapped(ds: dict) -> list[dict]:
+        return [m for f in ds["fields"] if (m := model.value_mapping(f.get("value_mapping")))]
+
+    out = []
+    if "dataset" in kinds:
+        for ds in model.datasets():
+            ref = model.ref(ds["name"])
+            maps = mapped(ds)
+            if (about is not None and ref not in about) or not (ds["primary_key"] or maps):
+                continue
+            statements = (1 if ds["primary_key"] else 1 if maps else 0) + len(maps)
+            key = refs.digest(["dataset", ds, maps, fingerprint(ds), rows])
+            out.append(Check(ref, "dataset", key, statements, lambda ds=ds: {"issues": dataset_issues(model, ds, rows)}))
+    if "relationship" in kinds:
+        for rel in model.all("relationship"):
+            ref = f"relationship:{rel['name']}"
+            left, right = model.dataset(rel["from"]), model.dataset(rel["to"])
+            if not left or not right or rel["cardinality"] not in ("many_to_one", "one_to_one"):
+                continue
+            if about is not None and not ({ref, model.ref(left["name"]), model.ref(right["name"])} & about):
+                continue
+            key = refs.digest(["relationship", rel, left, right, fingerprint(left), fingerprint(right), rows])
+            out.append(Check(ref, "relationship", key, 3,
+                             lambda rel=rel: {"issues": _guarded(model, rel, rows)}))
+    if "test" in kinds:
+        for test in model.all("test"):
+            ref = f"test:{test['name']}"
+            reads = _test_reads(model, test)
+            if about is not None and not ({ref} | reads) & about:
+                continue
+            bodies = sorted((r, refs.body_of(model, r)) for r in reads)
+            tables = sorted(str(fingerprint(model.dataset(r[8:]))) for r in reads
+                            if r.startswith("dataset:") and model.dataset(r[8:]))
+            key = refs.digest(["test", test, bodies, tables])
+            out.append(Check(ref, "test", key, 2, lambda test=test: {"result": _run_test(test, model)}))
+    return out
+
+
+def cached(checks: list[Check]) -> tuple[dict[str, dict], list[Check]]:
+    """The kept results of `checks` by ref, and the checks that have none."""
+    found = active_source().saved().results([c.key for c in checks])
+    kept = {c.ref: found[c.key] for c in checks if c.key in found}
+    return kept, [c for c in checks if c.key not in found]
+
+
+def run(checks: list[Check], budget_s: float | None = None) -> dict:
+    """Run `checks` in order and keep each result, starting no new check once `budget_s` (default
+    `config.CHECK_BUDGET_S`) has passed. Returns the results by ref, the refs left `pending` and the seconds
+    taken. Each check is a progress step, and a stopped stream stops the run between checks."""
+    budget_s = config.CHECK_BUDGET_S if budget_s is None else budget_s
+    saved, began, results, pending = active_source().saved(), time.monotonic(), {}, []
+    for i, check in enumerate(checks):
+        if time.monotonic() - began > budget_s:
+            pending = [c.ref for c in checks[i:]]
+            break
+        progress.check()
+        with progress.step(f"Check {check.ref}") as step:
+            try:
+                body = check.run()
+            except (QueryRejected, PlanError) as e:
+                body = {"issues": [issue("error", check.ref, f"Data check failed: {e}", "data")]}
+            if check.kind == "test" and not body["result"]["passed"]:
+                step["error"] = body["result"]["failures"][0]
+            elif any(i["level"] == "error" for i in body.get("issues", [])):
+                step["error"] = next(i["message"] for i in body["issues"] if i["level"] == "error")
+        results[check.ref] = saved.put_result(check.key, check.ref, body)
+    return {"results": results, "pending": pending, "seconds": round(time.monotonic() - began, 2)}
+
+
+def issues_of(results: dict[str, dict]) -> list[dict]:
+    """The issues kept data checks found, in the order of their refs."""
+    return [i for ref in sorted(results) for i in results[ref].get("issues", [])]
+
+
+SUMMARY_REFS = 50  # pending refs a summary names; `pending` counts them all
+
+
+def summary(checks: list[Check], results: dict[str, dict]) -> dict:
+    """Counts for a checks badge: how many checks the plan holds, how many have no result (naming the first
+    `SUMMARY_REFS`), and when the oldest and newest kept results were checked."""
+    times = sorted(r["checked_at"] for r in results.values() if r.get("checked_at"))
+    pending = sorted(c.ref for c in checks if c.ref not in results)
+    return {"total": len(checks), "pending": len(pending), "pending_refs": pending[:SUMMARY_REFS],
+            "oldest": times[0] if times else None, "newest": times[-1] if times else None}
+
+
+def _guarded(model: Model, rel: dict, rows: int) -> list[dict]:
+    try:
+        return relationship_issues(model, rel, rows)
+    except (QueryRejected, PlanError) as e:
+        return [issue("error", f"relationship:{rel['name']}", f"Data check failed: {e}", "data")]
+
+
+def _run_test(test: dict, model: Model) -> dict:
+    from .runtime import run_example  # runtime answers questions; this module is below it
+    return run_example(test, model)
+
+
+def _test_reads(model: Model, test: dict) -> set[str]:
+    """The definitions a test's result depends on: what it references, the datasets of its relationships and
+    fields, and their value mappings. How the planner routes its question also depends on the rest of its domain;
+    a change there shows up when the checks are run again on request."""
+    found: set[str] = set()
+    for ref in deps.dependencies(model, "test", test):
+        base = ref.split("/")[0]
+        found.add(base)
+        if base.startswith("relationship:") and (rel := model.relationship(base.split(":", 1)[1])):
+            found |= {model.ref(rel["from"]), model.ref(rel["to"])}
+    for ref in [r for r in found if r.startswith("dataset:")]:
+        ds = model.dataset(ref[8:])
+        found |= {f"value_mapping:{f['value_mapping']}" for f in (ds or {}).get("fields", []) if f.get("value_mapping")}
+    return found

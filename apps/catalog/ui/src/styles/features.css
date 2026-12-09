@@ -204,6 +204,9 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
   .decision-review nav { max-height: var(--size-160); }
 }
 
+/* ---- checks: kept results and the button that runs them ---- */
+.checks-summary { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
 /* ---- technical catalog: table list + detail ---- */
 .catalog-browser { container-type: inline-size; display: grid; grid-template-columns: minmax(var(--size-240), var(--size-280)) minmax(0, 1fr); gap: var(--space-6); align-items: start; }
 .catalog-list { position: sticky; top: var(--space-4); display: grid; gap: var(--space-2); max-height: calc(100dvh - var(--space-10) * 4); min-height: var(--size-240); grid-template-rows: auto auto minmax(0, 1fr) auto; }

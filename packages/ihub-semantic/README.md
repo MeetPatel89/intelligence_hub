@@ -45,6 +45,17 @@ many-to-one or one-to-one cardinality. Each reads at most `rows`
 (`config.CHECK_MAX_ROWS`, `CATALOG_CHECK_MAX_ROWS`) rows of a dataset, after its filter
 and de-duplication. A violation found there says so, and a dataset or relationship whose
 check reached the limit gets an `info` issue saying how many rows were checked.
+`checks.plan(model, about=None, kinds=...)` lists the model's data checks and tests,
+or those about some refs, each with a content key: a digest of the definitions it
+reads and of the saved fingerprints of its tables (`SqlSource.saved()`). It reads no
+data. `checks.cached(plan)` returns the results kept under those keys in the
+snapshot file and the checks without one; `checks.run(plan, budget_s)` runs checks
+in order, keeps each result and starts none after the budget
+(`config.CHECK_BUDGET_S`), reporting each as a `progress` step. `checks.summary`
+counts what is pending. Kept results are dropped after 30 days, and
+`seed.reset()` clears them with the demo data. A test's key covers what it
+references and the datasets and value mappings behind them; a change elsewhere in
+its domain that alters how its question is routed shows when the checks run again.
 `technical.match_stats(left, right, pairs, max_rows=None)` measures a join in three
 statements, with no correlated subquery; `dataset_match_stats` and `table_match_stats`
 read each side's first `CHECK_MAX_ROWS` rows and report `left_truncated`,

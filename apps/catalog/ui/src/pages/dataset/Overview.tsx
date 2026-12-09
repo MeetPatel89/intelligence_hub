@@ -7,7 +7,7 @@ import { expressionText } from "../../model";
 import { count, listOf, useKeyCheck, type KeyCheck, type TabProps } from "./shared";
 
 /** What the dataset is: its meaning, its grain (what one row is and which fields tell rows apart) and what an answer shows. */
-export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabProps) {
+export function Overview({ ds, d, set, setD, kind, issues, checks, openDistinct }: TabProps) {
   const { routePath } = useApp();
   const fieldOptions = d.fields.map((f: any) => ({ value: f.name, label: f.label }));
   const key = useKeyCheck(kind, d, d.primary_key, d.primary_key.length > 0);
@@ -27,7 +27,9 @@ export function Overview({ ds, d, set, setD, kind, issues, openDistinct }: TabPr
     { ok: keyUnique, text: keyText },
     { ok: described === d.fields.length, text: `${described} of ${count(d.fields.length, "field")} described`, path: tab("Fields") },
     ...(unmapped ? [{ ok: false, text: `${count(unmapped, "field")} with unmapped codes`, path: tab("Values") }] : []),
-    { ok: issues !== null && !failing, text: issues === null ? "Running checks…" : failing ? count(failing, "failing check") : "Checks pass", path: tab("Checks") },
+    { ok: issues !== null && !failing && !checks?.pending,
+      text: issues === null ? "Loading checks…" : failing ? count(failing, "failing check")
+        : checks?.pending ? count(checks.pending, "check") + " not run" : "Checks pass", path: tab("Checks") },
   ];
 
   return (

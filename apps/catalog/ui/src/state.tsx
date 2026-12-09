@@ -46,7 +46,8 @@ type Ctx = {
   domain: string;
   setDomain: (id: string) => void;
   createDomain: () => Promise<string | null>;
-  /** Element reference → what currently fails for it (validation errors, failing verified examples). */
+  /** Element reference → what currently fails for it (validation errors, and failing checks and verified examples
+   * among the kept results). */
   failing: Record<string, string[]>;
 };
 
@@ -190,7 +191,7 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
 
   useEffect(() => {
     reloadModel().catch((e) => toast(e.message, "err"));
-    // Health runs data checks and verified examples, so it loads after the model instead of blocking it.
+    // Health reads kept check results (it runs none), after the model so it never blocks it.
     let live = true;
     api.get(`/api/health${qs({ cs: csId })}`).then((h) => live && setFailing(h.failing), () => {});
     return () => {

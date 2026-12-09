@@ -63,8 +63,11 @@ def check_api():
         assert client.get("/api/technical/tables/submissions/sample").status_code == 200
         profile = post("/api/technical/profile", {"table": "submissions", "column": "classification"})
         assert profile["distinct"] == len({r["classification"] for r in submissions})
-        assert client.get("/api/validate").json() == []
-        assert all(ex["passed"] for ex in client.get("/api/examples/run").json())
+        assert all(ex.get("pending") for ex in client.get("/api/examples").json())  # nothing has run yet
+        ran = post("/api/checks/run", {})
+        assert ran["pending"] == [] and ran["checks"]["pending"] == 0
+        assert client.get("/api/validate").json()["issues"] == []
+        assert all(ex["passed"] for ex in client.get("/api/examples").json())
 
         samples = status["workbench_samples"]
         assert ask_keys(samples[0]["question"], "variation_id") == {v: 1 for v in conflicts.values()}

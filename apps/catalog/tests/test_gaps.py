@@ -104,6 +104,10 @@ def test_health_reports_failing_elements():
     cs_id = edit("dataset", "licenses", break_identity)
     with TestClient(app) as client:
         assert client.get("/api/health").json()["failing"] == {}
+        # Health runs no checks: the broken key shows once the checks have run.
+        before = client.get(f"/api/health?cs={cs_id}").json()
+        assert "dataset:licenses" not in before["failing"] and "dataset:licenses" in before["checks"]["pending_refs"]
+        client.post("/api/checks/run", json={"cs_id": cs_id, "ref": "dataset:licenses"})
         failing = client.get(f"/api/health?cs={cs_id}").json()["failing"]
     assert any("not unique" in m for m in failing["dataset:licenses"])
 

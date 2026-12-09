@@ -133,8 +133,11 @@ Follow a query from SQL evidence to two reviewable proposals in
    or a "Publish as draft dataset" extraction option) stages the dataset with the
    table's primary key and one relationship per declared foreign key to a dataset
    already in the domain. This happens once, so later edits stand.
-   Validation checks schema and references. A reviewer
-   decides on proposals and publishes the change set. Publication records a
+   Validation checks schema and references. Data checks and tests run when
+   someone asks (**Run checks**) and before publishing, for what the change set
+   affects; pages show the results kept from earlier runs (`checks.py`,
+   `catalog_api/checking.py`). A reviewer decides on proposals and publishes the
+   change set. Publication records a
    version and updates certification and decision history. Saves to one object
    in one change set are first come, first served: a save of a field someone
    changed since the editor opened it gets a 409 naming the field, who changed

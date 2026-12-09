@@ -420,6 +420,11 @@ class SqlSource:
         fresh.refresh(on_progress)
         return {**fresh.discovery_status(), "workers": config.DISCOVERY_WORKERS}
 
+    def saved(self) -> schema_store.Snapshot:
+        """The saved snapshot as it is, without checking the source: fingerprints by table, and the results of data
+        checks and tests (`checks`)."""
+        return self._discovery().snapshot
+
     def discovery_status(self) -> dict:
         """How far the saved schema is read: state (empty, reading, ready, partial or error), tables done of total
         in the current pass, counts of what is saved, when it was last read and how long that took."""

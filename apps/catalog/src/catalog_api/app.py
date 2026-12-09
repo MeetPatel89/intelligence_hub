@@ -28,11 +28,11 @@ from ihub_semantic.diff import apply as apply_changes
 from ihub_semantic.extract import apply_option, extract, Extractor, seed_relationships
 from ihub_semantic.model import Model
 from ihub_semantic.models import json_schema, normalize
-from ihub_semantic.runtime import ask, ask_query, example_from_answer, impact, run_examples
-from ihub_semantic.validation import validate, validate_structure
+from ihub_semantic.runtime import ask, ask_query, example_from_answer
+from ihub_semantic.validation import validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
-from . import discovery, streaming
+from . import checking, discovery, streaming
 from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .runs import housekeeping, router as runs_router
@@ -196,27 +196,9 @@ def get_model(cs: str | None = None):
 
 @app.get("/api/health")
 def health(cs: str | None = None):
-    """What is currently failing, per element reference: validation errors and failing tests
-    (a test marks itself, its dataset and the relationships it uses)."""
-    model = store.get_model(cs)
-    failing: dict[str, list[str]] = {}
-    for i in validate(model):
-        if i["level"] == "error":
-            failing.setdefault(i["element"], []).append(i["message"])
-    for r in run_examples(model):
-        if r["passed"]:
-            continue
-        ex = model.get("test", r["id"])
-        ds = ex["expects"]["dataset"]
-        targets = {f"test:{r['id']}", model.ref(ds)}
-        rels = [spec["relationship"] for op in ex["expects"].get("operations", [])
-                for kind, spec in op.items() if kind != "filter"]
-        query = r.get("query") or {}
-        rels += [x["relationship"] for x in query.get("related", []) + query.get("include", [])]
-        targets |= {f"relationship:{x}" for x in rels}
-        for t in targets:
-            failing.setdefault(t, []).append(f"Test “{r['question']}” fails: {r['failures'][0]}")
-    return {"failing": failing}
+    """What is currently failing, per element reference, from structural validation and kept check results;
+    `checks` counts the checks with no result yet (`checking.health`). Runs no checks."""
+    return checking.health(store.get_model(cs))
 
 
 @app.get("/api/schema")
@@ -312,8 +294,7 @@ def review_cs(cs_id: str, full: bool = True):
     out["yaml_diff"] = [{"kind": k, "id": i, "diff": _yaml_diff(published, draft, k, i),
                          "before": _text(published, k, i), "after": _text(draft, k, i)} for k, i in touched]
     if cs["status"] == "open":
-        out["validation"] = validate(draft)
-        out["impact"] = impact(published, draft)
+        out.update(checking.review(published, draft))
     return out
 
 
@@ -545,14 +526,14 @@ def publish(cs_id: str, body: PublishIn, user=Depends(current_user)):
         raise store.PermissionDenied("Only a reviewer can publish in this prototype")
     published = store.published_model()
     draft, _ = store.draft_model(cs_id)
-    errors = [i for i in validate(draft) if i["level"] == "error"]
-    failing = [r for r in impact(published, draft) if r["after"] and not r["after"]["passed"]]
+    found = checking.gate(published, draft)
     requested = [r for r in store.get_change_set(cs_id)["reviews"] if r["decision"] == "request_changes"]
-    if (errors or failing or requested) and not body.waiver:
+    if (found["errors"] or found["failing_examples"] or found["pending_checks"] or requested) and not body.waiver:
         return JSONResponse(status_code=400, content={
-            "detail": "Validation errors, failing verified examples or requested changes; fix them or publish "
+            "detail": "Validation errors, failing verified examples, checks that did not finish within "
+                      "CATALOG_CHECK_BUDGET_S or requested changes; fix them, run the checks again, or publish "
                       "with a waiver reason.",
-            "errors": errors, "failing_examples": failing, "changes_requested": requested})
+            **found, "changes_requested": requested})
     version = store.publish_change_set(cs_id, user["name"], body.waiver)
     store.sync_corrections_on_publish(cs_id)
     return {"version": version}
@@ -577,8 +558,28 @@ def revert(version: int, user=Depends(editor)):
 
 
 @app.get("/api/validate")
-def validate_model(cs: str | None = None):
-    return validate(store.get_model(cs))
+def validate_model(cs: str | None = None, ref: str | None = None):
+    """Structural issues and kept data check results, for the model or about the element `ref`
+    (`checking.validation`)."""
+    return checking.validation(store.get_model(cs), ref)
+
+
+class ChecksIn(BaseModel):
+    cs_id: str | None = None
+    ref: str | None = None
+    domain: str | None = None
+    affected: bool = False  # only the checks the change set `cs_id` affects
+
+
+@app.post("/api/checks/run")
+def run_checks(body: ChecksIn, request: Request):
+    """Run the data checks and tests of the model, of one element, or those a change set affects, again within
+    CATALOG_CHECK_BUDGET_S, streaming each as a progress step when asked."""
+    model = store.get_model(body.cs_id)
+    if body.affected and body.cs_id:
+        published = store.published_model()
+        return streaming.respond(request, lambda: checking.run_affected(published, model))
+    return streaming.respond(request, lambda: checking.run(model, body.ref, body.domain))
 
 
 # ---------------------------------------------------------------- certification and memory
@@ -1101,9 +1102,28 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
     return streaming.respond(request, answer)
 
 
-@app.get("/api/examples/run")
-def examples_run(cs: str | None = None, domain: str | None = None):
-    return run_examples(store.get_model(cs), domain)
+@app.get("/api/examples")
+def examples(cs: str | None = None, domain: str | None = None, dataset: str | None = None):
+    """The kept result of each test, in a domain or reading a dataset; runs nothing (`checking.tests`)."""
+    return checking.tests(store.get_model(cs), domain, dataset)
+
+
+class ExamplesRunIn(BaseModel):
+    cs_id: str | None = None
+    domain: str | None = None
+    dataset: str | None = None
+
+
+@app.post("/api/examples/run")
+def examples_run(body: ExamplesRunIn, request: Request):
+    """Run the tests of a domain, or those reading a dataset, again within CATALOG_CHECK_BUDGET_S."""
+    model = store.get_model(body.cs_id)
+    ref = model.ref(body.dataset) if body.dataset else None
+
+    def work():
+        checking.run(model, ref, body.domain, kinds=("test",))
+        return checking.tests(model, body.domain, body.dataset)
+    return streaming.respond(request, work)
 
 
 class ExampleIn(BaseModel):

@@ -367,6 +367,54 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
   );
 }
 
+/** How many checks have a kept result, and when they last ran: the `checks` of /api/health, /api/validate and a
+ * change set review. Pages never run a whole model's checks themselves; `children` holds the button that does. */
+export function ChecksSummary({ checks, children }: { checks: any; children?: ReactNode }) {
+  if (!checks) return null;
+  const n = (v: number) => v.toLocaleString();
+  return (
+    <div className="checks-summary small">
+      <Badge kind={checks.pending ? "pending" : "ok"}>
+        {checks.pending ? `${n(checks.pending)} of ${n(checks.total)} checks not run` : `${n(checks.total)} checks run`}
+      </Badge>
+      {checks.newest && <span className="muted">last run {checks.newest.slice(0, 16).replace("T", " ")} UTC</span>}
+      {children}
+    </div>
+  );
+}
+
+/** Runs checks on request, showing the one running, then refreshes the page. `path` is /api/checks/run or
+ * /api/examples/run; checks that do not fit in CATALOG_CHECK_BUDGET_S stay pending until the next run. */
+export function RunChecks({ path = "/api/checks/run", body, label = "Run checks" }: { path?: string; body: any; label?: string }) {
+  const { toast, refreshAll } = useApp();
+  const [running, setRunning] = useState<string | null>(null);
+  const run = async () => {
+    setRunning("Starting…");
+    try {
+      const result = await api.stream(path, body, {
+        onEvent: e => { if (e.type === "step" && e.state === "start") setRunning(e.label); },
+      });
+      const left = Array.isArray(result?.pending) ? result.pending.length : 0;
+      if (left) toast(`${left.toLocaleString()} checks did not fit in the time allowed; run again to continue`, "err");
+      refreshAll();
+    } catch (e: any) {
+      toast(e.message, "err");
+    } finally {
+      setRunning(null);
+    }
+  };
+  return running ? <span className="muted" role="status">{running}…</span> : <Button size="small" onClick={run}>{label}</Button>;
+}
+
+/** The issues of a /api/validate answer, saying when checks that have not run could still find some. */
+export function CheckedIssues({ validation, issues = validation?.issues }: { validation: any; issues?: any[] }) {
+  if (!validation) return null;
+  if (!issues?.length && validation.checks?.pending) {
+    return <div className="muted small">No issues found so far. Data checks that have not run may still find some.</div>;
+  }
+  return <Issues issues={issues || []} />;
+}
+
 export function Issues({ issues }: { issues: any[] }) {
   const { model } = useApp();
   if (!issues?.length) return <div className="muted">No issues.</div>;

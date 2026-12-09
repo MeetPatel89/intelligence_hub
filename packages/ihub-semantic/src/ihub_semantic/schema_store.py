@@ -7,6 +7,9 @@ reflects only what changed. Each reflected batch is written at once, so a discov
 where it was and a restarted server reads the file instead of reflecting the source again.
 
 Lists returned by `tables` are shared between callers: treat them as read-only. `get` returns a copy.
+
+The file also keeps the results of data checks and tests (`ihub_semantic.checks`), keyed by a digest of what each
+one read, since they describe this source's data. Results older than `RESULT_DAYS` are dropped.
 """
 
 from __future__ import annotations
@@ -27,6 +30,14 @@ CREATE TABLE IF NOT EXISTS objects (
  body TEXT NOT NULL, extra TEXT NOT NULL, PRIMARY KEY (source, key));
 CREATE TABLE IF NOT EXISTS state (source TEXT PRIMARY KEY, body TEXT NOT NULL);
 """
+# Added beside the layout above without changing VERSION, so an existing snapshot is kept.
+RESULTS = """
+CREATE TABLE IF NOT EXISTS results (
+ source TEXT NOT NULL, key TEXT NOT NULL, ref TEXT NOT NULL, body TEXT NOT NULL, checked_at TEXT NOT NULL,
+ PRIMARY KEY (source, key));
+"""
+RESULT_DAYS = 30
+RESULT_BATCH = 400  # keys looked up in one statement, under the 500-parameter rule
 
 
 @dataclass
@@ -69,6 +80,7 @@ class Snapshot:
         self._db: sqlite3.Connection | None = None
         self._tables: tuple[int, list[dict]] | None = None
         self._counts: tuple[int, dict] | None = None
+        self._results: dict[str, dict] = {}  # when kept in memory only
         if path is not None and path.exists():
             with self._conn() as c:
                 if c.execute("PRAGMA user_version").fetchone()[0] != VERSION:
@@ -96,6 +108,7 @@ class Snapshot:
                     conn.execute("PRAGMA journal_mode=WAL")
                     conn.executescript("DROP TABLE IF EXISTS objects; DROP TABLE IF EXISTS state;" if version else "")
                     conn.executescript(SCHEMA + f"PRAGMA user_version={VERSION};")
+                conn.executescript(RESULTS)
                 self._db = conn
             with self._db:
                 yield self._db
@@ -191,6 +204,48 @@ class Snapshot:
         if self.path is not None:
             with self._conn() as c:
                 c.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (self.source, body))
+
+
+    # ------------------------------------------------------------ check results
+
+    def results(self, keys) -> dict[str, dict]:
+        """Saved results by key, each with its `checked_at`; keys without one are left out."""
+        wanted = sorted(set(keys))
+        if self.path is None:
+            with self._lock:
+                return {k: self._results[k] for k in wanted if k in self._results}
+        found = {}
+        with self._conn() as c:
+            for i in range(0, len(wanted), RESULT_BATCH):
+                chunk = wanted[i:i + RESULT_BATCH]
+                marks = ", ".join("?" for _ in chunk)
+                for key, body, checked_at in c.execute(
+                        f"SELECT key, body, checked_at FROM results WHERE source = ? AND key IN ({marks})",
+                        (self.source, *chunk)):
+                    found[key] = {**json.loads(body), "checked_at": checked_at}
+        return found
+
+    def put_result(self, key: str, ref: str, body: dict) -> dict:
+        """Save one result, replacing any under the same key, and return it with its `checked_at`."""
+        checked_at = now()
+        if self.path is None:
+            with self._lock:
+                self._results[key] = {**body, "checked_at": checked_at}
+            return self._results[key]
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - RESULT_DAYS * 86_400))
+        with self._conn() as c:
+            c.execute("INSERT OR REPLACE INTO results VALUES (?, ?, ?, ?, ?)",
+                      (self.source, key, ref, json.dumps(body, default=str), checked_at))
+            c.execute("DELETE FROM results WHERE source = ? AND checked_at < ?", (self.source, cutoff))
+        return {**body, "checked_at": checked_at}
+
+    def clear_results(self) -> None:
+        """Forget every kept result, as when the source's data is loaded again."""
+        with self._lock:
+            self._results.clear()
+        if self.path is not None:
+            with self._conn() as c:
+                c.execute("DELETE FROM results WHERE source = ?", (self.source,))
 
 
 def now() -> str:

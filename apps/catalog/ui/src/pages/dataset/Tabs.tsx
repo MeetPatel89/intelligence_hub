@@ -3,7 +3,7 @@ import { Badge, Button, Card, EmptyState, Link, ListRow, LoadState, Tabs } from 
 import { CodeEditor } from "../../ui/CodeEditor";
 import { api, qs } from "../../api";
 import { useApp, useLoad } from "../../state";
-import { CertBadges, Issues } from "../../components";
+import { CertBadges, CheckedIssues, ChecksSummary, RunChecks } from "../../components";
 import { ObjectCode } from "../../ObjectPanel";
 import { RelationshipDialog, relationshipSentence } from "../../RelationshipDialog";
 import { relationshipsOf } from "../../model";
@@ -77,22 +77,30 @@ export function Relationships({ ds }: TabProps) {
   );
 }
 
-export function Checks({ ds, kind, issues }: TabProps) {
+export function Checks({ ds, kind, issues, checks }: TabProps) {
   const { csId } = useApp();
-  const [examples, , loading] = useLoad(() => api.get(`/api/examples/run${qs({ cs: csId })}`), [csId, ds.name]);
+  // Kept results of the tests that read this dataset; they run only when asked.
+  const [tests, , loading] = useLoad(() => api.get(`/api/examples${qs({ cs: csId, dataset: ds.name })}`), [csId, ds.name]);
   const ref = `${kind}:${ds.name}`;
   const mine = (issues || []).filter((i: any) => i.element === ref || i.element.startsWith(ref + "/"));
-  const tests = (examples || []).filter((e: any) => !e.query || e.query.dataset === ds.name);
   return (
     <div className="stack">
       <h3>Validation <span className="muted small">{csId ? `draft ${csId}` : "published"}</span></h3>
-      {issues === null ? <LoadState label="Running checks…" /> : mine.length ? <Issues issues={mine} /> : <p className="small ok-text">No issues.</p>}
+      <ChecksSummary checks={checks}><RunChecks body={{ cs_id: csId, ref }} /></ChecksSummary>
+      {issues === null ? <LoadState label="Loading checks…" />
+        : mine.length || checks?.pending ? <CheckedIssues validation={{ checks }} issues={mine} />
+        : <p className="small ok-text">No issues.</p>}
       <h3>Tests</h3>
-      {loading && <LoadState label="Running…" />}
-      {!loading && !tests.length && <p className="small muted">No tests use this dataset.</p>}
-      {tests.length > 0 && <Card as="div" className="flush">{tests.map((e: any) => (
+      {loading && <LoadState label="Loading tests…" />}
+      {!loading && !tests?.length && <p className="small muted">No tests use this dataset.</p>}
+      {tests?.length > 0 && <div className="checks-summary small">
+        <RunChecks path="/api/examples/run" body={{ cs_id: csId, dataset: ds.name }} label="Run tests" />
+      </div>}
+      {tests?.length > 0 && <Card as="div" className="flush">{tests.map((e: any) => (
         <ListRow key={e.id}>
-          <span className="grow"><Badge kind={e.passed ? "ok" : "err"}>{e.passed ? "pass" : "fail"}</Badge> {e.question} <span className="muted small">{e.row_count} rows</span>
+          <span className="grow">
+            {e.pending ? <Badge kind="pending">not run</Badge> : <Badge kind={e.passed ? "ok" : "err"}>{e.passed ? "pass" : "fail"}</Badge>}{" "}
+            {e.question} {!e.pending && <span className="muted small">{e.row_count} rows</span>}
             {e.failures.map((f: string, i: number) => <span key={i} className="small err-text"><br />{f}</span>)}</span>
         </ListRow>
       ))}</Card>}

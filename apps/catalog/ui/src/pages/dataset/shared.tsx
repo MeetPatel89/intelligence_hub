@@ -7,6 +7,8 @@ import { fieldColumn, TIME_TYPES } from "../../model";
 export type TabProps = {
   ds: any; d: any; kind: "dataset"; dirty: boolean;
   set: (patch: any) => void; setD: (draft: any) => void; issues: any[] | null;
+  /** How many of this dataset's checks have a kept result (`checks` of /api/validate). */
+  checks?: any;
   /** Columns of the source table by name, with the type each one reads as. Null while loading. */
   columns: SourceColumns | null;
   /** Open "New dataset of distinct rows" with these fields picked. */

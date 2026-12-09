@@ -75,3 +75,9 @@ DISCOVERY_BUDGET_S = _setting("CATALOG_DISCOVERY_BUDGET_S", 1800.0, 10, 86_400)
 DISCOVERY_REFRESH_S = _setting("CATALOG_DISCOVERY_REFRESH_S", 600.0, 10, 86_400)
 # A data check (key uniqueness, mapped values, relationship cardinality) reads at most this many rows of a dataset.
 CHECK_MAX_ROWS = _setting("CATALOG_CHECK_MAX_ROWS", 1_000_000, 1_000, 100_000_000, int)
+# Running checks on request ("Run checks", "Run tests") or before publishing stops starting new ones after this long;
+# what is left stays pending.
+CHECK_BUDGET_S = _setting("CATALOG_CHECK_BUDGET_S", 120.0, 5, 3_600)
+# A page that shows one element's issues may run that element's data checks itself when they need no more than
+# this many source statements; otherwise they wait for "Run checks". 0 runs none.
+IMPLICIT_CHECKS = _setting("CATALOG_IMPLICIT_CHECKS", 8, 0, 50, int)

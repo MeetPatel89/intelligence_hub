@@ -205,6 +205,18 @@ reads nothing, since the data cannot contradict it.
 | --- | --- | --- |
 | `CATALOG_CHECK_MAX_ROWS` | 1,000,000 | Rows of a dataset one data check reads, 1,000 to 100,000,000 |
 
+Pages do not run checks: health, validation and change set review show the
+results kept for each check under a content key, with a count of the checks that
+have none (see the app guide's "Checks and tests"). Checks run on request and
+before publishing, for what a change set affects, and start none after
+`CATALOG_CHECK_BUDGET_S`. A page about one element may run that element's checks
+while they fit in `CATALOG_IMPLICIT_CHECKS` statements.
+
+| Setting | Default | Bounds |
+| --- | --- | --- |
+| `CATALOG_CHECK_BUDGET_S` | 120 | Time after which a run of checks starts no new one, 5 s to an hour |
+| `CATALOG_IMPLICIT_CHECKS` | 8 | Source statements a page about one element may spend on its checks, 0 to 50 |
+
 The column profile and `technical.key_check` (the Profile button and the
 assistant's key evidence) still read whole tables within
 `CATALOG_QUERY_TIMEOUT_S`; on a very large table they time out instead of
@@ -221,10 +233,10 @@ the item stands.
 | ID | Where | What happens at the reference scale | Check | Status |
 | --- | --- | --- | --- | --- |
 | B-0 | `SqlSource._discover` | Bound every table name into each reflection statement; timed out at 1,198 tables and exceeded the 2,100-parameter limit above about 2,100. Discovery is now bounded, resumable and saved, and `/api/status` reports its progress | `test_scale_source.py`, `test_discovery.py`, `test_scale.py` B-0 | enforced |
-| B-1 | `GET /api/health` | Runs every source-data check and every test on each UI change | `test_scale.py` B-1 | open |
-| B-2 | `GET /api/validate`, Home, dataset editor | Runs whole-model source-data checks on page load and on every edit | `test_scale.py` B-2 | open |
+| B-1 | `GET /api/health` | Ran every source-data check and every test on each UI change. Now reads kept results and counts the checks without one; nothing runs | `test_scale.py` B-1, `test_checks_api.py` | enforced |
+| B-2 | `GET /api/validate`, Home, dataset editor | Ran whole-model source-data checks on page load and on every edit. Now structural validation plus kept results; the dataset editor asks about its own dataset, whose checks run while they fit in `CATALOG_IMPLICIT_CHECKS` statements | `test_scale.py` B-2, `test_checks_api.py` | enforced |
 | B-3 | `validation.validate_data`, `technical.match_stats` | Serial full scans per dataset, field and relationship, and a correlated subquery per relationship. Every data check now reads a bounded prefix and says when it stopped there, and match statistics join a grouped derived table. The column profile and key check still read whole tables within the query time limit | `test_scale.py` B-3, `test_checks.py` | enforced |
-| B-4 | Change set review and publish | Re-validates and re-runs every test on each view | `test_scale.py` B-4 | open |
+| B-4 | Change set review and publish | Re-validated and re-ran every test on each view. Review shows kept results and the affected checks still pending; publish runs only the affected checks, within `CATALOG_CHECK_BUDGET_S`, and blocks on unfinished ones unless waived. A test's key does not cover how the rest of its domain routes its question; running the checks again on request catches that | `test_scale.py` B-4, `test_checks_api.py` | enforced |
 | B-5 | `GET /api/technical/tables`, Technical page | Returned and rendered every table with every column in one response. Now a page of at most 200 tables (50 by default) searched by table and column name on the server, with row counts for that page only; columns and keys load for the selected table. While the first read runs the page lists the tables read so far with the progress | `test_scale.py` B-5, `test_technical_tables.py` | enforced |
 | B-6 | Table publish and extraction | Reflected every foreign key, unique key and index of the schema; foreign keys now come from the snapshot | `test_scale_source.py`, `test_scale.py` B-6 | enforced |
 | B-7 | Assistant `list_source_tables`, `describe_table` | Enumerates the whole schema by paging, beyond the run's tool budget | `test_scale.py` B-7 | open |

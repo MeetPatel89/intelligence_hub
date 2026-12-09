@@ -3,7 +3,7 @@ import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { api, qs } from "../api";
 import { useApp, useLoad } from "../state";
-import { AnswerForm, Issues, ROLE_LABEL, refLabel } from "../components";
+import { AnswerForm, CheckedIssues, ChecksSummary, ROLE_LABEL, RunChecks, refLabel } from "../components";
 import { SET_ASIDE } from "./ChangeSets";
 
 import { DomainUsage } from "../usage";
@@ -37,7 +37,7 @@ export function Home() {
   const [changeSets] = useLoad(() => api.get("/api/changesets"), []);
   const [corrections, reloadC] = useLoad(() => api.get("/api/corrections"), []);
   const [validation] = useLoad(() => api.get("/api/validate"), []);
-  const [examples] = useLoad(() => api.get(`/api/examples/run${qs({ domain })}`), [domain]);
+  const [examples] = useLoad(() => api.get(`/api/examples${qs({ domain })}`), [domain]);
   const [assistantMetrics] = useLoad(() => user.role === "viewer" ? Promise.resolve(null)
     : api.get(`/api/assistant/metrics${qs({ domain })}`), [domain, user.role]);
   // Design 7.4: the reporter is told when their report was fixed, and by which version.
@@ -123,9 +123,15 @@ export function Home() {
         <Card>
           <h3>Verified examples (published, {model.elements.domain[domain]?.label})</h3>
           {examples?.length === 0 && <div className="muted">No verified examples in this domain yet. Save one from Verify.</div>}
+          {examples?.length > 0 && <div className="checks-summary small">
+            <RunChecks path="/api/examples/run" body={{ domain }} label="Run tests" />
+          </div>}
           {(examples || []).map((e: any) => (
             <ListRow key={e.id}>
-              <Badge kind={e.passed ? "ok" : "err"}>{e.passed ? "pass" : "fail"}</Badge> {e.question} <span className="muted small">{e.row_count} rows</span>
+              <span className="grow">
+                {e.pending ? <Badge kind="pending">not run</Badge> : <Badge kind={e.passed ? "ok" : "err"}>{e.passed ? "pass" : "fail"}</Badge>}{" "}
+                {e.question} {!e.pending && <span className="muted small">{e.row_count} rows</span>}
+              </span>
             </ListRow>
           ))}
         </Card>
@@ -134,7 +140,8 @@ export function Home() {
       <div className="stack">
         <Card>
           <h3>Published model checks</h3>
-          <Issues issues={validation || []} />
+          <ChecksSummary checks={validation?.checks}><RunChecks body={{}} /></ChecksSummary>
+          <CheckedIssues validation={validation} />
         </Card>
         {user.role !== "viewer" && <DomainUsage domain={domain} />}
         {user.role !== "viewer" && assistantMetrics && <Card>

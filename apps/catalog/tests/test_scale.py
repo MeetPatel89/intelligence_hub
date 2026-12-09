@@ -29,11 +29,11 @@ PAGE_ITEMS, PAGE_BYTES = 200, 256 * 1024
 # ID), or None once the violation is fixed and the check must pass. Never delete a fixed check.
 CHECKS = {
     "B-0 discovery status": None,
-    "B-1 health": "health runs every source check and test",
-    "B-2 validate": "validation checks the whole model against source data",
+    "B-1 health": None,
+    "B-2 validate": None,
     "B-3 data checks": None,
-    "B-4 review": "reviewing a change set re-runs every check and test",
-    "B-4 publish": "publishing re-runs every check and test",
+    "B-4 review": None,
+    "B-4 publish": None,
     "B-5 technical tables": None,
     "B-6 publish table": None,
     "B-7 assistant tables": "the assistant pages through the whole schema",

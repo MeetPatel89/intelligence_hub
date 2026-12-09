@@ -254,13 +254,12 @@ def impact(published: Model, draft: Model) -> list[dict]:
         ex_p = published.get("test", eid) or ex_d
         before = run_example(ex_p, published) if ex_p else None
         after = run_example(ex_d, draft) if ex_d else None
-        changed = (
-            before is None or after is None
-            or before.get("row_count") != after.get("row_count")
-            or before.get("keys") != after.get("keys")
-            or before.get("passed") != after.get("passed")
-            or before.get("query") != after.get("query")
-        )
         out.append({"id": eid, "question": (ex_d or ex_p)["question"], "before": before, "after": after,
-                    "changed": changed, "new": eid not in {e["name"] for e in published.all("test")}})
+                    "changed": changed(before, after), "new": eid not in {e["name"] for e in published.all("test")}})
     return out
+
+
+def changed(before: dict | None, after: dict | None) -> bool:
+    """Whether a test's result differs between two runs: its rows, keys, verdict or query."""
+    return (before is None or after is None
+            or any(before.get(k) != after.get(k) for k in ("row_count", "keys", "passed", "query")))

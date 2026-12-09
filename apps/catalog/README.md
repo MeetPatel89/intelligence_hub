@@ -212,6 +212,34 @@ published deletions from `GET /api/deleted` with **Restore**, which calls `POST
 /api/restore {cs_id, kind, element_id}` to propose the object as it was just
 before, with what was deleted with it.
 
+### Checks and tests
+
+Pages never run the whole model's data checks or tests. `GET /api/health`,
+`GET /api/validate` and `GET /api/changesets/{id}` return structural validation
+with the results kept for each data check and test, and a `checks` summary:
+`total`, `pending` (checks with no result yet, the first 50 named in
+`pending_refs`), and when the `oldest` and `newest` results were checked. A
+result is kept under a digest of the definitions it read and of the saved
+fingerprints of the tables behind them, so it is reused until one of those
+changes, and it describes the data when it ran. `GET /api/validate` answers
+`{issues, checks}`; with `ref=dataset:name` it covers that element and runs its
+uncached data checks while they fit in `CATALOG_IMPLICIT_CHECKS` source statements
+(8), the element's own first. `GET /api/examples?cs=&domain=&dataset=` returns
+the kept result of each test, `pending` when there is none.
+
+**Run checks** (`POST /api/checks/run {cs_id, ref, domain}`) and **Run tests**
+(`POST /api/examples/run {cs_id, domain, dataset}`) run checks again on request,
+streaming each as a progress step when asked for `text/event-stream`. They run
+checks with no result first, then refresh the oldest, and start none after
+`CATALOG_CHECK_BUDGET_S` (120 s); what is left stays pending until the next run.
+On a change set, `{cs_id, affected: true}` runs only the checks the change
+affects. Change set review lists those as `checks.required` and the ones still
+without a result as `checks.required_pending`; an impact row whose result is not
+kept is `pending`. Publishing runs the affected checks first within the same
+budget. Errors, failing tests, or checks left unfinished (`pending_checks`)
+return 400 unless the reviewer gives a waiver. `POST /api/admin/reset` forgets
+kept results along with the demo data.
+
 **Abandon…** on an open change set asks for an optional reason and calls `POST
 /api/changesets/{id}/abandon {reason}`. Abandoned, superseded and cancelled change
 sets are kept but drop out of the lists until **Show abandoned** is ticked.

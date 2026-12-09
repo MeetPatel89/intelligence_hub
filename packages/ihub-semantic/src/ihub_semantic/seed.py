@@ -382,6 +382,8 @@ def _prepare_source(reset_local=False):
 
 def reset() -> None:
     _prepare_source(reset_local=True)
+    if config.PROFILE not in ("blank", "local"):
+        active_source().saved().clear_results()  # They describe the data just loaded again.
     seed_catalog()
 
 

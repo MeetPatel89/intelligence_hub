@@ -6,7 +6,7 @@ import { useDialogs } from "../ui/Dialog";
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useApp, useLoad } from "../state";
-import { ConflictView, Issues, ProposalCard, ROLE_LABEL, refLabel } from "../components";
+import { ChecksSummary, ConflictView, Issues, ProposalCard, ROLE_LABEL, RunChecks, refLabel } from "../components";
 
 /** Change sets set aside (abandoned here, or superseded and cancelled by Knowledge Studio) are kept, but listed only on
  *  request. */
@@ -111,6 +111,7 @@ export function ChangeSetReview({ id }: { id: string }) {
   const errors = (data.validation || []).filter((v: any) => v.level === "error");
   const changed = (data.impact || []).filter((r: any) => r.changed);
   const failing = (data.impact || []).filter((r: any) => r.after && !r.after.passed);
+  const unchecked = (data.checks?.required_pending || []).length > 0;
   // Business view groups proposals by the element they change (design 3.6).
   const groups: [string, any[]][] = [];
   for (const p of data.proposals) {
@@ -195,9 +196,11 @@ export function ChangeSetReview({ id }: { id: string }) {
         <div className="cluster" aria-label="Change set checks">
           {loading ? <LoadState label="Validating…" /> : (
             <>
-              <Badge kind={errors.length ? "err" : "ok"}>{errors.length ? `${errors.length} validation error(s)` : <><Check aria-hidden="true" />validation</>}</Badge>
-              <Badge kind={failing.length ? "err" : "ok"}>{failing.length ? `${failing.length} failing example(s)` : <><Check aria-hidden="true" />verified examples</>}</Badge>
-              <Badge kind={changed.length ? "warn" : "ok"}>{changed.length} example result(s) change</Badge>
+              {/* Until the checks this change affects have run, a clean result is not yet known. */}
+              <Badge kind={errors.length ? "err" : unchecked ? "pending" : "ok"}>{errors.length ? `${errors.length} validation error(s)` : unchecked ? "validation" : <><Check aria-hidden="true" />validation</>}</Badge>
+              <Badge kind={failing.length ? "err" : unchecked ? "pending" : "ok"}>{failing.length ? `${failing.length} failing example(s)` : unchecked ? "verified examples" : <><Check aria-hidden="true" />verified examples</>}</Badge>
+              <Badge kind={changed.length ? "warn" : unchecked ? "pending" : "ok"}>{changed.length} example result(s) change</Badge>
+              {data.checks?.required_pending?.length > 0 && <Badge kind="pending">{data.checks.required_pending.length} affected check(s) not run</Badge>}
               <Badge kind={pending ? "pending" : "ok"}>{pending} pending proposal(s)</Badge>
               {unresolved > 0 && <Badge kind="err">{unresolved} conflict(s) to resolve</Badge>}
               {renames.length > 0 && <Badge kind="warn">{renames.length} probable rename(s)</Badge>}
@@ -235,6 +238,10 @@ export function ChangeSetReview({ id }: { id: string }) {
           {publishErr.errors.length > 0 && <Issues issues={publishErr.errors} />}
           {(publishErr.changes_requested || []).map((r: any) => <div key={r.by}><X className="inline-icon" aria-hidden="true" /> {r.by} requested changes: {r.note || "(no note)"}</div>)}
           {publishErr.failing_examples.map((f: any) => <div key={f.id}><X className="inline-icon" aria-hidden="true" /> {f.question}: {f.after.failures.join("; ")}</div>)}
+          {(publishErr.pending_checks || []).length > 0 && <div>
+            <X className="inline-icon" aria-hidden="true" /> {publishErr.pending_checks.length} affected check(s) did not finish in the time allowed:{" "}
+            {publishErr.pending_checks.slice(0, 10).map((r: string) => refLabel(draftModel, r)).join(", ")}{publishErr.pending_checks.length > 10 && ", …"}
+          </div>}
           <Button size="small" onClick={async () => {
             const waiver = await prompt({ title: "Publish with waiver", label: "Waiver reason (recorded)", multiline: true, action: "Publish" });
             if (waiver) publish(waiver);
@@ -299,6 +306,11 @@ export function ChangeSetReview({ id }: { id: string }) {
           ))}
         </div>
       )}
+      {cs.status === "open" && (tab === "Impact" || tab === "Validation") && (
+        <ChecksSummary checks={data.checks}>
+          {data.checks?.required?.length > 0 && <RunChecks body={{ cs_id: id, affected: true }} label="Run affected checks" />}
+        </ChecksSummary>
+      )}
       {tab === "Impact" && (
         <DataTable dense tall>
           <thead><tr><th>Verified example</th><th>Published</th><th>With this change</th><th /></tr></thead>
@@ -308,7 +320,7 @@ export function ChangeSetReview({ id }: { id: string }) {
                 <td>{r.question}{r.new && <Badge kind="pending">new</Badge>}</td>
                 <td><ImpactCell r={r.before} /></td>
                 <td><ImpactCell r={r.after} /></td>
-                <td>{r.changed ? <Badge kind="warn">changed</Badge> : <span className="muted small">same</span>}</td>
+                <td>{r.pending ? <Badge kind="pending">not run</Badge> : r.changed ? <Badge kind="warn">changed</Badge> : <span className="muted small">same</span>}</td>
               </tr>
             ))}
           </tbody>

@@ -25,7 +25,9 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
   // A draft of another dataset (just navigated away from) never shows on this one.
   const d = edited?.name === ds?.name ? edited : ds;
   const dirty = !!ds && JSON.stringify(d) !== JSON.stringify(ds);
-  const [issues] = useLoad(() => api.get(`/api/validate${qs({ cs: csId })}`), [csId, JSON.stringify(ds)]);
+  // Only this dataset's issues: the server runs its own cheap checks and keeps the rest for "Run checks".
+  const [validation] = useLoad(() => api.get(`/api/validate${qs({ cs: csId, ref: `${kind}:${id}` })}`), [csId, id, JSON.stringify(ds)]);
+  const issues = validation ? validation.issues : null;
 
   useEffect(() => {
     if (focus && ds) document.getElementById("catalog-" + focus)?.focus();
@@ -53,7 +55,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
     Fields: d.fields.length, Relationships: relationshipsOf(model, id).length,
     Values: d.fields.filter((f: any) => f.value_mapping).length, Checks: open.length,
   };
-  const props: TabProps = { ds, d, kind, dirty, issues, columns, openDistinct: setDistinctFields, setD: setDraft,
+  const props: TabProps = { ds, d, kind, dirty, issues, checks: validation?.checks, columns, openDistinct: setDistinctFields, setD: setDraft,
     set: (patch: any) => setDraft((cur: any) => ({ ...cur, ...patch })) };
   const meta = <>
     <span>{d.row_meaning || <i>Row meaning not set</i>}</span>
