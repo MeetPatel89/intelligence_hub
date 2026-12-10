@@ -52,6 +52,7 @@ CHECKS = {
     "D-9 model bytes": None,
     "D-11 validation issues": None,
     "D-12 snapshot memory": None,
+    "D-14 studio contracts": None,
 }
 
 
@@ -246,6 +247,39 @@ def main():
                 infer(item, analysis, metadata, {"infer": True, "scope": None, "documentation": ""}, [], [], {})
             sent = len(fake.requests[0].messages[1].text.encode()) if fake.requests else 0
             return 0 < sent <= 32 * 1024, {"payload_bytes": sent}
+
+        @check("D-14 studio contracts")
+        def _():
+            # The contracts a query over the widest dataset proposes are sent within their limit, every key kept,
+            # with the fields the query reads and the key whole.
+            from ihub_semantic import refs
+            from ihub_semantic.studio import inference
+            from ihub_semantic.studio.modeling import Candidates, lower
+            wide = max(model.datasets(), key=lambda d: len(d["fields"]))
+            table = source.table(wide["source"])
+            columns = [c["name"] for c in table["columns"][-3:]]
+            sql = f"SELECT {', '.join(columns)} FROM \"{table['name']}\""
+            metadata = source.metadata({table["name"]})
+            analysis = inspect_query(sql, "sqlite", source, metadata)
+            candidates = Candidates(model.copy(), wide["domain"])
+            lower(candidates, analysis, sql, "Which rows?", metadata)
+            targets = {r: refs.body_of(candidates.model, r) for r in sorted(candidates.used)}
+            sent = inference.prompt_contracts(targets, analysis)
+            reply = ChatResponse(Message.from_text("assistant", '{"observations": []}'))
+            fake = FakeChatModel([reply])
+            with ai.use(ai.Services(chat=fake)):
+                infer({"questions": ["Which rows?"], "sql": sql}, analysis, metadata,
+                      {"infer": True, "scope": None, "documentation": ""}, [], [], targets)
+            payload = len(fake.requests[0].messages[1].text.encode()) if fake.requests else 0
+            ref = f"dataset:{wide['name']}"
+            told = {f["name"] for f in sent.get(ref, {}).get("fields", [])}
+            whole, size = len(json.dumps(targets)), len(json.dumps(sent, ensure_ascii=False))
+            detail = {"contracts": len(targets), "whole_bytes": whole, "sent_bytes": size, "payload_bytes": payload,
+                      "fields": len(wide["fields"]), "fields_whole": len(told)}
+            reads = {f["name"] for f in wide["fields"] if (f.get("expression") or {}).get("sql") in columns}
+            return (ref in targets and whole > inference.CONTRACT_BYTES >= size and list(sent) == list(targets)
+                    and set(wide["primary_key"]) | reads <= told and len(reads) == 3 and len(told) < 20
+                    and 0 < payload <= 48 * 1024), detail
 
         @check("B-10 search")
         def _():

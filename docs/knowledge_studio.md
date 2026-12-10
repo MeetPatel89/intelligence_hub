@@ -123,6 +123,12 @@ must match the observation schema and cite real AST ordinals and assets.
 Of each table the query reads, the schema sent holds the columns the query names
 and the key and foreign key columns, with the other columns by name, or only
 their count when the tables together pass `inference.METADATA_BYTES` (16 KB).
+The proposed bindings are sent the same way. Every contract keeps its key, which
+is what a reply cites. A dataset holds its key fields, the fields that are
+contracts themselves and the fields over the columns the query names, with the
+other fields by name, or only their count when the contracts together pass
+`inference.CONTRACT_BYTES` (16 KB); past that the largest contracts are
+shortened to their name, label and what they bind.
 Invalid responses produce an inference-failure status. Source data
 rows and expected test results stay outside this prompt. With generation off,
 the workflow produces deterministic findings and human decisions.

@@ -441,6 +441,11 @@ scale without failing; each is tracked by an expected-failure check where one ca
 be written deterministically. The check column names the test that fails while
 the item stands.
 
+Every item below is enforced: the scale checks run with no expected failure. A
+newly found violation is added as a row with status open or backlog and an
+expected-failure check that names it. The limits that remain by design are
+stated at the end of each section above.
+
 | ID | Where | What happens at the reference scale | Check | Status |
 | --- | --- | --- | --- | --- |
 | B-0 | `SqlSource._discover` | Bound every table name into each reflection statement; timed out at 1,198 tables and exceeded the 2,100-parameter limit above about 2,100. Discovery is now bounded, resumable and saved, and `/api/status` reports its progress | `test_scale_source.py`, `test_discovery.py`, `test_scale.py` B-0 | enforced |
@@ -469,4 +474,4 @@ the item stands.
 | D-11 | `/api/validate`, change set review, the publish refusal | Returned every issue of the model. Each now returns a page of at most 500 issues, 100 unless asked, errors first, with the count at each level. Health and validation also recomputed structural validation, 0.45 s on the 500-dataset catalog, on every page load; it is kept until the model's content or the saved schema changes | `test_scale.py` D-11, `test_checks_api.py` | enforced |
 | D-12 | Schema snapshot | Held in memory as saved JSON, again as a parsed list for search and the technical page, and as parsed keys: 136 MB at the reference scale with the search documents. The snapshot is now held once, as the JSON, and a table is parsed when it is read; search and the technical page keep what they derive under the snapshot's revision (71 MB in all). Memory still grows with the schema, 1.9 KB a table | `test_scale.py` D-12 | enforced |
 | D-13 | `technical.profile`, `technical.key_check`, `technical.sample_values` | Read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they timed out instead of answering. Now each reads the first `CATALOG_CHECK_MAX_ROWS` rows and reports `truncated` | `test_scale.py` D-13, `test_checks.py` | enforced |
-| D-14 | Knowledge Studio inference | Candidate contracts go into the prompt as whole definitions, so a 400-field dataset among them is sent with every field | none yet | backlog |
+| D-14 | Knowledge Studio inference | Candidate contracts went into the prompt as whole definitions, so a 400-field dataset among them was sent with every field (82 KB at the reference catalog). `inference.prompt_contracts` now sends a dataset by its key, the fields that are contracts themselves and the fields the query reads, with the others by name or by count, within `CONTRACT_BYTES` (16 KB); every key is kept | `test_scale.py` D-14, `test_studio_modeling.py` | enforced |

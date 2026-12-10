@@ -244,3 +244,42 @@ def test_interpretation_sends_the_columns_a_query_uses_and_the_keys():
     assert len(json.dumps(sent)) <= METADATA_BYTES and sent["foreign_keys"] == wide["foreign_keys"]
     narrow = {**wide, "columns": wide["columns"][:20]}
     assert len(prompt_metadata([narrow], analysis)[0]["other_columns"]) == 18
+
+
+def test_interpretation_sends_each_contract_by_what_the_query_uses_of_it():
+    """D-14: a wide dataset among the candidate contracts costs its key and the fields the query reads."""
+    from types import SimpleNamespace
+    from ihub_semantic.studio.inference import CONTRACT_BYTES, prompt_contracts
+
+    def field(i):
+        return {"name": f"measure_{i:04}", "label": f"Measure {i}", "datatype": "Decimal",
+                "expression": {"sql": f"MEASURE_{i:04}"}, "description": "What it measures, at some length. " * 4}
+    wide = {"name": "facts", "label": "Facts", "source": "FACTS", "row_meaning": "One row per fact",
+            "primary_key": ["id"], "fields": [{"name": "id", "label": "Id", "expression": {"sql": "ID"}}]
+            + [field(i) for i in range(2_000)]}
+    relationship = {"name": "facts_to_days", "label": "Facts to days", "from": "facts", "to": "days",
+                    "from_columns": ["day"], "to_columns": ["day"], "cardinality": "many_to_one"}
+    targets = {"dataset:facts": wide, "dataset:facts/fields/measure_0003": wide["fields"][4],
+               "relationship:facts_to_days": relationship}
+    analysis = SimpleNamespace(scopes=[SimpleNamespace(columns=['f."MEASURE_1999"'])])
+    sent = prompt_contracts(targets, analysis)
+    facts = sent["dataset:facts"]
+    assert list(sent) == list(targets) and len(json.dumps(sent)) <= CONTRACT_BYTES < len(json.dumps(targets))
+    # The key, the field that is a contract itself and the field over the column the query reads are whole.
+    assert facts["fields"] == [wide["fields"][0], wide["fields"][4], wide["fields"][2_000]]
+    assert facts["field_count"] == 2_001 and facts["other_fields_omitted"] == 1_998 and "other_fields" not in facts
+    assert {k: facts[k] for k in ("name", "label", "source", "row_meaning", "primary_key")} == {
+        k: wide[k] for k in ("name", "label", "source", "row_meaning", "primary_key")}
+    assert sent["relationship:facts_to_days"] == relationship and wide["fields"][5]["name"] == "measure_0004"
+    assert len(wide["fields"]) == 2_001  # what was passed in is not changed
+    # A dataset whose contracts fit lists its other fields by name.
+    narrow = {**wide, "fields": wide["fields"][:20]}
+    listed = prompt_contracts({"dataset:facts": narrow}, analysis)["dataset:facts"]
+    assert [f["name"] for f in listed["fields"]] == ["id"] and len(listed["other_fields"]) == 19
+    # Contracts that still pass the limit are shortened, largest first; every key stays a valid target.
+    many = {f"metric:m_{i:03}": {"name": f"m_{i:03}", "label": f"Metric {i}", "dataset": "facts",
+                                 "expression": {"sql": "SUM(x) " * (400 if i < 40 else 1)}} for i in range(60)}
+    short = prompt_contracts(many, analysis)
+    assert list(short) == list(many) and len(json.dumps(short)) <= CONTRACT_BYTES
+    assert short["metric:m_000"] == {"name": "m_000", "label": "Metric 0", "dataset": "facts", "shortened": True}
+    assert short["metric:m_059"] == many["metric:m_059"]
