@@ -165,6 +165,13 @@ the system of record. `upgrade.py` converts `catalog/v1` bundles, and
 `migrate.py` upgrades a stored catalog in place after making a backup.
 `store.require_current()` refuses to start on an older format.
 
+`store.published_model()` and `store.draft_model()` return a parsed model kept
+under revision counters that triggers raise on every write to `elements`,
+`versions` and `proposals`, so repeated reads query and parse nothing and a
+write from another process is seen at once. Each call returns a model of its
+own, built from kept bytes, which the caller may change.
+[Catalog store](../../docs/scale.md#catalog-store)
+
 Format 4 removed the base query kind. `upgrade.retire_base_queries` turns a base
 query over one table into a dataset of the same name (`upgrade.dataset_from_select`).
 Any other becomes a draft verified query that keeps its SQL, and the relationships,

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import copy
 import json
+import marshal
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 
 from . import refs, rename, usage_ledger
-from .db import catalog_conn, catalog_transaction, changed
+from .db import catalog_conn, catalog_transaction, changed, transaction_cache
 from .studio import persistence as studio_store
 from .describe import describe_change, where
 from .diff import apply, diff, get_at, parse_dotted, set_at
@@ -73,6 +76,14 @@ CREATE INDEX IF NOT EXISTS decisions_created ON decisions(created_at DESC);
 CREATE INDEX IF NOT EXISTS assistant_runs_domain ON assistant_runs(domain, created_at);
 """
 
+# Revision counters in `meta`, raised by triggers on every write to the tables a model is built from, by any
+# connection or process. A model read is cached under the counters it was read at (see `published_model`).
+COUNTERS = {"elements_revision": ("elements", "versions"), "proposals_revision": ("proposals",)}
+SCHEMA += "".join(
+    f"CREATE TRIGGER IF NOT EXISTS {table}_{event.lower()}_revision AFTER {event} ON {table} BEGIN "
+    f"UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = '{counter}'; END;\n"
+    for counter, tables in COUNTERS.items() for table in tables for event in ("INSERT", "UPDATE", "DELETE"))
+
 ROLES = ("business_owner", "developer", "reviewer")
 SCHEMA_VERSION = 4  # format of the element bodies stored in this database; migrate.py upgrades older ones
 
@@ -130,6 +141,9 @@ def init() -> None:
             existing = c.execute("SELECT 1 FROM element_history LIMIT 1").fetchone() is not None
             c.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
                       ("1" if existing else str(SCHEMA_VERSION),))
+        # The counters the triggers raise, and an identity that tells this database from one that replaces it.
+        c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('catalog_id', lower(hex(randomblob(8))))")
+        c.executemany("INSERT OR IGNORE INTO meta (key, value) VALUES (?, '0')", [(k,) for k in COUNTERS])
 
 
 def schema_version() -> int:
@@ -184,13 +198,107 @@ def published_version() -> int:
     return row[0] or 0
 
 
+# Models as last read, by the revision counters they were read at. Reading one costs a query and a parse of every
+# body, and most requests ask for the same model several times, so a read at unchanged counters is served from
+# here. An entry holds the parsed model, which only this module reads and never changes or hands out, and its
+# bytes, from which each caller gets a model of its own to change as it likes.
+MODEL_CACHE_SIZE = 8
+_models: dict[tuple, dict] = {}
+_models_lock = threading.Lock()
+
+
+def _revisions(c) -> tuple[str, int, int] | None:
+    """(catalog identity, elements revision, proposals revision) as this connection sees them, or None for a
+    database `init` has not prepared."""
+    found = dict(c.execute("SELECT key, value FROM meta WHERE key IN ('catalog_id', 'elements_revision', "
+                           "'proposals_revision')").fetchall())
+    if len(found) < 3:
+        return None
+    return found["catalog_id"], int(found["elements_revision"]), int(found["proposals_revision"])
+
+
+def _slot(key: tuple) -> tuple:
+    """What a key is a reading of, without the counters: the published model, or one change set's draft."""
+    return (key[0], *key[4:]) if key[0] == "draft" else (key[0],)
+
+
+def _cached(key: tuple | None) -> dict | None:
+    """The entry kept for `key`: from this transaction's own cache first, then from committed reads."""
+    if key is None:
+        return None
+    held = (transaction_cache() or {}).get(_slot(key))
+    if held is not None and held[0] == key:
+        return held[1]
+    with _models_lock:
+        entry = _models.pop(key, None)
+        if entry is not None:
+            _models[key] = entry  # most recently used last
+    return entry
+
+
+def _keep(key: tuple | None, value: dict) -> dict:
+    """Remember `value` for `key`. Inside a transaction it stays with the transaction, which keeps one reading
+    of each model: its counters may be rolled back and reached again by a different change."""
+    entry = {"value": value, "bytes": None}
+    if key is None:
+        return entry
+    local = transaction_cache()
+    if local is not None:
+        local[_slot(key)] = (key, entry)
+        return entry
+    with _models_lock:
+        _models[key] = entry
+        while len(_models) > MODEL_CACHE_SIZE:
+            _models.pop(next(iter(_models)))
+    return entry
+
+
+def _own(entry: dict) -> dict:
+    """A copy of an entry's model that belongs to the caller. Unmarshalling kept bytes costs a fifth of a deep
+    copy, and the bytes cannot be changed by anyone."""
+    if entry["bytes"] is None:
+        try:
+            entry["bytes"] = marshal.dumps(entry["value"])
+        except ValueError:  # a value JSON would not have produced
+            return copy.deepcopy(entry["value"])
+    return marshal.loads(entry["bytes"])
+
+
+def _one_snapshot(c) -> None:
+    """Make the statements that follow on this connection read one committed state, so the counters a model is
+    kept under are the ones its rows were read at. Inside `catalog_transaction` that already holds."""
+    if not c.in_transaction:
+        c.execute("BEGIN")
+
+
+def _published(c, found: tuple | None) -> dict:
+    """The entry of the published model as `c` sees it. Its value is shared: read it, never change it."""
+    key = ("published", found[0], found[1]) if found else None
+    entry = _cached(key)
+    if entry is None:
+        elements: dict[str, dict[str, dict]] = {}
+        for r in c.execute("SELECT kind, id, body FROM elements"):
+            elements.setdefault(r["kind"], {})[r["id"]] = json.loads(r["body"])
+        version = c.execute("SELECT MAX(version) FROM versions").fetchone()[0] or 0
+        entry = _keep(key, {"elements": elements, "version": version})
+    return entry
+
+
 def published_model() -> Model:
     with catalog_conn() as c:
-        rows = c.execute("SELECT kind, id, body FROM elements").fetchall()
-    m = Model(version=published_version())
-    for r in rows:
-        m.put(r["kind"], r["id"], json.loads(r["body"]))
-    return m
+        _one_snapshot(c)
+        entry = _published(c, _revisions(c))
+    kept = _own(entry)
+    return Model(kept["elements"], kept["version"])
+
+
+def _published_view() -> Model:
+    """The published model over shared bodies, for this module's own reads. Nothing reached through it may be
+    changed or returned to a caller."""
+    with catalog_conn() as c:
+        _one_snapshot(c)
+        kept = _published(c, _revisions(c))["value"]
+    return Model(kept["elements"], kept["version"])
 
 
 def element_revisions() -> dict[tuple[str, str], int]:
@@ -335,22 +443,60 @@ def _proposal_rows(cs_id: str) -> list[dict]:
 def draft_model(cs_id: str | None, until: str | None = None) -> tuple[Model, list[dict]]:
     """Published model with every live proposal of the change set applied in order (optionally only those
     before proposal `until`). Rejected proposals and unresolved conflicts are not part of the draft."""
-    m = published_model()
     if not cs_id:
-        return m, []
-    conflicts = []
-    for p in _proposal_rows(cs_id):
-        if p["id"] == until:
-            break
-        if p["status"] in ("rejected", "conflict"):
-            continue
-        current = m.get(p["kind"], p["element_id"])
-        new, conf = apply(current, p["changes"])
-        if conf:
-            conflicts.append({"proposal": p["id"], "conflicts": conf})
-        m.put(p["kind"], p["element_id"], new)
-    m.version = None
-    return m, conflicts
+        return published_model(), []
+    kept = _own(_draft(cs_id, until)[0])
+    return Model(kept["elements"], None), kept["conflicts"]
+
+
+def _draft(cs_id: str, until: str | None = None) -> tuple[dict, tuple | None]:
+    """The entry of a change set's draft (its elements and replay conflicts) and the key it was read at. Its
+    value is shared: read it, never change it."""
+    with catalog_conn() as c:
+        _one_snapshot(c)
+        found = _revisions(c)
+        key = ("draft", *found, cs_id, until) if found else None
+        entry = _cached(key)
+        if entry is None:
+            m = Model(_published(c, found)["value"]["elements"])  # its own index over the shared bodies
+            conflicts = []
+            # Only what replaying needs: a proposal's before and after bodies stay in the database.
+            for p in c.execute("SELECT id, status, kind, element_id, changes FROM proposals "
+                               "WHERE change_set_id = ? ORDER BY seq", (cs_id,)):
+                if p["id"] == until:
+                    break
+                if p["status"] in ("rejected", "conflict"):
+                    continue
+                new, conf = apply(m.get(p["kind"], p["element_id"]), _uj(p["changes"]))
+                if conf:
+                    conflicts.append({"proposal": p["id"], "conflicts": conf})
+                m.put(p["kind"], p["element_id"], new)
+            entry = _keep(key, {"elements": m.elements, "conflicts": conflicts})
+    return entry, key
+
+
+def _extend_draft(cs_id: str, entry: dict, key: tuple | None, inserted: int, kind: str, element_id: str,
+                  changes: list[dict] | None) -> None:
+    """Keep the draft that follows `before` once this caller has added `inserted` proposals to it, so the next
+    read does not replay the change set again: a bulk of N proposals then costs N steps, not N squared. Only when
+    the counters show nothing but those inserts happened since `before` was read."""
+    if key is None or not inserted:
+        return
+    with catalog_conn() as c:
+        found = _revisions(c)
+    if not found or found[:2] != key[1:3] or found[2] != key[3] + inserted:
+        return
+    before = entry["value"]
+    elements = {k: dict(v) for k, v in before["elements"].items()}
+    if changes:  # the step a replay of the change set would take for this proposal, so both give the same draft
+        body, conflicts = apply(elements.get(kind, {}).get(element_id), changes)
+        if conflicts:
+            return
+        if body is None:
+            elements.get(kind, {}).pop(element_id, None)
+        else:
+            elements.setdefault(kind, {})[element_id] = body
+    _keep(("draft", *found, cs_id, None), {"elements": elements, "conflicts": before["conflicts"]})
 
 
 def get_model(cs_id: str | None) -> Model:
@@ -430,14 +576,14 @@ def merge_proposal(
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")
-    draft, _ = draft_model(cs_id)
-    current = draft.get(kind, element_id)
+    state, state_key = _draft(cs_id)
+    current = state["value"]["elements"].get(kind, {}).get(element_id)  # shared: read only, as diff and apply do
     if changes is None:
         changes = diff(base if use_base else current, after)
     new_after, conflicts = apply(current, changes)
     if conflicts and not allow_conflicts:
-        raise ConflictError([cf | {"where": where(kind, current or after, cf["path"])}
-                             | _who_changed(cs_id, kind, element_id, cf["path"]) for cf in conflicts])
+        raise ConflictError(copy.deepcopy([cf | {"where": where(kind, current or after, cf["path"])}
+                                           | _who_changed(cs_id, kind, element_id, cf["path"]) for cf in conflicts]))
     if new_after is not None:
         new_after = normalize(kind, new_after)
     clean = diff(current, new_after)
@@ -459,6 +605,8 @@ def merge_proposal(
             status="conflict", **common,
             conflict={"path": cf["path"], "base": cf["before"], "theirs": cf["after"], "current": cf["current"],
                       "base_version": cs["base_version"], "resolvable": resolvable}))
+    _extend_draft(cs_id, state, state_key, bool(proposal) + len(conflict_proposals), kind, element_id,
+                  clean if proposal else None)
     return proposal, conflict_proposals
 
 
@@ -832,9 +980,14 @@ def certification_status(model: Model) -> dict[str, dict]:
                 aspects[a] = None
         state = "stale" if stale else "certified" if all(aspects.values()) else "uncertified"
         out[ref] = {"aspects": aspects, "state": state}
+    parts_of: dict[str, list[dict]] = {}
+    for ref, status in out.items():  # one pass, not one scan of every reference per dataset
+        base, nested, _ = ref.partition("/")
+        if nested:
+            parts_of.setdefault(base, []).append(status)
     for ds in model.datasets():
         base = model.ref(ds["name"])
-        parts = [out[r] for r in out if r.startswith(base + "/")]
+        parts = parts_of.get(base, [])
         out[base]["parts"] = {"total": len(parts),
                               "certified": sum(p["state"] == "certified" for p in parts),
                               "stale": sum(p["state"] == "stale" for p in parts)}
@@ -1033,7 +1186,7 @@ def _snapshot(model: Model, element: str) -> str | None:
 
 def add_decision(element: str, type: str, text: str, ref: str | None = None, author: str = "system") -> None:
     """Decisions remember what the element looked like, so readers can tell when one may be out of date."""
-    snap = _snapshot(published_model(), element)
+    snap = _snapshot(_published_view(), element)
     with catalog_conn() as c:
         c.execute("INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?)",
                   (new_id("D"), element, type, text, ref, author, now(), snap))
@@ -1051,7 +1204,7 @@ def list_decisions(element_prefix: str | None = None, limit: int = 50) -> list[d
         else:
             rows = c.execute("SELECT * FROM decisions ORDER BY created_at DESC, rowid DESC LIMIT ?",
                              (limit,)).fetchall()
-    model = published_model()
+    model = _published_view()
     out = []
     for r in rows:
         d = dict(r)

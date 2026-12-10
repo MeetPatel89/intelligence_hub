@@ -11,6 +11,7 @@ from .sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, QueryRejected as Query
 
 _transaction = ContextVar[sqlite3.Connection | None]("catalog_transaction", default=None)
 _queued = ContextVar[list | None]("catalog_changes", default=None)
+_scratch = ContextVar[dict | None]("catalog_transaction_cache", default=None)
 _listeners: list[Callable[[dict], None]] = []
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,12 @@ def changed(**event) -> None:
             logger.exception("Catalog change listener failed")
 
 
+def transaction_cache() -> dict | None:
+    """A dict that lives as long as the current `catalog_transaction`, or None outside one. What a transaction
+    derives from its own uncommitted writes is kept here, so it never reaches readers of committed state."""
+    return _scratch.get()
+
+
 @contextmanager
 def catalog_conn():
     if (conn := _transaction.get()) is not None:
@@ -61,6 +68,7 @@ def catalog_transaction():
         return
     queued: list[dict] = []
     pending = _queued.set(queued)
+    scratch = _scratch.set({})
     try:
         with catalog_conn() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -71,6 +79,7 @@ def catalog_transaction():
                 _transaction.reset(token)
     finally:
         _queued.reset(pending)
+        _scratch.reset(scratch)
     for event in queued:  # Committed: a failed transaction reports nothing.
         changed(**event)
 

@@ -45,6 +45,7 @@ CHECKS = {
     "D-5 table card": "wide tables' cards are cut before embedding",
     "D-6 planner context": "the planner context is cut without saying what was dropped",
     "D-7 catalog indexes": None,
+    "D-8 model reads": None,
     "D-9 model bytes": "the whole model is returned in one response",
 }
 
@@ -289,6 +290,27 @@ def main():
                          for k, q in queries.items()}
             scans = [k for k, p in plans.items() if p.startswith("SCAN")]
             return not scans, {"scans": scans}
+
+        @check("D-8 model reads", limit=None)
+        def _():
+            draft = store.create_change_set("Scale bulk", "j.doe")["id"]
+            store.get_model(draft)
+            parsed, real = [], json.loads
+            json.loads = lambda *a, **k: parsed.append(1) or real(*a, **k)
+            try:
+                for _ in range(5):
+                    store.published_model(), store.get_model(draft)
+                reads = len(parsed)
+                with db.catalog_transaction():
+                    for ds in model.datasets(sf.DOMAIN)[:50]:
+                        store.add_proposal(draft, "dataset", ds["name"], after={**ds, "label": ds["label"] + " (bulk)"},
+                                           author="j.doe")
+                    store.get_model(draft)
+            finally:
+                json.loads = real
+            store.abandon_change_set(draft, "j.doe", "developer")
+            # Repeat reads parse nothing, and 50 proposals parse a few values each, not the change set each time.
+            return reads == 0 and len(parsed) - reads <= 50 * 12, {"reads": reads, "bulk": len(parsed) - reads}
 
         @check("D-9 model bytes", limit=None)
         def _():

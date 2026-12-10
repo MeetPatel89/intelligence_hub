@@ -233,6 +233,34 @@ event. Every lookup by something other than a primary key has an index
 lookup shape and fails on a table scan or on a sort of a whole index. `store.init`
 adds the indexes to an existing database, so no migration is needed.
 
+A model is read and parsed once per change, not once per call. Triggers on `elements`,
+`versions` and `proposals` raise two revision counters in `meta` on every write,
+whichever connection or process makes it. `store.published_model` and
+`store.draft_model` read the counters and their rows in one snapshot and keep
+the result under those counters, so a read at unchanged counters queries and
+parses nothing and a write by another process is seen on the next read. There is no
+time-based expiry, and nothing to clear by hand. Inside `catalog_transaction` a
+model is kept only for that transaction, since its counters can be rolled back.
+A replaced `catalog.db` has a new identity (`catalog_id`); restart the server
+after restoring a backup over a running one, because a backup carries the
+identity and counters it was taken at.
+
+Adding a proposal extends the kept draft by that proposal when the counters show
+nothing else happened, so a bulk of N proposals in one transaction replays the
+change set once, not N times.
+
+Every caller still gets a model of its own, which it may change freely. The
+store keeps each model as bytes, which nothing can alter, and builds the caller's
+copy from them; that costs about a fifth of a deep copy. The parsed form it also
+keeps is read only by the store itself (three-way merges, decision snapshots)
+and is never handed out. A kept model is therefore never shared between
+requests, so no caller can change what another reads.
+
+Measured on the 500-dataset catalog, before and after in one run: 400 proposals
+in one transaction fell from 15.6 s to 0.17 s, reading a draft of 400 proposals
+from 67 ms to 12 ms, and reading the published model from 17.5 ms to 14 ms. The
+remaining cost of a read is the caller's copy, which grows with the catalog.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -262,7 +290,7 @@ the item stands.
 | D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |
 | D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
 | D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
-| D-8 | `store.py` | The published and draft models are reloaded per call; bulk proposal merges are quadratic | none yet | backlog |
+| D-8 | `store.py` | The published and draft models were read and parsed on every call, and each proposal of a bulk replayed the whole change set. Models are kept under revision counters raised by triggers, and a proposal extends the kept draft | `test_scale.py` D-8, `test_store_scale.py` | enforced |
 | D-9 | `/api/model`, `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections` | Unpaged | `test_scale.py` D-9 (`/api/model`) | backlog |
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
 | D-11 | `/api/validate` | The issue list for a whole model is unbounded | none yet | backlog |
