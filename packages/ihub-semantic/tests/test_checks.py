@@ -163,3 +163,20 @@ def test_every_data_check_statement_reads_a_bounded_prefix(source):
     checks.data_issues(model(parents, children,
                              relationships=[relationship("r", children, parents, "parent_id", "many_to_one")]))
     assert reads(sent) and all(bounded(s) for s in reads(sent))
+
+
+def test_profile_and_key_check_read_a_bounded_prefix_and_say_so(source):
+    """D-13: the Profile button and the key check cost what their row limit allows, whatever the table's size."""
+    child = dataset(sf.CHILD)
+    sent = statements(source)
+    whole = technical.profile("PARENT_ID", table=sf.CHILD)
+    assert whole["rows"] == sf.CHILD_ROWS and not whole["truncated"]
+    cut = technical.profile("PARENT_ID", table=sf.CHILD, max_rows=1_000)
+    assert (cut["rows"], cut["rows_limit"], cut["truncated"]) == (1_000, 1_000, True)
+    assert cut["distinct"] <= 1_000 and sum(v["count"] for v in cut["top_values"]) <= 1_000
+    key = technical.key_check(child, ["parent_id"], max_rows=1_000)
+    assert (key["rows"], key["truncated"], key["rows_limit"]) == (1_000, True, 1_000)
+    full = technical.key_check(dataset(sf.PARENT), ["parent_id"])
+    assert full["unique"] and not full["truncated"] and full["rows"] == sf.PARENT_ROWS
+    technical.sample_values("PARENT_ID", table=sf.CHILD)
+    assert reads(sent) and all(bounded(s) for s in reads(sent))

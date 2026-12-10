@@ -21,7 +21,8 @@ export function Overview({ ds, d, set, setD, kind, issues, checks, openDistinct 
   const { distinct: _distinct, ...everyRow } = d;
 
   const keyText = !d.primary_key.length ? "No key yet" : key.loading ? "Checking the key…" : key.error ? "Key not checked"
-    : key.result?.unique ? "One row per key" : `Key repeats (${count(key.result?.repeated || 0, "value")})`;
+    : key.result?.unique ? (key.result.truncated ? "One row per key in the rows checked" : "One row per key")
+    : `Key repeats (${count(key.result?.repeated || 0, "value")})`;
   const ready: { ok: boolean; text: string; path?: string }[] = [
     { ok: !!d.row_meaning.trim(), text: d.row_meaning.trim() ? "Row meaning set" : "Say what one row is" },
     { ok: keyUnique, text: keyText },
@@ -114,14 +115,16 @@ function GrainVerdict({ d, kind, state, fields, countOnce, openDistinct, addToKe
     body = <div className="verdict bad"><CircleAlert aria-hidden="true" /><p>The key could not be checked: {state.error}</p></div>;
   } else if (r.unique) {
     body = <div className="verdict ok"><Check aria-hidden="true" />
-      <p>Each of the {count(r.rows, "row")} has its own {n === 1 ? "value of" : "combination of"} {these}. One row per key.</p></div>;
+      <p>{r.truncated
+        ? <>Each of the first {count(r.rows, "row")} has its own {n === 1 ? "value of" : "combination of"} {these}. The rows after them were not checked.</>
+        : <>Each of the {count(r.rows, "row")} has its own {n === 1 ? "value of" : "combination of"} {these}. One row per key.</>}</p></div>;
   } else {
     const copies = r.identical === r.keys;
     const differ = r.differences ?? [];
     const completing = differ.find(x => x.completes);
     body = <div className={copies ? "verdict warn" : "verdict bad"}><CircleAlert aria-hidden="true" /><div className="verdict-body">
       <p><b>{count(r.repeated ?? 0, n === 1 ? "value" : "combination")} of {these} {r.repeated === 1 ? "appears" : "appear"} on more than one row</b>
-        {" "}({count(r.rows, "row")}, but only {count(r.keys ?? 0, "distinct key")}).
+        {" "}({r.truncated && "in the first "}{count(r.rows, "row")}, but only {count(r.keys ?? 0, "distinct key")}).
         {copies ? " Those rows are identical copies of each other."
           : differ.length ? ` Those rows differ in ${listOf(differ.map(x => label(x.field)))}.`
           : " Those rows differ in other fields."}</p>

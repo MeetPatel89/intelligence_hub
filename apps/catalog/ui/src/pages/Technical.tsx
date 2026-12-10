@@ -272,7 +272,8 @@ function ColumnProfile({ profile }: { profile: { column: string; data?: any; err
   if (!p) return <span className="muted small">Profiling {profile.column}…</span>;
   return (
     <div className="catalog-profile-body">
-      <div className="small">{count(p.rows)} rows · {count(p.nulls)} empty · {count(p.distinct)} distinct</div>
+      <div className="small">{p.truncated && "First "}{count(p.rows)} rows · {count(p.nulls)} empty · {count(p.distinct)} distinct
+        {p.truncated && <span className="muted"> · the rows after them were not read</span>}</div>
       {p.top_values?.length > 0 && (
         <div className="chips">
           {p.top_values.slice(0, 8).map((v: any) => (

@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 
 from catalog_api.app import app
-from ihub_semantic import store
+from ihub_semantic import config, store
 from ihub_semantic.db import run_source_query
 
 
@@ -18,7 +18,8 @@ def test_key_check_counts_repeats_of_the_chosen_fields():
         total = run_source_query("SELECT COUNT(*) FROM PRODUCER_LICENSES")["rows"][0][0]
         ok = post(client, "/api/technical/key_check", dataset="licenses", fields=["license_id"])
         assert ok == {"rows": total, "source_rows": total, "fields": ["license_id"], "keys": total, "repeated": 0,
-                      "unique": True, "identical": None, "examples": [], "differences": []}
+                      "unique": True, "identical": None, "examples": [], "differences": [],
+                      "rows_limit": config.CHECK_MAX_ROWS, "truncated": False}
         pairs = run_source_query("SELECT COUNT(*) FROM (SELECT DISTINCT LIC_JURIS_ID_C, LIC_STATUS FROM PRODUCER_LICENSES) d")
         repeats = post(client, "/api/technical/key_check", dataset="licenses", fields=["state", "status"])
         assert repeats["keys"] == pairs["rows"][0][0] and repeats["repeated"] > 0 and repeats["unique"] is False

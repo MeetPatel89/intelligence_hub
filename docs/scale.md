@@ -217,10 +217,12 @@ while they fit in `CATALOG_IMPLICIT_CHECKS` statements.
 | `CATALOG_CHECK_BUDGET_S` | 120 | Time after which a run of checks starts no new one, 5 s to an hour |
 | `CATALOG_IMPLICIT_CHECKS` | 8 | Source statements a page about one element may spend on its checks, 0 to 50 |
 
-The column profile and `technical.key_check` (the Profile button and the
-assistant's key evidence) still read whole tables within
-`CATALOG_QUERY_TIMEOUT_S`; on a very large table they time out instead of
-answering.
+The column profile, `technical.key_check` and `technical.sample_values` (the
+Profile button, the key verdict and the assistant's evidence) read the same
+prefix. Their answers carry `rows_limit` and `truncated`, and the pages say
+"first N rows" when the table has more. A prefix is deterministic and costs the
+same on every engine; it follows the table's physical order, so it is evidence
+about those rows, not a statistical sample of the table.
 
 ## Register of known violations
 
@@ -256,5 +258,5 @@ the item stands.
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
 | D-11 | `/api/validate` | The issue list for a whole model is unbounded | none yet | backlog |
 | D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |
-| D-13 | `technical.profile`, `technical.key_check` | The Profile button and the assistant's key evidence read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they time out instead of answering | none yet | backlog |
+| D-13 | `technical.profile`, `technical.key_check`, `technical.sample_values` | Read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they timed out instead of answering. Now each reads the first `CATALOG_CHECK_MAX_ROWS` rows and reports `truncated` | `test_scale.py` D-13, `test_checks.py` | enforced |
 | D-14 | Knowledge Studio inference | Candidate contracts go into the prompt as whole definitions, so a 400-field dataset among them is sent with every field | none yet | backlog |

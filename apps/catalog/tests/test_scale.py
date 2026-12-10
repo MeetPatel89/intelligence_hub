@@ -40,6 +40,7 @@ CHECKS = {
     "B-8 assistant context": None,
     "B-9 studio inference": None,
     "B-10 search": None,
+    "D-13 profile and key check": None,
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
     "D-5 table card": "wide tables' cards are cut before embedding",
     "D-6 planner context": "the planner context is cut without saying what was dropped",
@@ -92,7 +93,7 @@ def main():
     from fastapi.testclient import TestClient
     from ihub_core import ChatResponse, Message
     from ihub_core.testing import FakeChatModel
-    from ihub_semantic import ai, assistant, cards, config, db, retrieval, routing, seed, store, validation
+    from ihub_semantic import ai, assistant, cards, config, db, retrieval, routing, seed, store, technical, validation
     from ihub_semantic.sources import SQLiteSource, active_source
     from ihub_semantic.studio.analysis import inspect_query
     from ihub_semantic.studio.inference import infer
@@ -249,6 +250,16 @@ def main():
             finally:
                 db.active_source = saved
             return bool(found["hits"]), {"warnings": found["warnings"]}
+
+        @check("D-13 profile and key check", limit=20)
+        def _():
+            ds = model.dataset(child["name"])
+            profiled = technical.profile(ds["fields"][0]["name"], dataset=ds)
+            checked = technical.key_check(ds, ds["primary_key"] or [ds["fields"][0]["name"]])
+            sql = [s.lower() for s in meter.statements]
+            bounded = all(" limit " in s or " top " in s for s in sql)
+            return bool(sql) and bounded and "truncated" in profiled and "truncated" in checked, {
+                "statements": len(sql), "bounded": bounded}
 
         @check("D-1 routing candidates", limit=None)
         def _():

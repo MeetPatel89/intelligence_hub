@@ -24,6 +24,8 @@ export type KeyCheck = {
   identical: number | null; examples: { values: any[]; rows: number }[];
   /** Fields outside the key that tell repeated rows apart; `completes` when adding the field makes the key unique. */
   differences: { field: string; groups: number; completes: boolean }[];
+  /** The check read the dataset's first `rows_limit` rows; `truncated` when the dataset has more. */
+  rows_limit?: number; truncated?: boolean;
 };
 
 /** The source table's columns, from metadata alone (no rows are counted), read again when the table changes. */

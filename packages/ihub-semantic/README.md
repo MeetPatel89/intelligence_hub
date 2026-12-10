@@ -39,7 +39,10 @@ aggregate over several distinct fields, such as `COUNT(DISTINCT a, b)`, is rejec
 because SQL Server and SQLite cannot run it. `technical.key_check(dataset, fields)`
 counts a dataset's rows and repeated key values, says whether the repeats are identical
 copies and returns the most repeated values. When the repeats differ, `differences`
-names the other fields that tell them apart, and whether one alone completes the key. `checks.data_issues(model, only=None, rows=None)` runs the data checks behind
+names the other fields that tell them apart, and whether one alone completes the key.
+`key_check`, `technical.profile` and `technical.sample_values` read the first
+`config.CHECK_MAX_ROWS` rows of the table or dataset (`max_rows` overrides it) and return
+`rows_limit` and `truncated`, so their cost does not grow with the table. `checks.data_issues(model, only=None, rows=None)` runs the data checks behind
 `validation.validate_data`: primary key uniqueness, values without a mapping and declared
 many-to-one or one-to-one cardinality. Each reads at most `rows`
 (`config.CHECK_MAX_ROWS`, `CATALOG_CHECK_MAX_ROWS`) rows of a dataset, after its filter

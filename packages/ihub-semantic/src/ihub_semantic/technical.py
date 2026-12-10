@@ -149,9 +149,20 @@ def _known(table: str | None) -> dict | None:
     return found if found and found["name"] == table else None
 
 
-def profile(column: str, table: str | None = None, dataset: dict | None = None, top: int = 15) -> dict:
+def _first_rows(src: str, rows: int) -> str:
+    """The first `rows` rows of a table or dataset as a derived table: all that a profile or key check reads, so
+    its cost is bounded by `rows` and not by the size of the table."""
+    return f"(SELECT * FROM {src} AS p LIMIT {int(rows)})"
+
+
+def profile(column: str, table: str | None = None, dataset: dict | None = None, top: int = 15,
+            max_rows: int | None = None) -> dict:
+    """Row, empty and distinct counts of a column and its most frequent values, over the first `max_rows` rows of
+    the table or dataset (`config.CHECK_MAX_ROWS` when omitted). `truncated` says the limit was reached: the
+    figures then describe those `rows_limit` rows, not the whole table."""
     _check_column(column, table, dataset)
-    src = _from_for(table, dataset)
+    limit = max_rows or config.CHECK_MAX_ROWS
+    src = _first_rows(_from_for(table, dataset), limit)
     col = q(column)
     stats = run_source_query(
         f"SELECT COUNT(*), SUM(CASE WHEN {col} IS NULL THEN 1 ELSE 0 END), COUNT(DISTINCT {col}) FROM {src} AS s"
@@ -165,10 +176,12 @@ def profile(column: str, table: str | None = None, dataset: dict | None = None, 
         "nulls": stats[1] or 0,
         "distinct": stats[2],
         "top_values": [{"value": v, "count": n} for v, n in top],
+        "rows_limit": limit,
+        "truncated": (stats[0] or 0) >= limit,
     }
 
 
-def key_check(dataset: dict, fields: list[str], examples: int = 3) -> dict:
+def key_check(dataset: dict, fields: list[str], examples: int = 3, max_rows: int | None = None) -> dict:
     """How many rows the dataset has, and how many of them share their values of `fields` with another row.
 
     Counts follow the dataset as defined (its filter, and its de-duplication when rows are distinct combinations).
@@ -177,17 +190,24 @@ def key_check(dataset: dict, fields: list[str], examples: int = 3) -> dict:
     When the repeated rows are not identical copies, `differences` names the other fields that tell them apart:
     `groups` counts the repeated key values whose rows hold more than one value of the field, and `completes` says
     the field alone gives each of those rows its own value, so adding it to `fields` makes them a key.
-    NULLs compare equal, as in the validation check of the primary key."""
+    NULLs compare equal, as in the validation check of the primary key.
+
+    Every statement reads the dataset's first `max_rows` rows (`config.CHECK_MAX_ROWS` when omitted). `truncated`
+    says the dataset has at least that many, so the counts describe those `rows_limit` rows: a repeat found there
+    is real, and no repeat there does not prove the key over the rows after them."""
     for f in fields:
         _check_column(f, None, dataset)
-    src = _from_for(dataset=dataset)
+    limit = max_rows or config.CHECK_MAX_ROWS
+    src = _first_rows(_from_for(dataset=dataset), limit)
     total = run_source_query(f"SELECT COUNT(*) FROM {src} AS s")["rows"][0][0]
     source_rows = total
     if dataset.get("distinct"):
         every = {k: v for k, v in dataset.items() if k != "distinct"}
-        source_rows = run_source_query(f"SELECT COUNT(*) FROM {_from_for(dataset=every)} AS s")["rows"][0][0]
+        source_rows = run_source_query(
+            f"SELECT COUNT(*) FROM {_first_rows(_from_for(dataset=every), limit)} AS s")["rows"][0][0]
     out = {"rows": total, "source_rows": source_rows, "fields": fields, "keys": None, "repeated": None, "unique": None,
-           "identical": None, "examples": [], "differences": []}
+           "identical": None, "examples": [], "differences": [], "rows_limit": limit,
+           "truncated": max(total or 0, source_rows or 0) >= limit}
     if not fields:
         return out
     cols = ", ".join(q(f) for f in fields)
@@ -232,9 +252,11 @@ def _check_column(column: str, table: str | None, dataset: dict | None):
 
 
 def sample_values(column: str, table: str | None = None, dataset: dict | None = None, n: int = 10) -> dict:
+    """Up to `n` distinct values of a column among the first `config.CHECK_MAX_ROWS` rows."""
     _check_column(column, table, dataset)
     n = max(1, min(int(n), 50))
-    result = run_source_query(f"SELECT DISTINCT {q(column)} FROM {_from_for(table, dataset)} AS s LIMIT {n}", max_rows=n)
+    src = _first_rows(_from_for(table, dataset), config.CHECK_MAX_ROWS)
+    result = run_source_query(f"SELECT DISTINCT {q(column)} FROM {src} AS s LIMIT {n}", max_rows=n)
     return {"column": column, "values": [row[0] for row in result["rows"]], "limit": n}
 
 

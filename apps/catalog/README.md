@@ -261,7 +261,9 @@ and offers to add the one that completes the key.
 `POST /api/technical/key_check {dataset | body+kind, fields, cs_id}` returns the
 dataset's `rows` and `source_rows` (before de-duplication), the distinct key values and
 how many repeat, `identical` (distinct rows across every field), `examples` and
-`differences` (`{field, groups, completes}` for each other field the repeated rows differ in). **Fields** is a
+`differences` (`{field, groups, completes}` for each other field the repeated rows differ in). It and
+`POST /api/technical/profile` read the first `CATALOG_CHECK_MAX_ROWS` rows and return `rows_limit` and
+`truncated`; the pages then say the figures cover the first rows only. **Fields** is a
 searchable list beside the selected field: its definition, its values in the data as a
 ranked list with each value's share of rows (`POST /api/technical/profile` takes `top`
 up to 200 and an unsaved `body`), and its value mapping. A field without a data type
