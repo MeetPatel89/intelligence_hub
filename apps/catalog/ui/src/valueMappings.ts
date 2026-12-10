@@ -7,7 +7,8 @@ export type Profile = { column: string; rows: number; nulls: number; distinct: n
 /** Ask for a field's values: from the saved dataset when it is unchanged, otherwise from the draft body. */
 export function profileField(model: Model, kind: string, draft: any, field: string, csId: string | null, top = 200): Promise<Profile> {
   const saved = model.elements[kind]?.[draft.name];
-  const same = saved && JSON.stringify(saved.fields.find((f: any) => f.name === field)?.expression)
+  // Only a saved dataset read whole can be compared; otherwise the draft itself is profiled.
+  const same = saved?.fields && JSON.stringify(saved.fields.find((f: any) => f.name === field)?.expression)
     === JSON.stringify(draft.fields.find((f: any) => f.name === field)?.expression)
     && JSON.stringify(saved.filter ?? null) === JSON.stringify(draft.filter ?? null) && !!saved.distinct === !!draft.distinct;
   return api.post("/api/technical/profile", same

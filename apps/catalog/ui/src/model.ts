@@ -1,7 +1,28 @@
 // Lookups over the catalog model returned by /api/model (Ossie-aligned catalog/v2 objects).
 // A dataset is the only row source; relationships are top-level with `from` as the many side.
 
-export type Model = { version: number; elements: Record<string, Record<string, any>>; drafted?: string[] };
+// /api/model is an index: it lists every element, but a dataset comes without its `fields` and a value mapping
+// without its `values`. `summary` has their counts; the whole element is read with useWhole (state.tsx).
+export type Model = { version: number; elements: Record<string, Record<string, any>>; drafted?: string[];
+  summary?: Record<string, Record<string, any>> };
+
+/** The part of a kind that the index leaves out. */
+export const LEFT_OUT: Record<string, string> = { dataset: "fields", value_mapping: "values" };
+
+/** True when `body` is all of the element, not the index's entry for it. */
+export function isWhole(kind: string, body: any): boolean {
+  return !!body && (!LEFT_OUT[kind] || body[LEFT_OUT[kind]] !== undefined);
+}
+
+/** How many fields a dataset has, from the whole body or from the index. */
+export function fieldCount(model: Model | null | undefined, ds: any): number {
+  return ds?.fields ? ds.fields.length : model?.summary?.dataset?.[ds?.name]?.field_count ?? 0;
+}
+
+/** How many values a value mapping has, from the whole body or from the index. */
+export function valueCount(model: Model | null | undefined, mapping: any): number {
+  return mapping?.values ? mapping.values.length : model?.summary?.value_mapping?.[mapping?.name]?.value_count ?? 0;
+}
 
 export function datasetsOf(model: Model | null | undefined, domain?: string | null): any[] {
   if (!model) return [];

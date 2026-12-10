@@ -1,9 +1,9 @@
-import { canObserve } from "../../api";
+import { api, canObserve } from "../../api";
 import { InspectRun } from "../runs/InspectRun";
 import { useState } from "react";
 import { Info, X } from "../../ui/icons";
 import { Alert, Badge, Button, CopyButton, Disclosure, Field, IconButton } from "../../ui";
-import { useApp } from "../../state";
+import { useApp, useLoad } from "../../state";
 import { ResultTable, USE_LABEL, USE_TECH, refLabel } from "../../components";
 import { TracePanel } from "../../trace";
 
@@ -50,8 +50,12 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
 
   // Design 2.2: answers built on uncertified, stale or failing definitions say so — per field and relationship used.
   const used = [...new Set<string>((res.steps || []).map((s: any) => s.element).filter(Boolean))];
+  // The index has each element's state; the fields an answer used are asked for by name.
+  const nested = used.filter((ref) => ref.includes("/")).slice(0, 200);
+  const [states] = useLoad<Record<string, any>>(() => nested.length ? api.post("/api/model/certifications", { refs: nested })
+    : Promise.resolve({}), [nested.join(" "), model.published_version]);
   const caveats = used.flatMap((ref) => {
-    const cert = model.certifications?.[ref];
+    const cert = model.certifications?.[ref] ?? states?.[ref];
     const aspects: [string, any][] = Object.entries(cert?.aspects || {});
     const missing = aspects.filter(([, v]) => !v).map(([a]) => a);
     const stale = aspects.filter(([, v]) => v?.stale?.length).map(([a]) => a);

@@ -2,7 +2,7 @@ import { LoadState, Page } from "./ui";
 import { useDialogs } from "./ui/Dialog";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api, qs, setApiUser, type User } from "./api";
-import { datasetsOf } from "./model";
+import { datasetsOf, isWhole } from "./model";
 import { newWorkbench, restoreWorkbench, type WorkbenchQuery, type WorkbenchState } from "./workbench";
 
 export type Selection = { kind: string; id: string; sub?: string } | null;
@@ -49,7 +49,19 @@ type Ctx = {
   /** Element reference → what currently fails for it (validation errors, and failing checks and verified examples
    * among the kept results). */
   failing: Record<string, string[]>;
+  /** One element of the model on screen whole, as /api/model/{kind}/{id} returns it. */
+  loadWhole: (kind: string, id: string) => Promise<Whole>;
+  /** The same from another model (`from`), for an editor scope. Kept under `digest`, the index's name for the
+   * element's content, so it is asked for again only when that changes. */
+  readWhole: (kind: string, id: string, digest: string | undefined, from?: WholeSource) => Promise<Whole>;
+  /** Certification state and drafted references nested in the elements read whole so far (a dataset's fields). */
+  nested: { certifications: Record<string, any>; drafted: string[] };
 };
+
+export type Whole = { body: any; digest: string; certifications: Record<string, any>; drafted: string[] };
+/** Where a model's whole elements are read: `key` names the model, `path` gives an element's address. */
+export type WholeSource = { key: string; path: (kind: string, id: string) => string };
+const WHOLES_KEPT = 48;
 
 const AppContext = createContext<Ctx>(null as any);
 export const useApp = () => useContext(AppContext);
@@ -126,6 +138,8 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     catch { /* The query stays available during navigation if storage is full or disabled. */ }
   }, [workbenchKey, workbench.query]);
   const [model, setModel] = useState<any>(null);
+  const [nested, setNested] = useState<Ctx["nested"]>({ certifications: {}, drafted: [] });
+  const wholes = useRef(new Map<string, Promise<Whole>>());
   const [selection, setSelection] = useState<Selection>(null);
   const [route, setRoute] = useState<Route>(parseHash);
   const [toasts, setToasts] = useState<any[]>([]);
@@ -176,6 +190,37 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
     const m = await api.get(`/api/model${qs({ cs })}`);
     if (currentCs.current === cs && request === modelRequest.current) setModel(m);
   }, [csId]);
+
+  const readWhole = useCallback((kind: string, id: string, digest: string | undefined, from?: WholeSource) => {
+    const cs = currentCs.current;
+    const key = [from ? from.key : "cs:" + (cs || ""), kind, id, digest].join("\u0000");
+    const kept = digest ? wholes.current.get(key) : undefined;
+    if (kept) {
+      wholes.current.delete(key);  // the most recently used are kept
+      wholes.current.set(key, kept);
+      return kept;
+    }
+    const found: Promise<Whole> = api.get(from ? from.path(kind, id) : `/api/model/${kind}/${encodeURIComponent(id)}${qs({ cs })}`);
+    if (digest) {
+      wholes.current.set(key, found);
+      for (const oldest of wholes.current.keys()) {
+        if (wholes.current.size <= WHOLES_KEPT) break;
+        wholes.current.delete(oldest);
+      }
+    }
+    found.then((whole) => {
+      // Certification is of the published model whichever model was read; what is drafted is the model on screen's.
+      const inside = (ref: string) => ref === `${kind}:${id}` || ref.startsWith(`${kind}:${id}/`);
+      setNested((seen) => ({
+        certifications: { ...Object.fromEntries(Object.entries(seen.certifications).filter(([ref]) => !inside(ref))), ...whole.certifications },
+        drafted: from || currentCs.current !== cs ? seen.drafted : [...seen.drafted.filter((ref) => !inside(ref)), ...whole.drafted],
+      }));
+    }, () => wholes.current.delete(key));
+    return found;
+  }, []);
+  const loadWhole = useCallback((kind: string, id: string) =>
+    readWhole(kind, id, model?.summary?.[kind]?.[id]?.digest), [model, readWhole]);
+  useEffect(() => setNested((seen) => ({ ...seen, drafted: [] })), [csId]);
 
   useEffect(() => {
     if (bump) api.get("/api/status").then(setStatus);
@@ -238,7 +283,10 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
 
   const edit = async (kind: string, elementId: string, after: any, summary?: string, extra: any = {}) => {
     try {
-      const res = await api.post("/api/edit", { cs_id: csId, kind, element_id: elementId, after, summary, base: model.elements[kind]?.[elementId] ?? null, ...extra });
+      // The change is expressed against the whole element as it was read, never against its entry in the index.
+      const held = model.elements[kind]?.[elementId] ?? null;
+      const base = held && !isWhole(kind, held) ? (await loadWhole(kind, elementId)).body : held;
+      const res = await api.post("/api/edit", { cs_id: csId, kind, element_id: elementId, after, summary, base, ...extra });
       if (res.change_set_id !== csId) setCsId(res.change_set_id);
       if (res.proposal) toast(`Added to ${res.change_set_id}: ${res.proposal.summary}`);
       else toast("No change");
@@ -278,13 +326,39 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
       value={{
         user, setUser, users: status?.users || [], status, csId, setCsId, model, reloadModel, selection, setSelection,
         route, go, routePath: path => path, refPath, openRef, toast, toasts, edit, bump, refreshAll: () => setBump((b) => b + 1), rightTab, setRightTab, openAssistant,
-        domain, setDomain, createDomain, failing, workbench, setWorkbench,
+        domain, setDomain, createDomain, failing, workbench, setWorkbench, loadWhole, readWhole, nested,
         studioFocus, setStudioFocus, studioSource, setStudioSource,
       }}
     >
       {children}
     </AppContext.Provider>
   );
+}
+
+/**
+ * A whole element: undefined while it is being read, null when the model has none by that name. The index
+ * leaves out a dataset's fields and a value mapping's values, so whatever shows or edits those asks here. While
+ * a changed element is read again, the body read before stays, so an editor does not empty after each save.
+ */
+export function useWhole(kind: string, id: string | null | undefined): any | null | undefined {
+  const { model, loadWhole, toast } = useApp();
+  const held = id ? model?.elements?.[kind]?.[id] : null;
+  const whole = isWhole(kind, held);
+  const digest = id ? model?.summary?.[kind]?.[id]?.digest : undefined;
+  const [read, setRead] = useState<{ of: string; body: any } | null>(null);
+  const of = `${kind}:${id}`;
+  useEffect(() => {
+    if (!id || !held || whole) return;
+    let live = true;
+    loadWhole(kind, id).then((found) => live && setRead({ of, body: found.body }), (e) => live && toast(e.message, "err"));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [of, digest, whole, !!held]);
+  if (!held) return null;
+  if (whole) return held;
+  return read?.of === of ? read.body : undefined;
 }
 
 export type Paged<T = any> = { items: T[]; total: number; more: boolean; loading: boolean; loadMore: () => void; reload: () => void };

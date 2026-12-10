@@ -10,7 +10,7 @@ from ihub_semantic.diff import diff
 from ihub_semantic.studio import drafts, persistence as db, workflow
 from ihub_semantic.studio.reconcile import query_mode
 from ihub_semantic.deps import dependencies
-from . import uploads
+from . import modelview, uploads
 from .auth import editor
 
 router = APIRouter(prefix="/api/studio", tags=["Knowledge Studio"], dependencies=[Depends(editor)])
@@ -43,14 +43,29 @@ def session(sid: str):
     return workflow.details(sid)
 
 
-@router.get("/sessions/{sid}/model")
-def preview_model(sid: str):
+def _preview(sid: str):
+    """The model a session's editors work on: its draft with the candidates still pending, or what it published."""
     session = db.session(sid)
     cs = store.get_change_set(session["cs_id"]) if session["cs_id"] else None
     if cs and cs["status"] == "published":
-        return store.model_at_version(cs["published_version"]).to_json()
-    current = store.get_model(session["cs_id"])
-    return drafts.Selection.load(sid).preview(current).to_json()
+        return store.model_at_version(cs["published_version"])
+    return drafts.Selection.load(sid).preview(store.get_model(session["cs_id"]))
+
+
+@router.get("/sessions/{sid}/model")
+def preview_model(sid: str):
+    """The index of the session's model, as `GET /api/model` gives it for a change set (`modelview.index_of`)."""
+    found = modelview.index_of(_preview(sid), store.published_model())
+    return {key: found[key] for key in ("version", "elements", "summary")}
+
+
+@router.get("/sessions/{sid}/model/{kind}/{eid}")
+def preview_element(sid: str, kind: str, eid: str):
+    """One element of the session's model whole."""
+    found = modelview.element_of(_preview(sid), store.published_model(), kind, eid)
+    if found is None:
+        raise HTTPException(404, f"No {kind.replace('_', ' ')} named {eid}")
+    return found
 
 
 @router.post("/sessions/{sid}/queries")

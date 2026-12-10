@@ -172,7 +172,9 @@ write from another process is seen at once. Each call returns a model of its
 own, built from kept bytes, which the caller may change. Change sets, questions,
 problem reports, decisions, revisions and versions are read a page at a time
 with `store.page_*`, which return `{items, next, total}`; `store.list_*` return
-the newest page. [Catalog store](../../docs/scale.md#catalog-store)
+the newest page. `store.certification_status(model, kind, id)` reads one
+element's certifications and returns its state and that of its fields;
+without them it covers the whole model. [Catalog store](../../docs/scale.md#catalog-store)
 
 Format 4 removed the base query kind. `upgrade.retire_base_queries` turns a base
 query over one table into a dataset of the same name (`upgrade.dataset_from_select`).

@@ -3,7 +3,7 @@ import { X } from "./ui/icons";
 import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
-import { useApp } from "./state";
+import { useApp, useWhole } from "./state";
 import { datasetOf, datasetsOf, freeName, relationshipJoining, slug } from "./model";
 import { DeleteButton } from "./DeleteObject";
 
@@ -11,7 +11,8 @@ import { DeleteButton } from "./DeleteObject";
 export function relationshipSentence(model: any, r: any): string {
   const from = datasetOf(model, r.from), to = datasetOf(model, r.to);
   const fl = from?.label || r.from, tl = to?.label || r.to;
-  const label = (ds: any, f: string) => ds?.fields.find((x: any) => x.name === f)?.label || f;
+  // Field labels where the dataset has been read whole; the index knows a field by its name only.
+  const label = (ds: any, f: string) => ds?.fields?.find((x: any) => x.name === f)?.label || f;
   const pairs = r.from_columns.map((c: string, i: number) => `${label(from, c)} = ${label(to, r.to_columns[i])}`).join(" and ");
   const how = r.cardinality === "many_to_one" ? `Each ${fl} row matches at most one ${tl} row; several can share it`
     : r.cardinality === "one_to_one" ? `Each ${fl} row matches at most one ${tl} row and the other way round`
@@ -39,6 +40,7 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
   const [chosen, setChosen] = useState(dsId || "");
   const baseName = existing ? existing.from : chosen;
   const ds = datasetOf(model, baseName);
+  const fields = useWhole("dataset", baseName)?.fields || [];
   const [other, setOther] = useState<string>(existing ? existing.to : initial?.to || "");
   const [pairs, setPairs] = useState<[string, string][]>(existing
     ? existing.from_columns.map((c: string, i: number) => [c, existing.to_columns[i]])
@@ -51,6 +53,7 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
   const [description, setDescription] = useState(existing?.description || "");
   const [stats, setStats] = useState<any>(null);
   const target = datasetOf(model, other);
+  const targetFields = useWhole("dataset", other)?.fields || [];
   const t = (s: string) => s.replaceAll("{base}", (ds?.label || baseName).toLowerCase()).replaceAll("{target}", (target?.label || "related rows").toLowerCase());
   if (!ds) return <div className="stack">
     <Field>From dataset<select data-dialog-focus value={chosen} onChange={e => setChosen(e.target.value)}>
@@ -113,12 +116,12 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
             <Toolbar key={i}>
               <select aria-label={`${ds.label} field`} value={pair[0]} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [e.target.value, p[1]] : p)))}>
                 <option value="">{ds.label} field…</option>
-                {ds.fields.map((f: any) => <option key={f.name} value={f.name}>{f.label}</option>)}
+                {fields.map((f: any) => <option key={f.name} value={f.name}>{f.label}</option>)}
               </select>
               =
               <select aria-label={`${target?.label || "Related"} field`} value={pair[1]} onChange={(e) => setPairs(pairs.map((p, j) => (j === i ? [p[0], e.target.value] : p)))}>
                 <option value="">{target?.label || "target"} field…</option>
-                {(target?.fields || []).map((f: any) => <option key={f.name} value={f.name}>{f.label}</option>)}
+                {targetFields.map((f: any) => <option key={f.name} value={f.name}>{f.label}</option>)}
               </select>
               <IconButton label="Remove condition" variant="text" onClick={() => setPairs(pairs.filter((_, j) => j !== i))}><X aria-hidden="true" /></IconButton>
             </Toolbar>

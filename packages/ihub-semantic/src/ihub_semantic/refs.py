@@ -59,14 +59,15 @@ def aspects(ref: str) -> tuple[str, ...]:
     return ALL
 
 
+def element_refs(kind: str, eid: str, body: dict) -> list[str]:
+    """An element's reference, then those of what is nested in it (a dataset's fields)."""
+    nested = [make(kind, eid, "fields", f["name"]) for f in body["fields"]] if kind == "dataset" else []
+    return [make(kind, eid), *nested]
+
+
 def all_refs(model: Model) -> list[str]:
-    out = []
-    for kind, items in model.elements.items():
-        for eid, body in items.items():
-            out.append(make(kind, eid))
-            if kind == "dataset":
-                out += [make(kind, eid, "fields", f["name"]) for f in body["fields"]]
-    return out
+    return [ref for kind, items in model.elements.items() for eid, body in items.items()
+            for ref in element_refs(kind, eid, body)]
 
 
 def change_targets(kind: str, element_id: str, path: list) -> tuple[str, tuple[str, ...], bool]:

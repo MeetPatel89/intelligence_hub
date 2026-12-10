@@ -275,6 +275,36 @@ in one transaction fell from 15.6 s to 0.17 s, reading a draft of 400 proposals
 from 67 ms to 12 ms, and reading the published model from 17.5 ms to 14 ms. The
 remaining cost of a read is the caller's copy, which grows with the catalog.
 
+### Reading the model
+
+No response carries the whole model. At the 500-dataset catalog it was 2.97 MB
+with its certification state, and it was sent on every page load and after every
+save. `GET /api/model` is now an index: every element, without the two parts
+that have no bound per element, a dataset's fields and a value mapping's values.
+The index is 0.68 MB at that catalog and takes 67 ms to build. What it leaves
+out is read where it is used:
+
+| Read | Bound | At the 500-dataset catalog |
+| --- | --- | --- |
+| `GET /api/model/{kind}/{id}`: one element whole | One element | 173 KB for the 400-field dataset, 4 KB for a 10-field one, 15 ms |
+| `POST /api/model/cards`: the fields the Model view draws | 200 datasets, 12 fields each | 286 KB for 200 cards, 18 ms |
+| `GET /api/model/search`: datasets, fields, relationships, metrics, values by name | 50 matches | 6 KB, 15 to 25 ms |
+| `POST /api/model/certifications`: state of named references | 200 references | |
+
+The index gives each dataset and value mapping a `digest` of its whole body and
+of what is certified and drafted inside it. The browser keeps a whole element
+under that digest (the 48 most recently used), so it reads one again exactly
+when something in it changed, and never holds a stale one. `POST /api/edit`
+refuses an index entry as `after` or `base`, so a dataset can never be saved
+without its fields. Certification state is read per element through the primary
+key of `certifications`.
+
+Two limits remain. The index grows with the number of elements, about 1.3 KB an
+element, so it passes 1 MiB near 750 datasets with their relationships; a
+catalog beyond that needs the index split by domain. And each of these reads
+copies the kept model before it answers (the 14 ms above), which also grows
+with the catalog.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -306,7 +336,7 @@ the item stands.
 | D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
 | D-8 | `store.py` | The published and draft models were read and parsed on every call, and each proposal of a bulk replayed the whole change set. Models are kept under revision counters raised by triggers, and a proposal extends the kept draft | `test_scale.py` D-8, `test_store_scale.py` | enforced |
 | D-9 | `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections`, `/api/versions` | Returned every row. Each now returns a page of at most 200, newest first, with a cursor and a total. Listed problem reports carry their steps' wording, not the recorded answer. `/api/deleted` read every object's latest body and now reads deletions by index, newest 200 | `test_scale.py` D-9 list pages, `test_store_scale.py` | enforced |
-| D-9 | `/api/model` | The whole model in one response | `test_scale.py` D-9 model bytes | backlog |
+| D-9 | `/api/model` | Returned the whole model, 2.97 MB at the reference catalog. It is now an index without datasets' fields and value mappings' values (0.68 MB); whole elements, diagram cards, search and field certification are separate bounded reads. The index still grows with the number of elements and passes 1 MiB near 750 datasets | `test_scale.py` D-9 model bytes, `test_model_index.py` | enforced |
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
 | D-11 | `/api/validate`, change set review, the publish refusal | Returned every issue of the model. Each now returns a page of at most 500 issues, 100 unless asked, errors first, with the count at each level. Health and validation also recomputed structural validation, 0.45 s on the 500-dataset catalog, on every page load; it is kept until the model's content or the saved schema changes | `test_scale.py` D-11, `test_checks_api.py` | enforced |
 | D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |

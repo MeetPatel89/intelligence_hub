@@ -8,12 +8,12 @@ import { CARD_HANDLE } from "./RelationshipEdge";
 
 /** A dataset card: its name and status, then as many of its fields and metrics as the chosen detail shows. */
 export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
-  const { model, domain, failing, picked, metrics, keys, density, expanded, toggle, emphasis, found } = useCanvas();
+  const { model, domain, failing, picked, metrics, keys, cards, opened, density, expanded, toggle, emphasis, found } = useCanvas();
   const updateNodeInternals = useUpdateNodeInternals();
   const d = model.elements.dataset?.[id];
   const own = metrics[id] || [];
   const foreign = d && d.domain !== domain ? model.elements.domain?.[d.domain]?.label || d.domain : null;
-  const content = d ? cardContent(d, keys[id], own.length, density, expanded.has(id), !!foreign) : null;
+  const content = d ? cardContent(d, cards[id], opened[id]?.fields, keys[id], own.length, density, expanded.has(id), !!foreign) : null;
   const shown = content?.fields.map((f: any) => f.name).join(",");
   // Field rows carry the handles that edges and new relationships attach to; re-measure them when rows change.
   // Not on mount: React Flow measures new cards itself, and an early call ends its first fit after one card.
@@ -34,7 +34,7 @@ export const DatasetNode = memo(function DatasetNode({ id }: NodeProps) {
   // A selected relationship marks the fields it matches on both of its cards.
   const rel = picked?.kind === "relationship" ? model.elements.relationship?.[picked.id] : null;
   const matched = new Set<string>(rel ? [...(rel.from === id ? rel.from_columns : []), ...(rel.to === id ? rel.to_columns : [])] : []);
-  const counts = `${plural(d.fields.length, "field")}${own.length ? ` · Σ ${own.length}` : ""}`;
+  const counts = `${plural(cards[id]?.field_count ?? 0, "field")}${own.length ? ` · Σ ${own.length}` : ""}`;
   const toggleButton = (label: string, more: boolean) =>
     <button type="button" className="ds-node-toggle nodrag nopan" aria-expanded={!more}
       aria-label={`${more ? "Show all fields of" : "Show fewer fields of"} ${d.label}`}

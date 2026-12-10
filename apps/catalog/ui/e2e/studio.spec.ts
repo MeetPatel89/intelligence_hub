@@ -186,7 +186,8 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await expect(page.getByRole("heading",{name:"License status codes",exact:true}).first()).toBeVisible();
   await page.getByRole("link",{name:"Return to SQL evidence"}).click();
   await expect(page.locator(".finding:focus")).toContainText("License status codes");
-  expect((await draft()).dataset[dataset].fields.find(f=>f.name==="status").value_mapping).toBe(dataset+"_status");
+  const whole=await (await request.get("/api/model/dataset/"+dataset,{params:{cs:cs.id}})).json();
+  expect(whole.body.fields.find(f=>f.name==="status").value_mapping).toBe(dataset+"_status");
 
   await page.getByRole("link",{name:"Return to query editor"}).click();
   await expect(page.getByLabel("SQL 1")).toHaveValue(sql);

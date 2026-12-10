@@ -77,10 +77,11 @@ const ASPECT_ROLE: Record<string, string> = { meaning: "business_owner", contrac
  * and Failing (a check or verified example that covers it fails). `compact` shows one summary badge.
  */
 export function CertBadges({ refKey, allowCertify = true, compact = false }: { refKey: string; kind?: string; id?: string; allowCertify?: boolean; compact?: boolean }) {
-  const { model, user, toast, refreshAll, failing } = useApp();
+  const { model, user, toast, refreshAll, failing, nested } = useApp();
   const [kind, id] = [refKey.slice(0, refKey.indexOf(":")), refKey.slice(refKey.indexOf(":") + 1)];
-  const cert = model?.certifications?.[refKey];
-  const drafted = model?.drafted?.includes(refKey);
+  // The index has each element's state; what is nested in one (a field) comes with the whole element.
+  const cert = model?.certifications?.[refKey] ?? nested.certifications[refKey];
+  const drafted = model?.drafted?.includes(refKey) || nested.drafted.includes(refKey);
   // A dataset is failing when it or any of its fields/relationships is.
   const failures = [...new Set(Object.entries(failing).filter(([k]) => k === refKey || (!refKey.includes("/") && k.startsWith(refKey + "/"))).flatMap(([, v]) => v))];
   const failBadge = failures.length > 0 && (

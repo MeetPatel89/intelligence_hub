@@ -47,7 +47,7 @@ CHECKS = {
     "D-7 catalog indexes": None,
     "D-8 model reads": None,
     "D-9 list pages": None,
-    "D-9 model bytes": "the whole model is returned in one response",
+    "D-9 model bytes": None,
     "D-11 validation issues": None,
 }
 
@@ -340,10 +340,30 @@ def main():
                      and f["bytes"] <= 512 * 1024 for f in found.values())
             return ok and refused == 422 and set(history) == {"items", "next", "total"}, {**found, "refused": refused}
 
-        @check("D-9 model bytes", limit=None)
+        @check("D-9 model bytes", limit=0)
         def _():
-            r = client.get("/api/model")
-            return len(r.content) <= 1024 * 1024, {"bytes": len(r.content)}
+            # The index carries no part that grows without bound per element; the widest dataset, a diagram's
+            # cards and a search are each one bounded response.
+            index = client.get("/api/model")
+            listed = index.json()
+            datasets = store.published_model().datasets()
+            widest = max(datasets, key=lambda d: len(d["fields"]))
+            whole = client.get(f"/api/model/dataset/{widest['name']}")
+            cards = client.post("/api/model/cards", json={"datasets": [d["name"] for d in datasets[:200]]})
+            too_many = client.post("/api/model/cards", json={"datasets": [d["name"] for d in datasets[:201]]})
+            found = client.get("/api/model/search", params={"q": "id", "limit": 50})
+            sizes = {"index": len(index.content), "widest": len(whole.content), "cards": len(cards.content),
+                     "search": len(found.content), "datasets": len(datasets), "widest_fields": len(widest["fields"])}
+            ok = (len(listed["elements"]["dataset"]) == len(datasets)
+                  and not any("fields" in d for d in listed["elements"]["dataset"].values())
+                  and not any("values" in v for v in listed["elements"]["value_mapping"].values())
+                  and not any("/" in ref for ref in listed["certifications"])
+                  and whole.json()["body"] == widest and len(cards.json()) == min(len(datasets), 200)
+                  and all(len(c["fields"]) <= 12 for c in cards.json().values()) and too_many.status_code == 422
+                  and len(found.json()["hits"]) == 50 and found.json()["more"] is True
+                  and sizes["index"] <= 1024 * 1024 and sizes["widest"] <= 1024 * 1024
+                  and sizes["cards"] <= 512 * 1024 and sizes["search"] <= 64 * 1024)
+            return ok, sizes
 
         @check("D-11 validation issues", limit=IMPLICIT)
         def _():

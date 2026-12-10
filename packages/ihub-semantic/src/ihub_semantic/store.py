@@ -1055,10 +1055,15 @@ def certify(kind: str, element_id: str, aspect: str, user: str, role: str) -> No
     add_decision(ref, "certified", f"{aspect.title()} certified by {user}", author=user)
 
 
-def certifications() -> dict[str, dict]:
-    """{ref: {aspect: {by, at, deps}}}"""
+def certifications(kind: str | None = None, eid: str | None = None) -> dict[str, dict]:
+    """{ref: {aspect: {by, at, deps}}}, of everything or of one element and what is nested in it (a range of
+    the primary key)."""
+    where, args = "", []
+    if kind:
+        within, args = _under("element_id", eid)
+        where, args = f" WHERE kind = ? AND ({within})", [kind, *args]
     with catalog_conn() as c:
-        rows = c.execute("SELECT * FROM certifications").fetchall()
+        rows = c.execute("SELECT * FROM certifications" + where, args).fetchall()
     out: dict[str, dict] = {}
     for r in rows:
         out.setdefault(f"{r['kind']}:{r['element_id']}", {})[r["aspect"]] = {
@@ -1066,11 +1071,18 @@ def certifications() -> dict[str, dict]:
     return out
 
 
-def certification_status(model: Model) -> dict[str, dict]:
-    """Per reference: each applicable aspect (None, or who/when plus what went stale) and an overall state."""
-    certs = certifications()
+def certification_status(model: Model, kind: str | None = None, eid: str | None = None) -> dict[str, dict]:
+    """Per reference: each applicable aspect (None, or who/when plus what went stale) and an overall state.
+    A dataset also counts the state of its `parts`. With `kind` and `eid`: of that element and what is nested
+    in it, reading its certifications only."""
+    certs = certifications(kind, eid)
+    if kind:
+        body = model.get(kind, eid)
+        listed = refs.element_refs(kind, eid, body) if body is not None else []
+    else:
+        listed = refs.all_refs(model)
     out = {}
-    for ref in refs.all_refs(model):
+    for ref in listed:
         have = certs.get(ref, {})
         aspects, stale = {}, False
         for a in refs.aspects(ref):
@@ -1088,12 +1100,13 @@ def certification_status(model: Model) -> dict[str, dict]:
         base, nested, _ = ref.partition("/")
         if nested:
             parts_of.setdefault(base, []).append(status)
-    for ds in model.datasets():
-        base = model.ref(ds["name"])
+    for base, status in out.items():
+        if "/" in base or not base.startswith("dataset:"):
+            continue
         parts = parts_of.get(base, [])
-        out[base]["parts"] = {"total": len(parts),
-                              "certified": sum(p["state"] == "certified" for p in parts),
-                              "stale": sum(p["state"] == "stale" for p in parts)}
+        status["parts"] = {"total": len(parts),
+                           "certified": sum(p["state"] == "certified" for p in parts),
+                           "stale": sum(p["state"] == "stale" for p in parts)}
     return out
 
 

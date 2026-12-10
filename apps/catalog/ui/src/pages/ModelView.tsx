@@ -6,7 +6,8 @@ import {
   type Connection, type Edge, type Node, type NodeChange,
 } from "@xyflow/react";
 import { api } from "../api";
-import { useApp, useLoad } from "../state";
+import { selectionFromRef, useApp, useLoad } from "../state";
+import { useModelSearch } from "../search";
 import { useDialogs } from "../ui/Dialog";
 import { RelationshipDialog } from "../RelationshipDialog";
 import { ObjectPanel, ObjectProperties } from "../ObjectPanel";
@@ -16,9 +17,41 @@ import { CARD_HANDLE, Markers, RelationshipEdge, ends } from "./model/Relationsh
 import { cardSize, layoutModel, resolveOverlaps, type Size } from "./model/layout";
 import { FindBox, FocusControl, ModelToolbar } from "./model/Toolbar";
 import {
-  CanvasContext, FOCUS_OVER, cardContent, datasetState, emphasisOf, findHits, keyFields, modelScope, mostConnected,
-  neighbourhood, plural, useViewPrefs, type Density, type Hit, type Positions, type Selected,
+  CanvasContext, FIND_LIMIT, FOCUS_OVER, cardContent, datasetState, emphasisOf, keyFields, modelScope, mostConnected,
+  neighbourhood, plural, useViewPrefs, type Card, type Canvas, type Density, type Hit, type Positions, type Selected,
 } from "./model/shared";
+
+const CARDS_PER_REQUEST = 200;
+const NO_CARDS: Record<string, Card> = {};
+
+/** The cards of the datasets drawn, read again when the model changes. Null until every one of them is here;
+ *  the cards read before stay while newer ones are read, so the diagram does not empty on each save. */
+function useCards(names: string[]): Record<string, Card> | null {
+  const { model, csId, toast } = useApp();
+  const revision: string = model.draft_revision;
+  const [held, setHeld] = useState<{ revision: string; cards: Record<string, Card> }>({ revision: "", cards: NO_CARDS });
+  const latest = useRef(held);
+  latest.current = held;
+  const wanted = names.join("\u0000");
+  useEffect(() => {
+    const have = latest.current;
+    const missing = names.filter((name) => have.revision !== revision || !have.cards[name]);
+    if (!missing.length) return;
+    let live = true;
+    (async () => {
+      const found: Record<string, Card> = {};
+      for (let i = 0; i < missing.length; i += CARDS_PER_REQUEST)
+        Object.assign(found, await api.post("/api/model/cards", { cs_id: csId, datasets: missing.slice(i, i + CARDS_PER_REQUEST) }));
+      for (const name of missing) found[name] ||= { fields: [], field_count: 0 };
+      if (live) setHeld((h) => ({ revision, cards: { ...(h.revision === revision ? h.cards : NO_CARDS), ...found } }));
+    })().catch((e) => live && toast(e.message, "err"));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, revision, csId]);
+  return names.every((name) => held.cards[name]) ? held.cards : null;
+}
 
 const nodeTypes = { dataset: DatasetNode };
 const edgeTypes = { relationship: RelationshipEdge };
@@ -34,7 +67,7 @@ export function ModelView() {
 }
 
 function ModelCanvasPage() {
-  const { model, setSelection, go, domain, failing, user, toast } = useApp();
+  const { model, setSelection, go, domain, failing, user, toast, loadWhole } = useApp();
   const { fitView, fitBounds, getInternalNode } = useReactFlow();
   const initialized = useNodesInitialized();
   const { confirm } = useDialogs();
@@ -44,7 +77,6 @@ function ModelCanvasPage() {
   // Moves made here since the layout loaded: a viewer's stay local, an editor's are also saved.
   const [moved, setMoved] = useState<Positions>({});
   const canSave = user.role !== "viewer";
-  const ready = !domain || saved?.domain === domain;
 
   const [prefs, setPrefs] = useViewPrefs();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -73,18 +105,45 @@ function ModelCanvasPage() {
     fitTo("all");
   };
 
+  // A card draws the few fields that identify and relate its dataset; an opened card reads the dataset whole.
+  const names = useMemo(() => datasets.map((d) => d.name), [datasets]);
+  const loaded = useCards(names);
+  const cards = loaded || NO_CARDS;
+  const ready = (!domain || saved?.domain === domain) && !!loaded;
+  const [opened, setOpened] = useState<Canvas["opened"]>({});
+  const wholes = useRef(opened);
+  wholes.current = opened;
+  const open = prefs.density === "all" ? names : names.filter((name) => expanded.has(name));
+  const digests = model.summary?.dataset;
+  useEffect(() => {
+    let live = true;
+    for (const name of open) {
+      const digest = digests?.[name]?.digest;
+      if (wholes.current[name]?.digest === digest) continue;
+      loadWhole("dataset", name).then((whole) => live && setOpened((o) => ({ ...o, [name]: { digest, fields: whole.body.fields } })),
+        (e) => live && toast(e.message, "err"));
+    }
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open.join("\u0000"), digests]);
+  const content = useCallback((d: any, density: Density, isOpen: boolean, whole = true) =>
+    cardContent(d, cards[d.name], whole ? opened[d.name]?.fields : undefined, keys[d.name], (metrics[d.name] || []).length,
+      density, isOpen, d.domain !== domain), [cards, opened, keys, metrics, domain]);
+
   // Card sizes at the default detail, which the shared layout uses whatever each person has chosen to see,
   // and at the detail this person sees, which only moves cards on their screen when they would overlap.
-  const sizes = useCallback((density: Density, open: Set<string>) => {
+  const sizes = useCallback((density: Density, isOpen: Set<string>, whole: boolean) => {
     const out: Record<string, Size> = {};
     for (const d of datasets) {
-      const c = cardContent(d, keys[d.name], (metrics[d.name] || []).length, density, open.has(d.name), d.domain !== domain);
+      const c = content(d, density, isOpen.has(d.name), whole);
       out[d.name] = cardSize(c.rows, c.metricRows);
     }
     return out;
-  }, [datasets, keys, metrics, domain]);
-  const laidOut = useMemo(() => sizes("keys", new Set()), [sizes]);
-  const shown = useMemo(() => sizes(prefs.density, expanded), [sizes, prefs.density, expanded]);
+  }, [datasets, content]);
+  const laidOut = useMemo(() => sizes("keys", new Set(), false), [sizes]);
+  const shown = useMemo(() => sizes(prefs.density, expanded, true), [sizes, prefs.density, expanded]);
   const boxes = useMemo(() => datasets.map((d) => ({ id: d.name, ...laidOut[d.name] })), [datasets, laidOut]);
   const links = useMemo(() => relationships.map((r) => ({ source: r.from, target: r.to })), [relationships]);
   const savedKey = JSON.stringify(saved?.positions || {});
@@ -101,8 +160,13 @@ function ModelCanvasPage() {
 
   // React Flow owns the nodes between renders so that a drag moves the card and measured sizes survive.
   // A node object is replaced only when its position or label changes, so the rest are not measured again.
+  // The canvas is drawn once the cards are placed from the saved layout and their loaded sizes, so that its
+  // first fit frames them where they stay.
   const [nodes, setNodes] = useState<Node[]>([]);
+  const [placed, setPlaced] = useState(false);
   useEffect(() => {
+    if (!ready) return;
+    setPlaced(true);
     setNodes((previous) => {
       const before = new Map(previous.map((n) => [n.id, n]));
       return datasets.map((d) => {
@@ -111,11 +175,13 @@ function ModelCanvasPage() {
         return { id: d.name, type: "dataset", position, ariaLabel, data: old?.data || {}, measured: old?.measured };
       });
     });
-  }, [datasets, display]);
+  }, [datasets, display, ready]);
   useEffect(() => {
     if (!fitRequest || !initialized || !nodes.length) return;
     const { target } = fitRequest;
     if (target !== "all" && !nodes.some((n) => n.id === target.id)) return;
+    // A field of a card that is opening is framed once the card has its fields.
+    if (target !== "all" && target.field && open.includes(target.id) && !opened[target.id]) return;
     // Wait until cards stop changing size (an expanded card, the panel opening) before framing them.
     const timer = setTimeout(() => {
       setFitRequest(null);
@@ -127,7 +193,8 @@ function ModelCanvasPage() {
       fitBounds({ x: x - 200, y: y + row.y - 200, width: (node.measured.width ?? 0) + 400, height: 400 }, fitAll());
     }, 80);
     return () => clearTimeout(timer);
-  }, [fitRequest, nodes, initialized, fitView, fitBounds, getInternalNode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitRequest, nodes, initialized, fitView, fitBounds, getInternalNode, opened]);
 
   const select = useCallback((next: Selected) => {
     setPicked(next);
@@ -168,7 +235,14 @@ function ModelCanvasPage() {
   // Find looks through every dataset of the domain's diagram, focusing on a match that is not shown.
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Hit | null>(null);
-  const hits = useMemo(() => findHits(scope.datasets, query), [scope, query]);
+  const search = useModelSearch(query, { min: 1, domain, related: true, kinds: "dataset,field", limit: FIND_LIMIT });
+  const hits = useMemo(() => {
+    const drawn = new Set(scope.datasets.map((d) => d.name));
+    return search.hits.map((h): Hit => {
+      const at = selectionFromRef(h.ref)!;
+      return { id: at.id, field: at.sub?.split("/")[1] };
+    }).filter((h) => drawn.has(h.id));
+  }, [search.hits, scope]);
   const step = useRef(-1);
   const onFind = (text: string) => {
     setQuery(text);
@@ -180,8 +254,8 @@ function ModelCanvasPage() {
     step.current = (step.current + by + hits.length) % hits.length;
     const hit = hits[step.current];
     const d = scope.datasets.find((x) => x.name === hit.id);
-    if (hit.field && d && !cardContent(d, keys[d.name], (metrics[d.name] || []).length, prefs.density, expanded.has(d.name), d.domain !== domain)
-      .fields.some((f: any) => f.name === hit.field)) setExpanded((current) => new Set(current).add(hit.id));
+    if (hit.field && d && !content(d, prefs.density, expanded.has(d.name)).fields.some((f: any) => f.name === hit.field))
+      setExpanded((current) => new Set(current).add(hit.id));
     if (focus && !datasets.some((x) => x.name === hit.id)) {
       setPrefs({ focus: { ...prefs.focus, [domain]: hit.id } });
       setMoved({});
@@ -246,8 +320,8 @@ function ModelCanvasPage() {
     setDialog(same ? { relName: same.name } : { dsId: c.source, initial: { to: c.target, match: [pair] } });
   };
   const states = useMemo(() => Object.fromEntries(datasets.map((d) => [d.name, datasetState(model, failing, d.name)])), [datasets, model, failing]);
-  const canvas = useMemo(() => ({ model, domain, failing, picked, metrics, keys, density: prefs.density, expanded, toggle, emphasis, found }),
-    [model, domain, failing, picked, metrics, keys, prefs.density, expanded, toggle, emphasis, found]);
+  const canvas = useMemo(() => ({ model, domain, failing, picked, metrics, keys, cards, opened, density: prefs.density, expanded, toggle, emphasis, found }),
+    [model, domain, failing, picked, metrics, keys, cards, opened, prefs.density, expanded, toggle, emphasis, found]);
   const focusLabel = focus ? model.elements.dataset?.[focus]?.label || focus : null;
 
   return (
@@ -259,7 +333,7 @@ function ModelCanvasPage() {
             title={focus ? "Show all datasets to arrange the layout everyone shares" : undefined}>Auto-layout</Button>
         </>} meta={`${plural(scope.datasets.length, "dataset")} · ${plural(scope.relationships.length, "relationship")}. Select one to see its properties, YAML and JSON.${canSave ? " The layout is saved for everyone in this domain." : ""}`} />
         <ModelToolbar prefs={prefs} setPrefs={setPrefs}>
-          <FindBox count={query.trim() ? hits.length : null} onFind={onFind} onStep={goTo} />
+          <FindBox count={query.trim() && !search.loading ? hits.length : null} more={search.more} onFind={onFind} onStep={goTo} />
           <FocusControl focusLabel={focusLabel} shown={datasets.length} total={scope.datasets.length}
             canFocus={picked?.kind === "dataset" && picked.id !== focus} onFocus={() => picked && setFocus(picked.id)} onShowAll={() => setFocus(null)} />
         </ModelToolbar>
@@ -267,7 +341,7 @@ function ModelCanvasPage() {
       <Markers />
       <div className={`model-workspace ${picked ? "has-selection" : ""}`}>
         <div className="flow" aria-label="Dataset relationships diagram" role="region">
-          {ready && <CanvasContext.Provider value={canvas}>
+          {placed && <CanvasContext.Provider value={canvas}>
             <ReactFlow
               nodes={nodes}
               edges={edges}

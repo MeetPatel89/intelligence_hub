@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button, LoadState } from "../../ui";
 import { useDialogs } from "../../ui/Dialog";
-import { useApp } from "../../state";
+import { useApp, useWhole } from "../../state";
 import { VocabEditor } from "../../VocabEditor";
 import { LONG_LIST, mappingFromProfile, profileField, unmappedValues, type Profile } from "../../valueMappings";
 
@@ -51,8 +51,8 @@ export function useCreateMapping(kind: string, d: any, setD: (fn: (draft: any) =
 
 /** A field's mapping with the data beside it: rows per code, and codes the data holds that it does not list. */
 export function MappedValues({ field, profile, error }: { field: any; profile: Profile | null; error: string }) {
-  const { model } = useApp();
-  const mapping = model.elements.value_mapping?.[field.value_mapping];
+  const mapping = useWhole("value_mapping", field.value_mapping);
+  if (mapping === undefined) return <LoadState label="Loading values…" />;
   if (!mapping) return <p className="err-text small">Value mapping {field.value_mapping} is not in this change set.</p>;
   const counts = profile ? Object.fromEntries(profile.top_values.map(v => [String(v.value), v.count])) : undefined;
   return <>

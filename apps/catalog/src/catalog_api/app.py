@@ -32,7 +32,7 @@ from ihub_semantic.runtime import ask, ask_query, example_from_answer
 from ihub_semantic.validation import validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
-from . import checking, discovery, streaming
+from . import checking, discovery, modelview, streaming
 from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .runs import housekeeping, router as runs_router
@@ -186,12 +186,53 @@ def reset():
 
 @app.get("/api/model")
 def get_model(cs: str | None = None):
-    model, conflicts = store.draft_model(cs)
-    published = store.published_model()
-    drafted = [r for r in refs.all_refs(model) if refs.body_of(published, r) != refs.body_of(model, r)]
-    return {**model.to_json(), "cs_id": cs, "draft_revision": refs.digest(model.elements), "published_version": published.version,
-            "certifications": store.certification_status(published), "drafted": sorted(drafted),
-            "conflicts": conflicts}
+    """The index of the published model or of a change set's draft: every element, without datasets' fields and
+    value mappings' values (`modelview.index`). `GET /api/model/{kind}/{id}` returns one element whole."""
+    return modelview.index(cs)
+
+
+class CardsIn(BaseModel):
+    cs_id: str | None = None
+    datasets: list[str] = Field(max_length=modelview.CARDS_MAX)
+
+
+@app.post("/api/model/cards")
+def model_cards(body: CardsIn):
+    """The fields the Model view draws on each named dataset's card (`modelview.cards`). A read, sent as a
+    body because it names up to 200 datasets."""
+    return modelview.cards(body.cs_id, body.datasets)
+
+
+class RefsIn(BaseModel):
+    refs: list[str] = Field(max_length=modelview.REFS_MAX)
+
+
+@app.post("/api/model/certifications")
+def model_certifications(body: RefsIn):
+    """The certification state of up to 200 named references, fields included (`modelview.certified`): what an
+    answer says about the definitions it used. The index has each element's state only."""
+    return modelview.certified(body.refs)
+
+
+@app.get("/api/model/search")
+def model_search(q: str = "", cs: str | None = None, domain: str | None = None, kinds: str = "",
+                 related: bool = False, dataset: str | None = None,
+                 limit: int = Query(modelview.SEARCH_LIMIT, ge=1, le=modelview.SEARCH_MAX)):
+    """Datasets, fields, relationships and value names whose business or source names contain `q`
+    (`modelview.search`). `kinds` is a comma-separated subset of dataset, field, relationship, metric and value (all but metric
+    when left out);
+    `related` adds the datasets a domain's relationships reach; `dataset` keeps to one dataset's fields."""
+    chosen = tuple(k for k in kinds.split(",") if k) or modelview.SEARCH_KINDS
+    return modelview.search(cs, q, domain, chosen, limit, related, dataset)
+
+
+@app.get("/api/model/{kind}/{eid}")
+def model_element(kind: str, eid: str, cs: str | None = None):
+    """One element whole, with the certification state and drafted references of what is nested in it."""
+    found = modelview.element(cs, kind, eid)
+    if found is None:
+        raise HTTPException(404, f"No {kind.replace('_', ' ')} named {eid}")
+    return found
 
 
 @app.get("/api/health")
@@ -319,6 +360,10 @@ class ProposalIn(BaseModel):
 @app.post("/api/edit")
 def edit(body: ProposalIn, user=Depends(editor)):
     """Every UI edit becomes a proposal in the active change set (created on first edit)."""
+    part = modelview.LEFT_OUT.get(body.kind, ("",))[0]
+    if part and any(sent is not None and part not in sent for sent in (body.after, body.base)):
+        # The model index leaves this part out; saving its entry would empty the element.
+        raise HTTPException(422, f"A {body.kind.replace('_', ' ')} is saved whole, with its {part}")
     with catalog_transaction():
         cs_id = body.cs_id or store.create_change_set(f"Edit {body.element_id}", user["name"])["id"]
         p = store.add_proposal(cs_id, body.kind, body.element_id, after=body.after, summary=body.summary,
@@ -604,7 +649,8 @@ class CertIn(BaseModel):
 def certify(body: CertIn, user=Depends(current_user)):
     """element_id may address a field, e.g. licenses/fields/status."""
     store.certify(body.kind, body.element_id, body.aspect, user["name"], user["role"])
-    return store.certification_status(store.published_model()).get(f"{body.kind}:{body.element_id}")
+    owner = body.element_id.partition("/")[0]
+    return store.certification_status(store.published_model(), body.kind, owner).get(f"{body.kind}:{body.element_id}")
 
 
 @app.get("/api/decisions")

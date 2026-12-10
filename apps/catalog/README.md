@@ -260,6 +260,38 @@ and what is nested under it. The pages show **Show more** with the count shown
 of the total. A listed problem report carries the wording of its steps, not the
 whole recorded answer.
 
+The model is read as an index, never whole. `GET /api/model?cs=` lists every
+element of the published model or of a change set's draft, but a dataset comes
+without its `fields` and a value mapping without its `values`. `summary` gives
+their counts (`field_count`, `value_count`), a dataset's `value_mappings`, a
+mapping's `first_values`, and a `digest` that names the whole element together
+with what is certified and drafted inside it. `certifications` and `drafted`
+cover elements; a field's state comes with its dataset.
+
+| Request | Returns |
+| --- | --- |
+| `GET /api/model/{kind}/{id}?cs=` | One element whole: `body`, `digest`, and the `certifications` and `drafted` references of the element and what is nested in it. 404 when the model has none |
+| `POST /api/model/cards` with `cs_id` and up to 200 `datasets` | What the Model view draws on each card: every field of a dataset of up to 12, else its key fields, the fields relationships match, its answer columns and its first five |
+| `GET /api/model/search?q=&cs=&domain=&kinds=&limit=` | Up to `limit` (10, at most 50) matches as `{ref, kind, label}`, and `more` when the limit cut the list. `kinds` is a comma-separated subset of `dataset`, `field`, `relationship`, `metric` and `value`; `related=true` adds the datasets a domain's relationships reach; `dataset=` keeps to one dataset's fields. With no `q` it returns the first of each kind, for a picker |
+| `POST /api/model/certifications` with up to 200 `refs` | The certification state of those references, fields included |
+
+`POST /api/edit` refuses a dataset sent without `fields`, or a value mapping
+without `values`, as `after` or `base` (422), so an index entry can never be
+saved in place of the element. Knowledge Studio's pending model is read the same
+way: `GET /api/studio/sessions/{id}/model` is its index and
+`GET /api/studio/sessions/{id}/model/{kind}/{element}` one element whole.
+
+In the UI, `useApp().model` is the index. Read `fieldCount(model, dataset)` and
+`valueCount(model, mapping)` for counts, and `useWhole(kind, id)` (`state.tsx`)
+wherever fields or values are shown or edited: it returns `undefined` while the
+element is read, `null` when the model has none, and keeps the body it read
+while a changed one arrives. Whole elements are kept by `digest`, so one is
+asked for again only when its content, certification or draft state changed.
+`edit()` sends the whole element as `base`. Search the model with
+`useModelSearch` (`search.ts`), and choose from a list that grows with the
+model (a domain's fields, a concept's bindings) with `ModelPicker`, which lists
+what is chosen and the first matches of the text typed.
+
 **Abandon…** on an open change set asks for an optional reason and calls `POST
 /api/changesets/{id}/abandon {reason}`. Abandoned, superseded and cancelled change
 sets are kept but drop out of the lists until **Show abandoned** is ticked.

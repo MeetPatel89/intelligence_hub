@@ -251,7 +251,7 @@ test("model on the canvas, then edit an object as YAML and review the diff", asy
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/new-mapping.png`, fullPage: true });
   await main.getByRole("button", { name: "Create in change set" }).click();
   await expect(page).toHaveURL(/#\/values\/canvas_status_codes$/);
-  expect((await model()).value_mapping.canvas_status_codes).toMatchObject({ domain, label: "Canvas status codes",
+  expect((await json(await request.get("/api/model/value_mapping/canvas_status_codes", { params: { cs } }))).body).toMatchObject({ domain, label: "Canvas status codes",
     values: [{ value: "7011", label: "Terminated" }] });
 
   for (const [link, heading] of [["Relationships", "Relationships"], ["Value mappings", "Value mappings"], ["Verified queries", "Verified queries"]]) {
@@ -289,4 +289,45 @@ test("a save that clashes with someone else's newer change says who changed what
   await alert.getByRole("button", { name: "Reload" }).click();
   await expect(alert).toBeHidden();
   await expect(questions).toHaveValue("Their question");
+});
+
+test("chooses a domain's default ID field and a concept's bindings from lists the server searches", async ({ page, request }) => {
+  const domain = "picker_domain";
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Pickers" } }));
+  await json(await request.post("/api/edit", { headers: developer,
+    data: { kind: "domain", cs_id: cs, element_id: domain, after: { name: domain, label: "Picker domain" } } }));
+  const { dataset_id: id } = await json(await request.post("/api/technical/publish", { headers: developer,
+    data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
+  const model = async () => (await json(await request.get("/api/model", { params: { cs } }))).elements;
+  // The index names the dataset; its fields come with the whole element.
+  expect((await model()).dataset[id].fields).toBeUndefined();
+  const dataset = (await json(await request.get(`/api/model/dataset/${id}`, { params: { cs } }))).body;
+  const field = dataset.fields.find((f: any) => f.expression.sql === "LIC_STATUS_C");
+  const option = `${dataset.label} › ${field.label}`;
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs, domain });
+
+  await page.goto("/#/domain");
+  const main = page.getByRole("main");
+  const choice = main.getByRole("combobox", { name: "Default field for IDs in questions" });
+  await expect(choice).toHaveValue("");
+  await main.getByRole("searchbox", { name: "Find default field for ids in questions" }).fill(field.label);
+  await expect(choice.getByRole("option", { name: option })).toBeAttached();
+  await choice.selectOption({ label: option });
+  await main.getByRole("button", { name: "Save to change set" }).click();
+  await expect.poll(async () => (await model()).domain[domain].identifier_default?.field).toBe(`${id}.${field.name}`);
+  // The choice stays listed when the page is opened again with nothing typed.
+  await page.reload();
+  await expect(choice).toHaveValue(`${id}.${field.name}`);
+
+  await page.goto(`/#/studio/create/concept?name=Picker+concept&cs=${cs}`);
+  await main.getByLabel("Business description").fill("A status a license can have.");
+  const bindings = main.getByRole("listbox", { name: "Catalog bindings" });
+  await main.getByRole("searchbox", { name: "Find catalog bindings" }).fill(field.label);
+  await expect(bindings.getByRole("option", { name: option })).toBeAttached();
+  await bindings.selectOption({ label: option });
+  await main.getByRole("button", { name: "Create in change set" }).click();
+  await expect.poll(async () => (await model()).concept.picker_concept?.bindings).toEqual([`dataset:${id}/fields/${field.name}`]);
 });

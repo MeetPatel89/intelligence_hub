@@ -58,6 +58,10 @@ const FALLBACK_ROWS = 5;     // fields shown for a dataset with no key or relate
 const SHOW_ALL_UNDER = 3;    // hiding fewer fields than this saves too little to be worth a toggle
 const METRICS_LISTED = 3;    // more metrics than this fold into one row
 
+/** What a card draws before it is opened (POST /api/model/cards): a small dataset's fields, else its key,
+ *  matched and first fields. */
+export type Card = { fields: any[]; field_count: number };
+
 export type CardContent = {
   compact: boolean;
   fields: any[];
@@ -72,26 +76,28 @@ export type CardContent = {
 /**
  * What a card shows. Compact: name and counts only. Keys: identifying and related fields, else the answer
  * columns or the first few fields, then a "+N more fields" row. All, or an expanded card: everything.
- * Cards from other domains are compact unless everything is shown.
+ * Cards from other domains are compact unless everything is shown. `whole` is every field of the dataset, once
+ * an opened card has read it; until then the card shows the fields it has.
  */
-export function cardContent(d: any, keys: Set<string> | undefined, metricCount: number, density: Density,
-    expanded: boolean, foreign: boolean): CardContent {
+export function cardContent(d: any, card: Card | undefined, whole: any[] | undefined, keys: Set<string> | undefined,
+    metricCount: number, density: Density, expanded: boolean, foreign: boolean): CardContent {
+  const total = whole ? whole.length : card?.field_count ?? 0, known: any[] = whole ?? card?.fields ?? [];
   const metrics = metricCount === 0 ? null : expanded || density === "all" || metricCount <= METRICS_LISTED ? "list" : "count";
   const metricRows = metrics === "list" ? metricCount : metrics === "count" ? 1 : 0;
   if (!expanded && (density === "compact" || (foreign && density !== "all")))
-    return { compact: true, fields: [], hidden: d.fields.length, hint: false, footer: null, metrics: null, rows: 0, metricRows: 0 };
-  let fields = d.fields, hint = false;
+    return { compact: true, fields: [], hidden: total, hint: false, footer: null, metrics: null, rows: 0, metricRows: 0 };
+  let fields = known, hint = false;
   if (!expanded && density === "keys") {
-    fields = d.fields.filter((f: any) => keys?.has(f.name));
+    fields = known.filter((f: any) => keys?.has(f.name));
     if (!fields.length) {
       const answer = new Set<string>(d.settings?.default_columns || []);
-      const chosen = d.fields.filter((f: any) => answer.has(f.name));
-      fields = (chosen.length ? chosen : d.fields).slice(0, FALLBACK_ROWS);
+      const chosen = known.filter((f: any) => answer.has(f.name));
+      fields = (chosen.length ? chosen : known).slice(0, FALLBACK_ROWS);
       hint = d.primary_key.length === 0;
     }
-    if (d.fields.length - fields.length < SHOW_ALL_UNDER) fields = d.fields, hint = false;
+    if (known.length === total && total - fields.length < SHOW_ALL_UNDER) fields = known, hint = false;
   }
-  const hidden = d.fields.length - fields.length;
+  const hidden = total - fields.length;
   const footer = hidden > 0 ? "more" : expanded && density !== "all" ? "fewer" : null;
   return { compact: false, fields, hidden, hint, footer, metrics, rows: fields.length + (hint ? 1 : 0) + (footer ? 1 : 0), metricRows };
 }
@@ -155,17 +161,8 @@ export function emphasisOf(picked: Selected, relationships: any[]): Emphasis {
 
 export type Hit = { id: string; field?: string };
 
-/** Datasets and fields whose label or name contains the text, datasets first, in label order. */
-export function findHits(datasets: any[], text: string): Hit[] {
-  const q = text.trim().toLowerCase();
-  if (!q) return [];
-  const has = (...values: string[]) => values.some((v) => v?.toLowerCase().includes(q));
-  const sorted = [...datasets].sort((a, b) => a.label.localeCompare(b.label));
-  return [
-    ...sorted.filter((d) => has(d.label, d.name)).map((d) => ({ id: d.name })),
-    ...sorted.flatMap((d) => d.fields.filter((f: any) => has(f.label, f.name)).map((f: any) => ({ id: d.name, field: f.name }))),
-  ];
-}
+/** The most matches Find steps through; a longer list says so and asks for a narrower text. */
+export const FIND_LIMIT = 50;
 
 /** What every card on the canvas reads, so the nodes themselves stay small and stable. */
 export type Canvas = {
@@ -175,6 +172,9 @@ export type Canvas = {
   picked: Selected;
   metrics: Record<string, any[]>;
   keys: Record<string, Set<string>>;
+  cards: Record<string, Card>;
+  /** Every field of the datasets whose cards are open and have been read whole. */
+  opened: Record<string, { digest?: string; fields: any[] }>;
   density: Density;
   expanded: Set<string>;
   toggle: (id: string) => void;

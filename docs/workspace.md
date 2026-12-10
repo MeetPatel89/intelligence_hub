@@ -166,8 +166,10 @@ Follow a query from SQL evidence to two reviewable proposals in
 The SQL evidence panel keeps quick decisions in memory. Studio sessions persist their findings and decisions on the server. The query picker's saved entries come from
 `model.elements.verified_query` in the selected domain and change set.
 
-`GET /api/model` includes `cs_id` and a `draft_revision` fingerprint of the
-model elements. Returning to SQL evidence checks the current revision. The
+`GET /api/model` is an index of the model: every element, without datasets'
+fields and value mappings' values, which `GET /api/model/{kind}/{id}` returns
+with the whole element ([Reading the model](scale.md#reading-the-model)).
+It includes `cs_id` and a `draft_revision` fingerprint of the model elements. Returning to SQL evidence checks the current revision. The
 extract view refreshes findings after an option is staged or the revision
 changes. A decision belongs to this query, domain and change set and uses
 the finding kind, title and SQL spans so it can survive renumbering. The

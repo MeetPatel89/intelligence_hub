@@ -4,7 +4,7 @@ import { Tokens } from "../../ui/Tokens";
 import { CodeEditor } from "../../ui/CodeEditor";
 import { useDialogs } from "../../ui/Dialog";
 import { api } from "../../api";
-import { useApp } from "../../state";
+import { useApp, useWhole } from "../../state";
 import { AiContextField, CertBadges } from "../../components";
 import { columnExpression, DATATYPES, expressionText, fieldColumn, freeName, mappingGroups, slug, synonymsOf, TIME_TYPES, withSynonyms } from "../../model";
 import { CreateMappingButton, MappedValues, useCreateMapping, useProfile } from "./mappings";
@@ -119,7 +119,7 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove, columns
   const calculated = fieldColumn(field) === null;
   const source = columnOf(columns, field);
   const saved = ds.fields.some((f: any) => f.name === field.name);
-  const mapping = model.elements.value_mapping?.[field.value_mapping];
+  const mapping = useWhole("value_mapping", field.value_mapping);
   const mappings = Object.values<any>(model.elements.value_mapping || {});
   const ours = mappings.filter(m => m.domain === d.domain), others = mappings.filter(m => m.domain !== d.domain);
   const labelOf = (value: any) => mappingGroups(mapping).find(([, codes]) => codes.map(String).includes(String(value)))?.[0];

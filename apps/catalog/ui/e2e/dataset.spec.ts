@@ -19,11 +19,13 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
     data: { kind: "domain", cs_id: cs, element_id: domain, after: { name: domain, label: "Dataset authoring" } } }));
   const { dataset_id: id } = await json(await request.post("/api/technical/publish", { headers: developer,
     data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
+  // The model is read as an index; a dataset's fields and a mapping's values come with the whole element.
   const model = async () => (await json(await request.get("/api/model", { params: { cs } }))).elements;
-  const fields = (await model()).dataset[id].fields;
+  const whole = async (kind: string, name: string) => (await json(await request.get(`/api/model/${kind}/${name}`, { params: { cs } }))).body;
+  const fields = (await whole("dataset", id)).fields;
   // A dataset from before types were recorded: its fields read their types from the source columns.
   await json(await request.post("/api/edit", { headers: developer, data: { kind: "dataset", cs_id: cs, element_id: id,
-    after: { ...(await model()).dataset[id], fields: fields.map(({ datatype: _t, dimension: _d, ...f }: any) => f) } } }));
+    after: { ...(await whole("dataset", id)), fields: fields.map(({ datatype: _t, dimension: _d, ...f }: any) => f) } } }));
   const label = (column: string) => fields.find((f: any) => f.expression.sql === column).label;
   const name = (column: string) => fields.find((f: any) => f.expression.sql === column).name;
   await page.addInitScript(({ cs, domain }) => {
@@ -64,7 +66,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await expect(verdict).toContainText("No key yet.");
   await page.getByRole("button", { name: "Save to change set" }).click();
   await expect(page.getByText("Unsaved edits to")).toBeHidden();
-  const saved = (await model()).dataset[id];
+  const saved = await whole("dataset", id);
   expect(saved.row_meaning).toBe("One license status period of a producer in a state");
   expect(saved.ai_context.instructions).toBe("Use for questions about license status history");
   // Saving records the types the page showed as read from the source.
@@ -86,10 +88,10 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await page.getByRole("button", { name: "Save to change set" }).click();
   await expect(page.getByText("Unsaved edits to")).toBeHidden();
   if (shots) await panel.getByRole("list", { name: `Most common values of ${status}` }).locator("..").screenshot({ path: `${shots}/in-the-data.png`, style: ".toasts { display: none }" });
-  let elements = await model();
-  const mapping = elements.dataset[id].fields.find((f: any) => f.name === name("LIC_STATUS_C")).value_mapping;
-  expect(elements.value_mapping[mapping].values.map((v: any) => v.value).sort()).toEqual(["7010", "7011", "7013"]);
-  expect(elements.value_mapping[mapping].values.find((v: any) => v.value === "7011")).toMatchObject({ label: "Terminated", synonyms: ["ended"] });
+  const mapping = (await whole("dataset", id)).fields.find((f: any) => f.name === name("LIC_STATUS_C")).value_mapping;
+  const codes = (await whole("value_mapping", mapping)).values;
+  expect(codes.map((v: any) => v.value).sort()).toEqual(["7010", "7011", "7013"]);
+  expect(codes.find((v: any) => v.value === "7011")).toMatchObject({ label: "Terminated", synonyms: ["ended"] });
 
   // The Values tab lists it with rows per code; another field can be mapped from there.
   await page.getByRole("navigation", { name: "Dataset tabs" }).getByRole("link", { name: /^Values/ }).click();
@@ -144,7 +146,7 @@ test("author a dataset: one draft across tabs, live key check, value mapping fro
   await expect(page.getByRole("heading", { level: 1, name: "License status periods" })).toBeVisible();
   await expect(page.getByText("Distinct rows", { exact: true })).toBeVisible();
   await expect(page.getByRole("status", { name: "Key check" })).toContainText("Each of the 3 rows has its own combination of these 6 fields.");
-  elements = await model();
+  const elements = await model();
   expect(elements.dataset.license_status_periods).toMatchObject({ distinct: true, primary_key: grain.map(name), source: "PRODUCER_LICENSES" });
   const answer = await json(await request.post("/api/ask", { headers: developer, data: { cs_id: cs,
     query: { type: "rows", dataset: "license_status_periods", count: {} } } }));

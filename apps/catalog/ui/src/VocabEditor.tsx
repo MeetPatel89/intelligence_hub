@@ -1,8 +1,8 @@
-import { Button, DataTable, Field, IconButton, SaveBar, Toolbar } from "./ui";
+import { Button, DataTable, Field, IconButton, LoadState, SaveBar, Toolbar } from "./ui";
 import { X } from "./ui/icons";
 import { Tokens } from "./ui/Tokens";
 import { useEffect, useState } from "react";
-import { useApp } from "./state";
+import { useApp, useWhole } from "./state";
 import { CertBadges } from "./components";
 
 type Seen = { value: any; count: number };
@@ -16,10 +16,11 @@ export function VocabEditor({ vocabId, unmapped = [], counts, standalone = false
   vocabId: string; unmapped?: (string | Seen)[]; counts?: Record<string, number>; standalone?: boolean; embedded?: boolean;
 }) {
   const { model, edit, user, proposed } = useApp();
-  const mapping = model.elements.value_mapping?.[vocabId];
+  const mapping = useWhole("value_mapping", vocabId);
   const [edited, setDraft] = useState<any>(mapping);
   const [busy, setBusy] = useState(false);
   useEffect(() => { setDraft(mapping); }, [JSON.stringify(mapping)]);
+  if (mapping === undefined) return <LoadState label="Loading values…" />;
   if (!mapping) return <div className="muted">Value mapping {vocabId} not found.</div>;
   // The mapping can arrive after the first render (for example when an option creates it).
   const draft = edited?.name === mapping.name ? edited : mapping;

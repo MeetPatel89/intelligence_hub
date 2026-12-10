@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Badge, Button, EmptyState, Link, Page, PageHeader, SaveBar, TabNav } from "../ui";
+import { Badge, Button, EmptyState, Link, LoadState, Page, PageHeader, SaveBar, TabNav } from "../ui";
 import { api, qs } from "../api";
-import { useApp, useLoad } from "../state";
+import { useApp, useLoad, useWhole } from "../state";
 import { CertBadges } from "../components";
-import { datasetOf, relationshipsOf } from "../model";
+import { relationshipsOf } from "../model";
 import { Overview } from "./dataset/Overview";
 import { Fields } from "./dataset/Fields";
 import { Checks, Code, DraftCode, Relationships, Values } from "./dataset/Tabs";
@@ -16,7 +16,7 @@ const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"]
 /** One page per dataset. The page keeps a single draft, so switching tabs never loses an edit. */
 export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: string; focus?: string; scoped?: boolean }) {
   const { model, selection, setSelection, routePath, domain: currentDomain, setDomain, csId, edit, proposed, user, go } = useApp();
-  const ds = datasetOf(model, id);
+  const ds = useWhole("dataset", id);  // undefined while its fields are read
   const kind = "dataset";
   const [edited, setDraft] = useState<any>(ds);
   const [distinctFields, setDistinctFields] = useState<string[] | null>(null);
@@ -46,6 +46,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  if (ds === undefined) return <Page><LoadState label="Loading dataset…" /></Page>;
   if (!ds) return <Page><EmptyState>Dataset {id} not found in this change set.</EmptyState></Page>;
 
   const domain = model.elements.domain[ds.domain];

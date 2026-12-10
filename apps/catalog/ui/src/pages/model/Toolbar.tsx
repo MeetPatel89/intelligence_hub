@@ -27,8 +27,8 @@ export function ModelToolbar({ prefs, setPrefs, children }: {
 }
 
 /** Finds datasets and fields on the diagram: Enter goes to the next match, Shift+Enter to the previous one. */
-export function FindBox({ count, onFind, onStep }: {
-  count: number | null; onFind: (text: string) => void; onStep: (step: 1 | -1) => number | null;
+export function FindBox({ count, more, onFind, onStep }: {
+  count: number | null; more?: boolean; onFind: (text: string) => void; onStep: (step: 1 | -1) => number | null;
 }) {
   const [text, setText] = useState("");
   const [at, setAt] = useState<number | null>(null);
@@ -40,7 +40,7 @@ export function FindBox({ count, onFind, onStep }: {
         if (e.key === "Escape" && text) { e.stopPropagation(); setText(""); setAt(null); onFind(""); }
       }} />
     <span className="model-find-count" role="status">
-      {count === null ? "" : count === 0 ? "No match" : at === null ? `${count} found · Enter to go` : `${at + 1} of ${count}`}
+      {count === null ? "" : count === 0 ? "No match" : at === null ? `${count}${more ? "+" : ""} found · Enter to go` : `${at + 1} of ${count}${more ? "+" : ""}`}
     </span>
   </span>;
 }

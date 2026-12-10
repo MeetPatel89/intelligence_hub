@@ -1,13 +1,13 @@
 import { Alert, Button, Card, Disclosure, Field, Link, LoadState, Page, PageHeader } from "../ui";
 import { useState, type FormEvent } from "react";
 import { api, qs } from "../api";
-import { EditorScope, useApp, useLoad, useStudioFocus } from "../state";
+import { EditorScope, useApp, useLoad, useStudioFocus, type WholeSource } from "../state";
 import { DatasetEditor } from "../pages/DatasetEditor";
 import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
 import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
-import { datasetsOf, initialObject, refOf } from "../model";
+import { datasetsOf, initialObject, isWhole, refOf } from "../model";
 import { ObjectDetail, objectPath, pretty, SqlBlock, useAnalyzeQuery, type Workspace } from "./shared";
 
 const labels = {metric:"Metric", concept:"Business concept", value_mapping:"Value mapping",
@@ -70,6 +70,17 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const [data,reload,,error]=useLoad(async()=>{
     const session: Workspace | null=sid?await api.get("/api/studio/sessions/"+sid):null;
     const targetCs=session?.cs_id ?? requestedCs;
+    // The snapshot is an index: the session's pending model or the draft's. Its datasets and value mappings are
+    // read whole from the same model when an editor opens or saves one.
+    const source: WholeSource = sid && !evidence
+      ? {key:"session:"+sid, path:(k,i)=>`/api/studio/sessions/${sid}/model/${k}/${encodeURIComponent(i)}`}
+      : {key:"cs:"+(targetCs || ""), path:(k,i)=>`/api/model/${k}/${encodeURIComponent(i)}`+qs({cs:targetCs})};
+    const whole = (snapshot:any) => (k:string,i:string) => app.readWhole(k,i,snapshot.summary?.[k]?.[i]?.digest,source);
+    const open = async(snapshot:any) => {
+      const held=snapshot.elements[kind]?.[id];
+      if(held && !isWhole(kind,held)) snapshot.elements[kind][id]=(await whole(snapshot)(kind,id)).body;
+      return whole(snapshot);
+    };
     if(evidence) {
       const snapshot=await api.get("/api/model"+qs({cs:targetCs}));
       if(snapshot.draft_revision!==expectedRevision) throw Error("The draft changed. Return to SQL evidence to refresh this suggestion.");
@@ -81,13 +92,13 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
       const preview=await api.post("/api/extract/preview",{cs_id:targetCs,ref:targetRef,option,draft_revision:expectedRevision});
       for(const entry of preview.bodies) snapshot.elements[entry.kind][entry.id]=entry.body;
       const detail={...preview.detail,source_queries:[{id:finding.id,...workbench.query}]};
-      return {session,snapshot,detail,targetCs,option,finding};
+      return {session,snapshot,detail,targetCs,option,finding,loadWhole:await open(snapshot)};
     }
     const [snapshot,detail]=await Promise.all([
       sid ? api.get(`/api/studio/sessions/${sid}/model`) : api.get("/api/model"+qs({cs:targetCs})),
       createType ? Promise.resolve(null) : api.get("/api/studio/object"+qs({ref:targetRef,session_id:sid,cs_id:targetCs}))
     ]);
-    return {session,snapshot,detail,targetCs,option:null,finding:null};
+    return {session,snapshot,detail,targetCs,option:null,finding:null,loadWhole:await open(snapshot)};
   },[sid,targetRef,requestedCs,createType,evidence,optionIndex,expectedRevision]);
   const body = data?.detail?.body;
   const sourceQueries = data?.detail?.source_queries;
@@ -102,7 +113,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
   const returnLabel=origin.includes("/findings")?"Return to findings":origin==="studio/create"?"Return to Create object":
     origin.startsWith("studio/evidence")?"Return to SQL evidence":"Return to Knowledge Studio";
   if(error || !data) return <Page className="studio"><Link path={origin}>{returnLabel}</Link><LoadState retry={reload} error={error}/></Page>;
-  const {session:s,snapshot,detail,targetCs,option,finding}=data;
+  const {session:s,snapshot,detail,targetCs,option,finding,loadWhole}=data;
   const doc=createType?initialObject(createType,name,domain,status.dialect):snapshot.elements[kind]?.[id];
   const stageLabel = createType || detail?.in_draft===false ? "Create in change set" :
     option || s?.findings.some(f=>f.ref===targetRef && f.action==="update" && !s.staged?.includes(parent)) ? "Stage proposed changes" : undefined;
@@ -135,7 +146,9 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
           refs:[editedRef],after});
         cs=res.cs_id;
       } else {
-        const existing=createType ? null : snapshot.elements[k]?.[eid] ?? null;
+        // The change is expressed against the whole element, never against its entry in the index.
+        const held=createType ? null : snapshot.elements[k]?.[eid] ?? null;
+        const existing=held && !isWhole(k,held) ? (await loadWhole(k,eid)).body : held;
         const res=await api.post("/api/edit",{cs_id:cs,kind:k,element_id:eid,after,base:existing,...extra});
         cs=res.change_set_id;
       }
@@ -166,7 +179,7 @@ export function ObjectEditor({objectRef,createType}: {objectRef?:string;createTy
         app.reloadModel(targetCs).then(()=>{app.refreshAll(); reload();}).catch(e=>setIssue(e.message));}}>Reload</Button></>}</Alert>}
     {s?.draft_changed && editable && <Alert>The draft has changed. <Link path={origin}>Return to refresh findings</Link>.</Alert>}
     {option && <p>Saving applies “{option.label}” to this draft.</p>}
-    {doc && editable && <EditorScope overrides={{model:scopeModel,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
+    {doc && editable && <EditorScope overrides={{model:scopeModel,loadWhole,edit:save,go:path=>go(routePath(path)),routePath,proposed:stageLabel,domain:doc.domain || domain}}>
       <fieldset className="studio-object-form" disabled={busy || s?.draft_changed}>
         {kind==="dataset" ? <DatasetEditor id={id} tab={tab} focus={parts.join("/")} scoped/> :
          kind==="value_mapping" ? <VocabEditor vocabId={id} standalone/> :

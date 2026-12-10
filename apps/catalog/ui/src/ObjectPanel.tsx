@@ -5,11 +5,11 @@
  * active change set, the same path as an uploaded file. */
 import { useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, qs } from "./api";
-import { useApp } from "./state";
+import { useApp, useWhole } from "./state";
 import { Alert, Badge, Button, Card, DataTable, Link, SaveBar, Tabs } from "./ui";
 import { CodeEditor, type Problem } from "./ui/CodeEditor";
 import { VocabEditor } from "./VocabEditor";
-import { expressionText, synonymsOf } from "./model";
+import { expressionText, fieldCount, synonymsOf, valueCount } from "./model";
 import { pretty, useAnalyzeQuery } from "./studio/shared";
 import { DefinitionForm } from "./studio/DefinitionForm";
 import { RelationshipForm } from "./RelationshipDialog";
@@ -109,7 +109,8 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
 /** A readable summary of an object, for people who can read but not change it. */
 function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
   const { model } = useApp();
-  const b = model.elements[kind]?.[id];
+  const whole = useWhole(kind, id);
+  const b = whole ?? model.elements[kind]?.[id];
   const label = (name: string) => model.elements.dataset?.[name]?.label || name;
   const common: [string, ReactNode][] = [["Description", b.description], ["Synonyms", synonymsOf(b).join(", ")],
     ["AI context", b.ai_context?.instructions]];
@@ -125,7 +126,8 @@ function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
     <CodeEditor label={`SQL of ${id}`} language="sql" value={b.sql} readOnly minLines={4} />
   </div>;
   if (kind === "concept") return <Facts rows={[["Category", b.category], ["Implemented by", (b.bindings || []).join(", ")], ...common]} />;
-  if (kind === "value_mapping") return <Facts rows={[["Codes", b.values.map((v: any) => `${v.value} = ${v.label}`).join("; ")], ...common]} />;
+  if (kind === "value_mapping") return <Facts rows={[["Codes", whole ? whole.values.map((v: any) => `${v.value} = ${v.label}`).join("; ")
+    : `${valueCount(model, b)} values`], ...common]} />;
   return <Facts rows={[["Label", b.label], ...common]} />;
 }
 
@@ -146,7 +148,7 @@ export function ObjectProperties({ kind, id, onEditRelationship }: { kind: strin
   const studio = (ref: string) => <Link className="small" path={`studio/library/${encodeURIComponent(ref)}`}>Evidence and history in Knowledge Studio</Link>;
   if (kind === "dataset") return <div className="stack">
     <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{b.source}</span>],
-      ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(b.fields.length)], ["Description", b.description]]} />
+      ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(fieldCount(model, b))], ["Description", b.description]]} />
     <div><Link variant="default" size="small" path={`datasets/${id}`}>Open {KIND_TITLES[kind].toLowerCase()}</Link></div>
   </div>;
   if (user.role === "viewer") return <ReadOnlyProperties kind={kind} id={id} />;
@@ -190,7 +192,7 @@ export function summary(model: any, kind: string, b: any): string {
   if (kind === "relationship") return `${b.from} → ${b.to} · ${pretty(b.cardinality)}`;
   if (kind === "metric") return expressionText(b.expression);
   if (kind === "verified_query") return `${b.status}${b.parameters?.length ? ` · inputs ${b.parameters.map((p: any) => p.name).join(", ")}` : ""}`;
-  if (kind === "value_mapping") return `${b.values.length} values`;
+  if (kind === "value_mapping") return `${valueCount(model, b)} values`;
   return b.description || "";
 }
 

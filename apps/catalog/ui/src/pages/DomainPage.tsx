@@ -1,10 +1,12 @@
 import { Badge, Button, Card, Disclosure, EmptyState, Field, Link, ListRow, Page, PageHeader, SaveBar, Toolbar } from "../ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp } from "../state";
 import { CertBadges } from "../components";
 import { DeleteButton } from "../DeleteObject";
-import { datasetsOf } from "../model";
+import { datasetsOf, valueCount } from "../model";
+import { ModelPicker } from "../ModelPicker";
+import type { SearchHit } from "../search";
 
 export function DomainPage() {
   const { model, edit, csId, setCsId, toast, refreshAll, domain: domainId, go } = useApp();
@@ -12,6 +14,7 @@ export function DomainPage() {
   const uploadInput = useRef<HTMLInputElement>(null);
   const [uploaded, setUploaded] = useState<any>(null);
   const [d, setD] = useState<any>(domain);
+  const idHint = useId();
   const [exampleQuestions, setExampleQuestions] = useState<string | null>(null);
   const resetDraft = () => {
     setD(domain);
@@ -29,9 +32,14 @@ export function DomainPage() {
     : { ...d, ai_context: { ...ai, examples: draftExamples } };
   const dirty = JSON.stringify(draft) !== JSON.stringify(domain);
   const datasets: any[] = datasetsOf(model, domainId);
-  const fields = datasets.flatMap((ds: any) => ds.fields.map((f: any) => ({ ref: `${ds.name}.${f.name}`, label: `${ds.label} › ${f.label}` })));
   // Value mappings belong to a domain. Show this domain's and any other domain's mapping its fields use.
-  const usedVocabs = new Set(datasets.flatMap((ds: any) => ds.fields.map((f: any) => f.value_mapping).filter(Boolean)));
+  const usedVocabs = new Set(datasets.flatMap((ds: any) => model.summary?.dataset?.[ds.name]?.value_mappings || []));
+  // The default field is stored as dataset.field and chosen from a searched list of the domain's fields.
+  const fieldOption = (hit: SearchHit) => ({ value: hit.ref.slice("dataset:".length).replace("/fields/", "."), label: hit.label });
+  const fieldLabel = (value: string) => {
+    const [dataset, field] = value.split(".");
+    return `${model.elements.dataset?.[dataset]?.label || dataset} › ${field}`;
+  };
   const mappings: any[] = Object.values(model.elements.value_mapping || {});
   const vocabIds = mappings.filter((v: any) => v.domain === domainId || usedVocabs.has(v.name)).map((v: any) => v.name);
   const otherIds = mappings.filter((v: any) => !vocabIds.includes(v.name)).map((v: any) => v.name);
@@ -64,13 +72,13 @@ export function DomainPage() {
         <div className="small">
           Owners — business: <b>{d.owners.business.join(", ")}</b> · developer: <b>{d.owners.developer.join(", ")}</b> · reviewer: <b>{d.owners.reviewer.join(", ")}</b>
         </div>
-        <Field label="Default field for IDs in questions" hint="Choose which field to look up when a question gives an ID without naming its field, as in “Fetch licenses for 10000049.”">
-          {hintId => <select aria-describedby={hintId} value={d.identifier_default?.field || ""}
-            onChange={e => setD({ ...d, identifier_default: e.target.value ? { ...(d.identifier_default || { pattern: "", example: "" }), field: e.target.value } : null })}>
-            <option value="">No default field</option>
-            {fields.map(f => <option key={f.ref} value={f.ref}>{f.label}</option>)}
-          </select>}
-        </Field>
+        <div className="field">
+          <span className="field-label">Default field for IDs in questions</span>
+          <ModelPicker label="Default field for IDs in questions" describedBy={idHint} kinds="field" domain={domainId} empty="No default field"
+            option={fieldOption} chosenLabel={fieldLabel} value={d.identifier_default?.field || ""}
+            onChange={(field: string) => setD({ ...d, identifier_default: field ? { ...(d.identifier_default || { pattern: "", example: "" }), field } : null })} />
+          <small id={idHint} className="muted">Choose which field to look up when a question gives an ID without naming its field, as in “Fetch licenses for 10000049.”</small>
+        </div>
         <Field label="ID pattern (regular expression)" hint={<>
           The whole ID must match for the default to apply. For example, <code>{"\\d{8}"}</code> matches <code>10000049</code>.
           {d.identifier_default?.example && <> This domain’s example ID is <code>{d.identifier_default.example}</code>.</>}
@@ -128,11 +136,12 @@ export function DomainPage() {
 
 function MappingList({ ids }: { ids: string[] }) {
   const { model } = useApp();
+  const first = (id: string): any[] => model.summary?.value_mapping?.[id]?.first_values || [];
   return <Card as="div" className="flush">{ids.map(id => {
     const m = model.elements.value_mapping[id];
     return <ListRow key={id}>
       <span className="grow"><Link path={`values/${id}`}>{m.label}</Link>{" "}
-        <span className="small muted">{m.values.slice(0, 4).map((v: any) => `${v.value} = ${v.label}`).join(" · ")}{m.values.length > 4 ? ` · ${m.values.length - 4} more` : ""}</span></span>
+        <span className="small muted">{first(id).map((v: any) => `${v.value} = ${v.label}`).join(" · ")}{valueCount(model, m) > first(id).length ? ` · ${valueCount(model, m) - first(id).length} more` : ""}</span></span>
       <CertBadges refKey={`value_mapping:${id}`} compact allowCertify={false} />
     </ListRow>;
   })}</Card>;
