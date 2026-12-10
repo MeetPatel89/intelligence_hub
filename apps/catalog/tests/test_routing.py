@@ -70,3 +70,41 @@ def test_every_planned_answer_says_how_it_was_routed():
     answer = ask("How many licenses by state", store.published_model(), "producer_licensing")
     assert answer["routing"]["decision"] == "dataset" and answer["routing"]["chosen"] == "dataset:licenses"
     assert answer["routing"]["candidates"][0]["chosen"] and answer["routing"]["reason"]
+
+
+def wide_model(count):
+    m = model()
+    for i in range(count):
+        m.put("dataset", f"ledger_{i:03d}", dataset(f"ledger_{i:03d}", f"Ledger {i:03d}"))
+    return m
+
+
+def test_a_wide_catalog_ranks_a_bounded_number_of_cards_and_keeps_the_best_datasets(monkeypatch):
+    """D-1: the search is asked for `ROUTING_HITS` cards and the answer keeps `CANDIDATES` datasets."""
+    wide = wide_model(120)
+    asked = []
+    real = routing.search
+    monkeypatch.setattr(routing, "search", lambda *a, **k: asked.append(k["limit"]) or real(*a, **k))
+    ranking = routing.rank_datasets("ledger 007 codes", wide, DOMAIN, dense=False)
+    assert asked == [routing.ROUTING_HITS] and ranking["total"] == 122
+    assert len(ranking["candidates"]) == routing.CANDIDATES and ranking["dataset"]["name"] == "ledger_007"
+    assert ranking["candidates"][0]["chosen"] and sum(c["chosen"] for c in ranking["candidates"]) == 1
+    scores = [c["score"] for c in ranking["candidates"]]
+    assert scores == sorted(scores, reverse=True) and scores[0] == 1
+    # A dataset the question names but no card matched is still the answer, and among the candidates.
+    scored(monkeypatch, **{f"ledger_{i:03d}": 0.0 for i in range(120)})
+    named = routing.rank_datasets("what about ledger 119", wide, DOMAIN)
+    assert named["fallback"] and named["dataset"]["name"] == "ledger_119" and len(named["candidates"]) == routing.CANDIDATES
+    assert [c["ref"] for c in named["candidates"] if c["chosen"]] == ["dataset:ledger_119"]
+
+
+def test_an_unanswerable_question_names_a_few_datasets_and_counts_the_rest(monkeypatch):
+    from ihub_semantic import planner
+    scored(monkeypatch)
+    few = routing.rank_datasets("weather", model(), DOMAIN)
+    assert str(planner.unanswerable({"label": "Routing"}, few, "llm")) == (
+        "Nothing in the question matches the Routing catalog. The Routing catalog holds Orders and Shipments.")
+    many = routing.rank_datasets("weather", wide_model(40), DOMAIN)
+    message = str(planner.unanswerable({"label": "Routing"}, many, "llm"))
+    assert message.endswith("The Routing catalog holds Ledger 000, Ledger 001, Ledger 002, Ledger 003, Ledger 004, "
+                            "Ledger 005, Orders, Shipments and 34 more datasets.")

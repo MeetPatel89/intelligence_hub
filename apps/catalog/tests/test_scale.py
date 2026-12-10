@@ -41,7 +41,7 @@ CHECKS = {
     "B-9 studio inference": None,
     "B-10 search": None,
     "D-13 profile and key check": None,
-    "D-1 routing candidates": "routing keeps every dataset as a candidate",
+    "D-1 routing candidates": None,
     "D-2 search key": None,
     "D-3 search work": None,
     "D-5 table card": None,
@@ -384,8 +384,24 @@ def main():
 
         @check("D-1 routing candidates", limit=None)
         def _():
-            ranked = routing.rank_datasets("list parties", model, sf.DOMAIN, dense=False)
-            return len(ranked["candidates"]) <= 50, {"candidates": len(ranked["candidates"])}
+            # A question ranks a bounded number of cards and keeps a bounded number of datasets, in the answer
+            # and in the trace, with the chosen one among them and the number in scope beside them.
+            from ihub_semantic import tracing
+            asked = []
+            real = routing.search
+            routing.search = lambda *args, **kwargs: asked.append(kwargs["limit"]) or real(*args, **kwargs)
+            try:
+                with tracing.collect() as trace:
+                    ranked = routing.rank_datasets("list parties", model, sf.DOMAIN, dense=False)
+                    nothing = routing.rank_datasets("zzzz qqqq", model, sf.DOMAIN, dense=False)
+            finally:
+                routing.search = real
+            traced = [len(r["candidates"]) for r in trace.retrieval]
+            detail = {"candidates": len(ranked["candidates"]), "total": ranked["total"], "asked": asked,
+                      "traced": traced, "fallback": len(nothing["candidates"])}
+            return (len(ranked["candidates"]) <= routing.CANDIDATES == 50 < ranked["total"] and max(traced) <= 50
+                    and max(asked) <= routing.ROUTING_HITS and sum(c["chosen"] for c in ranked["candidates"]) == 1
+                    and nothing["fallback"] and sum(c["chosen"] for c in nothing["candidates"]) == 1), detail
 
         @check("D-5 table card", limit=None)
         def _():

@@ -5,7 +5,8 @@ import { CallList, duration, money, number, type Call } from "./usage";
 export type Span = { name: string; start_ms: number; duration_ms: number | null; depth: number; status: string; detail: Record<string, any> };
 export type Candidate = { ref: string; label: string; score: number; lexical: number; vector: number;
   via?: string | null; why?: string | null; chosen?: boolean; tied?: boolean; close?: boolean; named?: boolean };
-export type Retrieval = { purpose: string; mode: string; warnings: string[]; candidates: Candidate[]; reason?: string; tie_margin?: number };
+export type Retrieval = { purpose: string; mode: string; warnings: string[]; candidates: Candidate[]; reason?: string; tie_margin?: number;
+  considered?: number };
 export type Attempt = { output: string; error: string | null };
 export type Trace = {
   duration_ms: number; spans: Span[]; retrieval: Retrieval[];
@@ -71,7 +72,8 @@ export function TracePanel({ trace, label = "Developer trace" }: { trace: Trace;
 export function RetrievalTab({ retrieval }: { retrieval: Retrieval[] }) {
   if (!retrieval.length) return <p className="muted small">Retrieval did not run: the question matched an approved wording exactly.</p>;
   return <div className="stack">{retrieval.map((r, i) => <div key={i} className="stack">
-    <div className="small"><b>{r.purpose}</b> <span className="muted">· {r.mode} search · {r.candidates.length} candidates
+    <div className="small"><b>{r.purpose}</b> <span className="muted">· {r.mode} search · {r.considered != null && r.considered > r.candidates.length
+      ? `best ${r.candidates.length} of ${r.considered}` : `${r.candidates.length} candidates`}
       {r.tie_margin != null && ` · ties within ${Math.round(r.tie_margin * 100)}%`}</span></div>
     {r.reason && <div className="small muted">{r.reason}</div>}
     {r.warnings.map(w => <div key={w} className="small warn-text">{w}</div>)}

@@ -151,7 +151,8 @@ def add_sql(sql: str, params, *, rows: int | None = None, truncated: bool = Fals
 
 
 def add_retrieval(purpose: str, result: dict, candidates: list[dict], **detail) -> None:
-    """Record what one retrieval ranked: its mode, warnings and every candidate considered."""
+    """Record what one retrieval ranked: its mode, warnings and the candidates it kept. `considered` in `detail`
+    says how many were in scope when that is more."""
     trace = _current.get()
     if trace is not None:
         entry = {"purpose": purpose, "mode": result.get("mode"), "warnings": result.get("warnings", []),

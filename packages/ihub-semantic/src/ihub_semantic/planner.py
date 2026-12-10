@@ -205,8 +205,16 @@ class _Declined(Exception):
     """The model answered that the listed datasets cannot answer the question."""
 
 
+# Datasets an "unanswerable" message names before it counts the rest.
+HOLDS_NAMED = 8
+
+
 def unanswerable(domain: dict, ranking: dict, planner: str, reason: str = "", trace: dict | None = None) -> Unanswerable:
-    labels = [c["label"] for c in sorted(ranking["candidates"], key=lambda c: c["label"])]
+    total = ranking.get("total", len(ranking["candidates"]))
+    named = ranking["candidates"] if total <= HOLDS_NAMED else ranking["candidates"][:HOLDS_NAMED]
+    labels = sorted(c["label"] for c in named)
+    if total > len(labels):
+        labels.append(f"{total - len(labels)} more datasets")
     holds = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
     catalog = f"the {domain['label']} catalog" if domain.get("label") else "this catalog"
     reason = " ".join(reason.split())[:300]
