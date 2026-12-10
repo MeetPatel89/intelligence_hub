@@ -18,7 +18,13 @@ import time
 
 import pytest
 
-from ihub_semantic import scale_fixture as sf
+if __name__ == "__main__":
+    # Run directly, the checks must not reach a provider a developer's .env selects: they use fakes. Under pytest
+    # conftest.py clears the same selectors, and the process it starts inherits them.
+    for _key in ("IHUB_CHAT_MODEL", "IHUB_EMBEDDING_MODEL", "LLM_MODEL", "EMBEDDING_MODEL"):
+        os.environ[_key] = ""
+
+from ihub_semantic import scale_fixture as sf  # noqa: E402
 from ihub_semantic.config import PATHS
 
 PROFILE = os.environ.get("IHUB_SCALE") or "small"
@@ -283,7 +289,10 @@ def main():
 
         @check("B-10 search")
         def _():
-            fresh = SQLiteSource(source.path, "local", cache_dir=config.DATA_DIR / "fresh")
+            # A source that has read nothing yet, on either vendor.
+            fresh = (SQLiteSource(source.path, "local", cache_dir=config.DATA_DIR / "fresh")
+                     if isinstance(source, SQLiteSource)
+                     else type(source)(config.PROFILE, config.SOURCE_SCHEMA, cache_dir=config.DATA_DIR / "fresh"))
             saved = db.active_source
             db.active_source = lambda: fresh
             try:

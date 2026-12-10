@@ -111,6 +111,23 @@ CATALOG_TEST_SCALE_DSN="$DSN;Database=ihub_scale" uv run pytest packages/ihub-se
 uv run tools/scale_source.py measure --dsn "$DSN;Database=ihub_scale" --schema dbo --kinds source
 ```
 
+The request-path checks run on that database too, when started directly with
+SQL Server as the app's source. They publish the reference catalog into
+`CATALOG_DATA_DIR`, so give them an empty directory, and print one JSON line
+with each check's result:
+
+```bash
+CATALOG_PROFILE=blank CATALOG_SOURCE=azure-sql CATALOG_AZURE_AUTH=dsn \
+  CATALOG_SOURCE_DSN="$DSN;Database=ihub_scale" CATALOG_SOURCE_SCHEMA=dbo \
+  CATALOG_DATA_DIR="$(mktemp -d)" IHUB_SCALE=reference \
+  uv run python apps/catalog/tests/test_scale.py | tail -1
+```
+
+Run this way the checks clear the chat and embedding model settings, as the
+test configuration does under pytest, so a provider selected in `.env` is never
+called. `catalog serve` does read `.env`: started on a generated schema with an
+embedding model configured, it embeds the generated catalog.
+
 ## Schema discovery
 
 The source schema is read by a background job into a saved snapshot,
