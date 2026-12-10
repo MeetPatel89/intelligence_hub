@@ -73,6 +73,16 @@ def test_pages_follow_one_another_without_gaps_or_repeats():
     assert len(store.page_decisions(limit=10_000)["items"]) <= store.PAGE_MAX
 
 
+def test_a_change_set_id_that_is_taken_is_drawn_again(monkeypatch):
+    class Same:
+        hex = "abcdef0123456789" * 2
+
+    monkeypatch.setattr(store.uuid, "uuid4", lambda: Same)
+    first, second = (store.create_change_set(f"Set {n}", "j.doe") for n in range(2))
+    assert (first["id"], second["id"]) == ("CS-ABCDE", "CS-ABCDEF01")
+    assert [store.get_change_set(cs["id"])["title"] for cs in (first, second)] == ["Set 0", "Set 1"]
+
+
 def test_change_set_pages_filter_by_status_and_count_proposals():
     ids = [store.create_change_set(f"Set {n}", "j.doe")["id"] for n in range(5)]
     edit(ids[0], "licenses", label="Licences")

@@ -243,7 +243,9 @@ ordered by the order they were added in (SQLite's rowid, or an element's
 revision), which never ties as timestamps do, and an index on each filtered
 column keeps that order within a value. The `list_*` functions return the newest
 page for callers that want the latest few. Record ids carry 48 random bits, so
-ids do not collide as the tables reach millions of rows.
+ids do not collide as the tables reach millions of rows. A change set's id is
+shown to people, so it starts at five characters and is drawn again, longer,
+when that one is taken.
 
 A model is read and parsed once per change, not once per call. Triggers on `elements`,
 `versions` and `proposals` raise two revision counters in `meta` on every write,

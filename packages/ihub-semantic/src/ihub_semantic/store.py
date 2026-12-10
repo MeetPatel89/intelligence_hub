@@ -401,9 +401,14 @@ def versions(limit: int = PAGE_MAX) -> list[dict]:
 
 # ---------------------------------------------------------------- change sets
 
+# A change set's id is read and typed by people, so it stays short while a short one is free. Five characters
+# meet an id already taken about once in ten at 100,000 change sets; the next attempts are longer.
+CHANGE_SET_ID_CHARS = (5, 8, 12, 16)
+
+
 def create_change_set(title: str, user: str, description: str = "") -> dict:
     cs = {
-        "id": f"CS-{uuid.uuid4().hex[:5].upper()}",
+        "id": None,
         "title": title or "Untitled change",
         "description": description,
         "status": "open",
@@ -415,11 +420,17 @@ def create_change_set(title: str, user: str, description: str = "") -> dict:
         "reviews": "[]",
     }
     with catalog_conn() as c:
-        c.execute(
-            "INSERT INTO change_sets VALUES (:id,:title,:description,:status,:created_by,:created_at,"
-            ":base_version,:published_version,:waiver,:reviews)",
-            cs,
-        )
+        for chars in CHANGE_SET_ID_CHARS:
+            cs["id"] = f"CS-{uuid.uuid4().hex[:chars].upper()}"
+            taken = c.execute(
+                "INSERT INTO change_sets VALUES (:id,:title,:description,:status,:created_by,:created_at,"
+                ":base_version,:published_version,:waiver,:reviews) ON CONFLICT (id) DO NOTHING",
+                cs,
+            ).rowcount == 0
+            if not taken:
+                break
+        else:
+            raise RuntimeError("No free change set id")
     return get_change_set(cs["id"])
 
 
