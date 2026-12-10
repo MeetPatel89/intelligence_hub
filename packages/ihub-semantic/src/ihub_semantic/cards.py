@@ -8,7 +8,12 @@ labels with their stored codes, and how relationships connect datasets. Physical
 
 from __future__ import annotations
 
+from ihub_retrieval import MAX_EMBED_CHARS
+
 from .model import Model, value_groups
+
+# A table's card is embedded whole or not at all: a card longer than the embedding input is told in parts.
+TABLE_CARD_CHARS = MAX_EMBED_CHARS
 
 
 def _ai(body: dict) -> list[str]:
@@ -128,22 +133,52 @@ def card(model: Model, kind: str, body: dict) -> str:
     return "\n".join(lines + _ai(body))
 
 
-def table_card(table: dict) -> str:
+def table_cards(table: dict, limit: int = TABLE_CARD_CHARS) -> list[str]:
     """A discovered source table as readable text: its name, key, columns with types, and references.
 
-    The mapped dataset is left out on purpose, so the text (and its embedding) is the same in every draft."""
-    lines = [f"Source table {table['name']}"]
+    One card when it fits `limit` characters, which is nearly every table. A wider table is told in parts, each
+    within the limit and each naming the table, its place among the parts and the key, so every column and
+    reference is in a text the embedding provider reads whole. The mapped dataset is left out on purpose, so the
+    text (and its embedding) is the same in every draft."""
     columns = table.get("columns") or []
     keys = [c["name"] for c in columns if c.get("pk")]
+    named = [f"{c['name']} ({c['type']})" if c.get("type") else c["name"] for c in columns]
+    references = [f"{fk['column']} → {fk['ref_table']}.{fk['ref_column']}" for fk in table.get("foreign_keys") or []]
+    lines = [f"Source table {table['name']}"]
     if keys:
         lines.append("Key: " + ", ".join(keys))
-    if columns:
-        lines.append("Columns: " + ", ".join(f"{c['name']} ({c['type']})" if c.get("type") else c["name"]
-                                             for c in columns))
-    references = [f"{fk['column']} → {fk['ref_table']}.{fk['ref_column']}" for fk in table.get("foreign_keys") or []]
+    if named:
+        lines.append("Columns: " + ", ".join(named))
     if references:
         lines.append("References: " + "; ".join(references))
-    return "\n".join(lines)
+    whole = "\n".join(lines)
+    if len(whole) <= limit:
+        return [whole]
+    key = _within("Key: " + ", ".join(keys), limit // 4) if keys else ""
+    # What every part starts with, at its longest: the part numbers are not known until the parts are.
+    head = len(f"Source table {table['name']} (part 9999 of 9999)\n{key}\n")
+    room = max(limit - head, 200)
+    bodies = _filled("Columns: ", ", ", named, room) + _filled("References: ", "; ", references, room)
+    return ["\n".join(filter(None, [f"Source table {table['name']} (part {n} of {len(bodies)})", key, body]))[:limit]
+            for n, body in enumerate(bodies, 1)]
+
+
+def _within(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 2].rstrip(", ") + " …"
+
+
+def _filled(lead: str, separator: str, items: list[str], room: int) -> list[str]:
+    """`items` as lines of at most `room` characters, each starting with `lead`. No item is split."""
+    lines, current, length = [], [], len(lead)
+    for item in items:
+        if current and length + len(separator) + len(item) > room:
+            lines.append(lead + separator.join(current))
+            current, length = [], len(lead)
+        length += len(item) + (len(separator) if current else 0)
+        current.append(item)
+    if current:
+        lines.append(lead + separator.join(current))
+    return lines
 
 
 FULL_DATASETS = 4

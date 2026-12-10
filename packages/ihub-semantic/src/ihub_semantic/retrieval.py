@@ -1,6 +1,7 @@
 """Catalog search documents, visibility scope and API presentation.
 
-Every search document is an object's card (`cards.py`). Which documents a search may see (domain, kinds,
+Every search document is an object's card (`cards.py`). A source table too wide for one card has several, each
+a document of its own, and a search answers with the table once, by its best part. Which documents a search may see (domain, kinds,
 draft or published) is decided here, on the document list. The vector index behind it is content-addressed
 (`ihub_retrieval`): one collection per embedding endpoint and model serves every domain, draft and published
 version, and a card's vector is found by the SHA-256 of its text.
@@ -55,6 +56,7 @@ class _Cards:
 
     def __init__(self, docs: list[dict]):
         self.docs = docs
+        self.parts = sum(1 for d in docs if "id" in d)  # cards after the first of a table told in parts
         self._corpus: Corpus | None = None
         self._views: OrderedDict[tuple, _View] = OrderedDict()
         self._lock = Lock()
@@ -78,7 +80,7 @@ class _Cards:
     def corpus(self) -> Corpus:
         with self._lock:
             if self._corpus is None:
-                self._corpus = Corpus(Document(d["ref"], d["label"], d["text"]) for d in self.docs)
+                self._corpus = Corpus(Document(d.get("id", d["ref"]), d["label"], d["text"]) for d in self.docs)
             return self._corpus
 
 
@@ -92,7 +94,7 @@ class _View:
         if technical.docs:
             for ds in model.datasets():
                 self.bound.setdefault(ds["source"].split(".")[-1], set()).add(ds["domain"])
-        parts = []
+        parts, self.parts = [], 0
         if own.docs:
             marks = None
             if domain or kinds:
@@ -101,17 +103,15 @@ class _View:
             parts.append((own.corpus, marks))
         if technical.docs and (not kinds or "technical" in kinds):
             marks = None
-            if domain:  # every table but those bound only in other domains
-                marks = bytearray(b"\x01") * len(technical.docs)
-                for name, domains in self.bound.items():
-                    number = technical.corpus.number(f"technical:{name}")
-                    if number is not None and domain not in domains:
-                        marks[number] = 0
+            hidden = {name for name, domains in self.bound.items() if domain not in domains} if domain else set()
+            if hidden:  # every table but those bound only in other domains
+                marks = bytes(doc["label"] not in hidden for doc in technical.docs)
             parts.append((technical.corpus, marks))
+            self.parts = technical.parts
         self.scope = Scope(*parts)
 
     def document(self, ref: str) -> dict:
-        """The document of a hit, a table's with the domains this model binds it in."""
+        """The document of a hit by its ID, a table's with the domains this model binds it in."""
         number = self.own.corpus.number(ref) if self.own.docs else None
         if number is not None:
             return self.own.docs[number]
@@ -164,7 +164,7 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
         view = _view(model, tables, key, schema, None, None)
         if not view.technical.docs:
             return view.own.docs
-        return view.own.docs + [view.document(doc["ref"]) for doc in view.technical.docs]
+        return view.own.docs + [view.document(doc.get("id", doc["ref"])) for doc in view.technical.docs]
 
     return _documents.get((key, schema), build)
 
@@ -206,8 +206,16 @@ def _model_cards(model: Model) -> list[dict]:
 
 
 def _table_cards(tables: list[dict]) -> list[dict]:
-    return [_document(f"technical:{table['name']}", "technical", cards.table_card(table), (), table["name"])
-            for table in tables]
+    """A document per card of each table. The parts of a wide table share its ref; those after the first carry
+    an `id` of their own (a table name holds no NUL), since a corpus needs one per document."""
+    docs = []
+    for table in tables:
+        for part, text in enumerate(cards.table_cards(table), 1):
+            doc = _document(f"technical:{table['name']}", "technical", text, (), table["name"])
+            if part > 1:
+                doc["id"] = f"{doc['ref']}\x00{part}"
+            docs.append(doc)
+    return docs
 
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,
@@ -238,12 +246,20 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
     # With an indexer running, a search embeds only a small gap itself (a just-edited draft) and leaves bulk
     # indexing to the indexer, so no request waits for it.
     inline = INLINE_LIMIT if index is not None else None
+    wanted = max(1, min(limit, cap))
     with accounting.run("retrieval", domain=domain), tracing.span("Search", kind="retrieval", documents=scope.size) as step:
+        # Parts of one table may each match: more is asked for, and a table is answered once, by its best part.
         result = search_documents(scope, query, namespace=services.embedding_namespace,
-                                  limit=max(1, min(limit, cap)) + bool(anchor),
+                                  limit=wanted + bool(anchor) + min(wanted, view.parts),
                                   embedder=services.embedder if dense else None, store=services.store, anchor=anchor,
                                   inline=inline)
-        found = [(hit, view.document(hit.id)) for hit in result.hits if hit.id != anchor]
+        found, seen = [], {anchor}
+        for hit in result.hits:
+            doc = view.document(hit.id)
+            if doc["ref"] not in seen:
+                seen.add(doc["ref"])
+                found.append((hit, doc))
+        found = found[:wanted]
         step.update(mode=result.mode, hits=len(result.hits))
         tracing.attach(query=query, warnings=warnings + list(result.warnings), hits=[
             {"ref": hit.id, "label": doc["label"], "score": round(hit.score, 6),
@@ -254,4 +270,4 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         "summary": doc["text"][:1200], "score": round(hit.score, 6),
         "lexical_score": round(hit.lexical_score, 4), "vector_score": round(hit.vector_score, 4)}
         for hit, doc in found]
-    return {"hits": hits[:max(1, min(limit, cap))], "mode": result.mode, "warnings": warnings + list(result.warnings)}
+    return {"hits": hits, "mode": result.mode, "warnings": warnings + list(result.warnings)}

@@ -353,6 +353,12 @@ The limit: an edit to a draft changes its digest, so the cards of that model's
 elements are built and indexed again at its next search (0.19 s for 8,500
 cards; unchanged texts are not tokenised again).
 
+A table's card lists every column. One longer than the embedding input (8,000
+characters, about 200 columns) is told in parts within it, each naming the
+table, its place among the parts and the key: the 1,000-column table of the
+generated schema has three. Each part is a document, so each is embedded
+whole, and a search that matches several parts answers with the table once.
+
 ### Searching
 
 Each part is indexed once (`ihub_retrieval.Corpus`): every term maps to the
@@ -430,7 +436,7 @@ the item stands.
 | D-2 | `retrieval.documents` | Serialized and hashed the model and every table on each search, 1.27 s at the reference scale. The model is now named by a digest of its binary form (6 ms) and the tables by the snapshot's revision; table cards are built once per revision and shared by every model | `test_scale.py` D-2 | enforced |
 | D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once by term and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them | `test_scale.py` D-3, `test_retrieval.py` | enforced |
 | D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
-| D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |
+| D-5 | `cards.table_cards` | Cards of wide tables were cut at 8,000 characters for embedding, so their later columns could be found by word but never by meaning. A card longer than the embedding input is now told in parts within it, each a search document, and a search answers with the table once | `test_scale.py` D-5, `test_cards.py` | enforced |
 | D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
 | D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
 | D-8 | `store.py` | The published and draft models were read and parsed on every call, and each proposal of a bulk replayed the whole change set. Models are kept under revision counters raised by triggers, and a proposal extends the kept draft | `test_scale.py` D-8, `test_store_scale.py` | enforced |

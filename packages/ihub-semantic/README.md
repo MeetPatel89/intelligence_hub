@@ -395,8 +395,12 @@ Historical run records keep their original units. [Budget settings and replay](.
 
 `retrieval.documents(model, tables)` makes one search document per catalog
 object, per dataset field and per discovered source table. Its text is the
-object's card: `cards.card`, `cards.field_card`, or `cards.table_card` (table
-name, key, typed columns and references). Built lists are kept for the four
+object's card: `cards.card`, `cards.field_card`, or `cards.table_cards` (table
+name, key, typed columns and references). A table whose card is longer than
+the embedding input (`TABLE_CARD_CHARS`, 8,000 characters) is told in parts,
+each within the limit and each naming the table and its key, so every column
+is embedded. The parts are documents of their own that share the table's ref,
+and a search answers with the table once, by its best part. Built lists are kept for the four
 most recent models, so treat them as read-only. A model is named by a digest
 of its content in binary form (`retrieval.model_key`), computed on each search
 because models are changed in place. The source tables are named by the

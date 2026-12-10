@@ -431,3 +431,25 @@ def test_evaluation_harness_passes_without_touching_current_catalog():
     assert len(report["cases"]) == 5 and report["model"] == "offline"
     assert store.published_model().to_json() == before
     assert store.list_change_sets() == change_sets
+
+
+def test_a_wide_source_table_is_searched_by_each_part_and_answered_once():
+    wide = {"name": "POLICY_FACTS", "foreign_keys": [],
+            "columns": [{"name": "ID", "type": "INTEGER", "pk": True}] + [
+                {"name": f"MEASURE_{i:04d}_AMOUNT", "type": "DECIMAL(18, 2)", "pk": False} for i in range(900)]}
+    other = {"name": "POLICY_NOTES", "columns": [{"name": "ID", "type": "INTEGER", "pk": True}], "foreign_keys": []}
+    model = store.published_model()
+    docs = [d for d in retrieval.documents(model, [wide, other]) if d["kind"] == "technical"]
+    parts = [d for d in docs if d["label"] == "POLICY_FACTS"]
+    assert len(parts) > 2 and {d["ref"] for d in parts} == {"technical:POLICY_FACTS"}
+    assert len({d.get("id", d["ref"]) for d in docs}) == len(docs) == len(parts) + 1
+    seen = []
+    fake = FakeEmbedder(lambda text: seen.append(text) or ((1, 0) if "0899" in text else (0, 1)))
+    with ai.use(ai.Services(embedder=fake, store=InMemoryVectorStore())):
+        result = retrieval.search(model, "policy measure 0899 amount", tables=[wide, other], kinds=["technical"])
+    assert all(len(text) <= 8000 for text in seen) and sum("MEASURE_0899_AMOUNT (" in text for text in seen) == 1
+    assert sum("MEASURE_0000_AMOUNT (" in text for text in seen) == 1  # the first columns and the last, each embedded
+    # Every part matches the table's name; the table is one hit, shown by the part that holds the column.
+    assert [h["ref"] for h in result["hits"]] == ["technical:POLICY_FACTS", "technical:POLICY_NOTES"]
+    assert f"(part {len(parts)} of {len(parts)})" in result["hits"][0]["summary"]
+    assert result["hits"][0]["vector_score"] == 1 and result["hits"][0]["label"] == "POLICY_FACTS"

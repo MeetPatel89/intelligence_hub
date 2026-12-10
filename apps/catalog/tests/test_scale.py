@@ -44,7 +44,7 @@ CHECKS = {
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
     "D-2 search key": None,
     "D-3 search work": None,
-    "D-5 table card": "wide tables' cards are cut before embedding",
+    "D-5 table card": None,
     "D-6 planner context": "the planner context is cut without saying what was dropped",
     "D-7 catalog indexes": None,
     "D-8 model reads": None,
@@ -269,7 +269,7 @@ def main():
             model_bytes, tables_bytes = len(marshal.dumps(now.elements, 2)), len(json.dumps(list(schema)))
             retrieval.search(now, "party", domain=sf.DOMAIN, dense=False)
             counted = {"serialized": 0, "cards": 0}
-            real = {"json": json.dumps, "marshal": marshal.dumps, "table": cards.table_card, "card": cards.card}
+            real = {"json": json.dumps, "marshal": marshal.dumps, "table": cards.table_cards, "card": cards.card}
 
             def counting(dump):
                 def dumps(*args, **kwargs):
@@ -285,7 +285,7 @@ def main():
                 return card
 
             json.dumps, marshal.dumps = counting(real["json"]), counting(real["marshal"])
-            cards.table_card, cards.card = carding(real["table"]), carding(real["card"])
+            cards.table_cards, cards.card = carding(real["table"]), carding(real["card"])
             try:
                 found = retrieval.search(store.published_model(), "party", domain=sf.DOMAIN, dense=False)
                 searched = dict(counted)
@@ -294,7 +294,7 @@ def main():
                 signed = counted["serialized"]
             finally:
                 json.dumps, marshal.dumps = real["json"], real["marshal"]
-                cards.table_card, cards.card = real["table"], real["card"]
+                cards.table_cards, cards.card = real["table"], real["card"]
             detail = {"model_bytes": model_bytes, "tables_bytes": tables_bytes, "search": searched, "signature": signed,
                       "key": retrieval.tables_key(schema)[:40]}
             ok = (bool(found["hits"]) and searched["cards"] == 0 and signed < tables_bytes // 4
@@ -389,9 +389,22 @@ def main():
 
         @check("D-5 table card", limit=None)
         def _():
+            # The widest table's card is told in parts the embedding provider reads whole, and every column is
+            # in one of them. A search answers with the table once, whichever part matched.
             from ihub_retrieval import MAX_EMBED_CHARS
-            text = cards.table_card(widest)
-            return len(text) <= MAX_EMBED_CHARS, {"chars": len(text), "limit": MAX_EMBED_CHARS}
+            parts = cards.table_cards(widest)
+            told = "\n".join(parts)
+            last = widest["columns"][-1]["name"]
+            found = retrieval.search(store.published_model(), f"{widest['name']} {last}", kinds=["technical"],
+                                     dense=False, limit=30)
+            refs_found = [h["ref"] for h in found["hits"]]
+            holding = next(n for n, part in enumerate(parts, 1) if f"{last} (" in part)
+            detail = {"columns": len(widest["columns"]), "parts": len(parts), "longest": max(map(len, parts)),
+                      "limit": MAX_EMBED_CHARS, "hits": len(refs_found), "first": found["hits"][0]["summary"][:60]}
+            return (len(parts) > 1 and all(len(p) <= MAX_EMBED_CHARS for p in parts)
+                    and all(c["name"] in told for c in widest["columns"])
+                    and len(set(refs_found)) == len(refs_found) and refs_found[0] == f"technical:{widest['name']}"
+                    and f"(part {holding} of {len(parts)})" in found["hits"][0]["summary"]), detail
 
         @check("D-6 planner context", limit=None)
         def _():
