@@ -9,10 +9,59 @@ runs the checks a change set affects, those whose definitions or tables differ f
 
 from __future__ import annotations
 
-from ihub_semantic import checks, config
+import threading
+import weakref
+
+from ihub_semantic import checks, config, refs
 from ihub_semantic.model import Model
 from ihub_semantic.runtime import changed
-from ihub_semantic.validation import validate_structure
+from ihub_semantic.sources import active_source
+from ihub_semantic.validation import validate_structure as _validate_structure
+
+LEVELS = ("error", "warning", "info")
+ISSUES_PAGE, ISSUES_MAX = 100, 500
+
+# Structural validation walks the whole model, and health and validation both ask for it on most page loads. Its
+# answer depends only on the model's content and the saved schema, so it is kept under a digest of the one and
+# the generation of the other.
+_STRUCTURES = 8
+_structures: dict[tuple, tuple] = {}
+_structures_lock = threading.Lock()
+
+
+def validate_structure(model: Model) -> list[dict]:
+    snapshot = active_source().saved()
+    key = (refs.digest(model.elements), snapshot.generation)
+    with _structures_lock:
+        kept = _structures.pop(key, None)
+        if kept is not None and kept[0]() is snapshot:  # the same saved schema, not one that replaced it
+            _structures[key] = kept  # most recently used last
+        else:
+            kept = None
+    if kept is None:
+        kept = (weakref.ref(snapshot), _validate_structure(model))
+        if snapshot.generation == key[1]:  # validating may itself read a table the snapshot did not have yet
+            with _structures_lock:
+                _structures[key] = kept
+                while len(_structures) > _STRUCTURES:
+                    _structures.pop(next(iter(_structures)))
+    return [dict(i) for i in kept[1]]
+
+
+def issue_page(issues: list[dict], offset: int = 0, limit: int = ISSUES_PAGE, level: str | None = None) -> dict:
+    """One page of `issues`, errors first, then warnings, then notes, each in the order found: {issues,
+    issue_counts, offset, limit}. `issue_counts` has how many there are at each level, `total` of all of them and
+    `matching` of those `level` keeps, so a page says what it leaves out."""
+    counts = {name: 0 for name in LEVELS}
+    for i in issues:
+        counts[i["level"]] = counts.get(i["level"], 0) + 1
+    rank = {name: n for n, name in enumerate(LEVELS)}
+    ordered = sorted((i for i in issues if not level or i["level"] == level),
+                     key=lambda i: rank.get(i["level"], len(rank)))
+    offset, limit = max(0, offset), max(1, min(limit, ISSUES_MAX))
+    return {"issues": ordered[offset:offset + limit],
+            "issue_counts": {**counts, "total": len(issues), "matching": len(ordered)},
+            "offset": offset, "limit": limit}
 
 
 def health(model: Model) -> dict:
@@ -39,10 +88,12 @@ def health(model: Model) -> dict:
     return {"failing": failing, "checks": checks.summary(plan, kept)}
 
 
-def validation(model: Model, ref: str | None = None) -> dict:
-    """Structural issues and the issues kept data checks found, for the model or about one element. For one
-    element, data checks without a result run now while they fit in `CATALOG_IMPLICIT_CHECKS` statements, the
-    element's own first and then those of its relationships; the rest are left pending."""
+def validation(model: Model, ref: str | None = None, offset: int = 0, limit: int = ISSUES_PAGE,
+               level: str | None = None) -> dict:
+    """A page of the structural issues and the issues kept data checks found, for the model or about one element
+    (`issue_page`), with the state of its checks. For one element, data checks without a result run now while
+    they fit in `CATALOG_IMPLICIT_CHECKS` statements, the element's own first and then those of its
+    relationships; the rest are left pending."""
     base = ref.split("/")[0] if ref else None
     issues = validate_structure(model)
     if base:
@@ -57,7 +108,7 @@ def validation(model: Model, ref: str | None = None) -> dict:
                 room -= check.statements
         if chosen:
             kept.update(checks.run(chosen)["results"])
-    return {"issues": issues + checks.issues_of(kept), "checks": checks.summary(plan, kept)}
+    return {**issue_page(issues + checks.issues_of(kept), offset, limit, level), "checks": checks.summary(plan, kept)}
 
 
 def tests(model: Model, domain: str | None = None, dataset: str | None = None) -> list[dict]:
@@ -108,12 +159,14 @@ def _run(plan: list[checks.Check]) -> dict:
 
 
 def review(published: Model, draft: Model) -> dict:
-    """A change set's validation and impact on tests from kept results, and which affected checks are pending."""
+    """A change set's validation (its first page, with `validation_counts`; `validation` reads further) and
+    impact on tests from kept results, and which affected checks are pending."""
     plan = checks.plan(draft)
     kept, _ = checks.cached(plan)
     before, _ = checks.cached(checks.plan(published, kinds=("test",)))
     required = checks.affected(published, plan)
-    return {"validation": validate_structure(draft) + checks.issues_of(kept),
+    page = issue_page(validate_structure(draft) + checks.issues_of(kept))
+    return {"validation": page["issues"], "validation_counts": page["issue_counts"],
             "impact": _impact(published, draft, before, kept),
             "checks": {**checks.summary(plan, kept), "required": [c.ref for c in required],
                        "required_pending": [c.ref for c in required if c.ref not in kept]}}
@@ -126,9 +179,11 @@ def gate(published: Model, draft: Model) -> dict:
     _, missing = checks.cached(checks.affected(published, plan))
     pending = checks.run(missing)["pending"]
     kept, _ = checks.cached(plan)
-    errors = [i for i in validate_structure(draft) + checks.issues_of(kept) if i["level"] == "error"]
+    errors = issue_page(validate_structure(draft) + checks.issues_of(kept), level="error")
     failing = [{"id": r["id"], "question": r["question"], "after": r} for r in _test_results(kept) if not r["passed"]]
-    return {"errors": errors, "failing_examples": failing, "pending_checks": pending}
+    return {"errors": errors["issues"], "error_count": errors["issue_counts"]["error"],
+            "failing_examples": failing[:ISSUES_PAGE], "failing_example_count": len(failing),
+            "pending_checks": pending}
 
 
 def _impact(published: Model, draft: Model, before: dict, after: dict) -> list[dict]:

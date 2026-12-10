@@ -6,7 +6,7 @@ import { useDialogs } from "../ui/Dialog";
 import { useState } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp, useLoad, usePaged } from "../state";
-import { ChecksSummary, ConflictView, Issues, ProposalCard, ROLE_LABEL, RunChecks, ShowMore, refLabel } from "../components";
+import { CheckedIssues, ChecksSummary, ConflictView, Issues, ProposalCard, ROLE_LABEL, RunChecks, ShowMore, refLabel } from "../components";
 
 /** Change sets set aside (abandoned here, or superseded and cancelled by Knowledge Studio) are kept, but listed only on
  *  request. */
@@ -111,7 +111,8 @@ export function ChangeSetReview({ id }: { id: string }) {
   const reviews = log.filter((r: any) => r.decision === "approve" || r.decision === "request_changes");
   const abandoned = cs.status === "abandoned" ? [...log].reverse().find((r: any) => r.decision === "abandon") : null;
   const renames: any[] = (data.renames || []).filter((r: any) => !r.decided);
-  const errors = (data.validation || []).filter((v: any) => v.level === "error");
+  // The first page of the draft's issues, errors first, with how many there are of each level.
+  const errorCount: number = data.validation_counts?.error ?? (data.validation || []).filter((v: any) => v.level === "error").length;
   const changed = (data.impact || []).filter((r: any) => r.changed);
   const failing = (data.impact || []).filter((r: any) => r.after && !r.after.passed);
   const unchecked = (data.checks?.required_pending || []).length > 0;
@@ -200,7 +201,7 @@ export function ChangeSetReview({ id }: { id: string }) {
           {loading ? <LoadState label="Validating…" /> : (
             <>
               {/* Until the checks this change affects have run, a clean result is not yet known. */}
-              <Badge kind={errors.length ? "err" : unchecked ? "pending" : "ok"}>{errors.length ? `${errors.length} validation error(s)` : unchecked ? "validation" : <><Check aria-hidden="true" />validation</>}</Badge>
+              <Badge kind={errorCount ? "err" : unchecked ? "pending" : "ok"}>{errorCount ? `${errorCount.toLocaleString()} validation error(s)` : unchecked ? "validation" : <><Check aria-hidden="true" />validation</>}</Badge>
               <Badge kind={failing.length ? "err" : unchecked ? "pending" : "ok"}>{failing.length ? `${failing.length} failing example(s)` : unchecked ? "verified examples" : <><Check aria-hidden="true" />verified examples</>}</Badge>
               <Badge kind={changed.length ? "warn" : unchecked ? "pending" : "ok"}>{changed.length} example result(s) change</Badge>
               {data.checks?.required_pending?.length > 0 && <Badge kind="pending">{data.checks.required_pending.length} affected check(s) not run</Badge>}
@@ -239,6 +240,8 @@ export function ChangeSetReview({ id }: { id: string }) {
         <Alert tone="danger">
           <b>{publishErr.detail}</b>
           {publishErr.errors.length > 0 && <Issues issues={publishErr.errors} />}
+          {publishErr.error_count > publishErr.errors.length && <div className="small">
+            The first {publishErr.errors.length} of {publishErr.error_count.toLocaleString()} errors. The Validation tab lists them all.</div>}
           {(publishErr.changes_requested || []).map((r: any) => <div key={r.by}><X className="inline-icon" aria-hidden="true" /> {r.by} requested changes: {r.note || "(no note)"}</div>)}
           {publishErr.failing_examples.map((f: any) => <div key={f.id}><X className="inline-icon" aria-hidden="true" /> {f.question}: {f.after.failures.join("; ")}</div>)}
           {(publishErr.pending_checks || []).length > 0 && <div>
@@ -329,7 +332,8 @@ export function ChangeSetReview({ id }: { id: string }) {
           </tbody>
         </DataTable>
       )}
-      {tab === "Validation" && <Issues issues={data.validation || []} />}
+      {tab === "Validation" && <CheckedIssues query={{ cs: id }}
+        validation={{ issues: data.validation || [], issue_counts: data.validation_counts }} />}
     </Page>
   );
 }

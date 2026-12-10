@@ -1,8 +1,8 @@
 import { Check, CircleAlert, RefreshCw, X } from "./ui/icons";
 import { useDialogs } from "./ui/Dialog";
-import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Badge, Button, Card, DataTable, Field, Link, isPlainClick } from "./ui";
-import { api } from "./api";
+import { api, qs } from "./api";
 import { withAi } from "./model";
 import { useApp, useLoad, type Paged } from "./state";
 
@@ -417,13 +417,39 @@ export function RunChecks({ path = "/api/checks/run", body, label = "Run checks"
   return running ? <span className="muted" role="status">{running}…</span> : <Button size="small" onClick={run}>{label}</Button>;
 }
 
-/** The issues of a /api/validate answer, saying when checks that have not run could still find some. */
-export function CheckedIssues({ validation, issues = validation?.issues }: { validation: any; issues?: any[] }) {
+/**
+ * The issues of a /api/validate answer, saying when checks that have not run could still find some. The server
+ * sends a page, errors first; with `query` (the cs and ref the answer is for) the rest can be shown.
+ */
+export function CheckedIssues({ validation, issues = validation?.issues, query }: { validation: any; issues?: any[]; query?: Record<string, any> }) {
+  const { toast } = useApp();
+  const [later, setLater] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+  const first = validation?.issues;
+  useEffect(() => setLater([]), [first]);
   if (!validation) return null;
   if (!issues?.length && validation.checks?.pending) {
     return <div className="muted small">No issues found so far. Data checks that have not run may still find some.</div>;
   }
-  return <Issues issues={issues || []} />;
+  const counts = validation.issue_counts;
+  const shown = (issues || []).length + later.length;
+  const left = counts && issues === first ? counts.matching - shown : 0;
+  const more = () => {
+    setLoading(true);
+    api.get(`/api/validate${qs({ ...query, offset: shown })}`)
+      .then((page) => setLater((seen) => [...seen, ...page.issues]), (e) => toast(e.message, "err"))
+      .finally(() => setLoading(false));
+  };
+  return <>
+    <Issues issues={[...(issues || []), ...later]} />
+    {left > 0 && <div className="row gap small">
+      <span className="muted" role="status">
+        Showing {shown.toLocaleString()} of {counts.matching.toLocaleString()} issues, errors first
+        {counts.error > 0 && ` (${counts.error.toLocaleString()} errors)`}
+      </span>
+      {query && <Button size="small" disabled={loading} onClick={more}>{loading ? "Loading…" : "Show more"}</Button>}
+    </div>}
+  </>;
 }
 
 export function Issues({ issues }: { issues: any[] }) {

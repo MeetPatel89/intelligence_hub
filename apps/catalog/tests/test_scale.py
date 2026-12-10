@@ -48,6 +48,7 @@ CHECKS = {
     "D-8 model reads": None,
     "D-9 list pages": None,
     "D-9 model bytes": "the whole model is returned in one response",
+    "D-11 validation issues": None,
 }
 
 
@@ -99,6 +100,7 @@ def main():
     from ihub_semantic.sources import SQLiteSource, active_source
     from ihub_semantic.studio.analysis import inspect_query
     from ihub_semantic.studio.inference import infer
+    from catalog_api import checking
     from catalog_api.app import app
 
     source = active_source()
@@ -342,6 +344,24 @@ def main():
         def _():
             r = client.get("/api/model")
             return len(r.content) <= 1024 * 1024, {"bytes": len(r.content)}
+
+        @check("D-11 validation issues", limit=IMPLICIT)
+        def _():
+            # A draft where 300 datasets read a table that is not there: an error for each, and more below them.
+            broken = store.create_change_set("Scale broken sources", "j.doe")["id"]
+            with db.catalog_transaction():
+                for ds in store.get_model(broken).datasets(sf.DOMAIN)[:300]:
+                    store.add_proposal(broken, "dataset", ds["name"], after={**ds, "source": "NO_SUCH_TABLE"},
+                                       author="j.doe")
+            first = client.get("/api/validate", params={"cs": broken})
+            page, limit = first.json(), checking.ISSUES_PAGE
+            after = client.get("/api/validate", params={"cs": broken, "offset": limit}).json()["issues"]
+            review = client.get(f"/api/changesets/{broken}").json()
+            store.abandon_change_set(broken, "j.doe", "developer")
+            ok = (len(page["issues"]) == limit and page["issue_counts"]["error"] >= 300 and len(after) == limit
+                  and page["issues"][0] != after[0] and len(review["validation"]) == limit
+                  and review["validation_counts"]["error"] == page["issue_counts"]["error"])
+            return ok and len(first.content) <= 256 * 1024, {"bytes": len(first.content), **page["issue_counts"]}
 
     print(json.dumps({"setup": setup, "results": results}))
 

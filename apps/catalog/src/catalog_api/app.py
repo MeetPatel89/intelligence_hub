@@ -565,10 +565,13 @@ def revert(version: int, user=Depends(editor)):
 
 
 @app.get("/api/validate")
-def validate_model(cs: str | None = None, ref: str | None = None):
-    """Structural issues and kept data check results, for the model or about the element `ref`
-    (`checking.validation`)."""
-    return checking.validation(store.get_model(cs), ref)
+def validate_model(cs: str | None = None, ref: str | None = None, level: str | None = None,
+                   offset: int = Query(0, ge=0),
+                   limit: int = Query(checking.ISSUES_PAGE, ge=1, le=checking.ISSUES_MAX)):
+    """A page of structural issues and kept data check results, errors first, for the model or about the element
+    `ref`: {issues, issue_counts, offset, limit, checks} (`checking.validation`). `issue_counts` says how many
+    there are at each level, so a page never hides how much it leaves out."""
+    return checking.validation(store.get_model(cs), ref, offset, limit, level)
 
 
 class ChecksIn(BaseModel):

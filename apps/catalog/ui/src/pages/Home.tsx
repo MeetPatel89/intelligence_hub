@@ -148,7 +148,7 @@ export function Home() {
         <Card>
           <h3>Published model checks</h3>
           <ChecksSummary checks={validation?.checks}><RunChecks body={{}} /></ChecksSummary>
-          <CheckedIssues validation={validation} />
+          <CheckedIssues validation={validation} query={{}} />
         </Card>
         {user.role !== "viewer" && <DomainUsage domain={domain} />}
         {user.role !== "viewer" && assistantMetrics && <Card>

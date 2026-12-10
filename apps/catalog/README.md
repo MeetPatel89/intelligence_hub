@@ -222,9 +222,17 @@ with the results kept for each data check and test, and a `checks` summary:
 result is kept under a digest of the definitions it read and of the saved
 fingerprints of the tables behind them, so it is reused until one of those
 changes, and it describes the data when it ran. `GET /api/validate` answers
-`{issues, checks}`; with `ref=dataset:name` it covers that element and runs its
-uncached data checks while they fit in `CATALOG_IMPLICIT_CHECKS` source statements
-(8), the element's own first. `GET /api/examples?cs=&domain=&dataset=` returns
+`{issues, issue_counts, offset, limit, checks}`: a page of issues, errors first,
+then warnings, then notes, 100 unless `limit` (at most 500) says otherwise, with
+`offset` for the pages after and `level` to keep one level. `issue_counts` has
+the number at each level, their `total` and how many are `matching`, so a page
+says what it leaves out. A change set review carries the first page as
+`validation` with `validation_counts`, and a refused publish the first 100
+`errors` with `error_count`. With `ref=dataset:name` the answer covers that
+element and runs its uncached data checks while they fit in
+`CATALOG_IMPLICIT_CHECKS` source statements (8), the element's own first.
+Structural validation is kept until the model's content or the saved schema
+changes, so repeated page loads do not walk the model again. `GET /api/examples?cs=&domain=&dataset=` returns
 the kept result of each test, `pending` when there is none.
 
 **Run checks** (`POST /api/checks/run {cs_id, ref, domain}`) and **Run tests**

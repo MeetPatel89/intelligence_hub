@@ -26,7 +26,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
   const d = edited?.name === ds?.name ? edited : ds;
   const dirty = !!ds && JSON.stringify(d) !== JSON.stringify(ds);
   // Only this dataset's issues: the server runs its own cheap checks and keeps the rest for "Run checks".
-  const [validation] = useLoad(() => api.get(`/api/validate${qs({ cs: csId, ref: `${kind}:${id}` })}`), [csId, id, JSON.stringify(ds)]);
+  const [validation] = useLoad(() => api.get(`/api/validate${qs({ cs: csId, ref: `${kind}:${id}`, limit: 500 })}`), [csId, id, JSON.stringify(ds)]);
   const issues = validation ? validation.issues : null;
 
   useEffect(() => {
@@ -51,9 +51,11 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
   const domain = model.elements.domain[ds.domain];
   const ref = `${kind}:${id}`;
   const open = (issues || []).filter((i: any) => (i.element === ref || i.element.startsWith(ref + "/")) && i.level !== "info");
+  // The server counts every issue, including those past the page it sent.
+  const openCount: number = validation?.issue_counts ? validation.issue_counts.error + validation.issue_counts.warning : open.length;
   const counts: Record<string, number | undefined> = {
     Fields: d.fields.length, Relationships: relationshipsOf(model, id).length,
-    Values: d.fields.filter((f: any) => f.value_mapping).length, Checks: open.length,
+    Values: d.fields.filter((f: any) => f.value_mapping).length, Checks: openCount,
   };
   const props: TabProps = { ds, d, kind, dirty, issues, checks: validation?.checks, columns, openDistinct: setDistinctFields, setD: setDraft,
     set: (patch: any) => setDraft((cur: any) => ({ ...cur, ...patch })) };

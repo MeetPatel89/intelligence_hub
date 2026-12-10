@@ -142,3 +142,44 @@ def test_a_change_sets_affected_checks_run_on_request(client):
     assert review["checks"]["required"] and review["checks"]["required_pending"] == []
     affected = {r[5:] for r in review["checks"]["required"] if r.startswith("test:")}
     assert affected and all(not row["pending"] for row in review["impact"] if row["id"] in affected)
+
+
+def test_validation_issues_come_a_page_at_a_time_errors_first(client, monkeypatch):
+    from catalog_api import checking
+    found = [{"level": level, "element": f"dataset:licenses/fields/f{n}", "message": f"{level} {n}", "check": "schema"}
+             for n, level in enumerate(["warning", "info", "error"] * 150)]
+    monkeypatch.setattr(checking, "validate_structure", lambda model: [dict(i) for i in found])
+    first = client.get("/api/validate").json()
+    assert len(first["issues"]) == checking.ISSUES_PAGE and {i["level"] for i in first["issues"]} == {"error"}
+    assert first["issue_counts"] == {"error": 150, "warning": 150, "info": 150, "total": 450, "matching": 450}
+    assert [i["message"] for i in first["issues"][:2]] == ["error 2", "error 5"]  # in the order found
+    later = client.get("/api/validate", params={"offset": 100, "limit": 100}).json()["issues"]
+    assert [i["level"] for i in later] == ["error"] * 50 + ["warning"] * 50
+    warnings = client.get("/api/validate", params={"level": "warning", "limit": 500}).json()
+    assert len(warnings["issues"]) == 150 and warnings["issue_counts"]["matching"] == 150
+    assert client.get("/api/validate", params={"limit": checking.ISSUES_MAX + 1}).status_code == 422
+    cs = store.create_change_set("Many issues", "j.doe")["id"]
+    review = client.get(f"/api/changesets/{cs}", headers=REVIEWER).json()
+    assert len(review["validation"]) == checking.ISSUES_PAGE and review["validation_counts"]["error"] == 150
+    refused = client.post(f"/api/changesets/{cs}/publish", json={}, headers=REVIEWER).json()
+    assert len(refused["errors"]) == checking.ISSUES_PAGE and refused["error_count"] == 150
+
+
+def test_structural_validation_is_kept_until_the_model_or_the_saved_schema_changes(client, monkeypatch):
+    from catalog_api import checking
+    calls, real = [], checking._validate_structure
+    monkeypatch.setattr(checking, "_validate_structure", lambda model: calls.append(1) or real(model))
+    checking._structures.clear()
+    client.get("/api/validate"), client.get("/api/health"), client.get("/api/validate")
+    assert len(calls) == 1
+    cs = store.create_change_set("Edit", "j.doe")["id"]
+    body = store.get_model(cs).dataset("licenses")
+    store.add_proposal(cs, "dataset", "licenses", after={**body, "label": "Licences"}, author="j.doe")
+    client.get("/api/validate", params={"cs": cs}), client.get("/api/health", params={"cs": cs})
+    assert len(calls) == 2
+    first = client.get("/api/validate").json()["issues"]
+    first and first[0].update(message="changed by a caller")
+    assert client.get("/api/validate").json()["issues"] != first or not first
+    active_source().saved().generation += 1  # as a schema refresh does
+    client.get("/api/validate")
+    assert len(calls) == 3
