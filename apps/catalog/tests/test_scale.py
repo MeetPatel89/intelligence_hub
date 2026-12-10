@@ -44,7 +44,7 @@ CHECKS = {
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
     "D-5 table card": "wide tables' cards are cut before embedding",
     "D-6 planner context": "the planner context is cut without saying what was dropped",
-    "D-7 catalog indexes": "catalog lookups scan whole tables",
+    "D-7 catalog indexes": None,
     "D-9 model bytes": "the whole model is returned in one response",
 }
 

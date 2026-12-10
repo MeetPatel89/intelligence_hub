@@ -224,6 +224,15 @@ prefix. Their answers carry `rows_limit` and `truncated`, and the pages say
 same on every engine; it follows the table's physical order, so it is evidence
 about those rows, not a statistical sample of the table.
 
+## Catalog store
+
+`catalog.db` grows with use: history gains a row per published revision,
+proposals a row per edit, and decisions, questions and corrections a row per
+event. Every lookup by something other than a primary key has an index
+(`store.SCHEMA`), and `test_store_scale.py` reads SQLite's query plan for each
+lookup shape and fails on a table scan or on a sort of a whole index. `store.init`
+adds the indexes to an existing database, so no migration is needed.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -252,7 +261,7 @@ the item stands.
 | D-4 | `numpy_store` | Rewrites the whole vector file at each checkpoint | none yet | backlog |
 | D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |
 | D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
-| D-7 | `store.py` schema | No indexes on history, proposals, questions, corrections or decisions | `test_scale.py` D-7 | backlog |
+| D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
 | D-8 | `store.py` | The published and draft models are reloaded per call; bulk proposal merges are quadratic | none yet | backlog |
 | D-9 | `/api/model`, `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections` | Unpaged | `test_scale.py` D-9 (`/api/model`) | backlog |
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |

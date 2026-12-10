@@ -55,6 +55,22 @@ CREATE TABLE IF NOT EXISTS proposal_outcomes (
   proposal_id TEXT PRIMARY KEY, decision TEXT, edited INTEGER, reason TEXT, decided_at TEXT);
 CREATE TABLE IF NOT EXISTS layouts (
   domain TEXT PRIMARY KEY, positions TEXT NOT NULL, updated_by TEXT, updated_at TEXT);
+
+-- Every lookup by something other than a primary key has an index, so none scans a table that grows with use.
+CREATE INDEX IF NOT EXISTS element_history_element ON element_history(kind, id, revision DESC);
+CREATE INDEX IF NOT EXISTS element_history_version ON element_history(version, kind, id);
+CREATE INDEX IF NOT EXISTS change_sets_status ON change_sets(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS change_sets_created ON change_sets(created_at DESC);
+CREATE INDEX IF NOT EXISTS proposals_change_set ON proposals(change_set_id, seq);
+CREATE INDEX IF NOT EXISTS questions_status ON questions(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS questions_created ON questions(created_at DESC);
+CREATE INDEX IF NOT EXISTS questions_change_set ON questions(change_set_id);
+CREATE INDEX IF NOT EXISTS questions_about ON questions(about);
+CREATE INDEX IF NOT EXISTS corrections_created ON corrections(created_at DESC);
+CREATE INDEX IF NOT EXISTS corrections_change_set ON corrections(change_set_id, status);
+CREATE INDEX IF NOT EXISTS decisions_element ON decisions(element, created_at DESC);
+CREATE INDEX IF NOT EXISTS decisions_created ON decisions(created_at DESC);
+CREATE INDEX IF NOT EXISTS assistant_runs_domain ON assistant_runs(domain, created_at);
 """
 
 ROLES = ("business_owner", "developer", "reviewer")
@@ -1026,9 +1042,11 @@ def add_decision(element: str, type: str, text: str, ref: str | None = None, aut
 def list_decisions(element_prefix: str | None = None, limit: int = 50) -> list[dict]:
     with catalog_conn() as c:
         if element_prefix:
+            # The element and what is nested under it ("ref/..."), as a range the index on `element` serves.
             rows = c.execute(
-                "SELECT * FROM decisions WHERE element = ? OR element LIKE ? ORDER BY created_at DESC, rowid DESC "
-                "LIMIT ?", (element_prefix, element_prefix + "/%", limit),
+                "SELECT * FROM decisions WHERE element = ? OR (element >= ? AND element < ?) "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (element_prefix, element_prefix + "/", element_prefix + "0", limit),
             ).fetchall()
         else:
             rows = c.execute("SELECT * FROM decisions ORDER BY created_at DESC, rowid DESC LIMIT ?",
