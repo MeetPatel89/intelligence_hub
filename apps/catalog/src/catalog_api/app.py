@@ -216,14 +216,14 @@ def model_certifications(body: RefsIn):
 
 @app.get("/api/model/search")
 def model_search(q: str = "", cs: str | None = None, domain: str | None = None, kinds: str = "",
-                 related: bool = False, dataset: str | None = None,
+                 related: bool = False, dataset: str | None = None, prefer: str | None = None,
                  limit: int = Query(modelview.SEARCH_LIMIT, ge=1, le=modelview.SEARCH_MAX)):
     """Datasets, fields, relationships and value names whose business or source names contain `q`
-    (`modelview.search`). `kinds` is a comma-separated subset of dataset, field, relationship, metric and value (all but metric
-    when left out);
-    `related` adds the datasets a domain's relationships reach; `dataset` keeps to one dataset's fields."""
+    (`modelview.search`). `kinds` is a comma-separated subset of dataset, field, relationship, metric, value_mapping
+    and value (dataset, field, relationship and value when left out); `related` adds the datasets a domain's
+    relationships reach; `dataset` keeps to one dataset's fields; `prefer` lists a domain's first."""
     chosen = tuple(k for k in kinds.split(",") if k) or modelview.SEARCH_KINDS
-    return modelview.search(cs, q, domain, chosen, limit, related, dataset)
+    return modelview.search(cs, q, domain, chosen, limit, related, dataset, prefer)
 
 
 @app.get("/api/model/{kind}/{eid}")

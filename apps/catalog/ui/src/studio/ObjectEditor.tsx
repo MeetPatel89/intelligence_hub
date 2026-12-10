@@ -7,7 +7,8 @@ import { Technical } from "../pages/Technical";
 import { VocabEditor } from "../VocabEditor";
 import { findingKey } from "../workbench";
 import { DefinitionForm } from "./DefinitionForm";
-import { datasetsOf, initialObject, isWhole, refOf } from "../model";
+import { initialObject, isWhole, refOf } from "../model";
+import { ModelPicker, nameOption } from "../ModelPicker";
 import { ObjectDetail, objectPath, pretty, SqlBlock, useAnalyzeQuery, type Workspace } from "./shared";
 
 const labels = {metric:"Metric", concept:"Business concept", value_mapping:"Value mapping",
@@ -24,7 +25,6 @@ export function CreateObject() {
   const [type,setType] = useState<ObjectType>(requested && requested in labels ? requested : "concept");
   const [name,setName] = useState(""), [dataset,setDataset] = useState("");
   const [issue,setIssue] = useState("");
-  const datasets = datasetsOf(model, domain);
   const nested = type==="field" || type==="relationship";
   const create = (event:FormEvent) => {
     event.preventDefault(); setIssue("");
@@ -39,8 +39,9 @@ export function CreateObject() {
     <form className="stack" onSubmit={create}><fieldset className="stack" disabled={!["developer","reviewer"].includes(user.role)}>
       <Field>Object type<select value={type} onChange={e=>{setType(e.target.value as ObjectType);setIssue("");}}>
         {Object.entries(labels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></Field>
-      {nested ? <Field>Dataset<select required value={dataset} onChange={e=>setDataset(e.target.value)}><option value="">Choose a dataset…</option>
-        {datasets.map(ds=><option key={ds.name} value={ds.name}>{ds.label}</option>)}</select></Field> :
+      {nested ? <div className="field"><span className="field-label">Dataset</span>
+        <ModelPicker label="Dataset" required kinds="dataset" domain={domain} option={nameOption} empty="Choose a dataset…"
+          chosenLabel={name=>model.elements.dataset?.[name]?.label || name} value={dataset} onChange={setDataset}/></div> :
         type!=="dataset" && <Field>{type==="verified_query"?"Business question":"Name"}<input required value={name} onChange={e=>setName(e.target.value)}/></Field>}
       {issue && <p role="alert">{issue}</p>}
       <Button type="submit" variant="primary" disabled={!domain && type!=="domain"}>{type==="dataset" ? "Choose source table" : "Open editor"}</Button>

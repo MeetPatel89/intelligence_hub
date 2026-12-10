@@ -155,4 +155,18 @@ def test_search_finds_datasets_fields_relationships_and_values(client):
     metrics = model.all("metric")
     assert {hit["ref"] for hit in search(kinds="metric", limit=50)["hits"]} == {f"metric:{m['name']}" for m in metrics}
     assert not any(hit["kind"] == "metric" for hit in search(q=metrics[0]["label"] if metrics else "x")["hits"])
+    # Value mappings by their own name, for a picker, and a preferred domain's elements first.
+    assert {hit["ref"] for hit in search(kinds="value_mapping", limit=50)["hits"]} == \
+        {f"value_mapping:{name}" for name in model.elements["value_mapping"]}
+    assert search(q=mapping["label"], kinds="value_mapping")["hits"][0] == {
+        "ref": f"value_mapping:{mapping['name']}", "kind": "value_mapping", "label": mapping["label"]}
+    cs = store.create_change_set("Another domain", "j.doe")["id"]
+    store.add_proposal(cs, "domain", "aaa_other", after={"name": "aaa_other", "label": "Aaa other"}, author="j.doe")
+    store.add_proposal(cs, "dataset", "aaa_first", author="j.doe",
+                       after={**licenses, "name": "aaa_first", "label": "Aaa first", "domain": "aaa_other"})
+    listed = [hit["ref"] for hit in search(kinds="dataset", cs=cs, limit=50)["hits"]]
+    preferred = [hit["ref"] for hit in search(kinds="dataset", cs=cs, prefer=domain, limit=50)["hits"]]
+    mine = [f"dataset:{name}" in {f"dataset:{d}" for d in own} for name in (ref[8:] for ref in preferred)]
+    assert listed[0] == "dataset:aaa_first" and sorted(listed) == sorted(preferred)
+    assert mine == sorted(mine, reverse=True) and mine[0] and not mine[preferred.index("dataset:aaa_first")]
     assert client.get("/api/model/search", params={"limit": 500}).status_code == 422

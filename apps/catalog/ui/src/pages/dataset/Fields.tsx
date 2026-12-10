@@ -5,6 +5,7 @@ import { CodeEditor } from "../../ui/CodeEditor";
 import { useDialogs } from "../../ui/Dialog";
 import { api } from "../../api";
 import { useApp, useWhole } from "../../state";
+import { ModelPicker, nameOption } from "../../ModelPicker";
 import { AiContextField, CertBadges } from "../../components";
 import { columnExpression, DATATYPES, expressionText, fieldColumn, freeName, mappingGroups, slug, synonymsOf, TIME_TYPES, withSynonyms } from "../../model";
 import { CreateMappingButton, MappedValues, useCreateMapping, useProfile } from "./mappings";
@@ -120,8 +121,7 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove, columns
   const source = columnOf(columns, field);
   const saved = ds.fields.some((f: any) => f.name === field.name);
   const mapping = useWhole("value_mapping", field.value_mapping);
-  const mappings = Object.values<any>(model.elements.value_mapping || {});
-  const ours = mappings.filter(m => m.domain === d.domain), others = mappings.filter(m => m.domain !== d.domain);
+  const anyMapping = Object.keys(model.elements.value_mapping || {}).length > 0;
   const labelOf = (value: any) => mappingGroups(mapping).find(([, codes]) => codes.map(String).includes(String(value)))?.[0];
 
   const setExpression = (text: string) => {
@@ -177,11 +177,9 @@ function FieldPanel({ ds, d, setD, kind, field, dirty, setField, remove, columns
           <small className="muted">Show stored codes (like 7011) to people and agents as business labels (Terminated).</small>
           <div className="row gap wrap">
             <CreateMappingButton field={field} busy={busy} onCreate={() => create(field, profile)} />
-            {mappings.length > 0 && <select aria-label="Use an existing value mapping" value="" onChange={e => e.target.value && setField({ value_mapping: e.target.value })}>
-              <option value="">or use an existing one…</option>
-              <optgroup label="This domain">{ours.map(m => <option key={m.name} value={m.name}>{m.label}</option>)}</optgroup>
-              {others.length > 0 && <optgroup label="Other domains">{others.map(m => <option key={m.name} value={m.name}>{m.label}</option>)}</optgroup>}
-            </select>}
+            {/* Value mappings by name, this domain's first. */}
+            {anyMapping && <ModelPicker label="Use an existing value mapping" kinds="value_mapping" prefer={d.domain} option={nameOption}
+              empty="or use an existing one…" value="" onChange={(name: string) => name && setField({ value_mapping: name })} />}
           </div>
         </>}
       </div>

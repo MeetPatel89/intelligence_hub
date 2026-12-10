@@ -6,6 +6,7 @@ import { useDialogs } from "../ui/Dialog";
 import { KIND_TITLES, ObjectPanel, ObjectTable } from "../ObjectPanel";
 import { RelationshipDialog } from "../RelationshipDialog";
 import { freeName, initialObject, slug } from "../model";
+import { ListFilter, ListMore, useWindow } from "../lists";
 
 type Create = { mode: "new" } | { mode: "relationship" } | { mode: "link"; path: string; label: string };
 
@@ -33,6 +34,7 @@ export function ObjectsPage({ page }: { page: string }) {
     .filter(b => b.domain === domain)
     .sort((a, b) => String(a.label || a.question).localeCompare(String(b.label || b.question)));
   const selected = route.parts[1] && model.elements[kind]?.[route.parts[1]] ? route.parts[1] : undefined;
+  const list = useWindow(rows, b => [b.label, b.question, b.name, b.description], b => b.name === selected);
   const noun = KIND_TITLES[kind].toLowerCase();
 
   const start = async () => {
@@ -71,8 +73,11 @@ export function ObjectsPage({ page }: { page: string }) {
     <PageHeader title={title} meta={model.elements.domain[domain]?.label} actions={action} />
     {!domain ? <DomainNotice action={`see ${title.toLowerCase()}`} /> : !rows.length && !draft ? <EmptyState>{empty}</EmptyState> :
       <div className={`object-browser ${selected || draft ? "has-selection" : ""}`}>
-        <div className="object-list">{rows.length ? <ObjectTable kind={kind} rows={rows} selected={draft ? undefined : selected} path={name => `${page}/${name}`} />
-          : <EmptyState>{empty}</EmptyState>}</div>
+        <div className="object-list stack">{rows.length ? <>
+          <ListFilter list={list} label={`Find among ${title.toLowerCase()}`} />
+          {list.visible.length > 0 && <ObjectTable kind={kind} rows={list.visible} selected={draft ? undefined : selected} path={name => `${page}/${name}`} />}
+          <ListMore list={list} noun={title.toLowerCase()} />
+        </> : <EmptyState>{empty}</EmptyState>}</div>
         {panel}
       </div>}
     {relating && <RelationshipDialog onClose={() => setRelating(false)} />}

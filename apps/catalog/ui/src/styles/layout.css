@@ -145,6 +145,7 @@
 .nav-link:hover { background: var(--surface-subtle); text-decoration: none; }
 .nav-link.active, .nav-link[aria-current] { background: var(--accent-soft); color: var(--brand); font-weight: var(--weight-semibold); box-shadow: inset var(--line-marker) 0 0 var(--brand); }
 .nav-datasets { list-style: none; padding-left: var(--space-4); margin: var(--space-1) 0 0 var(--space-2); border-left: var(--line) solid var(--border); font-size: var(--text-sm); }
+.nav-more { color: var(--text-muted); }
 .sidebar-footer { justify-content: flex-start; border-top: var(--line) solid var(--border); color: var(--text-muted); font-size: var(--text-sm); }
 .sidebar-footer .badge { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .navigation-toggle.button, .navigation-close.button, .navigation-scrim { display: none; }

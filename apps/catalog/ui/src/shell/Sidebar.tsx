@@ -36,10 +36,18 @@ const groups: { label: string; entries: Entry[] }[] = [
   ] },
 ];
 
+const SIDEBAR_DATASETS = 20;
+
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { route, model, user, status } = useApp();
   const head = useRef<HTMLDivElement>(null);
   const datasets = useDomainDatasets();
+  // The first datasets of the domain and the one that is open; the Datasets page lists and filters them all.
+  const shown = route.page === "datasets" ? route.parts[1] : undefined;
+  const listed = datasets.slice(0, SIDEBAR_DATASETS);
+  const beyond = shown && !listed.some(d => d.name === shown) ? datasets.find(d => d.name === shown) : undefined;
+  if (beyond) listed.push(beyond);
+  const changed = new Set<string>((model?.drafted || []).map((ref: string) => ref.split("/")[0]));
   const openIssues = usePaged("/api/corrections?open=true&limit=1").total;
 
   useEffect(() => {
@@ -80,14 +88,19 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 {page === "issues" && openIssues > 0 && <Badge tone="warning">{openIssues}</Badge>}
               </Link>
               {isDatasets && datasets.length > 0 && <ul className="nav-datasets">
-                {datasets.map(d => <li key={d.name}>
+                {listed.map(d => <li key={d.name}>
                   <Link path={`datasets/${d.name}`} className="nav-link" aria-current={route.page === page && route.parts[1] === d.name ? "page" : undefined}
                     onClick={event => { if (isPlainClick(event)) onClose(); }}>
                     <span>{d.label}</span>
-                    {model.drafted.some((ref: string) => ref === refOf(model, d.name) || ref.startsWith(`${refOf(model, d.name)}/`)) &&
+                    {changed.has(refOf(model, d.name)) &&
                       <span className="dot" role="img" aria-label="changed in change set" title="changed in change set" />}
                   </Link>
                 </li>)}
+                {datasets.length > listed.length && <li>
+                  <Link path="datasets" className="nav-link nav-more" onClick={event => { if (isPlainClick(event)) onClose(); }}>
+                    <span>All {datasets.length.toLocaleString()} datasets</span>
+                  </Link>
+                </li>}
               </ul>}
             </div>;
           })}

@@ -4,7 +4,8 @@ import { Dialog } from "./ui/Dialog";
 import { useState } from "react";
 import { api } from "./api";
 import { useApp, useWhole } from "./state";
-import { datasetOf, datasetsOf, freeName, relationshipJoining, slug } from "./model";
+import { datasetOf, freeName, relationshipJoining, slug } from "./model";
+import { ModelPicker, nameOption } from "./ModelPicker";
 import { DeleteButton } from "./DeleteObject";
 
 /** A relationship in plain words: how rows of the two datasets match and what the cardinality means. */
@@ -55,11 +56,11 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
   const target = datasetOf(model, other);
   const targetFields = useWhole("dataset", other)?.fields || [];
   const t = (s: string) => s.replaceAll("{base}", (ds?.label || baseName).toLowerCase()).replaceAll("{target}", (target?.label || "related rows").toLowerCase());
+  const datasetLabel = (name: string) => datasetOf(model, name)?.label || name;
   if (!ds) return <div className="stack">
-    <Field>From dataset<select data-dialog-focus value={chosen} onChange={e => setChosen(e.target.value)}>
-      <option value="">choose…</option>
-      {datasetsOf(model, domain).map((d: any) => <option key={d.name} value={d.name}>{d.label}</option>)}
-    </select></Field>
+    <div className="field"><span className="field-label">From dataset</span>
+      <ModelPicker label="From dataset" focus kinds="dataset" domain={domain} empty="choose…" option={nameOption}
+        chosenLabel={datasetLabel} value={chosen} onChange={setChosen} /></div>
     {onCancel && <Toolbar><Button onClick={onCancel}>Cancel</Button></Toolbar>}
   </div>;
 
@@ -101,15 +102,10 @@ export function RelationshipForm({ dsId, relName, initial, onDone, onCancel }: F
 
   return (
       <div className="stack relationship-form">
-        <Field>
-          Related dataset
-          <select value={other} onChange={(e) => setOther(e.target.value)} disabled={!!existing}>
-            <option value="">choose…</option>
-            {datasetsOf(model).filter((d: any) => d.name !== baseName).sort((a: any, b: any) => Number(b.domain === ds.domain) - Number(a.domain === ds.domain)).map((d: any) => (
-              <option key={d.name} value={d.name}>{d.label}</option>
-            ))}
-          </select>
-        </Field>
+        {/* Any dataset but this one, this domain's first. */}
+        <div className="field"><span className="field-label">Related dataset</span>
+          <ModelPicker label="Related dataset" kinds="dataset" prefer={ds.domain} exclude={[baseName]} empty="choose…" option={nameOption}
+            chosenLabel={datasetLabel} value={other} onChange={setOther} disabled={!!existing} /></div>
         <div>
           <b>Rows match when (all must hold)</b>
           {pairs.map((pair, i) => (

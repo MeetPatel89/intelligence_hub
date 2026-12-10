@@ -151,9 +151,15 @@ def cards(cs_id: str | None, names: list[str]) -> dict:
     return out
 
 
-def _reach(model: Model, domain: str | None, related: bool) -> list[dict]:
+def _by_label(items, prefer: str | None) -> list[dict]:
+    """In label order, with the elements of the preferred domain first."""
+    return sorted(items, key=lambda b: (bool(prefer) and b.get("domain") != prefer,
+                                        (b.get("label") or b["name"]).casefold(), b["name"]))
+
+
+def _reach(model: Model, domain: str | None, related: bool, prefer: str | None) -> list[dict]:
     """A domain's datasets, with `related` also the datasets of other domains its relationships reach (what
-    the Model view draws); every dataset when no domain is given. In label order."""
+    the Model view draws); every dataset when no domain is given. In label order, `prefer`'s first."""
     found = {d["name"]: d for d in model.datasets(domain)}
     if domain and related:
         for rel in model.all("relationship"):
@@ -161,7 +167,7 @@ def _reach(model: Model, domain: str | None, related: bool) -> list[dict]:
                 for end in (rel["from"], rel["to"]):
                     if end not in found and model.dataset(end):
                         found[end] = model.dataset(end)
-    return sorted(found.values(), key=lambda d: ((d.get("label") or d["name"]).casefold(), d["name"]))
+    return _by_label(found.values(), prefer)
 
 
 def _synonyms(body: dict) -> list[str]:
@@ -169,11 +175,14 @@ def _synonyms(body: dict) -> list[str]:
 
 
 def search(cs_id: str | None, text: str, domain: str | None = None, kinds: tuple[str, ...] = SEARCH_KINDS,
-           limit: int = SEARCH_LIMIT, related: bool = False, dataset: str | None = None) -> dict:
+           limit: int = SEARCH_LIMIT, related: bool = False, dataset: str | None = None,
+           prefer: str | None = None) -> dict:
     """Elements whose business or source names contain `text`: datasets, then fields, relationships, metrics
     (when asked for) and value names, each as {ref, kind, label}; `more` says the limit cut the list. With no text, the first of each kind
     in label order, for a picker that has not been typed in yet. `domain` keeps one domain's, with `related`
-    also the datasets its relationships reach, and `dataset` keeps to one dataset's fields."""
+    also the datasets its relationships reach, and `dataset` keeps to one dataset's fields. `prefer` lists a
+    domain's datasets and value mappings before the others'. The kinds metric and value_mapping (a mapping by
+    its own name) are returned only when asked for."""
     needle = text.strip().casefold()
     limit = max(1, min(limit, SEARCH_MAX))
     model = store.get_model(cs_id)
@@ -182,7 +191,7 @@ def search(cs_id: str | None, text: str, domain: str | None = None, kinds: tuple
         return not needle or any(needle in str(v).casefold() for v in values if v not in (None, ""))
 
     hits: list[dict] = []
-    datasets = [d for d in _reach(model, domain, related) if dataset in (None, d["name"])]
+    datasets = [d for d in _reach(model, domain, related, prefer) if dataset in (None, d["name"])]
     if "dataset" in kinds:
         hits += [{"ref": refs.make("dataset", d["name"]), "kind": "dataset", "label": d.get("label") or d["name"]}
                  for d in datasets
@@ -204,6 +213,11 @@ def search(cs_id: str | None, text: str, domain: str | None = None, kinds: tuple
         hits += [{"ref": refs.make("metric", m["name"]), "kind": "metric", "label": m.get("label") or m["name"]}
                  for m in model.all("metric") if not domain or m.get("domain") == domain
                  if has(m.get("label"), m["name"], m.get("description"), *_synonyms(m))]
+    if "value_mapping" in kinds and len(hits) <= limit:
+        hits += [{"ref": refs.make("value_mapping", m["name"]), "kind": "value_mapping",
+                  "label": m.get("label") or m["name"]}
+                 for m in _by_label(model.all("value_mapping"), prefer) if not domain or m.get("domain") == domain
+                 if has(m.get("label"), m["name"], m.get("description"))]
     if "value" in kinds and len(hits) <= limit:
         for mapping in model.all("value_mapping"):
             if domain and mapping.get("domain") != domain:

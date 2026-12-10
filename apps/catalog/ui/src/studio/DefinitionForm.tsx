@@ -1,9 +1,9 @@
 import { Alert, Button, DataTable, Disclosure, Field, IconButton, SaveBar, Toolbar } from "../ui";
 import { X } from "../ui/icons";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import { useApp } from "../state";
-import { DATATYPES, datasetsOf, withSynonyms } from "../model";
-import { ModelPicker } from "../ModelPicker";
+import { DATATYPES, withSynonyms } from "../model";
+import { ModelPicker, nameOption } from "../ModelPicker";
 import { Tokens } from "../ui/Tokens";
 import { AiContextField, refLabel } from "../components";
 
@@ -12,15 +12,14 @@ const lines = (text: string) => text.split("\n").map(x => x.trim()).filter(Boole
 /** An Ossie metric: an aggregate expression over the fields of one dataset. */
 function MetricFields({ d, patch }: { d: any; patch: (v: any) => void }) {
   const { model } = useApp();
-  const homes = datasetsOf(model, d.domain);
+  const hintId = useId();
   const expression = d.expression?.sql ?? d.expression?.dialects?.[0]?.expression ?? "";
   return <>
-    <Field label="Measured over" hint="The dataset whose rows the metric aggregates.">
-      {hintId => <select aria-label="Measured over" aria-describedby={hintId} value={d.dataset || ""} onChange={e => patch({ dataset: e.target.value || null })}>
-        <option value="">(name it in the expression as dataset.field)</option>
-        {homes.map(ds => <option key={ds.name} value={ds.name}>{ds.label}</option>)}
-      </select>}
-    </Field>
+    <div className="field"><span className="field-label">Measured over</span>
+      <ModelPicker label="Measured over" describedBy={hintId} kinds="dataset" domain={d.domain} option={nameOption}
+        empty="(name it in the expression as dataset.field)" chosenLabel={name => model.elements.dataset?.[name]?.label || name}
+        value={d.dataset || ""} onChange={(dataset: string) => patch({ dataset: dataset || null })} />
+      <small id={hintId} className="muted">The dataset whose rows the metric aggregates.</small></div>
     <Field label="Expression" hint={"Apache Ossie SQL, e.g. COUNT(licenses.license_id) FILTER (WHERE licenses.status = 'A'). "
       + "Use field names, not source columns."}>
       {hintId => <textarea aria-label="Expression" aria-describedby={hintId} required rows={4} spellCheck={false} className="mono" value={expression}

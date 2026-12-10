@@ -7,6 +7,7 @@ import { DeleteButton } from "../DeleteObject";
 import { datasetsOf, valueCount } from "../model";
 import { ModelPicker } from "../ModelPicker";
 import type { SearchHit } from "../search";
+import { ListFilter, ListMore, useWindow } from "../lists";
 
 export function DomainPage() {
   const { model, edit, csId, setCsId, toast, refreshAll, domain: domainId, go } = useApp();
@@ -137,12 +138,15 @@ export function DomainPage() {
 function MappingList({ ids }: { ids: string[] }) {
   const { model } = useApp();
   const first = (id: string): any[] => model.summary?.value_mapping?.[id]?.first_values || [];
-  return <Card as="div" className="flush">{ids.map(id => {
+  const list = useWindow(ids, id => [model.elements.value_mapping[id]?.label, id]);
+  return <div className="stack"><ListFilter list={list} label="Find a value mapping" />
+  {list.visible.length > 0 && <Card as="div" className="flush">{list.visible.map(id => {
     const m = model.elements.value_mapping[id];
     return <ListRow key={id}>
       <span className="grow"><Link path={`values/${id}`}>{m.label}</Link>{" "}
         <span className="small muted">{first(id).map((v: any) => `${v.value} = ${v.label}`).join(" · ")}{valueCount(model, m) > first(id).length ? ` · ${valueCount(model, m) - first(id).length} more` : ""}</span></span>
       <CertBadges refKey={`value_mapping:${id}`} compact allowCertify={false} />
     </ListRow>;
-  })}</Card>;
+  })}</Card>}
+  <ListMore list={list} noun="value mappings" /></div>;
 }

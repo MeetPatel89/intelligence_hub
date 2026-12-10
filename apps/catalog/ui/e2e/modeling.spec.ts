@@ -313,8 +313,9 @@ test("chooses a domain's default ID field and a concept's bindings from lists th
   const main = page.getByRole("main");
   const choice = main.getByRole("combobox", { name: "Default field for IDs in questions" });
   await expect(choice).toHaveValue("");
-  await main.getByRole("searchbox", { name: "Find default field for ids in questions" }).fill(field.label);
+  // A list that fits is a plain select; the box that narrows a long one is covered at scale in model-scale.spec.ts.
   await expect(choice.getByRole("option", { name: option })).toBeAttached();
+  await expect(main.getByRole("searchbox", { name: "Find default field for ids in questions" })).toHaveCount(0);
   await choice.selectOption({ label: option });
   await main.getByRole("button", { name: "Save to change set" }).click();
   await expect.poll(async () => (await model()).domain[domain].identifier_default?.field).toBe(`${id}.${field.name}`);
@@ -325,7 +326,6 @@ test("chooses a domain's default ID field and a concept's bindings from lists th
   await page.goto(`/#/studio/create/concept?name=Picker+concept&cs=${cs}`);
   await main.getByLabel("Business description").fill("A status a license can have.");
   const bindings = main.getByRole("listbox", { name: "Catalog bindings" });
-  await main.getByRole("searchbox", { name: "Find catalog bindings" }).fill(field.label);
   await expect(bindings.getByRole("option", { name: option })).toBeAttached();
   await bindings.selectOption({ label: option });
   await main.getByRole("button", { name: "Create in change set" }).click();

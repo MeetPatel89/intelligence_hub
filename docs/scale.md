@@ -299,6 +299,12 @@ refuses an index entry as `after` or `base`, so a dataset can never be saved
 without its fields. Certification state is read per element through the primary
 key of `certifications`.
 
+The pages draw a window of what they hold. A list page shows 50 rows, more on
+request, with a filter over the whole list; the sidebar names 20 datasets; a
+picker lists the first 30 matches of a server search and asks for a narrower
+text when there are more. The browser checks in `e2e/model-scale.spec.ts` run
+against a 120-dataset domain.
+
 Two limits remain. The index grows with the number of elements, about 1.3 KB an
 element, so it passes 1 MiB near 750 datasets with their relationships; a
 catalog beyond that needs the index split by domain. And each of these reads
@@ -337,7 +343,7 @@ the item stands.
 | D-8 | `store.py` | The published and draft models were read and parsed on every call, and each proposal of a bulk replayed the whole change set. Models are kept under revision counters raised by triggers, and a proposal extends the kept draft | `test_scale.py` D-8, `test_store_scale.py` | enforced |
 | D-9 | `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections`, `/api/versions` | Returned every row. Each now returns a page of at most 200, newest first, with a cursor and a total. Listed problem reports carry their steps' wording, not the recorded answer. `/api/deleted` read every object's latest body and now reads deletions by index, newest 200 | `test_scale.py` D-9 list pages, `test_store_scale.py` | enforced |
 | D-9 | `/api/model` | Returned the whole model, 2.97 MB at the reference catalog. It is now an index without datasets' fields and value mappings' values (0.68 MB); whole elements, diagram cards, search and field certification are separate bounded reads. The index still grows with the number of elements and passes 1 MiB near 750 datasets | `test_scale.py` D-9 model bytes, `test_model_index.py` | enforced |
-| D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
+| D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Drew every dataset, field or relationship of the model. List pages now draw 50 rows with **Show more** and a filter, the sidebar names 20 datasets and links to the rest, and datasets, fields, value mappings and bindings are chosen from the first 30 matches of a server search. The header search and the Model view's find ask the server. Left as they were: a dataset's own field lists (one element), the query library select on the import page, and **Show all** in the Model view, which draws every card of a domain when asked | `e2e/model-scale.spec.ts` (lists and pickers), `e2e/modeling.spec.ts` (pickers) | enforced |
 | D-11 | `/api/validate`, change set review, the publish refusal | Returned every issue of the model. Each now returns a page of at most 500 issues, 100 unless asked, errors first, with the count at each level. Health and validation also recomputed structural validation, 0.45 s on the 500-dataset catalog, on every page load; it is kept until the model's content or the saved schema changes | `test_scale.py` D-11, `test_checks_api.py` | enforced |
 | D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |
 | D-13 | `technical.profile`, `technical.key_check`, `technical.sample_values` | Read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they timed out instead of answering. Now each reads the first `CATALOG_CHECK_MAX_ROWS` rows and reports `truncated` | `test_scale.py` D-13, `test_checks.py` | enforced |

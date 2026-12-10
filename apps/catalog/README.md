@@ -272,7 +272,7 @@ cover elements; a field's state comes with its dataset.
 | --- | --- |
 | `GET /api/model/{kind}/{id}?cs=` | One element whole: `body`, `digest`, and the `certifications` and `drafted` references of the element and what is nested in it. 404 when the model has none |
 | `POST /api/model/cards` with `cs_id` and up to 200 `datasets` | What the Model view draws on each card: every field of a dataset of up to 12, else its key fields, the fields relationships match, its answer columns and its first five |
-| `GET /api/model/search?q=&cs=&domain=&kinds=&limit=` | Up to `limit` (10, at most 50) matches as `{ref, kind, label}`, and `more` when the limit cut the list. `kinds` is a comma-separated subset of `dataset`, `field`, `relationship`, `metric` and `value`; `related=true` adds the datasets a domain's relationships reach; `dataset=` keeps to one dataset's fields. With no `q` it returns the first of each kind, for a picker |
+| `GET /api/model/search?q=&cs=&domain=&kinds=&limit=` | Up to `limit` (10, at most 50) matches as `{ref, kind, label}`, and `more` when the limit cut the list. `kinds` is a comma-separated subset of `dataset`, `field`, `relationship`, `metric`, `value_mapping` and `value`; `related=true` adds the datasets a domain's relationships reach; `dataset=` keeps to one dataset's fields; `prefer=` lists a domain's first. With no `q` it returns the first of each kind, for a picker |
 | `POST /api/model/certifications` with up to 200 `refs` | The certification state of those references, fields included |
 
 `POST /api/edit` refuses a dataset sent without `fields`, or a value mapping
@@ -289,8 +289,18 @@ while a changed one arrives. Whole elements are kept by `digest`, so one is
 asked for again only when its content, certification or draft state changed.
 `edit()` sends the whole element as `base`. Search the model with
 `useModelSearch` (`search.ts`), and choose from a list that grows with the
-model (a domain's fields, a concept's bindings) with `ModelPicker`, which lists
-what is chosen and the first matches of the text typed.
+model (datasets, a domain's fields, value mappings, a concept's bindings) with
+`ModelPicker`. It lists what is chosen and the first 30 matches; while
+everything fits it is a plain select, and once the server reports more it shows
+a box that narrows the list by name. `prefer=` lists one domain's datasets and
+value mappings first.
+
+No list draws every element. A list page (`Datasets`, the object pages, a
+domain's value mappings) uses `useWindow`, `ListFilter` and `ListMore` from
+`lists.tsx`: 50 rows, **Show more** for the next 50, a filter over the whole
+list once it is longer than one window, and the selected row kept in view. The
+sidebar names a domain's first 20 datasets and the one that is open, then links
+to the Datasets page for the rest.
 
 **Abandon…** on an open change set asks for an optional reason and calls `POST
 /api/changesets/{id}/abandon {reason}`. Abandoned, superseded and cancelled change

@@ -253,6 +253,68 @@ test("auto-layout asks before replacing the shared layout and can be undone", as
 });
 
 // Seeds a running catalog for manual review: SEED_URL=http://127.0.0.1:8000 npx playwright test -g "seed a large model"
+test("lists and pickers draw a window of a large domain and search the rest", async ({ page, request }) => {
+  const model = await seedLargeModel(request);
+  const total = model.datasets.length;
+  await page.addInitScript(({ cs, domain }) => {
+    localStorage.setItem("local.csId", cs);
+    localStorage.setItem("local.domain", domain);
+  }, { cs: model.cs, domain: model.domain });
+  await page.goto("/#/datasets");
+  const main = page.getByRole("main");
+  const sidebar = page.getByRole("navigation", { name: "Workspace navigation" });
+
+  // The sidebar names the first datasets and links to the rest.
+  await expect(sidebar.locator(".nav-datasets li")).toHaveCount(21);
+  await expect(sidebar.getByRole("link", { name: `All ${total} datasets` })).toBeVisible();
+
+  // The Datasets page draws one window, more on request, and filters over every dataset.
+  await expect(main.locator(".list-row")).toHaveCount(50);
+  await expect(main.getByRole("status").filter({ hasText: "Showing" })).toHaveText(`Showing 50 of ${total} datasets`);
+  await main.getByRole("button", { name: "Show more" }).click();
+  await expect(main.locator(".list-row")).toHaveCount(100);
+  await main.getByRole("searchbox", { name: "Find a dataset" }).fill("wide");
+  await expect(main.locator(".list-row")).toHaveCount(1);
+  await main.getByRole("link", { name: "Scale wide dataset" }).click();
+  // A dataset beyond the sidebar's first is listed there while it is open, and its fields were read on opening.
+  await expect(sidebar.getByRole("link", { name: "Scale wide dataset" })).toHaveAttribute("aria-current", "page");
+  await expect(sidebar.locator(".nav-datasets li")).toHaveCount(22);
+  await expect(main.getByRole("heading", { level: 1, name: "Scale wide dataset" })).toBeVisible();
+
+  // Object lists are windowed the same way, and keep the selected row in view.
+  await page.goto("/#/relationships");
+  const rows = main.locator(".object-list tbody tr");
+  await expect(rows).toHaveCount(50);
+  await main.getByRole("searchbox", { name: "Find among relationships" }).fill(model.labels[model.wide] ?? "wide");
+  await expect.poll(() => rows.count()).toBeLessThan(50);
+
+  // A dataset is chosen from the first matches of a search, never from a list of every dataset.
+  await main.getByRole("button", { name: "+ Relationship" }).click();
+  const dialog = page.getByRole("dialog");
+  const from = dialog.getByRole("combobox", { name: "From dataset" });
+  const find = dialog.getByRole("searchbox", { name: "Find from dataset" });
+  await expect(find).toBeVisible();
+  await expect(dialog.getByRole("status")).toHaveText("Showing the first 30 matches. Type to narrow the list.");
+  expect(await from.locator("option").count()).toBe(31);
+  await find.fill("wide");
+  await expect(from.locator("option")).toHaveCount(2);
+  await from.selectOption(model.wide);
+  // The related dataset lists this domain's datasets first, and the fields are the whole dataset's.
+  const related = dialog.getByRole("combobox", { name: "Related dataset" });
+  await expect(related).toBeVisible();
+  await dialog.getByRole("searchbox", { name: "Find related dataset" }).fill("Scale fact 00");
+  await related.selectOption(model.facts[0]);
+  await expect(dialog.getByRole("combobox", { name: "Scale wide dataset field" }).locator("option", { hasText: "Attribute 07" })).toBeAttached();
+
+  // The header search asks the server.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  const search = page.getByRole("searchbox", { name: "Search datasets, fields, values" });
+  await search.fill("attribute_07");
+  await expect(page.locator(".search-results li")).toHaveCount(1);
+  await expect(page.locator(".search-results li")).toContainText("Scale wide dataset › Attribute 07");
+});
+
 test("seed a large model for manual review", async ({ playwright }) => {
   test.skip(!process.env.SEED_URL, "Set SEED_URL to seed a running catalog.");
   const request = await playwright.request.newContext({ baseURL: process.env.SEED_URL });
