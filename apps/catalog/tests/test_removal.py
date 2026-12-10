@@ -125,7 +125,7 @@ def test_abandon_and_reopen_are_logged_and_only_move_between_open_and_abandoned(
     assert c.post(f"/api/changesets/{cs}/abandon", headers=DEV, json={}).status_code == 400
     edit = c.post("/api/edit", headers=DEV, json={"cs_id": cs, "kind": "metric", "element_id": "active_licenses", "after": None})
     assert edit.status_code == 400
-    assert [x["id"] for x in c.get("/api/changesets", params={"status": "abandoned"}).json()] == [cs]
+    assert [x["id"] for x in c.get("/api/changesets", params={"status": "abandoned"}).json()["items"]] == [cs]
 
     r = c.post(f"/api/changesets/{cs}/reopen", headers=DEV).json()
     assert r["status"] == "open"

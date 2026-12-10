@@ -4,7 +4,18 @@ import { useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { Badge, Button, Card, DataTable, Field, Link, isPlainClick } from "./ui";
 import { api } from "./api";
 import { withAi } from "./model";
-import { useApp, useLoad } from "./state";
+import { useApp, useLoad, type Paged } from "./state";
+
+/** The rest of a list the server pages: how many of the total are shown, and a button for the next page. */
+export function ShowMore({ list, noun }: { list: Paged; noun: string }) {
+  if (!list.more) return null;
+  return (
+    <div className="row gap small">
+      <span className="muted" role="status">Showing {list.items.length.toLocaleString()} of {list.total.toLocaleString()} {noun}</span>
+      <Button size="small" disabled={list.loading} onClick={list.loadMore}>{list.loading ? "Loading…" : "Show more"}</Button>
+    </div>
+  );
+}
 
 export const ROLE_LABEL: Record<string, string> = {
   business_owner: "business owner",

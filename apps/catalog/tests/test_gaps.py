@@ -533,7 +533,7 @@ def test_reporter_sees_that_their_report_was_resolved():
         for p in fix["proposals"]:
             client.post(f"/api/proposals/{p['id']}/decide", headers=REVIEWER, json={"decision": "accept"})
         assert client.post(f"/api/changesets/{fix['change_set_id']}/publish", headers=REVIEWER, json={}).status_code == 200
-        mine = next(c for c in client.get("/api/corrections").json() if c["id"] == corr["id"])
+        mine = next(c for c in client.get("/api/corrections").json()["items"] if c["id"] == corr["id"])
         assert mine["status"] == "resolved" and mine["resolved_version"] == 2 and not mine["acknowledged"]
         assert client.post(f"/api/corrections/{corr['id']}/ack", headers=viewer).json()["acknowledged"]
     assert refs.parse(COVERS) == ("relationship", "covers_product_line", None, None)

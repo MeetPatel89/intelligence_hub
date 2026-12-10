@@ -233,6 +233,18 @@ event. Every lookup by something other than a primary key has an index
 lookup shape and fails on a table scan or on a sort of a whole index. `store.init`
 adds the indexes to an existing database, so no migration is needed.
 
+Lists that grow with use are served a page at a time (`store.page_change_sets`,
+`page_questions`, `page_corrections`, `page_decisions`, `page_history`,
+`page_versions`). A page is `{items, next, total}`: at most 200 items, 50 unless
+asked, newest first. `next` is an opaque cursor to pass back for the page after;
+it names the position the page ended at, so reading page 40 costs the same as
+page 1 and rows added while someone pages neither shift nor repeat one. Rows are
+ordered by the order they were added in (SQLite's rowid, or an element's
+revision), which never ties as timestamps do, and an index on each filtered
+column keeps that order within a value. The `list_*` functions return the newest
+page for callers that want the latest few. Record ids carry 48 random bits, so
+ids do not collide as the tables reach millions of rows.
+
 A model is read and parsed once per change, not once per call. Triggers on `elements`,
 `versions` and `proposals` raise two revision counters in `meta` on every write,
 whichever connection or process makes it. `store.published_model` and
@@ -291,7 +303,8 @@ the item stands.
 | D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
 | D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
 | D-8 | `store.py` | The published and draft models were read and parsed on every call, and each proposal of a bulk replayed the whole change set. Models are kept under revision counters raised by triggers, and a proposal extends the kept draft | `test_scale.py` D-8, `test_store_scale.py` | enforced |
-| D-9 | `/api/model`, `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections` | Unpaged | `test_scale.py` D-9 (`/api/model`) | backlog |
+| D-9 | `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections`, `/api/versions` | Returned every row. Each now returns a page of at most 200, newest first, with a cursor and a total. Listed problem reports carry their steps' wording, not the recorded answer. `/api/deleted` read every object's latest body and now reads deletions by index, newest 200 | `test_scale.py` D-9 list pages, `test_store_scale.py` | enforced |
+| D-9 | `/api/model` | The whole model in one response | `test_scale.py` D-9 model bytes | backlog |
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Render every dataset, field or relationship | none yet (needs a browser check) | backlog |
 | D-11 | `/api/validate` | The issue list for a whole model is unbounded | none yet | backlog |
 | D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |

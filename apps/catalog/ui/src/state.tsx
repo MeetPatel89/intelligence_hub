@@ -287,6 +287,44 @@ function CatalogProvider({ children, status, setStatus }: { children: ReactNode;
   );
 }
 
+export type Paged<T = any> = { items: T[]; total: number; more: boolean; loading: boolean; loadMore: () => void; reload: () => void };
+
+/**
+ * A list the server pages ({items, next, total}): the first page of `path`, or nothing while `path` is null, and
+ * each page after it on `loadMore`. `reload` starts again from the first page.
+ */
+export function usePaged<T = any>(path: string | null, deps: any[] = []): Paged<T> {
+  const { bump, toast } = useApp();
+  const [page, setPage] = useState<{ items: T[]; next: string | null; total: number }>({ items: [], next: null, total: 0 });
+  const [loading, setLoading] = useState(false);
+  const [n, setN] = useState(0);
+  const request = useRef(0);
+  useEffect(() => {
+    const id = ++request.current;
+    if (!path) {
+      setPage({ items: [], next: null, total: 0 });
+      return;
+    }
+    setLoading(true);
+    api.get(path)
+      .then((first) => id === request.current && setPage(first))
+      .catch((e) => id === request.current && toast(e.message, "err"))
+      .finally(() => id === request.current && setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, bump, n, ...deps]);
+  const loadMore = () => {
+    if (!path || !page.next || loading) return;
+    const id = request.current;
+    setLoading(true);
+    api.get(`${path}${path.includes("?") ? "&" : "?"}cursor=${encodeURIComponent(page.next)}`)
+      .then((later) => id === request.current
+        && setPage((shown) => ({ items: [...shown.items, ...later.items], next: later.next, total: later.total })))
+      .catch((e) => id === request.current && toast(e.message, "err"))
+      .finally(() => id === request.current && setLoading(false));
+  };
+  return { items: page.items, total: page.total, more: !!page.next, loading, loadMore, reload: () => setN((x) => x + 1) };
+}
+
 export function useLoad<T = any>(fn: () => Promise<T>, deps: any[]): [T | null, () => void, boolean, string | null] {
   const { bump, toast } = useApp();
   const [data, setData] = useState<T | null>(null);

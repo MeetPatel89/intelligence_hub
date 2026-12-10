@@ -169,8 +169,10 @@ the system of record. `upgrade.py` converts `catalog/v1` bundles, and
 under revision counters that triggers raise on every write to `elements`,
 `versions` and `proposals`, so repeated reads query and parse nothing and a
 write from another process is seen at once. Each call returns a model of its
-own, built from kept bytes, which the caller may change.
-[Catalog store](../../docs/scale.md#catalog-store)
+own, built from kept bytes, which the caller may change. Change sets, questions,
+problem reports, decisions, revisions and versions are read a page at a time
+with `store.page_*`, which return `{items, next, total}`; `store.list_*` return
+the newest page. [Catalog store](../../docs/scale.md#catalog-store)
 
 Format 4 removed the base query kind. `upgrade.retire_base_queries` turns a base
 query over one table into a dataset of the same name (`upgrade.dataset_from_select`).

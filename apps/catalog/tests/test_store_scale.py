@@ -8,31 +8,99 @@ from ihub_semantic import refs, store
 from ihub_semantic.config import CATALOG_DB
 from ihub_semantic.db import catalog_conn, catalog_transaction
 
+UNDER = "element = ? OR (element >= ? AND element < ?)"
 LOOKUPS = {
-    "an element's history": ("SELECT * FROM element_history WHERE kind = ? AND id = ? ORDER BY revision DESC", 2),
+    "an element's history": ("SELECT * FROM element_history WHERE kind = ? AND id = ? ORDER BY revision DESC LIMIT 51", 2),
     "a version's elements": ("SELECT kind, id, MAX(version) FROM element_history WHERE version <= ? GROUP BY kind, id", 1),
+    "deleted objects": ("SELECT h.kind, h.id FROM element_history h WHERE h.body IS NULL AND h.revision = "
+                        "(SELECT MAX(revision) FROM element_history x WHERE x.kind = h.kind AND x.id = h.id)", 0),
     "a change set's proposals": ("SELECT * FROM proposals WHERE change_set_id = ? ORDER BY seq", 1),
-    "open change sets": ("SELECT id FROM change_sets WHERE status = ? ORDER BY created_at DESC", 1),
-    "open questions": ("SELECT id FROM questions WHERE status = ? ORDER BY created_at DESC", 1),
+    "open change sets": ("SELECT * FROM change_sets WHERE status IN (?) AND rowid < ? ORDER BY rowid DESC LIMIT 51", 2),
+    "open questions": ("SELECT * FROM questions WHERE status = ? AND rowid < ? ORDER BY rowid DESC LIMIT 51", 2),
     "a change set's questions": ("SELECT id FROM questions WHERE change_set_id = ?", 1),
+    "an element's questions": (f"SELECT * FROM questions WHERE {UNDER.replace('element', 'about')}", 3),
+    "open corrections": ("SELECT * FROM corrections WHERE status = ? ORDER BY rowid DESC LIMIT 51", 1),
+    "a reporter's corrections": ("SELECT * FROM corrections WHERE reported_by = ? ORDER BY rowid DESC LIMIT 51", 1),
     "a change set's corrections": ("SELECT id FROM corrections WHERE change_set_id = ? AND status != 'resolved'", 1),
-    "an element's decisions": ("SELECT * FROM decisions WHERE element = ? OR (element >= ? AND element < ?) "
-                               "ORDER BY created_at DESC LIMIT 50", 3),
-    "recent decisions": ("SELECT * FROM decisions ORDER BY created_at DESC LIMIT 50", 0),
-    "recent corrections": ("SELECT id FROM corrections ORDER BY created_at DESC LIMIT 50", 0),
+    "an element's decisions": (f"SELECT * FROM decisions WHERE {UNDER}", 3),
 }
+# Lists with no filter walk their table from its newest row and stop at the page.
+NEWEST_FIRST = {
+    "recent change sets": "SELECT * FROM change_sets WHERE rowid < ? ORDER BY rowid DESC LIMIT 51",
+    "recent questions": "SELECT * FROM questions WHERE rowid < ? ORDER BY rowid DESC LIMIT 51",
+    "recent corrections": "SELECT * FROM corrections WHERE rowid < ? ORDER BY rowid DESC LIMIT 51",
+    "recent decisions": "SELECT * FROM decisions WHERE rowid < ? ORDER BY rowid DESC LIMIT 51",
+    "recent versions": "SELECT * FROM versions WHERE version < ? ORDER BY version DESC LIMIT 51",
+}
+
+
+def plan_of(sql, binds):
+    with catalog_conn() as c:
+        return [str(r[-1]) for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", ("x",) * binds)]
 
 
 @pytest.mark.parametrize("what", LOOKUPS)
 def test_a_lookup_uses_an_index(what):
-    sql, binds = LOOKUPS[what]
-    with catalog_conn() as c:
-        plan = [str(r[-1]) for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", ("x",) * binds)]
+    plan = plan_of(*LOOKUPS[what])
     # Reading a whole table grows with it, and so does sorting a whole index; walking an index in order, or
     # sorting the rows one index search found, does not.
     scans = [step for step in plan if step.startswith("SCAN")]
     assert all("INDEX" in step for step in scans), plan
     assert not (scans and any("TEMP B-TREE" in step for step in plan)), plan
+
+
+@pytest.mark.parametrize("what", NEWEST_FIRST)
+def test_an_unfiltered_page_reads_only_its_rows(what):
+    plan = plan_of(NEWEST_FIRST[what], 1)
+    assert len(plan) == 1 and plan[0].startswith("SEARCH") and "TEMP B-TREE" not in plan[0], plan
+
+
+def test_pages_follow_one_another_without_gaps_or_repeats():
+    seeded = store.page_decisions("dataset:licenses")["total"]
+    for n in range(7):
+        store.add_decision("dataset:licenses" if n % 2 else "dataset:licenses/fields/status", "note", f"decision {n}")
+    store.add_decision("dataset:licenses_archive", "note", "another dataset whose name starts the same")
+    first = store.page_decisions("dataset:licenses", limit=3)
+    assert [d["text"] for d in first["items"]] == ["decision 6", "decision 5", "decision 4"] and first["total"] == seeded + 7
+    store.add_decision("dataset:licenses", "note", "added while paging")  # does not shift the pages after
+    second = store.page_decisions("dataset:licenses", limit=3, cursor=first["next"])
+    third = store.page_decisions("dataset:licenses", limit=3, cursor=second["next"])
+    assert [d["text"] for d in second["items"] + third["items"]][:4] == [f"decision {n}" for n in (3, 2, 1, 0)]
+    assert bool(third["next"]) == bool(seeded) and second["total"] == seeded + 8
+    assert store.decided("dataset:licenses", "note", None) is False
+    with pytest.raises(ValueError, match="cursor"):
+        store.page_decisions(cursor="not a cursor")
+    assert len(store.page_decisions(limit=10_000)["items"]) <= store.PAGE_MAX
+
+
+def test_change_set_pages_filter_by_status_and_count_proposals():
+    ids = [store.create_change_set(f"Set {n}", "j.doe")["id"] for n in range(5)]
+    edit(ids[0], "licenses", label="Licences")
+    store.abandon_change_set(ids[4], "j.doe", "developer")
+    page = store.page_change_sets("open", limit=2)
+    assert [c["id"] for c in page["items"]] == ids[3:1:-1] and page["total"] == 4 and page["next"]
+    rest = store.page_change_sets("open", limit=2, cursor=page["next"])
+    assert [c["id"] for c in rest["items"]] == ids[1::-1] and rest["items"][1]["counts"] == {"pending": 1}
+    assert [c["id"] for c in store.page_change_sets(("abandoned", "cancelled"))["items"]] == [ids[4]]
+    assert ids[4] not in [c["id"] for c in store.page_change_sets(exclude=("abandoned",))["items"]]
+
+
+def test_listed_corrections_carry_the_steps_but_not_the_recorded_answer():
+    trace = {"steps": [{"text": "Read licenses", "element": "dataset:licenses", "sql": "SELECT 1"}] * 60,
+             "rows": [[n] for n in range(5000)], "row_count": 5000, "model_version": 1}
+    made = [store.create_correction("a.patel" if n % 2 else "j.doe", f"Question {n}", trace, 0, "dataset:licenses",
+                                    "wrong_result", "saw", "expected") for n in range(4)]
+    assert len({c["id"] for c in made}) == 4 and len(made[0]["id"]) > len("ISSUE-1234")
+    store.update_correction(made[0]["id"], status="resolved")
+    listed = store.page_corrections(open=True)
+    assert [c["id"] for c in listed["items"]] == [c["id"] for c in made[:0:-1]] and listed["total"] == 3
+    shown = listed["items"][0]["trace"]
+    assert set(shown) == {"steps", "row_count", "model_version", "run_id"} and len(shown["steps"]) == store.LISTED_STEPS
+    assert set(shown["steps"][0]) == {"text", "element"}
+    assert store.get_correction(made[1]["id"])["trace"]["rows"][-1] == [4999]
+    mine = store.page_corrections(status="resolved", reported_by="j.doe", acknowledged=False)
+    assert [c["id"] for c in mine["items"]] == [made[0]["id"]]
+    assert store.page_corrections(open=False)["total"] == 1
 
 
 def parses(monkeypatch):

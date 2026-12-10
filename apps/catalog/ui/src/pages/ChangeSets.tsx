@@ -4,9 +4,9 @@ import { DiffView } from "../ui/CodeEditor";
 import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { useState } from "react";
-import { api, ApiError } from "../api";
-import { useApp, useLoad } from "../state";
-import { ChecksSummary, ConflictView, Issues, ProposalCard, ROLE_LABEL, RunChecks, refLabel } from "../components";
+import { api, ApiError, qs } from "../api";
+import { useApp, useLoad, usePaged } from "../state";
+import { ChecksSummary, ConflictView, Issues, ProposalCard, ROLE_LABEL, RunChecks, ShowMore, refLabel } from "../components";
 
 /** Change sets set aside (abandoned here, or superseded and cancelled by Knowledge Studio) are kept, but listed only on
  *  request. */
@@ -14,12 +14,13 @@ export const SET_ASIDE = ["abandoned", "superseded", "cancelled"];
 
 export function ChangeSets() {
   const { go, setCsId, toast, csId, user } = useApp();
-  const [list] = useLoad(() => api.get("/api/changesets"), []);
-  const [versions] = useLoad(() => api.get("/api/versions"), []);
-  const [deleted] = useLoad(() => api.get("/api/deleted"), []);
   const [showAside, setShowAside] = useState(false);
-  const aside = (list || []).filter((c: any) => SET_ASIDE.includes(c.status));
-  const shown = (list || []).filter((c: any) => showAside || !SET_ASIDE.includes(c.status));
+  // The server leaves the set-aside ones out unless asked, and says how many there are.
+  const list = usePaged(`/api/changesets${qs({ exclude: showAside ? null : SET_ASIDE.join(",") })}`);
+  const aside = usePaged(`/api/changesets${qs({ status: SET_ASIDE.join(","), limit: 1 })}`).total;
+  const versions = usePaged("/api/versions");
+  const [deleted] = useLoad(() => api.get("/api/deleted"), []);
+  const shown = list.items;
   const revert = async (v: number) => {
     const cs = await api.post(`/api/versions/${v}/revert`);
     setCsId(cs.id);
@@ -36,8 +37,8 @@ export function ChangeSets() {
   };
   return (
     <Page>
-      <PageHeader title="Change sets" actions={aside.length > 0 && <label className="check small">
-        <input type="checkbox" checked={showAside} onChange={e => setShowAside(e.target.checked)} /> Show abandoned ({aside.length})</label>} />
+      <PageHeader title="Change sets" actions={aside > 0 && <label className="check small">
+        <input type="checkbox" checked={showAside} onChange={e => setShowAside(e.target.checked)} /> Show abandoned ({aside})</label>} />
       <div className="muted small">Every edit — UI, YAML, extracted SQL, assistant — lands in a change set as proposals. Only reviewed change sets are published.</div>
       <DataTable dense tall>
         <thead><tr><th>Id</th><th>Title</th><th>Status</th><th>Proposals</th><th>By</th><th>Created</th></tr></thead>
@@ -54,11 +55,12 @@ export function ChangeSets() {
           ))}
         </tbody>
       </DataTable>
+      <ShowMore list={list} noun="change sets" />
       <h3>Published versions</h3>
       <DataTable dense tall>
         <thead><tr><th>Version</th><th>Title</th><th>Change set</th><th>By</th><th>At</th><th /></tr></thead>
         <tbody>
-          {(versions || []).map((v: any, i: number) => (
+          {versions.items.map((v: any, i: number) => (
             <tr key={v.version}>
               <td>v{v.version}</td>
               <td>{v.title}</td>
@@ -70,6 +72,7 @@ export function ChangeSets() {
           ))}
         </tbody>
       </DataTable>
+      <ShowMore list={versions} noun="versions" />
       {(deleted || []).length > 0 && <>
         <h3>Deleted</h3>
         <div className="muted small">Published deletions. Restoring proposes the object as it was just before, with what was deleted

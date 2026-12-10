@@ -224,9 +224,15 @@ class AbandonIn(BaseModel):
     reason: str = ""
 
 
+Limit = Query(store.PAGE_SIZE, ge=1, le=store.PAGE_MAX)
+
+
 @app.get("/api/changesets")
-def list_cs(status: str | None = None):
-    return store.list_change_sets(status)
+def list_cs(status: str = "", exclude: str = "", limit: int = Limit, cursor: str | None = None):
+    """A page of change sets, newest first: {items, next, total}. Pass `next` back as `cursor` for the page after.
+    `status` and `exclude` are comma-separated statuses to keep and to leave out."""
+    statuses = lambda text: tuple(x for x in text.split(",") if x)  # noqa: E731
+    return store.page_change_sets(statuses(status), statuses(exclude), limit, cursor)
 
 
 @app.post("/api/changesets")
@@ -258,7 +264,7 @@ def _renames(cs_id: str, published: Model, draft: Model) -> list[dict]:
     """Probable renames in this change set that nobody has decided on yet."""
     out = []
     for r in rename.detect(published, draft):
-        decided = any(d["ref"] == cs_id and d["type"] == "rename" for d in store.list_decisions(r["ref"]))
+        decided = store.decided(r["ref"], "rename", cs_id)
         if not decided or r["dangling"]:
             out.append({**r, "decided": decided})
     return out
@@ -540,8 +546,9 @@ def publish(cs_id: str, body: PublishIn, user=Depends(current_user)):
 
 
 @app.get("/api/versions")
-def versions():
-    return store.versions()
+def versions(limit: int = Limit, cursor: str | None = None):
+    """A page of published versions, newest first."""
+    return store.page_versions(limit, cursor)
 
 
 @app.post("/api/versions/{version}/revert")
@@ -598,13 +605,15 @@ def certify(body: CertIn, user=Depends(current_user)):
 
 
 @app.get("/api/decisions")
-def decisions(element: str | None = None):
-    return store.list_decisions(element)
+def decisions(element: str | None = None, limit: int = Limit, cursor: str | None = None):
+    """A page of the decision log, newest first, for one element and what is nested under it when given."""
+    return store.page_decisions(element, limit, cursor)
 
 
 @app.get("/api/history/{kind}/{eid}")
-def history(kind: str, eid: str):
-    return store.element_history(kind, eid)
+def history(kind: str, eid: str, limit: int = Limit, cursor: str | None = None):
+    """A page of an element's published revisions, newest first."""
+    return store.page_history(kind, eid, limit, cursor)
 
 
 # ---------------------------------------------------------------- questions ("needs input from")
@@ -639,8 +648,10 @@ def close_question(qid: str, body: CloseQuestionIn, user=Depends(editor)):
 
 
 @app.get("/api/questions")
-def questions(status: str | None = None, role: str | None = None, about: str | None = None):
-    return store.list_questions(status, role, about)
+def questions(status: str | None = None, role: str | None = None, about: str | None = None, limit: int = Limit,
+              cursor: str | None = None):
+    """A page of questions, newest first. `about` keeps one element's and those of what is nested under it."""
+    return store.page_questions(status, role, about, limit, cursor)
 
 
 @app.post("/api/questions")
@@ -1162,8 +1173,11 @@ def report(body: CorrectionIn, user=Depends(current_user)):
 
 
 @app.get("/api/corrections")
-def corrections():
-    return store.list_corrections()
+def corrections(status: str | None = None, open: bool | None = None, reported_by: str | None = None,
+                acknowledged: bool | None = None, limit: int = Limit, cursor: str | None = None):
+    """A page of problem reports, newest first, each with its steps' wording but not the whole recorded answer.
+    `open` keeps the ones still to be dealt with (true) or the closed ones (false)."""
+    return store.page_corrections(status, open, reported_by, acknowledged, limit, cursor)
 
 
 @app.post("/api/corrections/{cid}/ack")

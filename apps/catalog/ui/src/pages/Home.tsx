@@ -2,8 +2,8 @@ import { Alert, Badge, Button, Card, DataTable, Disclosure, EmptyState, Link, Li
 import { RefLink } from "../components";
 import { useDialogs } from "../ui/Dialog";
 import { api, qs } from "../api";
-import { useApp, useLoad } from "../state";
-import { AnswerForm, CheckedIssues, ChecksSummary, ROLE_LABEL, RunChecks, refLabel } from "../components";
+import { useApp, useLoad, usePaged } from "../state";
+import { AnswerForm, CheckedIssues, ChecksSummary, ROLE_LABEL, RunChecks, ShowMore, refLabel } from "../components";
 import { SET_ASIDE } from "./ChangeSets";
 
 import { DomainUsage } from "../usage";
@@ -33,21 +33,25 @@ export function Home() {
   const { user, setCsId, toast, refreshAll, model, domain, status } = useApp();
   const clinvar = status.profile === "clinvar";
   const blank = status.profile === "blank";
-  const [questions, reloadQ] = useLoad(() => api.get(`/api/questions${qs({ status: "open" })}`), []);
-  const [changeSets] = useLoad(() => api.get("/api/changesets"), []);
-  const [corrections, reloadC] = useLoad(() => api.get("/api/corrections"), []);
+  // Each list asks the server for what it shows: this role's open questions, the newest live change sets and
+  // reports, and this person's fixed reports they have not dismissed.
+  const questions = usePaged(`/api/questions${qs({ status: "open", role: user.role === "reviewer" ? null : user.role })}`);
+  const changeSets = usePaged(`/api/changesets${qs({ exclude: SET_ASIDE.join(","), limit: 8 })}`);
+  const corrections = usePaged("/api/corrections?limit=8");
+  const fixedReports = usePaged(`/api/corrections${qs({ status: "resolved", reported_by: user.name, acknowledged: false })}`);
   const [validation] = useLoad(() => api.get("/api/validate"), []);
   const [examples] = useLoad(() => api.get(`/api/examples${qs({ domain })}`), [domain]);
   const [assistantMetrics] = useLoad(() => user.role === "viewer" ? Promise.resolve(null)
     : api.get(`/api/assistant/metrics${qs({ domain })}`), [domain, user.role]);
   // Design 7.4: the reporter is told when their report was fixed, and by which version.
-  const fixed = (corrections || []).filter((c: any) => c.reported_by === user.name && c.status === "resolved" && !c.acknowledged);
+  const fixed = fixedReports.items;
   const ack = async (id: string) => {
     await api.post(`/api/corrections/${id}/ack`);
-    reloadC();
+    fixedReports.reload();
   };
 
-  const mine = (questions || []).filter((q: any) => q.ask_role === user.role || user.role === "reviewer");
+  const mine = questions.items;
+  const reloadQ = questions.reload;
   const reset = async () => {
     const message = blank ? "Delete this workspace's local catalog history and start with an empty catalog?"
       : clinvar ? "Restore the initial ClinVar catalog and discard its local edits?" : "Reset demo data and catalog to the seeded state?";
@@ -83,7 +87,7 @@ export function Home() {
       ))}
       <div className="home-columns">
         <Card>
-          <h2>Questions for me ({mine.length})</h2>
+          <h2>Questions for me ({questions.total})</h2>
           {mine.length === 0 && <EmptyState>Nothing waiting for your input.</EmptyState>}
           {mine.map((q: any) => (
             <div key={q.id} className="question">
@@ -95,11 +99,13 @@ export function Home() {
               <AnswerForm q={q} onDone={reloadQ} />
             </div>
           ))}
+          <ShowMore list={questions} noun="questions" />
         </Card>
         <div className="stack">
         <Card>
           <h3>Change sets</h3>
-          {(changeSets || []).filter((c: any) => !SET_ASIDE.includes(c.status)).slice(0, 8).map((c: any) => (
+          {changeSets.more && <div className="small"><Link path="changesets">All {changeSets.total.toLocaleString()} change sets</Link></div>}
+          {changeSets.items.map((c: any) => (
             <ListRow key={c.id}>
               <Link path={`changesets/${c.id}`}>
                 {c.id}: {c.title}
@@ -113,8 +119,9 @@ export function Home() {
         </Card>
         <Card>
           <h3>Reported issues</h3>
-          {(corrections || []).length === 0 && <div className="muted">No issues reported.</div>}
-          {(corrections || []).map((c: any) => (
+          {corrections.items.length === 0 && <div className="muted">No issues reported.</div>}
+          {corrections.more && <div className="small"><Link path="issues">All {corrections.total.toLocaleString()} issues</Link></div>}
+          {corrections.items.map((c: any) => (
             <ListRow key={c.id}>
               <Link path="issues">{c.id}</Link> {c.question} <Badge kind={c.status === "resolved" ? "ok" : "warn"}>{c.status}</Badge>
             </ListRow>

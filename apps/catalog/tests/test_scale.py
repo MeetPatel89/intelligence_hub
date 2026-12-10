@@ -46,6 +46,7 @@ CHECKS = {
     "D-6 planner context": "the planner context is cut without saying what was dropped",
     "D-7 catalog indexes": None,
     "D-8 model reads": None,
+    "D-9 list pages": None,
     "D-9 model bytes": "the whole model is returned in one response",
 }
 
@@ -311,6 +312,31 @@ def main():
             store.abandon_change_set(draft, "j.doe", "developer")
             # Repeat reads parse nothing, and 50 proposals parse a few values each, not the change set each time.
             return reads == 0 and len(parsed) - reads <= 50 * 12, {"reads": reads, "bulk": len(parsed) - reads}
+
+        @check("D-9 list pages", limit=None)
+        def _():
+            # Lists that grow with use: 450 of each, read through the API a page at a time.
+            name = model.datasets(sf.DOMAIN)[0]["name"]
+            with db.catalog_transaction():
+                for n in range(450):
+                    store.create_change_set(f"Scale {n}", "j.doe")
+                    store.add_decision(f"dataset:{name}", "note", f"Decision {n}")
+                    store.create_question(f"dataset:{name}", "j.doe", "business_owner", f"Question {n}")
+                    store.create_correction("j.doe", f"Report {n}", {"steps": [{"text": "Read"}], "rows": [[0]] * 500},
+                                            0, f"dataset:{name}", "wrong_result", "saw", "expected")
+            paths = {"/api/changesets": {}, "/api/decisions": {"element": f"dataset:{name}"},
+                     "/api/questions": {"status": "open"}, "/api/corrections": {"open": True}}
+            found = {}
+            for path, params in paths.items():
+                first = client.get(path, params=params).json()
+                last = client.get(path, params={**params, "limit": store.PAGE_MAX, "cursor": first["next"]})
+                found[path] = {"items": len(first["items"]), "total": first["total"], "next": bool(first["next"]),
+                               "bytes": len(last.content), "then": len(last.json()["items"])}
+            history = client.get(f"/api/history/dataset/{name}").json()
+            refused = client.get("/api/decisions", params={"limit": store.PAGE_MAX + 1}).status_code
+            ok = all(f["items"] == store.PAGE_SIZE and f["total"] >= 450 and f["next"] and f["then"] == store.PAGE_MAX
+                     and f["bytes"] <= 512 * 1024 for f in found.values())
+            return ok and refused == 422 and set(history) == {"items", "next", "total"}, {**found, "refused": refused}
 
         @check("D-9 model bytes", limit=None)
         def _():

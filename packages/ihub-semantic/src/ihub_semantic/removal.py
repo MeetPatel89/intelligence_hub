@@ -41,13 +41,18 @@ def plan(model: Model, kind: str, eid: str) -> dict:
     return {"remove": remove, "used_by": list(dict.fromkeys(used_by))}
 
 
-def _latest() -> list[dict]:
-    """The newest history row of every object that has ever been published."""
+DELETED_LISTED = 200
+_NEWEST = "h.revision = (SELECT MAX(revision) FROM element_history x WHERE x.kind = h.kind AND x.id = h.id)"
+
+
+def _deletions(kind: str | None = None, eid: str | None = None) -> list[dict]:
+    """The history rows that are a deletion and the newest row of their object: for every object, newest
+    deletion first, or for one. Read through the index of deletions, so no body is loaded."""
+    one, args = (" AND h.kind = ? AND h.id = ?", [kind, eid]) if kind else ("", [])
     with catalog_conn() as c:
         return [dict(r) for r in c.execute(
-            """SELECT h.kind, h.id, h.version, h.body, h.change_set_id, h.changed_at, h.changed_by
-               FROM element_history h JOIN (SELECT kind, id, MAX(revision) r FROM element_history GROUP BY kind, id) x
-               ON h.kind = x.kind AND h.id = x.id AND h.revision = x.r""")]
+            "SELECT h.kind, h.id, h.version, h.change_set_id, h.changed_at, h.changed_by FROM element_history h "
+            f"WHERE h.body IS NULL{one} AND {_NEWEST} ORDER BY h.changed_at DESC", args)]
 
 
 def _body_before(kind: str, eid: str, version: int) -> dict | None:
@@ -68,10 +73,12 @@ def _went_with(row: dict, gone: dict[tuple[str, str], int], body: dict | None) -
 def deleted(published: Model) -> list[dict]:
     """Published deletions that can be restored. An object deleted together with its domain, or a relationship
     deleted together with a dataset it joins, comes back with that one and is not listed on its own."""
-    rows = [r for r in _latest() if r["body"] is None and not published.get(r["kind"], r["id"])]
+    rows = [r for r in _deletions() if not published.get(r["kind"], r["id"])]
     gone = {(r["kind"], r["id"]): r["version"] for r in rows}
     out = []
     for row in rows:
+        if len(out) == DELETED_LISTED:  # the newest; the rest are restored through their domain or by name
+            break
         body = _body_before(row["kind"], row["id"], row["version"])
         domain = row["id"] if row["kind"] == "domain" else (body or {}).get("domain")
         if _went_with(row, gone, body) or (row["kind"] != "domain" and not published.get("domain", domain or "")):
@@ -85,8 +92,8 @@ def deleted(published: Model) -> list[dict]:
 def restore(published: Model, kind: str, eid: str) -> list[tuple[str, str, dict]]:
     """(kind, id, body) to propose for bringing a deleted object back as it was just before it was deleted, with
     what went with it (a domain's objects, a dataset's relationships) that is still gone."""
-    row = next((r for r in _latest() if (r["kind"], r["id"]) == (kind, eid)), None)
-    if not row or row["body"] is not None or published.get(kind, eid):
+    row = next(iter(_deletions(kind, eid)), None)
+    if not row or published.get(kind, eid):
         raise KeyError(f"{kind} {eid} is not deleted")
     from .store import model_at_version
     before = model_at_version(row["version"] - 1)

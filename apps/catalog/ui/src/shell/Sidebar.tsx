@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { api } from "../api";
-import { useApp, useDomainDatasets, useLoad } from "../state";
+import { useApp, useDomainDatasets, usePaged } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
 import { Activity, BookOpen, CircleAlert, Database, FileCode, FlaskConical, GitBranch, HardDrive, Home, Layers, Link2, ListTree, Network, Sigma, Tags, X } from "../ui/icons";
 import type { ComponentType, SVGProps } from "react";
@@ -40,8 +40,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const { route, model, user, status } = useApp();
   const head = useRef<HTMLDivElement>(null);
   const datasets = useDomainDatasets();
-  const [corrections] = useLoad(() => api.get("/api/corrections"), []);
-  const openIssues = (corrections || []).filter((c: any) => !["resolved", "wont_fix"].includes(c.status)).length;
+  const openIssues = usePaged("/api/corrections?open=true&limit=1").total;
 
   useEffect(() => {
     if (open) head.current?.querySelector("button")?.focus();

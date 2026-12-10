@@ -240,6 +240,18 @@ budget. Errors, failing tests, or checks left unfinished (`pending_checks`)
 return 400 unless the reviewer gives a waiver. `POST /api/admin/reset` forgets
 kept results along with the demo data.
 
+The lists that grow with use come a page at a time: `GET /api/changesets`,
+`/api/questions`, `/api/corrections`, `/api/decisions`, `/api/history/{kind}/{id}`
+and `/api/versions` return `{items, next, total}`, newest first, 50 items unless
+`limit` (at most 200) says otherwise. Pass `next` back as `cursor` for the page
+after; `total` counts everything the filters match. Filters run on the server:
+`status` and `exclude` (comma-separated) for change sets; `status`, `role` and
+`about` for questions; `status`, `open`, `reported_by` and `acknowledged` for
+problem reports; `element` for decisions. `about` and `element` match an element
+and what is nested under it. The pages show **Show more** with the count shown
+of the total. A listed problem report carries the wording of its steps, not the
+whole recorded answer.
+
 **Abandon…** on an open change set asks for an optional reason and calls `POST
 /api/changesets/{id}/abandon {reason}`. Abandoned, superseded and cancelled change
 sets are kept but drop out of the lists until **Show abandoned** is ticked.

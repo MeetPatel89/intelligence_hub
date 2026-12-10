@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 import json
 import marshal
@@ -60,20 +62,26 @@ CREATE TABLE IF NOT EXISTS layouts (
   domain TEXT PRIMARY KEY, positions TEXT NOT NULL, updated_by TEXT, updated_at TEXT);
 
 -- Every lookup by something other than a primary key has an index, so none scans a table that grows with use.
+-- Lists are read newest first by rowid, the order rows were added in, which an index on the filtered column
+-- keeps within each value. So a page costs its own rows, with or without a filter.
 CREATE INDEX IF NOT EXISTS element_history_element ON element_history(kind, id, revision DESC);
 CREATE INDEX IF NOT EXISTS element_history_version ON element_history(version, kind, id);
-CREATE INDEX IF NOT EXISTS change_sets_status ON change_sets(status, created_at DESC);
-CREATE INDEX IF NOT EXISTS change_sets_created ON change_sets(created_at DESC);
+CREATE INDEX IF NOT EXISTS element_history_deleted ON element_history(kind, id, revision) WHERE body IS NULL;
+CREATE INDEX IF NOT EXISTS change_sets_by_status ON change_sets(status);
 CREATE INDEX IF NOT EXISTS proposals_change_set ON proposals(change_set_id, seq);
-CREATE INDEX IF NOT EXISTS questions_status ON questions(status, created_at DESC);
-CREATE INDEX IF NOT EXISTS questions_created ON questions(created_at DESC);
+CREATE INDEX IF NOT EXISTS questions_by_status ON questions(status);
 CREATE INDEX IF NOT EXISTS questions_change_set ON questions(change_set_id);
 CREATE INDEX IF NOT EXISTS questions_about ON questions(about);
-CREATE INDEX IF NOT EXISTS corrections_created ON corrections(created_at DESC);
+CREATE INDEX IF NOT EXISTS corrections_by_status ON corrections(status);
+CREATE INDEX IF NOT EXISTS corrections_by_reporter ON corrections(reported_by);
 CREATE INDEX IF NOT EXISTS corrections_change_set ON corrections(change_set_id, status);
-CREATE INDEX IF NOT EXISTS decisions_element ON decisions(element, created_at DESC);
-CREATE INDEX IF NOT EXISTS decisions_created ON decisions(created_at DESC);
+CREATE INDEX IF NOT EXISTS decisions_by_element ON decisions(element);
 CREATE INDEX IF NOT EXISTS assistant_runs_domain ON assistant_runs(domain, created_at);
+-- Indexes of an earlier layout that sorted by creation time.
+DROP INDEX IF EXISTS change_sets_status; DROP INDEX IF EXISTS change_sets_created;
+DROP INDEX IF EXISTS questions_status; DROP INDEX IF EXISTS questions_created;
+DROP INDEX IF EXISTS corrections_created; DROP INDEX IF EXISTS decisions_element;
+DROP INDEX IF EXISTS decisions_created;
 """
 
 # Revision counters in `meta`, raised by triggers on every write to the tables a model is built from, by any
@@ -130,7 +138,7 @@ def now() -> str:
 
 
 def new_id(prefix: str) -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:8]}"
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"  # 48 bits: a table of millions of rows before two ids meet
 
 
 def init() -> None:
@@ -321,16 +329,74 @@ def model_at_version(version: int) -> Model:
     return m
 
 
-def element_history(kind: str, eid: str) -> list[dict]:
-    with catalog_conn() as c:
-        return [dict(r) | {"body": None} for r in c.execute(
-            "SELECT kind, id, revision, version, change_set_id, changed_at, changed_by FROM element_history "
-            "WHERE kind = ? AND id = ? ORDER BY revision DESC", (kind, eid))]
+# ---------------------------------------------------------------- pages of the lists that grow with use
+
+PAGE_SIZE, PAGE_MAX = 50, 200
 
 
-def versions() -> list[dict]:
+def _cursor(position: int) -> str:
+    """Where a page ended, for the caller to hand back. Callers treat it as opaque."""
+    return base64.urlsafe_b64encode(str(position).encode()).decode().rstrip("=")
+
+
+def _position(cursor: str | None) -> int | None:
+    if not cursor:
+        return None
+    try:
+        return int(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+    except (ValueError, binascii.Error):
+        raise ValueError("Unknown page cursor") from None
+
+
+def _page(c, table: str, where: list[str], args: list, limit: int | None, cursor: str | None, *,
+          key: str = "rowid", columns: str = "*") -> tuple[list, str | None, int]:
+    """One page of a table's rows that match `where`, newest first: (rows, cursor of the next page or None, how
+    many match in all). Rows are read by position after the cursor, not by offset, so a page costs its own rows
+    however deep it is, and rows added while someone pages never shift or repeat one. `key` rises with every
+    row added: rowid, or an element's revision."""
+    limit = max(1, min(int(limit or PAGE_SIZE), PAGE_MAX))
+    matching = " AND ".join(f"({w})" for w in where) or "1=1"
+    total = c.execute(f"SELECT COUNT(*) FROM {table} WHERE {matching}", args).fetchone()[0]
+    position = _position(cursor)
+    if position is not None:
+        matching, args = f"{matching} AND {key} < ?", [*args, position]
+    rows = c.execute(f"SELECT {key} AS _position, {columns} FROM {table} WHERE {matching} "
+                     f"ORDER BY {key} DESC LIMIT ?", [*args, limit + 1]).fetchall()
+    more, rows = len(rows) > limit, rows[:limit]
+    return rows, _cursor(rows[-1]["_position"]) if more else None, total
+
+
+def _under(column: str, ref: str) -> tuple[str, list]:
+    """SQL and binds for rows about `ref` or anything nested under it ("ref/..."), as a range an index serves."""
+    return f"{column} = ? OR ({column} >= ? AND {column} < ?)", [ref, ref + "/", ref + "0"]
+
+
+def page_history(kind: str, eid: str, limit: int | None = None, cursor: str | None = None) -> dict:
+    """A page of an element's published revisions, newest first, without their bodies: {items, next, total}."""
     with catalog_conn() as c:
-        return [dict(r) for r in c.execute("SELECT * FROM versions ORDER BY version DESC")]
+        rows, following, total = _page(
+            c, "element_history", ["kind = ? AND id = ?"], [kind, eid], limit, cursor, key="revision",
+            columns="kind, id, revision, version, change_set_id, changed_at, changed_by")
+    items = [{k: r[k] for k in r.keys() if k != "_position"} | {"body": None} for r in rows]
+    return {"items": items, "next": following, "total": total}
+
+
+def element_history(kind: str, eid: str, limit: int = PAGE_SIZE) -> list[dict]:
+    """An element's latest published revisions. `page_history` reads further."""
+    return page_history(kind, eid, limit)["items"]
+
+
+def page_versions(limit: int | None = None, cursor: str | None = None) -> dict:
+    """A page of published versions, newest first: {items, next, total}."""
+    with catalog_conn() as c:
+        rows, following, total = _page(c, "versions", [], [], limit, cursor, key="version")
+    return {"items": [{k: r[k] for k in r.keys() if k != "_position"} for r in rows], "next": following,
+            "total": total}
+
+
+def versions(limit: int = PAGE_MAX) -> list[dict]:
+    """The newest published versions, at most a page of them. `page_versions` reads further."""
+    return page_versions(limit)["items"]
 
 
 # ---------------------------------------------------------------- change sets
@@ -373,11 +439,37 @@ def get_change_set(cs_id: str) -> dict | None:
     return {**d, "counts": counts}
 
 
-def list_change_sets(status: str | None = None) -> list[dict]:
+def page_change_sets(status: str | tuple[str, ...] | None = None, exclude: tuple[str, ...] = (),
+                     limit: int | None = None, cursor: str | None = None) -> dict:
+    """A page of change sets, newest first, each with its proposal counts by status: {items, next, total}.
+    `status` keeps one status or several and `exclude` leaves statuses out."""
+    where, args = [], []
+    if status:
+        keep = (status,) if isinstance(status, str) else tuple(status)
+        where.append(f"status IN ({','.join('?' * len(keep))})")
+        args.extend(keep)
+    if exclude:
+        where.append(f"status NOT IN ({','.join('?' * len(exclude))})")
+        args.extend(exclude)
     with catalog_conn() as c:
-        q = "SELECT id FROM change_sets" + (" WHERE status = ?" if status else "") + " ORDER BY created_at DESC"
-        ids = [r[0] for r in c.execute(q, (status,) if status else ())]
-    return [get_change_set(i) for i in ids]
+        rows, following, total = _page(c, "change_sets", where, args, limit, cursor)
+        counts: dict[str, dict] = {r["id"]: {} for r in rows}
+        if rows:
+            for r in c.execute(f"SELECT change_set_id, status, COUNT(*) n FROM proposals WHERE change_set_id IN "
+                               f"({','.join('?' * len(rows))}) GROUP BY change_set_id, status", list(counts)):
+                counts[r["change_set_id"]][r["status"]] = r["n"]
+    items = []
+    for r in rows:
+        d = dict(r)
+        d.pop("_position")
+        d["reviews"] = _uj(d["reviews"]) or []
+        items.append({**d, "counts": counts[d["id"]]})
+    return {"items": items, "next": following, "total": total}
+
+
+def list_change_sets(status: str | None = None, limit: int = PAGE_MAX) -> list[dict]:
+    """The newest change sets, at most a page of them. `page_change_sets` reads further."""
+    return page_change_sets(status, limit=limit)["items"]
 
 
 def update_change_set(cs_id: str, **fields) -> None:
@@ -1015,31 +1107,43 @@ def create_question(about: str, asked_by: str, ask_role: str, text: str, options
     return get_question(q["id"])
 
 
-def get_question(qid: str) -> dict | None:
-    with catalog_conn() as c:
-        r = c.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
-    if not r:
-        return None
-    d = dict(r)
+def _question(row) -> dict:
+    d = {k: row[k] for k in row.keys() if k != "_position"}
     d["options"], d["evidence"], d["blocking"] = _uj(d["options"]), _uj(d["evidence"]), bool(d["blocking"])
     d["action"] = _uj(d["action"])
     return d
 
 
-def list_questions(status: str | None = None, role: str | None = None, about_prefix: str | None = None) -> list[dict]:
-    q, args = "SELECT id FROM questions WHERE 1=1", []
+def get_question(qid: str) -> dict | None:
+    with catalog_conn() as c:
+        r = c.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
+    return _question(r) if r else None
+
+
+def page_questions(status: str | None = None, role: str | None = None, about: str | None = None,
+                   limit: int | None = None, cursor: str | None = None) -> dict:
+    """A page of questions, newest first: {items, next, total}. `about` keeps the questions about that element
+    and about what is nested under it."""
+    where, args = [], []
     if status:
-        q += " AND status = ?"
+        where.append("status = ?")
         args.append(status)
     if role:
-        q += " AND ask_role = ?"
+        where.append("ask_role = ?")
         args.append(role)
-    if about_prefix:
-        q += " AND about LIKE ?"
-        args.append(about_prefix + "%")
+    if about:
+        sql, binds = _under("about", about)
+        where.append(sql)
+        args.extend(binds)
     with catalog_conn() as c:
-        ids = [r[0] for r in c.execute(q + " ORDER BY created_at DESC", args)]
-    return [get_question(i) for i in ids]
+        rows, following, total = _page(c, "questions", where, args, limit, cursor)
+    return {"items": [_question(r) for r in rows], "next": following, "total": total}
+
+
+def list_questions(status: str | None = None, role: str | None = None, about_prefix: str | None = None,
+                   limit: int = PAGE_MAX) -> list[dict]:
+    """The newest matching questions, at most a page of them. `page_questions` reads further."""
+    return page_questions(status, role, about_prefix, limit)["items"]
 
 
 def _parse_value_pairs(answer: str) -> list[tuple[str, str]]:
@@ -1119,7 +1223,7 @@ def abandon_question(qid: str, reason: str, user: str) -> dict:
 def create_correction(reported_by: str, question: str, trace: dict, step_index: int | None, element: str | None,
                       category: str, observed: str, expected: str) -> dict:
     rec = {
-        "id": f"ISSUE-{uuid.uuid4().hex[:4].upper()}", "reported_by": reported_by, "question": question,
+        "id": new_id("ISSUE").upper(), "reported_by": reported_by, "question": question,
         "trace": _j(trace), "step_index": step_index, "element": element, "category": category,
         "observed": observed, "expected": expected, "triage": None, "change_set_id": None,
         "tests_added": _j([]), "status": "new", "created_at": now(), "resolved_version": None, "acknowledged": 0,
@@ -1150,10 +1254,47 @@ def corrections_for_run(run_id: str) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-def list_corrections() -> list[dict]:
+CLOSED_CORRECTIONS = ("resolved", "wont_fix")
+LISTED_STEPS, LISTED_STEP_CHARS = 40, 400
+
+
+def _listed_correction(row) -> dict:
+    """A problem report as lists show it: the steps' wording and what the answer was built on, not the whole
+    recorded answer, which `get_correction` returns."""
+    d = {k: row[k] for k in row.keys() if k != "_position"}
+    trace = _uj(d["trace"]) or {}
+    steps = [{"text": str(s.get("text") or "")[:LISTED_STEP_CHARS], "element": s.get("element")}
+             for s in (trace.get("steps") or [])[:LISTED_STEPS] if isinstance(s, dict)]
+    d["trace"] = {"steps": steps, **{k: trace.get(k) for k in ("row_count", "model_version", "run_id")}}
+    d["tests_added"], d["acknowledged"] = _uj(d["tests_added"]), bool(d["acknowledged"])
+    return d
+
+
+def page_corrections(status: str | None = None, open: bool | None = None, reported_by: str | None = None,
+                     acknowledged: bool | None = None, limit: int | None = None, cursor: str | None = None) -> dict:
+    """A page of problem reports, newest first: {items, next, total}. `open` keeps those still to be dealt with
+    (True) or those closed (False)."""
+    where, args = [], []
+    if status:
+        where.append("status = ?")
+        args.append(status)
+    if open is not None:
+        where.append(f"status {'NOT IN' if open else 'IN'} ({','.join('?' * len(CLOSED_CORRECTIONS))})")
+        args.extend(CLOSED_CORRECTIONS)
+    if reported_by:
+        where.append("reported_by = ?")
+        args.append(reported_by)
+    if acknowledged is not None:
+        where.append("COALESCE(acknowledged, 0) = ?")
+        args.append(int(acknowledged))
     with catalog_conn() as c:
-        ids = [r[0] for r in c.execute("SELECT id FROM corrections ORDER BY created_at DESC")]
-    return [get_correction(i) for i in ids]
+        rows, following, total = _page(c, "corrections", where, args, limit, cursor)
+    return {"items": [_listed_correction(r) for r in rows], "next": following, "total": total}
+
+
+def list_corrections(limit: int = PAGE_MAX) -> list[dict]:
+    """The newest problem reports as lists show them, at most a page. `page_corrections` reads further."""
+    return page_corrections(limit=limit)["items"]
 
 
 def update_correction(cid: str, **fields) -> dict:
@@ -1192,24 +1333,36 @@ def add_decision(element: str, type: str, text: str, ref: str | None = None, aut
                   (new_id("D"), element, type, text, ref, author, now(), snap))
 
 
-def list_decisions(element_prefix: str | None = None, limit: int = 50) -> list[dict]:
+def decided(element: str, type: str, ref: str) -> bool:
+    """Whether a decision of `type` was recorded through `ref` (a change set, a question) for the element or for
+    what is nested under it."""
+    sql, binds = _under("element", element)
     with catalog_conn() as c:
-        if element_prefix:
-            # The element and what is nested under it ("ref/..."), as a range the index on `element` serves.
-            rows = c.execute(
-                "SELECT * FROM decisions WHERE element = ? OR (element >= ? AND element < ?) "
-                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
-                (element_prefix, element_prefix + "/", element_prefix + "0", limit),
-            ).fetchall()
-        else:
-            rows = c.execute("SELECT * FROM decisions ORDER BY created_at DESC, rowid DESC LIMIT ?",
-                             (limit,)).fetchall()
+        return c.execute(f"SELECT 1 FROM decisions WHERE ({sql}) AND type = ? AND ref = ? LIMIT 1",
+                         [*binds, type, ref]).fetchone() is not None
+
+
+def page_decisions(element: str | None = None, limit: int | None = None, cursor: str | None = None) -> dict:
+    """A page of the decision log, newest first: {items, next, total}. `element` keeps the decisions about that
+    element and about what is nested under it. Each says whether its element has changed since."""
+    where, args = [], []
+    if element:
+        sql, binds = _under("element", element)
+        where.append(sql)
+        args.extend(binds)
+    with catalog_conn() as c:
+        rows, following, total = _page(c, "decisions", where, args, limit, cursor)
     model = _published_view()
-    out = []
+    items = []
     for r in rows:
-        d = dict(r)
+        d = {k: r[k] for k in r.keys() if k != "_position"}
         snap = d.pop("snapshot")
         d["element_changed"] = (d["type"] in STALE_CHECKED and snap is not None
                                 and snap != _snapshot(model, d["element"]))
-        out.append(d)
-    return out
+        items.append(d)
+    return {"items": items, "next": following, "total": total}
+
+
+def list_decisions(element_prefix: str | None = None, limit: int = PAGE_SIZE) -> list[dict]:
+    """The newest decisions, about an element and what is nested under it when one is given."""
+    return page_decisions(element_prefix, limit)["items"]

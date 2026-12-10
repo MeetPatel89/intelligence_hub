@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { relationshipsOf } from "./model";
 import { api, qs } from "./api";
 import { Activity, useActivity, type ActivityRun } from "./activity";
-import { selectionFromRef, useApp, useLoad, type Selection } from "./state";
-import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, refLabel } from "./components";
+import { selectionFromRef, useApp, usePaged, type Selection } from "./state";
+import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, ShowMore, refLabel } from "./components";
 import { AssistantTurn, ChatError, Composer, RichText, Thread, UserTurn, Welcome } from "./chat";
 
 import { Badge, Button, CopyButton, Disclosure, IconButton, Tabs } from "./ui";
@@ -231,9 +231,10 @@ function Inspector() {
   const ref = selection ? `${selection.kind}:${selection.id}` : null;
   const fullRef = selection?.sub ? `${ref}/${selection.sub}` : ref;
   // Memory is retrieved for exactly what is selected: a field or relationship shows its own decisions and questions.
-  const [decisions] = useLoad(() => (fullRef ? api.get(`/api/decisions${qs({ element: fullRef })}`) : Promise.resolve([])), [fullRef]);
-  const [questions, reloadQ] = useLoad(() => (fullRef ? api.get(`/api/questions${qs({ about: fullRef })}`) : Promise.resolve([])), [fullRef]);
-  const [history] = useLoad(() => (selection ? api.get(`/api/history/${selection.kind}/${selection.id}`) : Promise.resolve([])), [ref]);
+  const decisions = usePaged(fullRef && `/api/decisions${qs({ element: fullRef, limit: 20 })}`);
+  const questions = usePaged(fullRef && `/api/questions${qs({ about: fullRef, limit: 20 })}`);
+  const history = usePaged(selection && `/api/history/${selection.kind}/${encodeURIComponent(selection.id)}?limit=20`);
+  const reloadQ = questions.reload;
   const [askText, setAskText] = useState("");
   const [askRole, setAskRole] = useState("business_owner");
 
@@ -254,8 +255,8 @@ function Inspector() {
       {fullRef && <CertBadges refKey={fullRef} />}
       {selection.sub && <div className="muted tiny">Certified separately from the rest of {refLabel(model, ref)}.</div>}
       <h5>Questions</h5>
-      {(questions || []).length === 0 && <div className="muted small">None.</div>}
-      {(questions || []).map((q: any) => (
+      {questions.items.length === 0 && <div className="muted small">None.</div>}
+      {questions.items.map((q: any) => (
         <div key={q.id} className="question">
           <div>
             <Badge kind={q.status === "open" ? "warn" : "ok"}>{q.status}</Badge> for {ROLE_LABEL[q.ask_role]}
@@ -271,6 +272,7 @@ function Inspector() {
           )}
         </div>
       ))}
+      <ShowMore list={questions} noun="questions" />
       <div className="row gap wrap">
         <input className="grow" aria-label="Question for a catalog owner" value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ask someone about this…" />
         <select aria-label="Route question to role" value={askRole} onChange={(e) => setAskRole(e.target.value)}>
@@ -288,9 +290,9 @@ function Inspector() {
         {usedBy.map((u, i) => <li key={i}>{u}</li>)}
       </ul>
       <h5>Decision log (memory)</h5>
-      {(decisions || []).length === 0 && <div className="muted small">Nothing recorded yet.</div>}
+      {decisions.items.length === 0 && <div className="muted small">Nothing recorded yet.</div>}
       <ul className="decisions">
-        {(decisions || []).map((d: any) => (
+        {decisions.items.map((d: any) => (
           <li key={d.id}>
             <Badge>{d.type}</Badge> {d.text} <span className="muted tiny">— {d.author}, {d.created_at.slice(0, 16)}</span>
             {d.element_changed && (
@@ -301,14 +303,16 @@ function Inspector() {
           </li>
         ))}
       </ul>
+      <ShowMore list={decisions} noun="decisions" />
       <h5>Revisions</h5>
       <ul className="decisions">
-        {(history || []).map((h: any) => (
+        {history.items.map((h: any) => (
           <li key={h.revision}>
             rev {h.revision} in v{h.version} via {h.change_set_id} by {h.changed_by}
           </li>
         ))}
       </ul>
+      <ShowMore list={history} noun="revisions" />
     </div>
   );
 }

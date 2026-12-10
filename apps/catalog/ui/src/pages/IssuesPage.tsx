@@ -2,14 +2,15 @@ import { Badge, Button, Card, Disclosure, EmptyState, Link, Page, PageHeader } f
 import { RefLink } from "../components";
 import { useState } from "react";
 import { api } from "../api";
-import { useApp, useLoad } from "../state";
-import { ProposalCards, RichText, refLabel } from "../components";
+import { useApp, usePaged } from "../state";
+import { ProposalCards, RichText, ShowMore, refLabel } from "../components";
 
 const TRIAGE = ["model_defect", "agent_misuse", "ambiguity", "data_defect", "not_a_defect", "needs_review"];
 
 export function IssuesPage() {
   const { setCsId, toast, refreshAll, user, model } = useApp();
-  const [list, reload] = useLoad(() => api.get("/api/corrections"), []);
+  const issues = usePaged("/api/corrections");
+  const { items: list, reload } = issues;
   const [fix, setFix] = useState<Record<string, any>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -38,8 +39,8 @@ export function IssuesPage() {
       <div className="muted small">
         Reported wrong answers. The fix goes into the model through a change set, and every fix adds a verified example so the mistake cannot come back.
       </div>
-      {(list || []).length === 0 && <EmptyState>No issues yet. Report one from a step on the Verify page.</EmptyState>}
-      {(list || []).map((c: any) => (
+      {list.length === 0 && !issues.loading && <EmptyState>No issues yet. Report one from a step on the Verify page.</EmptyState>}
+      {list.map((c: any) => (
         <Card key={c.id}>
           <div className="row between">
             <h3>{c.id}: {c.question}</h3>
@@ -84,6 +85,7 @@ export function IssuesPage() {
           )}
         </Card>
       ))}
+      <ShowMore list={issues} noun="issues" />
     </Page>
   );
 }

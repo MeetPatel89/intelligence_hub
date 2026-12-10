@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { ROLE_LABEL } from "../components";
-import { useApp, useLoad } from "../state";
+import { useApp, useLoad, usePaged } from "../state";
 import { Badge, Button, IconButton, Link } from "../ui";
 import { useDialogs } from "../ui/Dialog";
 import { Menu, MessageSquare, Plus } from "../ui/icons";
@@ -13,9 +13,12 @@ export function Header({ navigationOpen, onToggleNavigation }: {
   const { user, setUser, users, csId, setCsId, status, go, model, domain, setDomain, createDomain, toast,
     rightTab, setRightTab, openAssistant } = useApp();
   const { prompt } = useDialogs();
-  const [open] = useLoad(() => api.get("/api/changesets?status=open"), [csId]);
+  // The newest open change sets. The active one is offered even when it is older than those.
+  const open = usePaged("/api/changesets?status=open&limit=200", [csId]).items;
+  const [older] = useLoad(() => csId && !open.some((c: any) => c.id === csId)
+    ? api.get(`/api/changesets/${csId}?full=false`).then((r) => r.change_set, () => null) : Promise.resolve(null), [csId, open.length]);
   const count = (c: any) => (c.counts?.pending || 0) + (c.counts?.conflict || 0);
-  const active = (open || []).find((c: any) => c.id === csId);
+  const active = open.find((c: any) => c.id === csId) || (older?.id === csId ? older : undefined);
   const domains: any[] = model ? Object.values(model.elements.domain) : [];
 
   const newChangeSet = async () => {
@@ -57,7 +60,8 @@ export function Header({ navigationOpen, onToggleNavigation }: {
         <select value={csId || ""} onChange={event => setCsId(event.target.value || null)}>
           <option value="">— published v{status?.version} (edits start a new one) —</option>
           {csId && !active && <option value={csId}>{csId}</option>}
-          {(open || []).map((c: any) => <option key={c.id} value={c.id}>{c.id}: {c.title} ({count(c)} to review)</option>)}
+          {active && !open.includes(active) && <option value={active.id}>{active.id}: {active.title} ({count(active)} to review)</option>}
+          {open.map((c: any) => <option key={c.id} value={c.id}>{c.id}: {c.title} ({count(c)} to review)</option>)}
         </select>
       </label>
       {csId && <>
