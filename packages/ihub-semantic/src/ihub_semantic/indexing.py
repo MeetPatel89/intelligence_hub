@@ -64,7 +64,8 @@ def sources(tables: list[dict]) -> list[tuple[str, str, Callable[[], list[Docume
     """(key, signature, documents) for the published catalog with the source tables, then each open draft.
 
     A signature changes whenever the documents could: the published version and tables for the published
-    catalog, and the published version plus the draft's proposals for a change set."""
+    catalog, and the published version plus the draft's proposals for a change set. The tables are named by
+    their snapshot revision (`retrieval.tables_key`), not read."""
     version = store.published_version()
     with db.catalog_conn() as c:
         open_ids = [r[0] for r in c.execute("SELECT id FROM change_sets WHERE status = 'open' ORDER BY created_at")]
@@ -73,7 +74,8 @@ def sources(tables: list[dict]) -> list[tuple[str, str, Callable[[], list[Docume
     proposals: dict[str, list] = {cs: [] for cs in open_ids}
     for cs, pid, status, changes in rows:
         proposals[cs].append([pid, status, changes])
-    found = [("published", _digest([version, tables]), lambda: _documents(store.published_model(), tables))]
+    found = [("published", _digest([version, retrieval.tables_key(tables)]),
+              lambda: _documents(store.published_model(), tables))]
     for cs in open_ids:
         found.append((cs, _digest([version, proposals[cs]]),
                       lambda cs=cs: _documents(store.draft_model(cs)[0], [])))

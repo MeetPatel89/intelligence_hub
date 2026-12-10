@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import itertools
 import json
 from pathlib import Path
 import sqlite3
@@ -65,6 +66,16 @@ def key_of(name: str) -> str:
     return name.casefold()
 
 
+class Tables(list):
+    """The tables of one snapshot revision. `tag` names that revision, so what is derived from the tables (search
+    documents, index signatures) is kept under the tag instead of a digest of every table."""
+
+    tag: str
+
+
+_serial = itertools.count(1)
+
+
 class Snapshot:
     """The saved schema of one source. `path` None keeps it in memory only. `source` identifies the database and
     schema, so sources sharing a file keep separate snapshots."""
@@ -75,6 +86,8 @@ class Snapshot:
         self.state: dict = {"state": "empty", "done": 0, "total": 0, "skipped": [], "error": None,
                             "refreshed_at": None, "seconds": None}
         self.generation = 0
+        self.revision = 0  # raised when the saved objects change, not when only the state does
+        self._serial = next(_serial)
         self._lock = threading.Lock()
         self._write = threading.Lock()  # the connection
         self._db: sqlite3.Connection | None = None
@@ -142,12 +155,18 @@ class Snapshot:
     def tables(self) -> list[dict]:
         """Physical tables, sorted by name. Shared: do not change them."""
         with self._lock:
-            if self._tables and self._tables[0] == self.generation:
+            if self._tables and self._tables[0] == self.revision:
                 return self._tables[1]
             entries = sorted((e for e in self.entries.values() if e.kind == "table"), key=lambda e: e.name)
-            built = [e.parsed() for e in entries]
-            self._tables = (self.generation, built)
+            built = Tables(e.parsed() for e in entries)
+            built.tag = self.tag
+            self._tables = (self.revision, built)
             return built
+
+    @property
+    def tag(self) -> str:
+        """Names the saved objects as they are now, within this process."""
+        return f"{self.source}#{self._serial}.{self.revision}"
 
     def keys(self) -> list[str]:
         with self._lock:
@@ -159,13 +178,13 @@ class Snapshot:
 
     def counts(self) -> dict:
         with self._lock:
-            if self._counts and self._counts[0] == self.generation:
+            if self._counts and self._counts[0] == self.revision:
                 return self._counts[1]
-            entries, generation = list(self.entries.values()), self.generation
+            entries, revision = list(self.entries.values()), self.revision
         tables = [e for e in entries if e.kind == "table"]
         counted = {"tables": len(tables), "views": len(entries) - len(tables),
                    "columns": sum(len(e.parsed()["columns"]) for e in tables)}
-        self._counts = (generation, counted)
+        self._counts = (revision, counted)
         return counted
 
     # ------------------------------------------------------------ writes
@@ -175,6 +194,7 @@ class Snapshot:
         with self._lock:
             self.entries.update(entries)
             self.generation += 1
+            self.revision += bool(entries)
             if state:
                 self.state = {**self.state, **state}
             body = json.dumps(self.state)
@@ -193,6 +213,7 @@ class Snapshot:
             for k in keys:
                 self.entries.pop(k, None)
             self.generation += 1
+            self.revision += 1
         if self.path is not None:
             with self._conn() as c:
                 c.executemany("DELETE FROM objects WHERE source = ? AND key = ?", [(self.source, k) for k in keys])

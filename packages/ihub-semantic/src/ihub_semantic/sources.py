@@ -301,7 +301,7 @@ class SqlSource:
         saved snapshot is reflected before returning. Reads metadata only: no rows are counted. Blocks for as long
         as reading takes, so requests use `snapshot` instead. Returns a copy the caller may change."""
         self.refresh()
-        return copy.deepcopy(self._discovery().snapshot.tables())
+        return copy.deepcopy(list(self._discovery().snapshot.tables()))
 
     def snapshot(self, wait_s: float = 2.0) -> list[dict]:
         """The source schema's physical tables as saved, for request paths. Shared: do not change the result.

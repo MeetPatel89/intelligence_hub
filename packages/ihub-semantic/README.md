@@ -391,8 +391,14 @@ Historical run records keep their original units. [Budget settings and replay](.
 object, per dataset field and per discovered source table. Its text is the
 object's card: `cards.card`, `cards.field_card`, or `cards.table_card` (table
 name, key, typed columns and references). Built lists are kept for the four
-most recent models, keyed by a digest of their content, so treat them as
-read-only. `retrieval.search(model, query, domain=, kinds=)` decides which of
+most recent models, so treat them as read-only. A model is named by a digest
+of its content in binary form (`retrieval.model_key`), computed on each search
+because models are changed in place. The source tables are named by the
+revision of the saved snapshot (`schema_store.Tables.tag`, read by
+`retrieval.tables_key`), so no search reads the tables to know whether they
+changed; a list from elsewhere is named by its content. The table cards are
+built once per snapshot revision and shared by every model and draft.
+`retrieval.search(model, query, domain=, kinds=)` decides which of
 these documents the caller may see, then ranks them with `ihub_retrieval`.
 Pass `anchor=<ref>` to also rank documents similar to the object a person is
 working on; the anchor itself is not returned.

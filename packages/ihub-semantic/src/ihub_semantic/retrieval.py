@@ -9,6 +9,7 @@ version, and a card's vector is found by the SHA-256 of its text.
 from collections import OrderedDict
 import hashlib
 import json
+import marshal
 from threading import Lock
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,16 +23,59 @@ from .model import Model
 # A search embeds at most this many missing cards itself while an indexer runs (`indexing.Indexer`).
 INLINE_LIMIT = 16
 
-# Built document lists of recent models, keyed by a digest of their content. Models are mutated in place and a
-# draft can carry the published version number, so neither identity nor version is a safe key.
-_DOCUMENTS_KEPT = 4
-_documents: OrderedDict[str, list[dict]] = OrderedDict()
-_documents_lock = Lock()
 
 
-def _digest(model: Model, tables: list[dict]) -> str:
-    content = json.dumps([model.elements, tables], sort_keys=True, ensure_ascii=False, default=str)
-    return hashlib.sha256(content.encode()).hexdigest()
+class _Kept:
+    """A few recently built values by key, most recently used last."""
+
+    def __init__(self, size: int):
+        self.size, self.items, self.lock = size, OrderedDict(), Lock()
+
+    def get(self, key, build):
+        with self.lock:
+            if key in self.items:
+                self.items.move_to_end(key)
+                return self.items[key]
+        built = build()
+        with self.lock:
+            self.items[key] = built
+            self.items.move_to_end(key)
+            while len(self.items) > self.size:
+                self.items.popitem(last=False)
+        return built
+
+
+# What a search reads is built once and kept in three parts, each under a key that is cheap to compute:
+# the cards of a model's own elements, the cards of the source tables, and the two as one list for a model.
+# The table cards are the larger part and belong to no model, so every draft shares them.
+_model_documents = _Kept(4)
+_table_documents = _Kept(2)
+_documents = _Kept(4)
+
+
+def _hashed(data: bytes) -> str:
+    return hashlib.blake2b(data, digest_size=16).hexdigest()
+
+
+def model_key(model: Model) -> str:
+    """Names the model's content. Models are mutated in place and a draft can carry the published version number,
+    so neither identity nor version is a safe key; the content is serialized in its binary form, the cheapest
+    reading of it, on every search."""
+    try:
+        return _hashed(marshal.dumps(model.elements, 2))  # version 2 writes no object references: equal content, equal bytes
+    except ValueError:  # a value JSON would not have produced
+        return _hashed(json.dumps(model.elements, sort_keys=True, ensure_ascii=False, default=str).encode())
+
+
+def tables_key(tables: list[dict]) -> str:
+    """Names the source tables. The saved snapshot names its own revision (`schema_store.Tables.tag`), so nothing
+    is read from the tables themselves; a list from elsewhere (a test, a command) is named by its content."""
+    tag = getattr(tables, "tag", None)
+    if tag is not None:
+        return f"snapshot:{tag}"
+    if not tables:
+        return "none"
+    return _hashed(json.dumps(tables, sort_keys=True, ensure_ascii=False, default=str).encode())
 
 
 def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
@@ -39,38 +83,44 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
 
     The list is shared between callers with the same model content and tables: treat it as read-only."""
     tables = source_schema() if tables is None else tables
-    key = _digest(model, tables)
-    with _documents_lock:
-        if key in _documents:
-            _documents.move_to_end(key)
-            return _documents[key]
-    built = _build(model, tables)
-    with _documents_lock:
-        _documents[key] = built
-        while len(_documents) > _DOCUMENTS_KEPT:
-            _documents.popitem(last=False)
-    return built
+    key, schema = model_key(model), tables_key(tables)
+
+    def build():
+        own = _model_documents.get(key, lambda: _model_cards(model))
+        technical = _table_documents.get(schema, lambda: _table_cards(tables))
+        if not technical:
+            return own
+        # A table belongs to the domains of the datasets that read it, which is the model's to say.
+        bound: dict[str, set[str]] = {}
+        for ds in model.datasets():
+            bound.setdefault(ds["source"].split(".")[-1], set()).add(ds["domain"])
+        return own + [{**doc, "domains": sorted(bound[doc["label"]])} if doc["label"] in bound else doc
+                      for doc in technical]
+
+    return _documents.get((key, schema), build)
 
 
-def _build(model: Model, tables: list[dict]) -> list[dict]:
+def _document(ref, kind, text, domains, label) -> dict:
+    return {"ref": ref, "kind": kind, "label": label, "domains": sorted(domains), "text": text}
+
+
+def _model_cards(model: Model) -> list[dict]:
     docs = []
-
-    def add(ref, kind, text, domains, label):
-        docs.append({"ref": ref, "kind": kind, "label": label, "domains": sorted(domains), "text": text})
-
     for kind, items in model.elements.items():
         for eid, body in sorted(items.items()):
             domains = {body["domain"]} if body.get("domain") else {eid} if kind == "domain" else set()
             label = body.get("label") or body.get("question") or eid
-            add(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label)
+            docs.append(_document(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label))
             if kind == "dataset":
                 for f in body["fields"]:
-                    add(refs.make(kind, eid, "fields", f["name"]), "field", cards.field_card(model, body, f),
-                        domains, f"{body['label']} › {f['label']}")
-    for table in tables:
-        domains = {ds["domain"] for ds in model.datasets() if ds["source"].split(".")[-1] == table["name"]}
-        add(f"technical:{table['name']}", "technical", cards.table_card(table), domains, table["name"])
+                    docs.append(_document(refs.make(kind, eid, "fields", f["name"]), "field",
+                                          cards.field_card(model, body, f), domains, f"{body['label']} › {f['label']}"))
     return docs
+
+
+def _table_cards(tables: list[dict]) -> list[dict]:
+    return [_document(f"technical:{table['name']}", "technical", cards.table_card(table), (), table["name"])
+            for table in tables]
 
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,

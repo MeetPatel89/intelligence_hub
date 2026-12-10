@@ -313,6 +313,25 @@ with the catalog.
 
 ## Search index
 
+### Search documents
+
+A search reads one document per catalog object, dataset field and source
+table: 18,515 at the reference scale. They are built once and kept in three
+parts: the cards of a model's own elements, under a digest of the model's
+content; the cards of the source tables, under the revision of the saved
+snapshot; and the two as one list for a model. The table cards belong to no
+model, so the published model and every draft share one copy.
+
+The model's digest is computed on every search, because a model is changed in
+place and a draft can carry the published version number. It serializes the
+model in binary form, 2 MB and 6 ms for 500 datasets, where the earlier key
+serialized the model and every table as JSON: 1.27 s at 10,000 tables, paid by
+each search and by each pass of the indexer. A search by words now takes 45 to
+76 ms at the reference scale.
+
+The limit: an edit to a draft changes its digest, so the cards of that model's
+elements are built again at its next search (0.09 s for 8,500 cards).
+
 ### Vector files
 
 `NumpyVectorStore` keeps a collection as immutable segments named by a
@@ -363,7 +382,7 @@ the item stands.
 | B-10 | Search index, `catalog index` | The first search waited on whole-schema discovery; it now covers catalog definitions while the schema is read, and the indexer reads the saved snapshot instead of keeping its own copy | `test_scale.py` B-10, `test_indexing.py` | enforced |
 | B-11 | Verified query answers | Each answer listed the whole schema twice; a named lookup now reads only the named objects | `test_scale_source.py` | enforced |
 | D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | `test_scale.py` D-1 | backlog |
-| D-2 | `retrieval.documents` | Serializes and hashes the model and every table on each search | none yet | backlog |
+| D-2 | `retrieval.documents` | Serialized and hashed the model and every table on each search, 1.27 s at the reference scale. The model is now named by a digest of its binary form (6 ms) and the tables by the snapshot's revision; table cards are built once per revision and shared by every model | `test_scale.py` D-2 | enforced |
 | D-3 | `ihub_retrieval` | Lexical and dense search score every document | none yet | backlog |
 | D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
 | D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |

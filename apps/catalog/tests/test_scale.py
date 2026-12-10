@@ -42,6 +42,7 @@ CHECKS = {
     "B-10 search": None,
     "D-13 profile and key check": None,
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
+    "D-2 search key": None,
     "D-5 table card": "wide tables' cards are cut before embedding",
     "D-6 planner context": "the planner context is cut without saying what was dropped",
     "D-7 catalog indexes": None,
@@ -254,6 +255,49 @@ def main():
             finally:
                 db.active_source = saved
             return bool(found["hits"]), {"warnings": found["warnings"]}
+
+        @check("D-2 search key", limit=0)
+        def _():
+            # A search names what it reads without reading the tables: the model's content is serialized once
+            # and the schema is named by its snapshot revision. Nothing is built again for the same content.
+            import marshal
+            from ihub_semantic import indexing
+            schema = db.source_schema()
+            now = store.published_model()  # earlier checks published; the second search reads another copy of it
+            model_bytes, tables_bytes = len(marshal.dumps(now.elements, 2)), len(json.dumps(schema))
+            retrieval.search(now, "party", domain=sf.DOMAIN, dense=False)
+            counted = {"serialized": 0, "cards": 0}
+            real = {"json": json.dumps, "marshal": marshal.dumps, "table": cards.table_card, "card": cards.card}
+
+            def counting(dump):
+                def dumps(*args, **kwargs):
+                    out = dump(*args, **kwargs)
+                    counted["serialized"] += len(out)
+                    return out
+                return dumps
+
+            def carding(build):
+                def card(*args, **kwargs):
+                    counted["cards"] += 1
+                    return build(*args, **kwargs)
+                return card
+
+            json.dumps, marshal.dumps = counting(real["json"]), counting(real["marshal"])
+            cards.table_card, cards.card = carding(real["table"]), carding(real["card"])
+            try:
+                found = retrieval.search(store.published_model(), "party", domain=sf.DOMAIN, dense=False)
+                searched = dict(counted)
+                counted["serialized"] = 0
+                indexing.sources(schema)
+                signed = counted["serialized"]
+            finally:
+                json.dumps, marshal.dumps = real["json"], real["marshal"]
+                cards.table_card, cards.card = real["table"], real["card"]
+            detail = {"model_bytes": model_bytes, "tables_bytes": tables_bytes, "search": searched, "signature": signed,
+                      "key": retrieval.tables_key(schema)[:40]}
+            ok = (bool(found["hits"]) and searched["cards"] == 0 and signed < tables_bytes // 4
+                  and searched["serialized"] <= model_bytes + 256 * 1024 < model_bytes + tables_bytes)
+            return ok and retrieval.tables_key(schema).startswith("snapshot:"), detail
 
         @check("D-13 profile and key check", limit=20)
         def _():
