@@ -290,7 +290,7 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     if ranking is None:
         ranking = rank_datasets(question, model, domain_id)
     ranked = [refs.parse(c["ref"])[1] for c in ranking["candidates"]]
-    catalog, full = planner_context(model, domain_id, ranked, today or date.today().isoformat())
+    catalog, full = planner_context(model, domain_id, ranked, today or date.today().isoformat(), question=question)
     system = SYSTEM.format(schema=schema_text(metrics=bool(model.all("metric"))))
     shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
     user = f"Catalog:\n{catalog}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"

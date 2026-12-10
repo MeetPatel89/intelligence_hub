@@ -8,7 +8,9 @@ labels with their stored codes, and how relationships connect datasets. Physical
 
 from __future__ import annotations
 
-from ihub_retrieval import MAX_EMBED_CHARS
+from collections import Counter
+
+from ihub_retrieval import MAX_EMBED_CHARS, terms
 
 from .model import Model, value_groups
 
@@ -183,74 +185,189 @@ def _filled(lead: str, separator: str, items: list[str], room: int) -> list[str]
 
 FULL_DATASETS = 4
 PLANNER_CONTEXT_TOKENS = 6000  # about four characters a token
+# Of the planner context's room, what the sections after the full datasets may count on: the other datasets'
+# one-liners, the relationships and the metrics. They use more when the full datasets leave it.
+PLANNER_REST_SHARE = 0.25
 
 
-def _dataset_brief(model: Model, ds: dict) -> list[str]:
+def _field_line(model: Model, f: dict, *, detail: bool = True) -> str:
+    kind = f.get("datatype") or "type not recorded"
+    if (f.get("dimension") or {}).get("is_time"):
+        kind += ", time"
+    text = f"  field {f['name']} ({f['label']}; {kind})"
+    if not detail:
+        return text
+    if f.get("description"):
+        text += f": {f['description']}"
+    mapping = model.value_mapping(f.get("value_mapping"))
+    if mapping:
+        text += " values: " + "; ".join(f"{label}={list(map(str, codes))}"
+                                        for label, codes in value_groups(mapping).items())
+    instructions = (f.get("ai_context") or {}).get("instructions")
+    if instructions:
+        text += f" Instructions: {instructions}"
+    return text
+
+
+def _dataset_head(ds: dict) -> list[str]:
     head = f"DATASET {ds['name']} ({ds['label']}): {ds['row_meaning'] or 'row meaning not defined'}"
     if ds.get("distinct"):
         head += f" ({DISTINCT_NOTE[0].lower()}{DISTINCT_NOTE[1:]})"
     lines = [head]
     if ds.get("description"):
         lines.append("  " + ds["description"])
-    lines += ["  " + line for line in _ai(ds)]
-    for f in ds["fields"]:
-        kind = f.get("datatype") or "type not recorded"
-        if (f.get("dimension") or {}).get("is_time"):
-            kind += ", time"
-        text = f"  field {f['name']} ({f['label']}; {kind})"
-        if f.get("description"):
-            text += f": {f['description']}"
-        mapping = model.value_mapping(f.get("value_mapping"))
-        if mapping:
-            text += " values: " + "; ".join(f"{label}={list(map(str, codes))}"
-                                            for label, codes in value_groups(mapping).items())
-        instructions = (f.get("ai_context") or {}).get("instructions")
-        if instructions:
-            text += f" Instructions: {instructions}"
-        lines.append(text)
+    return lines + ["  " + line for line in _ai(ds)]
+
+
+def _dataset_brief(model: Model, ds: dict) -> list[str]:
+    return _dataset_head(ds) + [_field_line(model, f) for f in ds["fields"]]
+
+
+def _size(lines: list[str]) -> int:
+    return sum(len(line) + 1 for line in lines)
+
+
+def _fitted(lines: list[str], room: int, omitted) -> list[str]:
+    """As many of `lines` as fit `room` characters, then `omitted(count)` saying how many were left out."""
+    if _size(lines) <= room:
+        return lines
+    kept, used = [], len(omitted(len(lines))) + 1
+    for line in lines:
+        if used + len(line) + 1 > room:
+            break
+        kept.append(line)
+        used += len(line) + 1
+    return kept + [omitted(len(lines) - len(kept))]
+
+
+def _dataset_within(model: Model, ds: dict, room: int, wanted: set[str]) -> list[str]:
+    """One dataset for the planner in `room` characters, when all of it does not fit.
+
+    Every field is told by name, label and type. The room that leaves goes to whole lines (description, stored
+    codes, instructions): the key first, then the fields the question names, the ones sharing its rarer words
+    ahead, then the others in order. When a line each does not fit, the key and the named fields keep a line, the
+    others are listed by name, and the ones that still do not fit are counted as omitted."""
+    key = set(ds.get("primary_key") or [])
+    fields = ds["fields"]
+    words = [wanted & (terms(f["name"]) | terms(f["label"])) for f in fields]
+    spread = Counter(t for found in words for t in found)
+    weight = [float("inf") if f["name"] in key else sum(1 / spread[t] for t in found) for f, found in zip(fields, words)]
+    order = sorted(range(len(fields)), key=lambda i: -weight[i])  # stable: the dataset's order among equals
+    head = _fitted(_dataset_head(ds), room // 2, lambda n: f"  ({n} more lines of this dataset omitted)")
+    short = [_field_line(model, f, detail=False) for f in fields]
+    left = room - _size(head)
+    if _size(short) <= left:
+        lines, left = list(short), left - _size(short)
+        for i in order:
+            whole = _field_line(model, fields[i])
+            if len(whole) - len(short[i]) <= left:
+                lines[i], left = whole, left - (len(whole) - len(short[i]))
+        return head + lines
+    left -= len(f"  other fields:  (and {len(fields)} more fields omitted)") + 1
+    told, lines_room = {}, left // 2
+    for i in order:
+        if not weight[i]:
+            break
+        line = next((text for text in (_field_line(model, fields[i]), short[i]) if len(text) + 1 <= lines_room), None)
+        if line is None:
+            break
+        told[i] = line
+        lines_room -= len(line) + 1
+    left -= sum(len(line) + 1 for line in told.values())
+    names = []
+    for i, f in enumerate(fields):
+        if i in told:
+            continue
+        if len(f["name"]) + 2 > left:
+            break
+        names.append(f["name"])
+        left -= len(f["name"]) + 2
+    more = len(fields) - len(told) - len(names)
+    lines = head + [told[i] for i in sorted(told)]
+    if names:
+        lines.append("  other fields: " + ", ".join(names) + (f" (and {more} more fields omitted)" if more else ""))
+    elif more:
+        lines.append(f"  ({more} more fields omitted)")
     return lines
 
 
 def planner_context(model: Model, domain: str | None, ranked: list[str], today: str,
-                    max_tokens: int = PLANNER_CONTEXT_TOKENS) -> tuple[str, list[str]]:
-    """Catalog context for the LLM planner, best datasets first.
+                    max_tokens: int = PLANNER_CONTEXT_TOKENS, question: str = "") -> tuple[str, list[str]]:
+    """Catalog context for the LLM planner, best datasets first, within `max_tokens`.
 
     The top FULL_DATASETS datasets of `ranked` (names, best first) are described in full: description, AI
     context, and every field's name, label, data type, time flag, description, stored codes and
     instructions. Other datasets get one line. Relationships that touch a described dataset and the
-    domain's metrics follow. Fewer datasets are described in full when the text would pass max_tokens.
-    Returns the text and the datasets described in full."""
+    domain's metrics follow. Returns the text and the datasets described in full.
+
+    Nothing is cut part way. Fewer datasets are described in full when they would pass their share of the room;
+    when the best one alone does, the fields `question` names and the key keep their detail and the rest are told
+    more briefly. The other datasets, the relationships (those between described datasets first) and the metrics
+    are listed while they fit, each list ending with how many it omitted."""
+    budget = max_tokens * 4
     dom = model.get("domain", domain) if domain else None
     head = [f"Today is {today}."]
     if dom and dom.get("identifier_default"):
         head.append(f"Bare identifiers matching /{dom['identifier_default']['pattern']}/ mean "
                     f"{dom['identifier_default']['field']}.")
     if dom and (dom.get("ai_context") or {}).get("instructions"):
-        head.append("Instructions: " + dom["ai_context"]["instructions"])
+        head.append(_within("Instructions: " + dom["ai_context"]["instructions"], budget // 4))
     datasets = {d["name"]: d for d in model.datasets(domain)}
     order = [n for n in ranked if n in datasets] + [n for n in datasets if n not in ranked]
 
-    def render(full: list[str]) -> str:
-        lines = list(head)
-        for name in full:
-            lines += _dataset_brief(model, datasets[name])
-        rest = [n for n in order if n not in full]
-        if rest:
-            lines.append("OTHER DATASETS: " + "; ".join(
-                f"{n} ({datasets[n]['label']}): {datasets[n]['row_meaning']}" for n in rest))
-        for rel in model.all("relationship"):
-            if rel["from"] in full or rel["to"] in full:
-                pairs = ", ".join(f"{rel['from']}.{a} = {rel['to']}.{b}"
-                                  for a, b in zip(rel["from_columns"], rel["to_columns"]))
-                lines.append(f"RELATIONSHIP {rel['name']} ({rel['label']}): {pairs} ({rel['cardinality']})")
-        for m in model.all("metric"):
-            if not domain or m["domain"] == domain:
-                text = m["expression"].get("sql") or m["expression"]["dialects"][0]["expression"]
-                lines.append(f"METRIC {m['name']} ({m['label']}): {text}" + (f" over {m['dataset']}" if m.get("dataset") else ""))
-        return "\n".join(lines)
+    def relationship(rel: dict) -> str:
+        pairs = ", ".join(f"{rel['from']}.{a} = {rel['to']}.{b}" for a, b in zip(rel["from_columns"], rel["to_columns"]))
+        return f"RELATIONSHIP {rel['name']} ({rel['label']}): {pairs} ({rel['cardinality']})"
+
+    def metric(m: dict) -> str:
+        text = m["expression"].get("sql") or m["expression"]["dialects"][0]["expression"]
+        return f"METRIC {m['name']} ({m['label']}): {text}" + (f" over {m['dataset']}" if m.get("dataset") else "")
+
+    def other(name: str) -> str:
+        return f"{name} ({datasets[name]['label']}): {datasets[name]['row_meaning']}"
+
+    def after(full: list[str]) -> tuple[list[str], list[str], list[str]]:
+        """The one-liners, relationships and metrics that follow these described datasets, each in full."""
+        described = set(full)
+        touching = [r for r in model.all("relationship") if r["from"] in described or r["to"] in described]
+        touching.sort(key=lambda r: not (r["from"] in described and r["to"] in described))  # between them first
+        return ([other(n) for n in order if n not in described], [relationship(r) for r in touching],
+                [metric(m) for m in model.all("metric") if not domain or m["domain"] == domain])
+
+    room = budget - _size(head)
     full = order[:FULL_DATASETS]
-    text = render(full)
-    while len(full) > 1 and len(text) > max_tokens * 4:
-        full = full[:-1]
-        text = render(full)
-    return text[:max_tokens * 4], full
+    briefs = [_dataset_brief(model, datasets[n]) for n in full]
+
+    def spare() -> int:
+        """Room the described datasets may use: all of it but what the later sections need, up to their share."""
+        others, relationships, metrics = after(full)
+        listed = len("OTHER DATASETS: ") + sum(len(item) + 2 for item in others) if others else 0
+        return room - min(int(budget * PLANNER_REST_SHARE), listed + _size(relationships) + _size(metrics))
+
+    while len(full) > 1 and sum(map(_size, briefs)) > spare():
+        full, briefs = full[:-1], briefs[:-1]
+    if briefs and _size(briefs[0]) > spare():
+        briefs = [_dataset_within(model, datasets[full[0]], spare(), terms(question))]
+    lines = head + [line for brief in briefs for line in brief]
+    others, relationships, metrics = after(full)
+    left = budget - _size(lines)
+    # Each later section may use what is left, less what the ones after it need of their share.
+    share = int(budget * PLANNER_REST_SHARE) // 3
+    needs = [min(share, _size(metrics)), min(share, _size(relationships))]
+    if others:
+        allowed = left - sum(needs) - len("OTHER DATASETS: ")
+        kept, used = others, 0
+        if sum(len(item) + 2 for item in others) > allowed:
+            kept, used = [], len(f"and {len(others)} more datasets omitted") + 2
+            for item in others:
+                if used + len(item) + 2 > allowed:
+                    break
+                kept.append(item)
+                used += len(item) + 2
+        more = len(others) - len(kept)
+        if kept or more:
+            lines.append("OTHER DATASETS: " + "; ".join(kept + ([f"and {more} more datasets omitted"] if more else [])))
+        left = budget - _size(lines)
+    lines += _fitted(relationships, left - needs[0], lambda n: f"({n} more relationships of these datasets omitted)")
+    lines += _fitted(metrics, budget - _size(lines), lambda n: f"({n} more metrics omitted)")
+    return "\n".join(_fitted(lines, budget, lambda n: f"({n} more lines omitted)")), full

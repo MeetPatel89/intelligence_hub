@@ -45,7 +45,7 @@ CHECKS = {
     "D-2 search key": None,
     "D-3 search work": None,
     "D-5 table card": None,
-    "D-6 planner context": "the planner context is cut without saying what was dropped",
+    "D-6 planner context": None,
     "D-7 catalog indexes": None,
     "D-8 model reads": None,
     "D-9 list pages": None,
@@ -424,10 +424,31 @@ def main():
 
         @check("D-6 planner context", limit=None)
         def _():
+            # The context fits its budget without a cut line, says what each list left out, and keeps the key and
+            # the fields the question names of a dataset too wide to describe whole.
+            budget = cards.PLANNER_CONTEXT_TOKENS * 4
             ranked = [d["name"] for d in model.datasets(sf.DOMAIN)]
             text, full = cards.planner_context(model, sf.DOMAIN, ranked, "2026-12-09")
-            whole = len(text) < cards.PLANNER_CONTEXT_TOKENS * 4
-            return whole or "omitted" in text.lower(), {"chars": len(text), "full": len(full)}
+            starts = ("Today is", "Bare identifiers", "Instructions:", "DATASET ", "  ", "OTHER DATASETS: ",
+                      "RELATIONSHIP ", "METRIC ", "(")
+            lines = text.split("\n")
+            wide = max(model.datasets(), key=lambda d: len(d["fields"]))
+            asked = wide["fields"][-1]
+            first = [wide["name"]] + [n for n in ranked if n != wide["name"]]
+            narrow, described = cards.planner_context(model, wide["domain"], first, "2026-12-09",
+                                                      question=f"total {asked['label']} by day")
+            tight, _ = cards.planner_context(model, wide["domain"], first, "2026-12-09", max_tokens=1500,
+                                             question=f"total {asked['label']} by day")
+            detail = {"chars": len(text), "full": len(full), "omitted": text.count("omitted"),
+                      "wide_fields": len(wide["fields"]), "wide_chars": len(narrow), "wide_omitted": narrow.count("omitted"),
+                      "tight_chars": len(tight), "tight_lines": tight.count("\n") + 1}
+            return (len(text) <= budget and all(line.startswith(starts) for line in lines) and "omitted" in text
+                    and f"DATASET {ranked[0]} " in text and "OTHER DATASETS: " in text and text.rstrip().endswith(")")
+                    and len(narrow) <= budget and described[0] == wide["name"] and "omitted" in narrow
+                    and all(f"  field {k} (" in each for each in (narrow, tight)
+                            for k in [asked["name"], *wide["primary_key"]])
+                    and len(tight) <= 6000 and "more fields omitted)" in tight
+                    and all(line.startswith(starts) for line in tight.split("\n"))), detail
 
         @check("D-7 catalog indexes", limit=None)
         def _():

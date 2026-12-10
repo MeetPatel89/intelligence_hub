@@ -147,7 +147,9 @@ relationship with the same signature as an error.
 `ai_context` holds `synonyms`, `instructions` and `examples`. Label and
 description stay the primary display and agent text, and `cards.py` builds the
 text retrieval sees from both; `cards.planner_context` builds what the LLM planner
-sees. A release receipt does not cover a verified query's label, description or
+sees, in whole lines within `PLANNER_CONTEXT_TOKENS`: it takes the `question` to
+keep the fields it names whole when a dataset is too wide to describe in full,
+and ends each shortened list with how many it omitted. A release receipt does not cover a verified query's label, description or
 `ai_context`, nor the `ai_context` of the datasets and fields it reads
 (`studio/provenance.signed_body`), so guidance can improve without a new approval. `expressions.py` parses Ossie
 expressions with sqlglot, checks them against the portable subset (validated

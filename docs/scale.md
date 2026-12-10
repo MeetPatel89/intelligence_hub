@@ -410,6 +410,29 @@ the manifest lists dead rows one by one, up to half of each segment. A
 collection past a few hundred thousand vectors belongs in a vector database
 behind the same `VectorStore` protocol.
 
+## Prompts
+
+A prompt section that grows with the catalog is rendered to a budget in whole
+lines, and says what it left out, so the model can tell a short list from a
+shortened one. Nothing is cut at a character count.
+
+The planner's context (`cards.planner_context`, 6,000 tokens at four characters
+a token) describes up to four datasets in full, best first, and gives the
+sections after them a quarter of the room when they need it. Fewer datasets are
+described when they do not fit. When the best one alone does not fit, every
+field is still told by name, label and type; the room left goes to whole lines
+with description, stored codes and instructions, for the key first, then the
+fields the question names (the ones sharing its rarer words ahead), then the
+others in order. A dataset too wide for one line per field keeps lines for the key
+and the named fields, lists the others by name and counts those it omits. The
+other datasets, the relationships (those between described datasets first) and
+the metrics are listed while they fit, each list ending with a count such as
+"and 493 more datasets omitted".
+
+The limit: the count is of characters, not the model's tokens, and the fields
+the question names are found by its words, not by meaning. A field the question
+describes without naming keeps its short line and the planner can still use it.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -437,7 +460,7 @@ the item stands.
 | D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once by term and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them | `test_scale.py` D-3, `test_retrieval.py` | enforced |
 | D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
 | D-5 | `cards.table_cards` | Cards of wide tables were cut at 8,000 characters for embedding, so their later columns could be found by word but never by meaning. A card longer than the embedding input is now told in parts within it, each a search document, and a search answers with the table once | `test_scale.py` D-5, `test_cards.py` | enforced |
-| D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
+| D-6 | `cards.planner_context` | Was cut at a character count, mid-line, without saying what was dropped. It is now fitted to its budget in whole lines: fewer datasets in full, then a wide dataset's fields told more briefly with the key and the fields the question names kept whole, and each list ending with how many it omitted | `test_scale.py` D-6, `test_cards.py` | enforced |
 | D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
 | D-8 | `store.py` | The published and draft models were read and parsed on every call, and each proposal of a bulk replayed the whole change set. Models are kept under revision counters raised by triggers, and a proposal extends the kept draft | `test_scale.py` D-8, `test_store_scale.py` | enforced |
 | D-9 | `/api/changesets`, `/api/decisions`, `/api/history`, `/api/questions`, `/api/corrections`, `/api/versions` | Returned every row. Each now returns a page of at most 200, newest first, with a cursor and a total. Listed problem reports carry their steps' wording, not the recorded answer. `/api/deleted` read every object's latest body and now reads deletions by index, newest 200 | `test_scale.py` D-9 list pages, `test_store_scale.py` | enforced |
