@@ -1,6 +1,6 @@
 """Pure Python exact search and shared collection validation."""
 
-from collections.abc import Sequence
+from collections.abc import Collection as Ids, Sequence
 from dataclasses import dataclass, field
 import math
 from threading import RLock
@@ -84,14 +84,21 @@ class InMemoryVectorStore:
         with self._lock:
             return sorted(self._collections[name].records)
 
+    def has(self, name: str, ids: Ids[str]) -> set[str]:
+        with self._lock:
+            records = self._collections[name].records
+            return {key for key in ids if key in records}
+
     def count(self, name: str) -> int:
         with self._lock:
             return len(self._collections[name].records)
 
-    def query(self, name: str, vector: Sequence[float], k: int, where: Filter | None = None) -> list[VectorHit]:
+    def query(self, name: str, vector: Sequence[float], k: int, where: Filter | None = None,
+              ids: Ids[str] | None = None) -> list[VectorHit]:
         with self._lock:
             data = self._collections[name]
             probe = checked_vector(data.spec, vector)
+            records = data.records.values() if ids is None else [data.records[i] for i in set(ids) if i in data.records]
             hits = [VectorHit(r.id, score(data.spec.metric, probe, r.vector), dict(r.metadata))
-                    for r in data.records.values() if matches(where, r.metadata)]
+                    for r in records if matches(where, r.metadata)]
         return sorted(hits, key=lambda h: (-h.score, h.id))[:max(0, k)]

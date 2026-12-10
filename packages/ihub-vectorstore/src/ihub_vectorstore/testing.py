@@ -52,3 +52,16 @@ class VectorStoreConformance:
         assert store.ids("a") == ["y"]
         with pytest.raises(KeyError):
             store.ids("missing")
+
+    def test_has_and_a_query_among_named_records(self, store):
+        store.ensure_collection("a", 1, "dot", "demo:v1")
+        store.upsert("a", [VectorRecord(key, (value,), {"odd": value % 2 == 1}) for key, value in
+                           (("p", 1), ("q", 2), ("r", 3), ("s", 4))])
+        assert store.has("a", ["q", "missing", "s"]) == {"q", "s"} and store.has("a", []) == set()
+        assert [h.id for h in store.query("a", (1,), 2, ids=["p", "r", "q", "missing"])] == ["r", "q"]
+        assert [h.id for h in store.query("a", (1,), 9, Eq("odd", True), ids={"p", "q", "s"})] == ["p"]
+        assert store.query("a", (1,), 9, ids=[]) == []
+        store.delete("a", ["r"])
+        assert [h.id for h in store.query("a", (1,), 9, ids=["r", "p"])] == ["p"]
+        with pytest.raises(KeyError):
+            store.has("missing", ["p"])

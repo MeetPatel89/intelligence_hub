@@ -274,7 +274,7 @@ a multi-call tool-loop fixture that verifies item ordering and call-ID matching,
 along with error behavior for incomplete responses. The OpenAI Responses
 codec and `packages/ihub-providers/tests/test_responses.py` provide an example.
 
-For a new vector backend, implement the seven `VectorStore` operations and
+For a new vector backend, implement the eight `VectorStore` operations and
 run the shared conformance suite against a fresh store per test. Preserve
 collection pins and complete a batch atomically. For a domain feature, test
 model behavior with the fakes, and use the app regression suite for interactions

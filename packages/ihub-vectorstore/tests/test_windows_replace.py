@@ -28,7 +28,7 @@ def test_transient_windows_sharing_violation_is_retried(tmp_path, monkeypatch):
     store.upsert("c", [VectorRecord("a", (1,))])
     assert store.count("c") == 1
     assert sleeps == [0.05, 0.1]
-    assert not [p for p in tmp_path.iterdir() if p.suffix not in (".npz", ".lock")]
+    assert not [p for p in tmp_path.iterdir() if p.suffix not in (".npz", ".json", ".lock")]
 
 
 def test_refused_replace_outside_windows_is_not_retried(tmp_path, monkeypatch):

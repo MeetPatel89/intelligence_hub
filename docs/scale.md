@@ -311,6 +311,35 @@ catalog beyond that needs the index split by domain. And each of these reads
 copies the kept model before it answers (the 14 ms above), which also grows
 with the catalog.
 
+## Search index
+
+### Vector files
+
+`NumpyVectorStore` keeps a collection as immutable segments named by a
+manifest, the layout of a log-structured store. A write adds a segment with
+the records it changes and replaces the manifest, so a checkpoint of an
+indexing pass puts its own 2,048 vectors on disk instead of the collection.
+Rows that an upsert or a delete retires are listed in the manifest and skipped
+by reads. A new segment is merged into the ones before it while they are less
+than twice its size, which keeps the number of segments logarithmic and
+rewrites each record a logarithmic number of times; a segment more than half
+dead is rewritten without its dead rows.
+
+Measured with 40,000 vectors of 1,536 dimensions (a 248 MB collection) written
+in 20 checkpoints: the single-file layout wrote 2,664 MB, 10.7 times the
+collection, and that multiple grew with the number of checkpoints. Segments
+write 827 MB, 3.3 times the collection, in two files at the end. A query for
+the best 50 scores every stored vector in 9 ms and sorts only the
+candidates; restricted to 5,000 named records it takes 14 ms. A process that
+opens the collection reads IDs in 16 ms and the vectors, 0.3 s, at its first
+query.
+
+The limits: a query without named records still scores every vector (exact
+search, no approximate index), all vectors are held in memory once read, and
+the manifest lists dead rows one by one, up to half of each segment. A
+collection past a few hundred thousand vectors belongs in a vector database
+behind the same `VectorStore` protocol.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -336,7 +365,7 @@ the item stands.
 | D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | `test_scale.py` D-1 | backlog |
 | D-2 | `retrieval.documents` | Serializes and hashes the model and every table on each search | none yet | backlog |
 | D-3 | `ihub_retrieval` | Lexical and dense search score every document | none yet | backlog |
-| D-4 | `numpy_store` | Rewrites the whole vector file at each checkpoint | none yet | backlog |
+| D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
 | D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |
 | D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |
 | D-7 | `store.py` schema | History, proposals, change sets, questions, corrections and decisions had no index, so each lookup scanned its table. Every lookup shape now reads by index | `test_scale.py` D-7, `test_store_scale.py` | enforced |
