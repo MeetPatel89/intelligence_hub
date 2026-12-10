@@ -14,7 +14,7 @@ from threading import Lock
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from ihub_retrieval import PENDING_WARNING, Document, search as search_documents, terms
+from ihub_retrieval import PENDING_WARNING, Corpus, Document, Scope, search as search_documents, terms
 from . import accounting, ai, cards, refs, tracing
 from .db import source_schema
 from .sources import SourceNotReady, SourceTimeout
@@ -45,9 +45,84 @@ class _Kept:
         return built
 
 
-# What a search reads is built once and kept in three parts, each under a key that is cheap to compute:
-# the cards of a model's own elements, the cards of the source tables, and the two as one list for a model.
-# The table cards are the larger part and belong to no model, so every draft shares them.
+# Views kept with a model's cards: one per schema, domain and kinds searched.
+_VIEWS_KEPT = 16
+
+
+class _Cards:
+    """The documents of one part, indexed for search when first searched. A model's cards also keep the views
+    searched of them, so those go when the model's cards do."""
+
+    def __init__(self, docs: list[dict]):
+        self.docs = docs
+        self._corpus: Corpus | None = None
+        self._views: OrderedDict[tuple, _View] = OrderedDict()
+        self._lock = Lock()
+
+    def view(self, key: tuple, build) -> "_View":
+        with self._lock:
+            if key in self._views:
+                self._views.move_to_end(key)
+                return self._views[key]
+        built = build()
+        with self._lock:
+            # Views of an earlier snapshot revision would keep its table cards alive.
+            for other in [k for k in self._views if k[0] not in (key[0], "none")]:
+                del self._views[other]
+            self._views[key] = built
+            while len(self._views) > _VIEWS_KEPT:
+                self._views.popitem(last=False)
+        return built
+
+    @property
+    def corpus(self) -> Corpus:
+        with self._lock:
+            if self._corpus is None:
+                self._corpus = Corpus(Document(d["ref"], d["label"], d["text"]) for d in self.docs)
+            return self._corpus
+
+
+class _View:
+    """What a search of one model, domain and kinds may see, and what it answers about a hit."""
+
+    def __init__(self, model: Model, own: _Cards, technical: _Cards, domain: str | None, kinds: list[str] | None):
+        self.own, self.technical = own, technical
+        # A table belongs to the domains of the datasets that read it, which is the model's to say.
+        self.bound: dict[str, set[str]] = {}
+        if technical.docs:
+            for ds in model.datasets():
+                self.bound.setdefault(ds["source"].split(".")[-1], set()).add(ds["domain"])
+        parts = []
+        if own.docs:
+            marks = None
+            if domain or kinds:
+                marks = bytes((not domain or not d["domains"] or domain in d["domains"])
+                              and (not kinds or d["kind"] in kinds) for d in own.docs)
+            parts.append((own.corpus, marks))
+        if technical.docs and (not kinds or "technical" in kinds):
+            marks = None
+            if domain:  # every table but those bound only in other domains
+                marks = bytearray(b"\x01") * len(technical.docs)
+                for name, domains in self.bound.items():
+                    number = technical.corpus.number(f"technical:{name}")
+                    if number is not None and domain not in domains:
+                        marks[number] = 0
+            parts.append((technical.corpus, marks))
+        self.scope = Scope(*parts)
+
+    def document(self, ref: str) -> dict:
+        """The document of a hit, a table's with the domains this model binds it in."""
+        number = self.own.corpus.number(ref) if self.own.docs else None
+        if number is not None:
+            return self.own.docs[number]
+        doc = self.technical.docs[self.technical.corpus.number(ref)]
+        return {**doc, "domains": sorted(self.bound[doc["label"]])} if doc["label"] in self.bound else doc
+
+
+# What a search reads is built once and kept in parts, each under a key that is cheap to compute: the cards of a
+# model's own elements (with what each domain and kinds may see of them), the cards of the source tables, and
+# the two as one list for a model. The table cards are the larger part and belong to no model, so every draft
+# shares them.
 _model_documents = _Kept(4)
 _table_documents = _Kept(2)
 _documents = _Kept(4)
@@ -86,18 +161,30 @@ def documents(model: Model, tables: list[dict] | None = None) -> list[dict]:
     key, schema = model_key(model), tables_key(tables)
 
     def build():
-        own = _model_documents.get(key, lambda: _model_cards(model))
-        technical = _table_documents.get(schema, lambda: _table_cards(tables))
-        if not technical:
-            return own
-        # A table belongs to the domains of the datasets that read it, which is the model's to say.
-        bound: dict[str, set[str]] = {}
-        for ds in model.datasets():
-            bound.setdefault(ds["source"].split(".")[-1], set()).add(ds["domain"])
-        return own + [{**doc, "domains": sorted(bound[doc["label"]])} if doc["label"] in bound else doc
-                      for doc in technical]
+        view = _view(model, tables, key, schema, None, None)
+        if not view.technical.docs:
+            return view.own.docs
+        return view.own.docs + [view.document(doc["ref"]) for doc in view.technical.docs]
 
     return _documents.get((key, schema), build)
+
+
+def corpora(model: Model, tables: list[dict]) -> list[Corpus]:
+    """The indexed documents of a model and of the source tables: what `documents` lists, with each text's
+    fingerprint already computed. Shared: read-only."""
+    view = _view(model, tables, model_key(model), tables_key(tables), None, None)
+    return [cards.corpus for cards in (view.own, view.technical) if cards.docs]
+
+
+def _view(model: Model, tables: list[dict], key: str, schema: str, domain: str | None,
+          kinds: list[str] | None) -> _View:
+    own = _model_documents.get(key, lambda: _Cards(_model_cards(model)))
+
+    def build():
+        technical = _table_documents.get(schema, lambda: _Cards(_table_cards(tables)))
+        return _View(model, own, technical, domain, kinds)
+
+    return own.view((schema, domain, tuple(sorted(set(kinds))) if kinds else None), build)
 
 
 def _document(ref, kind, text, domains, label) -> dict:
@@ -144,31 +231,27 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
     except (ValueError, SQLAlchemyError, SourceTimeout):
         tables = []
         warnings.append("Source discovery is unavailable. Search covers local catalog definitions.")
-    visible = {d["ref"]: d for d in documents(model, tables)
-               if (not domain or not d["domains"] or domain in d["domains"]) and (not kinds or d["kind"] in kinds)}
-    if anchor and anchor not in visible:
+    view = _view(model, tables, model_key(model), tables_key(tables), domain, kinds)
+    scope = view.scope
+    if anchor and scope.find(anchor) is None:
         anchor = None
     # With an indexer running, a search embeds only a small gap itself (a just-edited draft) and leaves bulk
     # indexing to the indexer, so no request waits for it.
     inline = INLINE_LIMIT if index is not None else None
-    with accounting.run("retrieval", domain=domain), tracing.span("Search", kind="retrieval", documents=len(visible)) as step:
-        result = search_documents([Document(ref, d["label"], d["text"]) for ref, d in visible.items()],
-                                  query, namespace=services.embedding_namespace, limit=max(1, min(limit, cap)) + bool(anchor),
+    with accounting.run("retrieval", domain=domain), tracing.span("Search", kind="retrieval", documents=scope.size) as step:
+        result = search_documents(scope, query, namespace=services.embedding_namespace,
+                                  limit=max(1, min(limit, cap)) + bool(anchor),
                                   embedder=services.embedder if dense else None, store=services.store, anchor=anchor,
                                   inline=inline)
+        found = [(hit, view.document(hit.id)) for hit in result.hits if hit.id != anchor]
         step.update(mode=result.mode, hits=len(result.hits))
         tracing.attach(query=query, warnings=warnings + list(result.warnings), hits=[
-            {"ref": hit.id, "label": visible[hit.id]["label"], "score": round(hit.score, 6),
-             "lexical": round(hit.lexical_score, 4), "vector": round(hit.vector_score, 4)}
-            for hit in result.hits if hit.id != anchor])
+            {"ref": hit.id, "label": doc["label"], "score": round(hit.score, 6),
+             "lexical": round(hit.lexical_score, 4), "vector": round(hit.vector_score, 4)} for hit, doc in found])
     if index is not None and PENDING_WARNING in result.warnings:
         index.nudge()
-    hits = []
-    for hit in result.hits:
-        if hit.id == anchor:
-            continue
-        doc = visible[hit.id]
-        hits.append({k: doc[k] for k in ("ref", "kind", "label", "domains")} | {
-            "summary": doc["text"][:1200], "score": round(hit.score, 6),
-            "lexical_score": round(hit.lexical_score, 4), "vector_score": round(hit.vector_score, 4)})
+    hits = [{k: doc[k] for k in ("ref", "kind", "label", "domains")} | {
+        "summary": doc["text"][:1200], "score": round(hit.score, 6),
+        "lexical_score": round(hit.lexical_score, 4), "vector_score": round(hit.vector_score, 4)}
+        for hit, doc in found]
     return {"hits": hits[:max(1, min(limit, cap))], "mode": result.mode, "warnings": warnings + list(result.warnings)}

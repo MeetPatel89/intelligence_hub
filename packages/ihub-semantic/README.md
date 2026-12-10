@@ -400,6 +400,10 @@ changed; a list from elsewhere is named by its content. The table cards are
 built once per snapshot revision and shared by every model and draft.
 `retrieval.search(model, query, domain=, kinds=)` decides which of
 these documents the caller may see, then ranks them with `ihub_retrieval`.
+Each part is indexed once as an `ihub_retrieval.Corpus`
+(`retrieval.corpora(model, tables)`), and what a domain and kinds may see is a
+`Scope` kept with the model's cards, 16 at most. A search therefore reads the
+postings of its words and a bounded number of nearest vectors.
 Pass `anchor=<ref>` to also rank documents similar to the object a person is
 working on; the anchor itself is not returned.
 

@@ -43,6 +43,7 @@ CHECKS = {
     "D-13 profile and key check": None,
     "D-1 routing candidates": "routing keeps every dataset as a candidate",
     "D-2 search key": None,
+    "D-3 search work": None,
     "D-5 table card": "wide tables' cards are cut before embedding",
     "D-6 planner context": "the planner context is cut without saying what was dropped",
     "D-7 catalog indexes": None,
@@ -298,6 +299,56 @@ def main():
             ok = (bool(found["hits"]) and searched["cards"] == 0 and signed < tables_bytes // 4
                   and searched["serialized"] <= model_bytes + 256 * 1024 < model_bytes + tables_bytes)
             return ok and retrieval.tables_key(schema).startswith("snapshot:"), detail
+
+        @check("D-3 search work", limit=0)
+        def _():
+            # A search reads the postings of its own words and asks the vector store for the nearest texts: no
+            # document is tokenised again, the collection is never listed, and what the store is asked to return
+            # is a few rank windows, not a share of the collection.
+            import ihub_retrieval
+            from ihub_core.testing import FakeEmbedder
+            from ihub_semantic import indexing
+            from ihub_vectorstore import InMemoryVectorStore
+            asked, tokenised = [], []
+
+            class Counting(InMemoryVectorStore):
+                def ids(self, name):
+                    asked.append(("ids", self.count(name)))
+                    return super().ids(name)
+
+                def has(self, name, ids):
+                    asked.append(("has", len(ids)))
+                    return super().has(name, ids)
+
+                def get(self, name, ids=None):
+                    asked.append(("get", self.count(name) if ids is None else len(ids)))
+                    return super().get(name, ids)
+
+                def query(self, name, vector, k, where=None, ids=None):
+                    asked.append(("query", k if ids is None else min(k, len(ids))))
+                    return super().query(name, vector, k, where, ids)
+
+            schema, now = db.source_schema(), store.published_model()
+            documents = len(retrieval.documents(now, schema))
+            real = ihub_retrieval._counts
+            embedder = FakeEmbedder(lambda text: (1.0, 1.0 + len(text) % 7, 1.0 + len(text) % 5), max_batch_size=2048)
+            with ai.use(ai.Services(embedder=embedder, store=Counting())):
+                indexing.sync(schema)
+                found = {}
+                for domain in (None, sf.DOMAIN):
+                    retrieval.search(now, "party", domain=domain)  # the first search of a scope asks about its texts
+                    asked.clear()
+                    ihub_retrieval._counts = lambda key, text: tokenised.append(key) or real(key, text)
+                    try:
+                        result = retrieval.search(store.published_model(), "party identifier", domain=domain, limit=30)
+                    finally:
+                        ihub_retrieval._counts = real
+                    found[domain or "all"] = {"mode": result["mode"], "hits": len(result["hits"]), "asked": list(asked)}
+            worst = max(call[1] for f in found.values() for call in f["asked"])
+            ok = all(f["mode"] == "hybrid" and f["hits"] == 30 and not any(call[0] == "ids" for call in f["asked"])
+                     for f in found.values())
+            return ok and not tokenised and worst <= 16 * ihub_retrieval.RANK_WINDOW < documents, {
+                "documents": documents, "tokenised": len(tokenised), "worst": worst, **found}
 
         @check("D-13 profile and key check", limit=20)
         def _():

@@ -326,11 +326,35 @@ The model's digest is computed on every search, because a model is changed in
 place and a draft can carry the published version number. It serializes the
 model in binary form, 2 MB and 6 ms for 500 datasets, where the earlier key
 serialized the model and every table as JSON: 1.27 s at 10,000 tables, paid by
-each search and by each pass of the indexer. A search by words now takes 45 to
-76 ms at the reference scale.
+each search and by each pass of the indexer.
 
 The limit: an edit to a draft changes its digest, so the cards of that model's
-elements are built again at its next search (0.09 s for 8,500 cards).
+elements are built and indexed again at its next search (0.19 s for 8,500
+cards; unchanged texts are not tokenised again).
+
+### Searching
+
+Each part is indexed once (`ihub_retrieval.Corpus`): every term maps to the
+documents that hold it. A search reads the postings of its own terms, so it
+scores the documents that hold one of them and no others, and what a domain
+and kinds may see is a mark per document kept with the model's cards. Scores
+are those of the earlier linear scan, checked against it in
+`test_retrieval.py`.
+
+Each ranking gives the fusion its best 200 documents, or four times the limit.
+The vector store is asked for that many nearest texts, among the scope's own
+texts when the scope is a small share of the collection, and is never listed
+by a search. The indexer counts the collection instead of listing it, and
+looks up only the texts of a source whose signature changed.
+
+Measured at the reference scale (18,515 documents): the first search builds
+the cards and the index in 0.57 s; after that a search by words takes 6 to
+9 ms, of which 6 ms is the model's digest, and a search with vectors 15 ms.
+Before these changes each took 1.4 s.
+
+The limits: a query term that most documents hold (`id`) still reads a posting
+per document, and the index, the card texts and the vectors are all in the
+server's memory.
 
 ### Vector files
 
@@ -383,7 +407,7 @@ the item stands.
 | B-11 | Verified query answers | Each answer listed the whole schema twice; a named lookup now reads only the named objects | `test_scale_source.py` | enforced |
 | D-1 | `routing.py` | Searches with no limit and keeps every candidate in the trace | `test_scale.py` D-1 | backlog |
 | D-2 | `retrieval.documents` | Serialized and hashed the model and every table on each search, 1.27 s at the reference scale. The model is now named by a digest of its binary form (6 ms) and the tables by the snapshot's revision; table cards are built once per revision and shared by every model | `test_scale.py` D-2 | enforced |
-| D-3 | `ihub_retrieval` | Lexical and dense search score every document | none yet | backlog |
+| D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once by term and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them | `test_scale.py` D-3, `test_retrieval.py` | enforced |
 | D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
 | D-5 | `cards.table_card` | Cards of wide tables are cut at 8,000 characters, so their last columns are never embedded | `test_scale.py` D-5 | backlog |
 | D-6 | `cards.planner_context` | Cut at a character count, mid-line, without saying what was dropped | `test_scale.py` D-6 | backlog |

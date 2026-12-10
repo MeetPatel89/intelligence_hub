@@ -8,9 +8,9 @@ embeds the cards its proposals changed, and publishing embeds nothing new.
 server: one background thread that indexes everything at start, again shortly after each catalog change
 (`db.on_change`), and every `refresh_s` seconds, which picks up source schema changes the server's discovery has
 saved. While the source schema is still being read, a pass indexes catalog definitions and another follows after
-`retry_s`. A pass skips a source
-(published or one draft) whose inputs have not changed since it was last indexed. Failures back off and are
-reported by `status()`; they never reach a request.
+`retry_s`. A pass skips a source (published or one draft) whose inputs have not changed since it was last indexed,
+unless the collection holds fewer vectors than when the last pass ended. Failures back off and are reported by
+`status()`; they never reach a request.
 """
 
 from __future__ import annotations
@@ -53,7 +53,8 @@ def _services():
 
 
 def _documents(model, tables) -> list[Document]:
-    return [Document(d["ref"], d["label"], d["text"]) for d in retrieval.documents(model, tables)]
+    """The search documents of a model with the source tables, their fingerprints already computed."""
+    return [doc for corpus in retrieval.corpora(model, tables) for doc in corpus.documents()]
 
 
 def _digest(value) -> str:
@@ -157,6 +158,7 @@ class Indexer:
         self._thread: threading.Thread | None = None
         self._unsubscribe: Callable[[], None] | None = None
         self._failures = 0
+        self._stored = 0  # vectors in the collection when the last pass ended
         self._schema_pending = False  # the last pass ran while the source schema was still being read
 
     # ------------------------------------------------------------ public
@@ -274,14 +276,13 @@ class Indexer:
                 del status.sources[key]  # A published, abandoned or discarded change set.
         embedder = _Accounted(services.embedder)
         name = collection_name(services.embedding_namespace, embedder.model_id)
-        try:
-            present = set(services.store.ids(name))
-        except KeyError:
-            present = set()
+        if self._count(name) < self._stored:
+            # Vectors went away that this indexer did not remove (another process reset the index): every source
+            # is checked again. The collection is counted, not listed, so an idle pass costs a signature check.
+            status.sources.clear()
         for key, signature, build in found:
             known = status.sources.get(key)
-            # Unchanged inputs and vectors still stored (another process may have reset the index): nothing to do.
-            if known and known[0] == signature and known[1] - self._skip <= present:
+            if known and known[0] == signature:  # unchanged inputs: nothing to do
                 continue
             status.state = "building"
             docs = build()
@@ -307,8 +308,15 @@ class Indexer:
             if removed:
                 logger.info("Removed %d unused catalog vectors", removed)
         self._recount()
+        self._stored = self._count(name)
         status.state, status.error = "ready", None
         status.last_synced = datetime.now(UTC).isoformat(timespec="seconds")
+
+    def _count(self, name: str) -> int:
+        try:
+            return self.services.store.count(name)
+        except KeyError:
+            return 0
 
     def _recount(self) -> None:
         corpus = set().union(*(f for _, f in self._status.sources.values())) if self._status.sources else set()

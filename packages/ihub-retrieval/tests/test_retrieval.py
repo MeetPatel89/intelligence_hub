@@ -4,8 +4,8 @@ import pytest
 
 from ihub_core import (Collection, InvalidRequestError, UnavailableError, VectorHit, VectorRecord)
 from ihub_core.testing import FakeEmbedder
-from ihub_retrieval import (PENDING_WARNING, Document, collection_name, index_documents, missing, prune,
-                            reciprocal_rank_fusion, search)
+from ihub_retrieval import (PENDING_WARNING, Corpus, Document, Scope, collection_name, index_documents,
+                            lexical_scores, missing, prune, reciprocal_rank_fusion, search, terms)
 
 DOCS = [Document("b", "Field", "policy records"), Document("a", "Policy", "policy policy")]
 
@@ -14,7 +14,7 @@ class Store:
     """The smallest VectorStore: this package's tests run without ihub-vectorstore installed."""
 
     def __init__(self):
-        self.collections, self.writes = {}, 0
+        self.collections, self.writes, self.asked = {}, 0, []
 
     def ensure_collection(self, name, dimensions, metric, embedding_model):
         spec = Collection(name, dimensions, metric, embedding_model)
@@ -34,15 +34,22 @@ class Store:
         return [records[k] for k in (sorted(records) if ids is None else ids) if k in records]
 
     def ids(self, name):
+        self.asked.append(("ids", len(self.collections[name][1])))
         return sorted(self.collections[name][1])
+
+    def has(self, name, ids):
+        self.asked.append(("has", len(ids)))
+        return {key for key in ids if key in self.collections[name][1]}
 
     def count(self, name):
         return len(self.collections[name][1])
 
-    def query(self, name, vector, k, where=None):
+    def query(self, name, vector, k, where=None, ids=None):
         def cosine(left, right):
             return sum(x * y for x, y in zip(left, right)) / (math.hypot(*left) * math.hypot(*right))
-        hits = [VectorHit(r.id, cosine(vector, r.vector), {}) for r in self.collections[name][1].values()]
+        records = self.collections[name][1]
+        self.asked.append(("query", k, None if ids is None else len(ids)))
+        hits = [VectorHit(r.id, cosine(vector, r.vector), {}) for r in records.values() if ids is None or r.id in ids]
         return sorted(hits, key=lambda h: (-h.score, h.id))[:k]
 
 
@@ -190,3 +197,131 @@ def test_batches_are_bounded_by_count_and_size():
     wide = FakeEmbedder(lambda _: (1,), model_id="wide", max_batch_size=2048)
     index_documents(big, embedder=wide, store=store, namespace="default")
     assert [len(texts) for texts, _ in wide.calls] == [INDEX_BATCH_CHARS // 8000, 1]
+
+
+def linear_scores(documents, query):
+    """Word scoring as it was before the index: every document is tokenised and scored. The oracle."""
+    from collections import Counter
+    import re
+    stop = {"a", "an", "and", "the", "for", "of", "to", "in", "is", "with", "me", "this", "that"}
+
+    def tokens(text):
+        return [t.rstrip("s") if len(t) > 4 else t for t in re.findall(r"[^\W_]+", text.lower()) if t not in stop]
+
+    wanted = set(tokens(query))
+    counts = [Counter(tokens(d.text)) for d in documents]
+    containing = Counter(term for count in counts for term in count.keys() & wanted)
+    scores = {}
+    for doc, count in zip(documents, counts):
+        matched = count.keys() & wanted
+        if matched:
+            label = set(tokens(doc.label))
+            scores[doc.id] = sum((1 + math.log(count[t])) * math.log(1 + len(documents) / containing[t])
+                                 + 2 * (t in label) for t in sorted(matched))
+    return scores
+
+
+def same(found, expected):
+    """Equal scores up to the rounding of a sum: the oracle's `sum` is compensated, the index adds as it reads."""
+    return found.keys() == expected.keys() and all(found[k] == pytest.approx(expected[k], rel=1e-12) for k in found)
+
+
+def test_the_index_scores_words_as_scoring_every_document_did():
+    import random
+    rng = random.Random(5)
+    words = ["policy", "policies", "license", "status", "agency", "party", "id", "code", "date", "the", "of",
+             "contract", "holder", "premium", "claim_number", "Line-Of-Business", "état", "rows"]
+    docs = [Document(f"d{i:03d}", " ".join(rng.choices(words, k=rng.randint(1, 3))),
+                     " ".join(rng.choices(words, k=rng.randint(0, 40)))) for i in range(300)]
+    corpus = Corpus(docs)
+    for query in ["policy", "license status", "claim number of the party", "ID", "état line business", "nothing"]:
+        assert lexical_scores(corpus, query) == lexical_scores(docs, query)
+        assert same(lexical_scores(corpus, query), linear_scores(docs, query))
+    # A scope scores what it may see as if nothing else existed, across the corpora it is made of.
+    first, second = Corpus(docs[:120]), Corpus(docs[120:])
+    marks = [bytes(rng.random() < .6 for _ in part.ids) for part in (first, second)]
+    seen = [d for part, mark in ((docs[:120], marks[0]), (docs[120:], marks[1])) for d, m in zip(part, mark) if m]
+    scope = Scope((first, marks[0]), (second, marks[1]))
+    assert scope.size == len(seen)
+    for query in ["policy status", "agency contract date", "premium"]:
+        expected = lexical_scores(scope, query)
+        assert same(expected, linear_scores(seen, query)) and len(expected) > 20
+        ranked = sorted(expected, key=lambda k: (-expected[k], k))[:10]
+        hits = search(scope, query, limit=10).hits
+        assert [h.id for h in hits] == ranked and [h.lexical_score for h in hits] == [expected[k] for k in ranked]
+    assert terms("Policies of the party_id") == {"policie", "party", "id"}
+    with pytest.raises(ValueError):
+        Corpus(docs[:2] + docs[:1])
+    with pytest.raises(ValueError):
+        Scope((first, b"\x01"))
+
+
+def test_a_search_asks_the_store_for_the_nearest_texts_not_for_every_vector():
+    import random
+    rng = random.Random(3)
+    store = Store()
+    docs = [Document(f"d{i:04d}", f"Doc {i}", f"text number {i}") for i in range(3000)]
+    vector = {d.text: (rng.uniform(.1, 1), rng.uniform(.1, 1), rng.uniform(.1, 1)) for d in docs}
+    embedder = FakeEmbedder(lambda text: vector.get(text, (1, .5, .2)), max_batch_size=4096)
+    index_documents(docs, embedder=embedder, store=store, namespace="default")
+    corpus = Corpus(docs)
+    everything, few = Scope(corpus), Scope((corpus, bytes(i % 100 == 0 for i in range(3000))))
+
+    def cosine(doc):
+        left, right = (1, .5, .2), vector[doc.text]
+        return sum(x * y for x, y in zip(left, right)) / (math.hypot(*left) * math.hypot(*right))
+
+    for scope, visible in ((everything, docs), (few, docs[::100])):
+        store.asked.clear()
+        result = search(scope, "unrelated question", embedder=embedder, store=store, limit=5)
+        expected = sorted(visible, key=lambda d: (-cosine(d), d.id))[:5]
+        assert [h.id for h in result.hits] == [d.id for d in expected] and result.mode == "hybrid"
+        assert [h.vector_score for h in result.hits] == pytest.approx([cosine(d) for d in expected])
+        assert not [call for call in store.asked if call[0] == "ids"]  # the collection is never listed
+        assert max(call[1] for call in store.asked if call[0] == "query") <= 400  # nor ranked whole
+    # The whole corpus is ranked by the store as it is; a small share of it is ranked among its own texts.
+    assert [call for call in store.asked if call[0] == "query"] == [("query", 200, 30)]
+    # A scope that is most of the collection widens what it asks for until enough of the nearest are its own.
+    most = Scope((corpus, bytes(i % 3 != 0 for i in range(3000))))
+    store.asked.clear()
+    result = search(most, "unrelated question", embedder=embedder, store=store, limit=5, window=300)
+    assert [h.id for h in result.hits] == [d.id for d in sorted(
+        (d for i, d in enumerate(docs) if i % 3), key=lambda d: (-cosine(d), d.id))[:5]]
+    assert [call[1:] for call in store.asked if call[0] == "query"] == [(600, None)]
+
+
+def test_a_kept_scope_asks_only_about_the_texts_it_found_without_a_vector(monkeypatch):
+    import ihub_retrieval
+    store, embedder = Store(), FakeEmbedder(lambda _: (1, 0), max_batch_size=64)
+    docs = [Document(f"d{i}", "Policy", f"policy {i}") for i in range(40)]
+    index_documents(docs[:30], embedder=embedder, store=store, namespace="default")
+    scope = Scope(Corpus(docs))
+    assert search(scope, "policy", embedder=embedder, store=store, inline=2).warnings == (PENDING_WARNING,)
+    assert [call for call in store.asked if call[0] == "has"][-1] == ("has", 40)
+    store.asked.clear()
+    index_documents(docs[30:38], embedder=embedder, store=store, namespace="default")
+    assert search(scope, "policy", embedder=embedder, store=store, inline=2).warnings == ()  # two left: embedded here
+    asked = [call[1] for call in store.asked if call[0] == "has"]
+    assert asked == [8, 10, 2, 2]  # the indexer's own, the ten absent, then the two embedded, before and after
+    store.asked.clear()
+    assert search(scope, "policy", embedder=embedder, store=store, inline=2).warnings == ()
+    assert not [call for call in store.asked if call[0] == "has"]  # nothing was absent: nothing to ask
+    # A collection that shrank (a reset, a prune) is asked about every text again.
+    store.delete(collection_name("default", embedder.model_id), [docs[0].fingerprint, docs[1].fingerprint, docs[2].fingerprint])
+    store.asked.clear()
+    assert search(scope, "policy", embedder=embedder, store=store, inline=2).warnings == (PENDING_WARNING,)
+    assert ("has", 40) in store.asked
+    later = ihub_retrieval.time.monotonic() + ihub_retrieval.ABSENT_RECHECK_S + 1
+    monkeypatch.setattr(ihub_retrieval.time, "monotonic", lambda: later)
+    store.asked.clear()
+    search(scope, "policy", embedder=embedder, store=store, inline=2)
+    assert ("has", 40) in store.asked  # and after ABSENT_RECHECK_S, whatever the count says
+
+
+def test_each_ranking_gives_the_fusion_its_best_window():
+    docs = [Document(f"d{i:03d}", "Doc", "policy " * (i + 1)) for i in range(50)]
+    full = search(docs, "policy", limit=50)
+    assert [h.id for h in full.hits] == [f"d{i:03d}" for i in range(49, -1, -1)]
+    narrow = search(docs, "policy", limit=50, window=10)
+    assert [h.id for h in narrow.hits] == [f"d{i:03d}" for i in range(49, 39, -1)]
+    assert [h.score for h in narrow.hits] == [h.score for h in full.hits[:10]]
