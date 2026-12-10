@@ -107,16 +107,23 @@ def _bindings(model: Model | None, domain: str | None) -> dict[str, dict]:
     return {t: next(iter([d for d in ds if is_raw(d)] + ds)) for t, ds in found.items()}
 
 
-_INDEX: tuple[list, tuple[list[str], list[str]]] | None = None
+_INDEX: tuple[str, tuple[list[str], list[str]]] | None = None
 
 
-def _search_index(tables: list[dict]) -> tuple[list[str], list[str]]:
-    """Casefolded table names and column names, kept while the snapshot's table list is the same object."""
+def _search_index(tables) -> tuple[list[str], list[str]]:
+    """Casefolded table names and column names, kept for one revision of the snapshot (`Tables.tag`). The names
+    are what a search of the schema needs of it; the tables themselves are read for the page shown."""
     global _INDEX
+    tag = getattr(tables, "tag", None)
     cached = _INDEX
-    if cached is None or cached[0] is not tables:
-        cached = _INDEX = (tables, ([t["name"].casefold() for t in tables],
-                                    ["\x00".join(c["name"].casefold() for c in t["columns"]) for t in tables]))
+    if cached is None or tag is None or cached[0] != tag:
+        names, columns_text = [], []
+        for t in tables:
+            names.append(t["name"].casefold())
+            columns_text.append("\x00".join(c["name"].casefold() for c in t["columns"]))
+        cached = (tag, (names, columns_text))
+        if tag is not None:
+            _INDEX = cached
     return cached[1]
 
 

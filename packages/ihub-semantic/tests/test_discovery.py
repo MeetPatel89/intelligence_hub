@@ -361,3 +361,32 @@ def test_a_timed_discovery_leaves_the_saved_snapshot_alone(db, tmp_path):
     assert (timed["state"], timed["tables"], timed["workers"]) == ("ready", 30, 1)
     assert timed["slowest_batch_s"] >= 0 and timed["seconds"] is not None
     assert source.discovery_status()["state"] == "empty" and not (tmp_path / "source_schema.db").exists()
+
+
+def test_the_snapshot_is_read_as_a_sequence_that_parses_a_table_when_asked(db, tmp_path):
+    """D-12: the schema is in memory once, as saved. Readers get their own parse and nothing parsed is kept."""
+    source = make(db, tmp_path)
+    tables = source.snapshot()
+    expected = oracle(db)
+    assert len(tables) == 30 and tables == expected and expected == tables and tables != expected[:-1]
+    assert tables[3] == expected[3] and tables[-1]["name"] == "T029" and tables[2:4] == expected[2:4]
+    assert tables.names == [t["name"] for t in expected] and [t["name"] for t in tables] == tables.names
+    assert tables[3] is not tables[3]  # each read is the reader's own
+    tables[3]["columns"].clear()
+    assert source.snapshot()[3] == expected[3] and source.table("T003") == expected[3]
+    assert source.snapshot() is tables  # the same sequence until the saved objects change
+    saved = source.saved()
+    assert saved.counts()["columns"] == 90 and len(source.foreign_keys({"T007"})) == 1
+    assert len(source.foreign_keys({"T000"})) == 30 and len(source.foreign_keys()) == 30
+    assert not any(isinstance(value, (dict, list)) for entry in saved.all() for value in vars(entry).values())
+    # The tag names the revision: it stays through a refresh that finds nothing and moves with a change.
+    tag = tables.tag
+    source.refresh()
+    assert source.snapshot().tag == tag
+    with sqlite3.connect(db) as conn:
+        conn.executescript("ALTER TABLE T005 ADD COLUMN EXTRA TEXT;")
+    changed = source.snapshot()
+    assert changed.tag != tag and changed is not tables and len(changed[5]["columns"]) == 4
+    assert len(tables[5]["columns"]) == 3  # a sequence stays the revision it was read at, as its tag says
+    assert saved.counts()["columns"] == 91
+    assert source.discover() == oracle(db) and type(source.discover()) is list

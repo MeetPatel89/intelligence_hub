@@ -51,6 +51,7 @@ CHECKS = {
     "D-9 list pages": None,
     "D-9 model bytes": None,
     "D-11 validation issues": None,
+    "D-12 snapshot memory": None,
 }
 
 
@@ -265,7 +266,7 @@ def main():
             from ihub_semantic import indexing
             schema = db.source_schema()
             now = store.published_model()  # earlier checks published; the second search reads another copy of it
-            model_bytes, tables_bytes = len(marshal.dumps(now.elements, 2)), len(json.dumps(schema))
+            model_bytes, tables_bytes = len(marshal.dumps(now.elements, 2)), len(json.dumps(list(schema)))
             retrieval.search(now, "party", domain=sf.DOMAIN, dense=False)
             counted = {"serialized": 0, "cards": 0}
             real = {"json": json.dumps, "marshal": marshal.dumps, "table": cards.table_card, "card": cards.card}
@@ -349,6 +350,27 @@ def main():
                      for f in found.values())
             return ok and not tokenised and worst <= 16 * ihub_retrieval.RANK_WINDOW < documents, {
                 "documents": documents, "tokenised": len(tokenised), "worst": worst, **found}
+
+        @check("D-12 snapshot memory", limit=None)
+        def _():
+            # The schema is in memory once, as the JSON it is saved as. After the paths that walk it (search,
+            # the technical page, foreign keys, the status counts) no parsed table is left behind: the only
+            # parsed tables alive are this process's own copy from `discover`. (Tables are counted, not columns:
+            # the collector does not track a dict of plain values.)
+            import gc
+            retrieval.search(store.published_model(), "party identifier", dense=False)
+            page = technical.table_page(model, sf.DOMAIN, query="id", limit=50)
+            keys_found = len(source.foreign_keys({sf.HUB}))
+            status = source.discovery_status()
+            gc.collect()
+            shape = {"name", "columns", "foreign_keys"}
+            alive = sum(1 for o in gc.get_objects() if type(o) is dict and len(o) <= 6 and shape <= o.keys())
+            saved = source.saved()
+            raw = sum(len(e.body) + len(e.extra) for e in saved.all())
+            detail = {"parsed_tables_alive": alive, "own_copy": len(tables), "raw_bytes": raw,
+                      "page": len(page["tables"]), "keys": keys_found, "columns": status["columns"]}
+            return (len(tables) <= alive <= len(tables) + 50 and page["tables"] and keys_found
+                    and status["columns"] == sum(len(t["columns"]) for t in tables)), detail
 
         @check("D-13 profile and key check", limit=20)
         def _():

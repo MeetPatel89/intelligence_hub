@@ -87,7 +87,13 @@ seconds per batch at scale. [Schema discovery](../../docs/scale.md#schema-discov
 restarted server reads the file instead of the source. One discovery runs at a time.
 
 Request paths never reflect the whole schema. `snapshot(wait_s)` (and
-`db.source_schema()`) returns the saved tables, shared and read-only. When they may be
+`db.source_schema()`) returns the saved tables as a `schema_store.Tables`: a sequence,
+sorted by name, that parses a table from its saved JSON when it is read. Index it for a
+page, iterate it to walk the schema, and use its `names` and `tag` (the snapshot's
+revision) without parsing anything. Each table read is the reader's own. The snapshot
+holds the schema once, as that JSON, and keeps nothing parsed, so derive what a path
+needs of the whole schema once per `tag` (as search and the technical page's name index
+do) instead of holding the tables. When they may be
 stale it checks the fingerprints and starts a background discovery for what changed.
 SQLite notices a change from the file itself; Azure SQL checks at most once a minute and
 serves the saved schema while a change is read. While the first discovery runs it

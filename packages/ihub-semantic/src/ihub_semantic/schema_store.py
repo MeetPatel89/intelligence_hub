@@ -1,4 +1,5 @@
-"""The saved schema of a source: what discovery read, kept in memory and in a SQLite file beside the catalog.
+"""The saved schema of a source: what discovery read, kept in memory once, in its saved form, and in a SQLite
+file beside the catalog.
 
 A snapshot holds one entry per table or view of one source schema: its public description (the shape
 `SqlSource.discover` returns), the constraint-level foreign keys and unique keys `SqlSource.foreign_keys` needs,
@@ -6,7 +7,9 @@ and a fingerprint of its definition. Discovery compares fingerprints read from t
 reflects only what changed. Each reflected batch is written at once, so a discovery that stops part way resumes
 where it was and a restarted server reads the file instead of reflecting the source again.
 
-Lists returned by `tables` are shared between callers: treat them as read-only. `get` returns a copy.
+An entry is held as the JSON it is saved as and parsed for whoever asks, so the schema is in memory once, in
+its most compact form, however many readers there are. `tables` is a sequence over the entries, not a parsed
+list; each table it yields, like `get`, is the caller's own.
 
 The file also keeps the results of data checks and tests (`ihub_semantic.checks`), keyed by a digest of what each
 one read, since they describe this source's data. Results older than `RESULT_DAYS` are dropped.
@@ -14,6 +17,7 @@ one read, since they describe this source's data. Results older than `RESULT_DAY
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import itertools
@@ -48,29 +52,72 @@ class Entry:
     fingerprint: str
     body: str  # JSON: {"name", "columns", "foreign_keys"}
     extra: str  # JSON: {"constraints": [...], "unique": [[column, ...], ...]}
-    _parsed: dict | None = field(default=None, repr=False)
-    _extra: dict | None = field(default=None, repr=False)
+    _columns: int | None = field(default=None, repr=False)
+    _refs: tuple[str, ...] | None = field(default=None, repr=False)
 
     def parsed(self) -> dict:
-        if self._parsed is None:
-            self._parsed = json.loads(self.body)
-        return self._parsed
+        """The public description, parsed for this caller. Nothing parsed is kept."""
+        return json.loads(self.body)
 
     def parsed_extra(self) -> dict:
-        if self._extra is None:
-            self._extra = json.loads(self.extra)
-        return self._extra
+        return json.loads(self.extra)
+
+    @property
+    def columns(self) -> int:
+        """How many columns it has: a number kept in place of the parsed columns."""
+        if self._columns is None:
+            self._columns = len(self.parsed()["columns"])
+        return self._columns
+
+    @property
+    def refs(self) -> tuple[str, ...]:
+        """Casefolded names of the tables its foreign keys refer to, so a search for the keys of some tables
+        parses only the entries that can hold one."""
+        if self._refs is None:
+            self._refs = tuple(sorted({fk["ref_table"].casefold() for fk in self.parsed_extra()["constraints"]}))
+        return self._refs
 
 
 def key_of(name: str) -> str:
     return name.casefold()
 
 
-class Tables(list):
-    """The tables of one snapshot revision. `tag` names that revision, so what is derived from the tables (search
-    documents, index signatures) is kept under the tag instead of a digest of every table."""
+class Tables(Sequence):
+    """The physical tables of one snapshot revision, sorted by name. Each table is parsed from its saved form
+    when it is read and belongs to the reader, so walking the schema keeps nothing in memory.
 
-    tag: str
+    `tag` names the revision: what is derived from the tables (search documents, index signatures, a name index)
+    is kept under the tag instead of the tables or a digest of them."""
+
+    def __init__(self, entries: Sequence[Entry], tag: str):
+        self._entries, self.tag = tuple(entries), tag
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [entry.parsed() for entry in self._entries[index]]
+        return self._entries[index].parsed()
+
+    def __iter__(self):
+        return (entry.parsed() for entry in self._entries)
+
+    def __eq__(self, other):
+        if isinstance(other, Tables):
+            return [e.body for e in self._entries] == [e.body for e in other._entries]
+        if isinstance(other, (list, tuple)):
+            return len(other) == len(self) and list(self) == list(other)
+        return NotImplemented
+
+    __hash__ = None
+
+    def __repr__(self) -> str:
+        return f"Tables({len(self)} tables, {self.tag})"
+
+    @property
+    def names(self) -> list[str]:
+        return [entry.name for entry in self._entries]
 
 
 _serial = itertools.count(1)
@@ -91,7 +138,7 @@ class Snapshot:
         self._lock = threading.Lock()
         self._write = threading.Lock()  # the connection
         self._db: sqlite3.Connection | None = None
-        self._tables: tuple[int, list[dict]] | None = None
+        self._tables: tuple[int, Tables] | None = None
         self._counts: tuple[int, dict] | None = None
         self._results: dict[str, dict] = {}  # when kept in memory only
         if path is not None and path.exists():
@@ -152,14 +199,13 @@ class Snapshot:
     def entry(self, name: str) -> Entry | None:
         return self.entries.get(key_of(name))
 
-    def tables(self) -> list[dict]:
-        """Physical tables, sorted by name. Shared: do not change them."""
+    def tables(self) -> Tables:
+        """Physical tables, sorted by name, as a sequence that parses a table when it is read."""
         with self._lock:
             if self._tables and self._tables[0] == self.revision:
                 return self._tables[1]
             entries = sorted((e for e in self.entries.values() if e.kind == "table"), key=lambda e: e.name)
-            built = Tables(e.parsed() for e in entries)
-            built.tag = self.tag
+            built = Tables(entries, self.tag)
             self._tables = (self.revision, built)
             return built
 
@@ -183,7 +229,7 @@ class Snapshot:
             entries, revision = list(self.entries.values()), self.revision
         tables = [e for e in entries if e.kind == "table"]
         counted = {"tables": len(tables), "views": len(entries) - len(tables),
-                   "columns": sum(len(e.parsed()["columns"]) for e in tables)}
+                   "columns": sum(e.columns for e in tables)}
         self._counts = (revision, counted)
         return counted
 

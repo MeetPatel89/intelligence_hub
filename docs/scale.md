@@ -188,6 +188,27 @@ connections for a production database, measure there with
 settings and sign-in, or with `tools/scale_source.py measure --kinds source` and a
 DSN.
 
+### The schema in memory
+
+The snapshot is in memory once, as the JSON each object is saved as: 19 MB for
+10,000 tables and 150,000 columns, 1.9 KB a table. `db.source_schema()` returns
+a sequence over it (`schema_store.Tables`) that parses a table when it is read,
+so a page of the technical catalog parses a page, a walk of the whole schema
+takes 53 ms and keeps nothing, and the foreign keys of one table parse only the
+objects that refer to it (1.8 ms; 34 ms for the whole schema). What a path
+needs of the whole schema is derived once per snapshot revision and kept under
+its tag: the search cards and their index, and the technical page's index of
+table and column names (3 MB).
+
+Before this the schema was also held as a parsed list and as parsed keys.
+After a search, a technical page and a key lookup the process held 136 MB for
+the schema and its search documents; it now holds 71 MB: the 19 MB snapshot,
+48 MB of search cards and index, and the name index.
+
+The limit: all of it grows with the schema. A schema ten times the reference
+needs the object bodies read from `source_schema.db` on demand, which holds
+them already, and the search index in a search service.
+
 ## Source data checks
 
 Data checks (`ihub_semantic.checks`: primary key uniqueness, values without a
@@ -417,6 +438,6 @@ the item stands.
 | D-9 | `/api/model` | Returned the whole model, 2.97 MB at the reference catalog. It is now an index without datasets' fields and value mappings' values (0.68 MB); whole elements, diagram cards, search and field certification are separate bounded reads. The index still grows with the number of elements and passes 1 MiB near 750 datasets | `test_scale.py` D-9 model bytes, `test_model_index.py` | enforced |
 | D-10 | Sidebar, Search, Datasets, Objects, relationship and definition forms | Drew every dataset, field or relationship of the model. List pages now draw 50 rows with **Show more** and a filter, the sidebar names 20 datasets and links to the rest, and datasets, fields, value mappings and bindings are chosen from the first 30 matches of a server search. The header search and the Model view's find ask the server. Left as they were: a dataset's own field lists (one element), the query library select on the import page, and **Show all** in the Model view, which draws every card of a domain when asked | `e2e/model-scale.spec.ts` (lists and pickers), `e2e/modeling.spec.ts` (pickers) | enforced |
 | D-11 | `/api/validate`, change set review, the publish refusal | Returned every issue of the model. Each now returns a page of at most 500 issues, 100 unless asked, errors first, with the count at each level. Health and validation also recomputed structural validation, 0.45 s on the 500-dataset catalog, on every page load; it is kept until the model's content or the saved schema changes | `test_scale.py` D-11, `test_checks_api.py` | enforced |
-| D-12 | Schema snapshot | Held whole in memory for search | none yet | backlog |
+| D-12 | Schema snapshot | Held in memory as saved JSON, again as a parsed list for search and the technical page, and as parsed keys: 136 MB at the reference scale with the search documents. The snapshot is now held once, as the JSON, and a table is parsed when it is read; search and the technical page keep what they derive under the snapshot's revision (71 MB in all). Memory still grows with the schema, 1.9 KB a table | `test_scale.py` D-12 | enforced |
 | D-13 | `technical.profile`, `technical.key_check`, `technical.sample_values` | Read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they timed out instead of answering. Now each reads the first `CATALOG_CHECK_MAX_ROWS` rows and reports `truncated` | `test_scale.py` D-13, `test_checks.py` | enforced |
 | D-14 | Knowledge Studio inference | Candidate contracts go into the prompt as whole definitions, so a 400-field dataset among them is sent with every field | none yet | backlog |

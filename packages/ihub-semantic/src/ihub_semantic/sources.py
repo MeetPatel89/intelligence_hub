@@ -301,10 +301,11 @@ class SqlSource:
         saved snapshot is reflected before returning. Reads metadata only: no rows are counted. Blocks for as long
         as reading takes, so requests use `snapshot` instead. Returns a copy the caller may change."""
         self.refresh()
-        return copy.deepcopy(list(self._discovery().snapshot.tables()))
+        return list(self._discovery().snapshot.tables())
 
-    def snapshot(self, wait_s: float = 2.0) -> list[dict]:
-        """The source schema's physical tables as saved, for request paths. Shared: do not change the result.
+    def snapshot(self, wait_s: float = 2.0) -> schema_store.Tables:
+        """The source schema's physical tables as saved, for request paths: a sequence that parses a table when it
+        is read (`schema_store.Tables`), so reading a page of it costs a page and walking it keeps nothing.
 
         Never reflects the whole schema in the caller's thread. When the saved snapshot may be stale it checks the
         fingerprints (one statement) and starts a background discovery for what changed; it waits up to `wait_s`
@@ -384,6 +385,8 @@ class SqlSource:
         for entry in self._discovery().snapshot.all():
             if entry.kind != "table":
                 continue
+            if wanted is not None and entry.name.casefold() not in wanted and wanted.isdisjoint(entry.refs):
+                continue  # no key of this table starts or ends at a wanted one: its keys are not parsed
             extra = entry.parsed_extra()
             unique = [frozenset(k) for k in extra["unique"]]
             for fk in extra["constraints"]:

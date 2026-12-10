@@ -95,7 +95,8 @@ def source_scalar(sql, params=()):
 
 
 def source_schema(wait_s: float = 2.0):
-    """The source schema's physical tables as last read (`SqlSource.snapshot`). Shared: do not change the result.
+    """The source schema's physical tables as last read (`SqlSource.snapshot`): a sequence that parses a table
+    when it is read, with the snapshot revision as its `tag`.
 
     Raises `SourceNotReady` while the first discovery is still running."""
     return active_source().snapshot(wait_s)
