@@ -34,7 +34,9 @@ test("Verify keeps each question and answer, and refines an answer where it stan
       question: "second", error: "Close to an approved question", routing: null,
       suggestions: [{ name: "approved", question: "An approved wording", label: "Approved", why: "Shares 2 terms", inputs: [] }],
     } });
-    await route.fulfill({ json: answer(body.question, [[asked.length]]) });
+    // The server says what it showed the planner of the conversation; the third answer is a follow-up.
+    await route.fulfill({ json: answer(body.question, [[asked.length]], body.question === "third"
+      ? { conversation: { sent: 2, shortened: 0, omitted: 0, tokens: 40, used: true, stored: true } } : {}) });
   });
   const { bar, box, turns, results } = await openVerify(page);
   await expect(page.getByRole("heading", { name: "Ask a business question" })).toBeVisible();
@@ -54,15 +56,19 @@ test("Verify keeps each question and answer, and refines an answer where it stan
   await box.press("Enter");
   await expect(results).toHaveCount(2);
   await expect(turns).toHaveCount(3);
-  // Each question is asked on its own: no earlier turn is sent along.
+  // The server keeps the conversation: each question goes alone, with the conversation's id and its own turn id.
   expect(asked.map(body => body.question)).toEqual(["first", "second", "third"]);
-  expect(asked.every(body => !("messages" in body))).toBe(true);
+  expect(asked.every(body => !("messages" in body) && !("history" in body))).toBe(true);
+  expect(new Set(asked.map(body => body.session)).size).toBe(1);
+  expect(asked.map(body => body.turn)).toEqual(["1", "2", "3"]);
+  await expect(turns.nth(2)).toContainText("Follow-up: planned from this question and 2 earlier turns of the conversation.");
 
   // Declining the suggestions answers the second question in its own turn.
   await turns.nth(1).getByRole("button", { name: "None of these, answer from the catalog" }).click();
   await expect(turns.nth(1).getByRole("heading", { name: /^Result:/ })).toBeVisible();
   await expect(turns).toHaveCount(3);
-  expect(asked.at(-1)).toMatchObject({ question: "second", route: "catalog" });
+  // A refinement asks the same turn again, so the server replaces it and reads only the turns before it.
+  expect(asked.at(-1)).toMatchObject({ question: "second", route: "catalog", turn: "2" });
 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -70,6 +76,19 @@ test("Verify keeps each question and answer, and refines an answer where it stan
     expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   }
   await page.setViewportSize({ width: 1440, height: 960 });
+
+  // A test asks one question alone: a follow-up cannot be saved, and a saved answer names its turn for the server to check.
+  const saved: any[] = [];
+  await page.route("**/api/examples", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    saved.push(route.request().postDataJSON());
+    await route.fulfill({ status: 400, json: { detail: "Not saved in this check" } });
+  });
+  const save = { name: "Looks right — save as a test" };
+  await expect(turns.nth(2).getByRole("button", save)).toBeDisabled();
+  await turns.nth(0).getByRole("button", save).click();
+  await expect.poll(() => saved.length).toBe(1);
+  expect(saved[0]).toMatchObject({ question: "first", session: asked[0].session, turn: "1" });
 
   await page.getByRole("button", { name: "New conversation" }).click();
   await expect(turns).toHaveCount(0);
@@ -134,8 +153,11 @@ test("the assistant shows a failed run in the conversation and retries the same 
   await expect(log.getByRole("link", { name: "datasets" })).toHaveAttribute("href", "#/datasets");
   await expect(log.locator("pre")).toHaveText("SELECT * FROM licenses");
   await expect(failure).toHaveCount(0);
+  // The server keeps the conversation: the new message goes alone with its turn id, and Retry sends the same turn.
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
+  expect(sent[0].messages).toEqual([{ role: "user", content: "What should I check?\n" }]);
+  expect(sent[0]).toMatchObject({ turn: "1", session: expect.any(String) });
 
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });

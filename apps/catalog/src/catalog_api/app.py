@@ -11,11 +11,12 @@ from typing import Literal
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt, model_validator
 from sqlalchemy.exc import DBAPIError
 
 from ihub_semantic import (
-    accounting, ai, assistant, files, refs, removal, rename, runlog, seed, store, technical, tracing, usage_ledger,
+    accounting, ai, assistant, conversation, files, progress, refs, removal, rename, runlog, seed, store, technical,
+    tracing, usage_ledger,
 )
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config
@@ -49,7 +50,7 @@ async def lifespan(app: FastAPI):
         # them, and requests read the saved schema or say it is still being read.
         async with discovery.background_discovery():
             with background_index(services) as services:
-                async with housekeeping(services.run_retention_days):
+                async with housekeeping(services.run_retention_days, services.conversation_retention_days):
                     yield {"services": services}
 
 
@@ -162,6 +163,10 @@ def status(request: Request):
               "index": index,
               "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days,
                                 "result_rows": services.run_result_rows},
+              # How many earlier turns each agent is shown whole with a follow-up (0: it keeps no conversation).
+              "conversations": {"assistant": conversation.policy("assistant").turns,
+                                "answering": conversation.policy("answering").turns,
+                                "retention_days": services.conversation_retention_days},
               "profile": config.PROFILE, "connection": config.CONNECTION,
               "source": source.vendor, "dialect": source.dialect, "schema": source.schema,
               "discovery": source.discovery_status()}
@@ -1100,6 +1105,16 @@ def apply_finding_option(body: ApplyIn, user=Depends(editor)):
 # ---------------------------------------------------------------- runtime: ask, verify, examples
 
 SESSION = r"^[A-Za-z0-9_.:-]+$"
+TURN = Field(default=None, max_length=64, pattern=SESSION,
+             description="The page's id for this question and its answer within `session`. With it the server "
+                         "keeps the conversation and reads the question with its earlier turns; asking again "
+                         "with the same id replaces that turn and reads only the turns before it.")
+
+
+def _turn_needs_session(body):
+    if body.turn and not body.session:
+        raise ValueError("turn names a turn of a conversation: send session with it")
+    return body
 
 
 class AskIn(BaseModel):
@@ -1120,6 +1135,11 @@ class AskIn(BaseModel):
     trace: bool = Field(default=False, description="Return a developer trace (developers and reviewers).")
     session: str | None = Field(default=None, max_length=64, pattern=SESSION,
                                 description="The conversation this question belongs to, for the run record.")
+    turn: str | None = TURN
+
+    @model_validator(mode="after")
+    def turn_of_a_session(self):
+        return _turn_needs_session(self)
 
 
 @app.post("/api/ask")
@@ -1129,7 +1149,12 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
     timed steps, what retrieval ranked, what the planner model saw and the usage of this answer. Every answer
     is recorded as a run (see `ihub_semantic.runlog`) and carries its `run_id`; the record is read through
     /api/runs by developers and reviewers. With `Accept: text/event-stream` the answer's stages stream by
-    name as they run (see streaming)."""
+    name as they run (see streaming).
+
+    With `session` and `turn` the question is one turn of a conversation kept on the server
+    (`ihub_semantic.conversation`): the planner is shown the earlier turns' questions, plans and outcomes within
+    the ANSWERING_HISTORY_* limits, and the answer's `conversation` says how many it was shown, whether the plan
+    depended on them and whether this turn was stored. Without `turn` the question is answered on its own."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     model = store.get_model(body.cs_id)
@@ -1142,19 +1167,38 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
              "parameters": body.parameters, "dimension": body.dimension, "overrides": body.overrides,
              "verified_query": body.verified_query, "route": body.route}
 
+    if body.turn:
+        given["turn"] = body.turn
+    domain = body.domain or model.default_domain()
+
     def answer():
         with accounting.run("planner", author=user["name"], domain=body.domain) as meter, \
-                runlog.record("answering", meter, user=user, domain=body.domain or model.default_domain(),
+                runlog.record("answering", meter, user=user, domain=domain,
                               cs_id=body.cs_id, session=body.session, input=given) as run:
+            # A follow-up continues what was asked of the same domain: another domain's plans name other datasets.
+            thread = conversation.open("answering", body.session, body.turn, user, question=body.question,
+                                       domain=domain, run_id=run.id, same_domain=True)
             if body.query is not None:
                 result = ask_query(body.query, model, body.question, overrides=body.overrides, drafts=drafts)
+                if thread is not None and result.get("query"):
+                    thread.plan = conversation.compact_plan(result["query"])
             else:
                 result = ask(body.question, model, body.domain, prefer_llm=chosen != "rules",
                              overrides=body.overrides, parameters=body.parameters, dimension=body.dimension,
-                             verified_query=body.verified_query, route=body.route, drafts=drafts)
+                             verified_query=body.verified_query, route=body.route, drafts=drafts, history=thread)
+            facts = {}
+            if thread is not None:
+                shown = {"sent": 0, "shortened": 0, "omitted": 0, "tokens": 0, "used": False} | (result.get("conversation") or {})
+                # A person who stopped the answer never saw it: the turn stays as their page still shows it.
+                if not progress.cancelled():
+                    # A typed query was planned by nobody here: what the turn's own plan depended on stands.
+                    thread.complete("unanswered" if result.get("error") else "ok", answer=result.get("error"),
+                                    outcome=conversation.outcome_of(result), row_count=result.get("row_count"),
+                                    continued=None if body.query is not None else bool(shown["used"]))
+                result["conversation"] = facts["conversation"] = shown | {"stored": thread.stored}
             # An answer that is an error, a request for inputs or a list of suggestions answered nothing yet.
             run.finish("unanswered" if result.get("error") else "ok",
-                       runlog.answer_summary(result, ai.current().run_result_rows))
+                       runlog.answer_summary(result, ai.current().run_result_rows), **facts)
             result["run_id"] = run.id
             if body.trace and developer:
                 result["trace"] = tracing.export(run.trace, meter.summary())
@@ -1191,10 +1235,27 @@ class ExampleIn(BaseModel):
     question: str
     note: str = ""
     domain: str | None = None
+    session: str | None = Field(default=None, max_length=64, pattern=SESSION,
+                                description="The Verify conversation the question was asked in.")
+    turn: str | None = Field(default=None, max_length=64, pattern=SESSION,
+                             description="The question's turn within `session`, as sent to /api/ask.")
+
+    @model_validator(mode="after")
+    def turn_of_a_session(self):
+        return _turn_needs_session(self)
 
 
 @app.post("/api/examples")
 def save_example(body: ExampleIn, user=Depends(editor)):
+    """Propose a test from a question: its expectations are what the question, asked on its own, answers now.
+
+    `session` and `turn` name the Verify answer being saved. One whose plan depended on the earlier turns of
+    its conversation is refused: the question would be planned as something else here and whenever the test
+    runs. A request without them cannot be checked."""
+    asked = conversation.stored_turn("answering", body.session, body.turn, user)
+    if asked and asked.continued and asked.question.strip() == body.question.strip():
+        raise ValueError("This answer continued earlier turns of its conversation, so its question does not stand "
+                         "on its own. Ask it in full to save it as a test.")
     ex = example_from_answer(body.question, store.get_model(body.cs_id), "verify_playground", body.note, body.domain)
     ex_id = ex["name"]
     cs_id = body.cs_id or store.create_change_set(f"Test: {body.question[:40]}", user["name"])["id"]
@@ -1270,15 +1331,28 @@ class ChatIn(BaseModel):
     workbench: WorkbenchIn | None = None
     session: str | None = Field(default=None, max_length=64, pattern=SESSION,
                                 description="The conversation this turn belongs to, for the run record.")
+    turn: str | None = TURN
+
+    @model_validator(mode="after")
+    def turn_of_a_session(self):
+        _turn_needs_session(self)
+        if self.turn and not (len(self.messages) == 1 and self.messages[0].get("role") == "user"
+                              and isinstance(self.messages[0].get("content"), str)):
+            raise ValueError("With turn the server keeps the conversation: send the new user message alone")
+        return self
 
 
 @app.post("/api/assistant")
 def chat(body: ChatIn, request: Request, user=Depends(editor)):
     """One assistant turn. With `Accept: text/event-stream` its steps and notes stream as it works, and
-    closing the stream stops the turn at its next step (see streaming). The turn is recorded as a run."""
+    closing the stream stops the turn at its next step (see streaming). The turn is recorded as a run.
+
+    With `session` and `turn` the conversation is kept on the server: `messages` holds the new user message
+    alone and the assistant reads it with the stored earlier turns, within the ASSISTANT_HISTORY_* limits.
+    Without `turn`, `messages` is the whole conversation and nothing is stored."""
     workbench = body.workbench.model_dump(exclude_none=True) if body.workbench else None
     return streaming.respond(request, lambda: assistant.chat(body.messages, body.selection, body.cs_id, user,
-                                                             body.mode, workbench, body.session))
+                                                             body.mode, workbench, body.session, turn=body.turn))
 
 
 @app.post("/api/assistant/context")

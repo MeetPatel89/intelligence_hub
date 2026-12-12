@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 from ihub_core import ModelProfile, TokenPrices
-from ihub_semantic.budgets import RunBudget
+from ihub_semantic.budgets import HistoryBudget, RunBudget
 
 
 def load_profiles(path: str | None) -> dict[str, ModelProfile]:
@@ -50,6 +50,11 @@ class Settings:
     run_retention_days: int | None = None
     # How many rows of an answer its run keeps (None: every row the answer returned).
     run_result_rows: int | None = None
+    # How much of a conversation each agent is shown again with a follow-up, and for how many days a
+    # conversation nobody adds to is kept (None: for good).
+    assistant_history: HistoryBudget = field(default_factory=lambda: HistoryBudget(*HistoryBudget.DEFAULTS["ASSISTANT"]))
+    answering_history: HistoryBudget = field(default_factory=lambda: HistoryBudget(*HistoryBudget.DEFAULTS["ANSWERING"]))
+    conversation_retention_days: int | None = 30
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
@@ -87,6 +92,15 @@ class Settings:
         kept = env.get("IHUB_RUN_RESULT_ROWS", "").strip()
         if kept and not (kept.isascii() and kept.isdigit()):
             raise ValueError("IHUB_RUN_RESULT_ROWS must be a whole number of rows, or blank to keep them all")
+        kept_days = env.get("IHUB_CONVERSATION_RETENTION_DAYS", "").strip()
+        if kept_days.lower() == "never":
+            conversation_days = None
+        elif not kept_days:
+            conversation_days = 30
+        elif kept_days.isascii() and kept_days.isdigit() and int(kept_days) > 0:
+            conversation_days = int(kept_days)
+        else:
+            raise ValueError("IHUB_CONVERSATION_RETENTION_DAYS must be a positive whole number of days, or NEVER")
         profiles = load_profiles(env.get("IHUB_MODEL_PROFILES_FILE"))
         budget = RunBudget.from_env(env)
         for name in (chat, embed):
@@ -96,4 +110,7 @@ class Settings:
                    int(env.get("IHUB_MAX_CONCURRENCY", "8")), float(env.get("IHUB_HTTP_TIMEOUT", "90")),
                    env.get("IHUB_HTTP_PROXY"), env.get("IHUB_CA_BUNDLE"), profiles, budget,
                    run_content=capture not in ("false", "0", "no", "off"), run_retention_days=days,
-                   run_result_rows=int(kept) if kept else None)
+                   run_result_rows=int(kept) if kept else None,
+                   assistant_history=HistoryBudget.from_env("ASSISTANT", env),
+                   answering_history=HistoryBudget.from_env("ANSWERING", env),
+                   conversation_retention_days=conversation_days)

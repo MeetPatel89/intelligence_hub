@@ -116,7 +116,8 @@ Follow a query from SQL evidence to two reviewable proposals in
    peak size, the current input estimate, and provider-reported token totals.
    The OpenAI Responses codec sends this history as ordered input items with
    `store: false`. It uses function `call_id` values to connect calls and
-   results. The UI supplies text history when starting another HTTP request.
+   results. Another HTTP request reads the earlier turns as text from the
+   conversation store (`conversation.py`), within the `ASSISTANT_HISTORY_*` limits.
    The panel asks for `text/event-stream`, so `catalog_api.streaming` runs the
    turn in its own thread under `progress.listen` and sends each step, note and
    reasoning summary as it happens, then the result. Closing the stream (the
@@ -157,7 +158,11 @@ Follow a query from SQL evidence to two reviewable proposals in
    assistant turn and every query Knowledge Studio interprets or validates as
    a run, which developers and reviewers read under **Agent runs**. Verify / ask streams the same steps by name
    while the answer runs, for every role. The page keeps each question and
-   answer on screen as a conversation, but sends every question on its own.
+   answer on screen as a conversation and sends each question alone with the
+   conversation's `session` and its own `turn`. `conversation.open` stores the
+   turn and reads the ones before it, and `planner.plan_llm` shows them to the
+   model within the `ANSWERING_HISTORY_*` limits, so a follow-up continues the
+   earlier plan. See [Conversations](../apps/catalog/README.md#conversations).
 
 ### Follow a Knowledge Studio edit
 
@@ -178,7 +183,8 @@ query, finding and options the assistant is permitted to act on.
 
 The app shell keeps one assistant panel mounted across catalog and Studio
 navigation. Closing it releases the workspace and preserves the conversation
-in memory. Reloads and persona changes start a new conversation.
+on screen. Reloads and persona changes start a new conversation. The server
+keeps each conversation's turns, and the panel sends only the new message.
 Verify / ask and the panel share the conversation components in
 `apps/catalog/ui/src/chat`.
 The panel calls the assistant only when the user sends a message or chooses
@@ -204,6 +210,8 @@ launched outside a checkout default to the current working directory.
 The authoring database is `catalog.db` under the selected profile's data
 directory. Recorded agent runs are in `runs.db` beside it, apart from the
 catalog so that prompts and tool results stay out of the authoring database.
+Conversations are in `conversations.db`, kept for
+`IHUB_CONVERSATION_RETENTION_DAYS` after their last turn.
 `IHUB_CAPTURE_CONTENT` and `IHUB_RUN_RETENTION_DAYS` decide what a run keeps
 and for how long, and `IHUB_RUN_RESULT_ROWS` how many rows of an answer. [Agent runs](../apps/catalog/README.md#agent-runs)
 The source schema as discovery last read it is in `source_schema.db` beside
@@ -572,6 +580,14 @@ tokenizer is closest.
 | `ASSISTANT_MAX_CONTEXT_REFRESHES`, `ASSISTANT_MAX_CONTEXT_RETRIES` | 2, 2 | Fresh exchanges and retries after a provider context rejection. Provider context retries are capped at two. |
 | `ASSISTANT_MAX_RUN_SECONDS` | Unset | Wall-clock limit shared with provider slot waits, timeouts and retries. |
 | `ASSISTANT_MAX_REQUEST_BYTES`, `ASSISTANT_MAX_TOOL_RESULT_BYTES` | 4,194,304 and 6,000 | Encoded HTTP request body limit and byte limit for an individual recorded tool result. |
+| `ASSISTANT_HISTORY_TURNS`, `ANSWERING_HISTORY_TURNS` | 3 and 5 | Latest turns of a conversation shown whole with a follow-up. 0 keeps and shows no history for that agent. |
+| `ASSISTANT_HISTORY_TURN_TOKENS`, `ANSWERING_HISTORY_TURN_TOKENS` | 1,500 and 400 | Most one earlier turn counts for when shown again. |
+| `ASSISTANT_HISTORY_TOKENS`, `ANSWERING_HISTORY_TOKENS` | 6,000 and 2,000 | Most the whole shown conversation counts for. |
+| `IHUB_CONVERSATION_RETENTION_DAYS` | 30 | Days a conversation is kept after its last turn, or `NEVER`. |
+
+The `ASSISTANT_*` run limits above also apply to the planner's calls. The
+history limits are per agent and only shorten what is shown:
+see [Conversations](../apps/catalog/README.md#conversations).
 
 Ledger costs are rounded to whole micro-USD per call. The run cost cap accumulates unrounded charges,
 including small embedding calls. A cost cap requires prices for every selected model,

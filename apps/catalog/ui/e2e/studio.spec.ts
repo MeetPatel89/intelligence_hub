@@ -262,7 +262,7 @@ test("edit a terminated-license finding, visit its field and return to the same 
 });
 
 test("carry a Studio assistant conversation from the business question into SQL and object editing", async ({ page }) => {
-  const turns: { messages: {role: string; content: string}[]; workbench?: {sql: string; question: string; dialect: string}; selection?: {kind: string; id: string} }[] = [];
+  const turns: { messages: {role: string; content: string}[]; session?: string; turn?: string; workbench?: {sql: string; question: string; dialect: string}; selection?: {kind: string; id: string} }[] = [];
   await page.route("**/api/assistant", async route => {
     turns.push(route.request().postDataJSON());
     await route.fulfill({ json: {
@@ -294,9 +294,10 @@ test("carry a Studio assistant conversation from the business question into SQL 
   await expect(thread).toContainText("Assistant reply 1");
   await send("Does this count repeated identifiers?", 2);
   expect(turns[1].workbench).toMatchObject({ sql, question, dialect: "tsql" });
-  expect(turns[1].messages.map(message => message.content)).toEqual([
-    "How should I define terminated license counts?", "Assistant reply 1", "Does this count repeated identifiers?",
-  ]);
+  // The server keeps the conversation: the panel sends the new message alone, as the next turn of the same session.
+  expect(turns[1].messages.map(message => message.content)).toEqual(["Does this count repeated identifiers?"]);
+  expect([turns[0].turn, turns[1].turn]).toEqual(["1", "2"]);
+  expect(turns[1].session).toBe(turns[0].session);
 
   await page.getByRole("button", { name: "Analyze queries", exact: true }).click();
   await expect(page.getByText("1 of 1 queries analyzed")).toBeVisible();
@@ -321,7 +322,9 @@ test("carry a Studio assistant conversation from the business question into SQL 
   await send("What should I check before saving this metric?", 4);
   expect(turns[3].workbench?.sql).toBe(sql);
   expect(turns[3].selection?.kind).toBe("metric");
-  expect(turns[3].messages).toHaveLength(7);
+  // Still the same conversation after moving from the question to SQL to a metric: its fourth turn.
+  expect(turns[3].messages).toHaveLength(1);
+  expect(turns[3]).toMatchObject({ session: turns[0].session, turn: "4" });
   await page.setViewportSize({ width: 390, height: 844 });
   await composer.press("Escape");
   await expect(toggle).toBeFocused();

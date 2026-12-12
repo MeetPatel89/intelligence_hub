@@ -59,6 +59,7 @@ CHECKS = {
     "D-11 validation issues": None,
     "D-12 snapshot memory": None,
     "D-14 studio contracts": None,
+    "D-15 conversation history": None,
 }
 
 
@@ -492,6 +493,48 @@ def main():
                             for k in [asked["name"], *wide["primary_key"]])
                     and len(tight) <= 6000 and "more fields omitted)" in tight
                     and all(line.startswith(starts) for line in tight.split("\n"))), detail
+
+        @check("D-15 conversation history", limit=None)
+        def _():
+            # A follow-up in a conversation at its longest, whose plans read the widest dataset: the store is read
+            # for a fixed number of turns, what is shown stays within the history budget with no plan cut part way,
+            # and the request is still one the model planner takes.
+            from ihub_semantic import accounting, conversation, conversation_store, planner
+            kept = conversation_store.current()
+            wide = max(model.datasets(), key=lambda d: len(d["fields"]))
+            plan = {"type": "rows", "dataset": wide["name"], "columns": [f["name"] for f in wide["fields"]]}
+            for n in range(conversation_store.TURNS_KEPT + 20):
+                place = kept.begin("j.doe", "answering", "scale", str(n), question=f"Everything about {wide['label']} {n}",
+                                   domain=wide["domain"])
+                kept.finish("j.doe", "answering", "scale", str(n), place.attempt, status="ok", plan=plan, outcome="ok", row_count=n)
+            budget = conversation.policy("answering")
+            reads = []
+            earlier = kept.earlier
+            kept.earlier = lambda *a, **k: reads.append(k["limit"]) or earlier(*a, **k)
+            try:
+                thread = conversation.open("answering", "scale", "next", {"name": "j.doe"}, question="now only the first ten",
+                                           domain=wide["domain"], same_domain=True)
+            finally:
+                del kept.earlier
+            fake = FakeChatModel([ChatResponse(Message.from_text("assistant", json.dumps({"type": "rows", "dataset": wide["name"]})))])
+            with ai.use(ai.Services(chat=fake)), accounting.run("planner") as account:
+                planned = planner.plan_question("now only the first ten", model, wide["domain"], prefer_llm=True, history=thread)
+                capacity = account.limits.capacity(account.profile, tools=False)
+                sent = account.estimate(fake.requests[0]).tokens
+            asked = fake.requests[0].messages[-1].text
+            block = asked[asked.index("Conversation so far"):asked.index("Question: now only")]
+            plans = [line.removeprefix("Plan: ") for line in block.split("\n") if line.startswith("Plan: ")]
+            shown = planned["conversation"]
+            detail = {"stored": thread.total, "read": reads, "shown": shown, "block_chars": len(block), "whole_plans": len(plans),
+                      "request_tokens": sent, "capacity": capacity, "wide_fields": len(wide["fields"])}
+            return (reads == [budget.turns + conversation.EXCERPTS] and len(thread.earlier) == reads[0]
+                    # The conversation keeps its latest turns, the one being asked among them.
+                    and thread.total == conversation_store.TURNS_KEPT - 1 and planned["planner"] == "llm"
+                    and 0 < shown["sent"] <= reads[0] and shown["tokens"] <= budget.tokens
+                    and shown["omitted"] == thread.total - shown["sent"] and "earlier turns are not shown" in block
+                    and all(json.loads(text)["dataset"] == wide["name"] for text in plans)
+                    and (plans or f"Plan (in brief): rows of {wide['name']}" in block)
+                    and planned["llm"]["datasets"][0] == wide["name"] and sent <= capacity), detail
 
         @check("D-7 catalog indexes", limit=None)
         def _():

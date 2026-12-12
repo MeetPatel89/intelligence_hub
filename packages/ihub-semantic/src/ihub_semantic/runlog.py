@@ -42,7 +42,7 @@ INLINE = frozenset({
     "tier", "trigger", "role", "ref", "id", "call_id", "tool_call_id", "model", "purpose", "title", "label",
     "domain", "change_set", "decision", "datasets", "type", "element", "target", "route", "verified_query",
     "columns", "names", "proposals", "questions", "suggestions", "inputs", "prompt_digest", "use", "finish_reason",
-    "response_id", "served_model", "dimension_id", "task", "artifact",
+    "response_id", "served_model", "dimension_id", "task", "artifact", "carried", "turn",
 })
 # Kept whole as one body: their structure belongs to whoever wrote them.
 BODIES = frozenset({"arguments", "result", "params", "parameters", "overrides", "query", "specs", "rows",

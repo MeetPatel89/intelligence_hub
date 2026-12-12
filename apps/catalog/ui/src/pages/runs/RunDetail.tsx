@@ -177,6 +177,10 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         ["Mode", input.mode && (facts.mode && facts.mode !== input.mode ? `${words(input.mode)}, run as ${words(facts.mode)}` : words(input.mode))],
         ["Selection", selection && <span className="mono">{selection}</span>],
         ["Earlier messages", input.history?.length > 1 && number(input.history.length - 1)],
+        ["Conversation turn", has(input.turn) && <span className="mono">{input.turn}</span>],
+        ["Earlier turns shown", facts.conversation && (facts.conversation.sent
+          ? `${number(facts.conversation.sent)}${facts.conversation.shortened ? `, ${number(facts.conversation.shortened)} shortened` : ""}${facts.conversation.omitted ? `, ${number(facts.conversation.omitted)} left out` : ""}${facts.conversation.used ? " · the plan depends on them" : ""}`
+          : "None")],
         ["Planner asked for", input.planner && words(input.planner)],
         ["Catalog", input.target && (input.target === "draft" ? `Draft in ${run.change_set_id}` : "Published")],
         ["Route", input.route && input.route !== "auto" && "Skipped verified queries"],
@@ -331,6 +335,10 @@ function Usage({ meta }: { meta: RunMeta }) {
         ["Estimator", window.estimator], ["Restarts", window.continuation_restarts > 0 && number(window.continuation_restarts)],
         ["Retries after the provider refused the length", window.context_retries > 0 && number(window.context_retries)],
         ["Older conversation", window.history_summarized && "Sent as excerpts"],
+        ["Earlier turns", window.history && (window.history.turns + window.history.excerpts + window.history.omitted > 0) &&
+          [`${number(window.history.turns)} shown`, window.history.shortened > 0 && `${number(window.history.shortened)} of them shortened`,
+            window.history.excerpts > 0 && `${number(window.history.excerpts)} as excerpts`,
+            window.history.omitted > 0 && `${number(window.history.omitted)} left out`].filter(Boolean).join(", ")],
         ["Left out", window.omitted?.length > 0 && window.omitted.join(" · ")],
       ]} />
       {window.compactions?.length > 0 && <div className="run-table"><DataTable dense aria-label="Context reductions">

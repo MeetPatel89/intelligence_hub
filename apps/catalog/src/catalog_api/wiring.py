@@ -39,7 +39,10 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
         with ai.use(ai.Services(chat, embedder, store, telemetry, namespace, settings.budget, settings.profiles,
                                 run_content=settings.run_content,
                                 run_retention_days=settings.run_retention_days,
-                                run_result_rows=settings.run_result_rows)) as services:
+                                run_result_rows=settings.run_result_rows,
+                                assistant_history=settings.assistant_history,
+                                answering_history=settings.answering_history,
+                                conversation_retention_days=settings.conversation_retention_days)) as services:
             yield services
 
 

@@ -62,7 +62,8 @@ function dependents(model: any, sel: any): string[] {
   return out;
 }
 
-type Msg = { role: "user" | "assistant"; content: string; result?: any; activity?: ActivityRun | null };
+/** `turn` is a user message's id within the conversation: the server keeps the reply under it, and Retry sends it again. */
+type Msg = { role: "user" | "assistant"; content: string; turn?: string; result?: any; activity?: ActivityRun | null };
 
 function Assistant({ hidden }: { hidden: boolean }) {
   const { selection, csId, setCsId, model, toast, refreshAll, status, user, domain, route,
@@ -72,8 +73,9 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const [busy, setBusy] = useState(false);
   const activity = useActivity();
   const stopper = useRef<AbortController | null>(null);
-  // Names this conversation in the run record: the same on Retry, new with New conversation.
+  // Names this conversation on the server and in the run record: the same on Retry, new with New conversation.
   const conversation = useRef(conversationId());
+  const nextTurn = useRef(1);
   // A run that failed, with the conversation it was sent, so it can be retried.
   const [failure, setFailure] = useState<{ message: string; history: Msg[] } | null>(null);
   const [sent, setSent] = useState(0);
@@ -97,6 +99,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
 
   const canSend = !busy && !wrongDraft && user.role !== "viewer";
   // Only the composer, the suggestion chips and Retry call ask: nothing reaches the assistant unless the user sends it.
+  // The server keeps the conversation, so only the new message is sent, with the conversation's id and its turn id.
   const ask = async (next: Msg[]) => {
     setMessages(next);
     setFailure(null);
@@ -107,11 +110,11 @@ function Assistant({ hidden }: { hidden: boolean }) {
     activity.start();
     try {
       const res = await api.stream("/api/assistant", {
-        messages: next.map((m) => ({ role: m.role, content: m.content })),
+        messages: next.slice(-1).map((m) => ({ role: m.role, content: m.content })),
         selection: { ...targetSelection, domain: targetDomain },
         ...(query && { workbench: query }),
         cs_id: csId,
-        session: conversation.current,
+        session: conversation.current, turn: next[next.length - 1].turn,
       }, { onEvent: activity.onEvent, signal: stop.signal });
       if (!mounted.current) return;
       if (res.change_set_id && res.change_set_id !== csId) setCsId(res.change_set_id, csId);
@@ -137,7 +140,7 @@ function Assistant({ hidden }: { hidden: boolean }) {
   const send = (text: string, fromComposer = false) => {
     if (!text.trim() || !canSend) return;
     if (fromComposer) setInput("");
-    ask([...messages, { role: "user", content: text }]);
+    ask([...messages, { role: "user", content: text, turn: String(nextTurn.current++) }]);
   };
 
   const chips = query ? ["Explain this query", "What should I model next?"]

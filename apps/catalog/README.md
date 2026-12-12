@@ -451,7 +451,9 @@ including before entering SQL. The same conversation follows navigation and
 stays in the current tab while you close or reopen the panel. The panel shows
 the active query, object and change set when available. A reload, a persona
 change or **New conversation** starts a fresh conversation. A run that fails
-shows in the thread with **Retry**, which sends the same messages again.
+shows in the thread with **Retry**, which sends the same message again as the
+same turn. The server keeps the conversation: see
+[Conversations](#conversations).
 
 `POST /api/assistant` and its context preview accept, for example,
 `"workbench": {"sql": "SELECT COUNT(*) FROM permits", "dialect": "tsql", "question": "How many permits?"}`.
@@ -553,7 +555,8 @@ output items, including reasoning, message phases and function calls. Tool
 results use the response's `call_id`. Output usage informs their retained-token estimate.
 Enabling `IHUB_CAPTURE_CONTENT=true` includes these items in captured telemetry.
 Recorded agent runs never store them. A run keeps only their size.
-The UI supplies text history on later HTTP requests. Each request assembles
+Later HTTP requests read the earlier turns as text from the server's
+[conversation store](#conversations). Each request assembles
 fresh catalog context and preserves complete output through its own tool loop.
 With `OPENAI_REASONING_SUMMARY` set, requests add `reasoning.summary` and the
 codec reads the summaries into `Message.reasoning` for display.
@@ -656,6 +659,74 @@ prompt or response text and `catalog migrate` does not carry runs. Resetting
 the catalog clears them. Recording a run cannot fail it: a record that cannot
 be written is logged and dropped.
 
+### Conversations
+
+Verify / ask and the modeling assistant keep each conversation on the server,
+so a follow-up is read with what came before it. A request names its
+conversation with `session` and its question-and-answer unit with `turn`, both
+chosen by the page. The server stores the turn and reads the question with the
+turns asked before it. Asking with the same `turn` again (Retry, or a
+refinement on Verify / ask) replaces that turn and reads only the turns before
+it. A request without `turn` works as before: `/api/ask` answers the question
+on its own, and `/api/assistant` takes the whole conversation in `messages` and
+stores nothing.
+
+What a turn keeps, and what a follow-up is shown of it:
+
+| Agent | A turn keeps | Never kept |
+| --- | --- | --- |
+| Answering (`/api/ask`) | The question, the typed query planned for it before any override, and its outcome: the row count, or that it failed, was declined or asked for a choice or inputs | Result rows, SQL, the override |
+| Assistant (`/api/assistant`) | The message and the reply, including the reply of a turn that stopped at a limit or at the person's request. A turn that raised is kept as a question with no reply | Tool calls, tool results and provider reasoning |
+
+A conversation is what the model is shown again, not the record of what an
+agent did. That record is the turn's [run](#agent-runs), which keeps every step
+of every turn: each tool call with its arguments and result, each model call
+and the context it was given, including the steps of a turn that was stopped.
+A stored turn names its run (`run_id`), so a conversation's turns lead to their
+full traces. A follow-up is not shown the earlier turns' tool calls.
+
+Three settings for each agent limit how much of a conversation is shown to the
+model again. They limit size only: a long conversation is shortened, never
+refused.
+
+| Setting | Assistant | Answering | Meaning |
+| --- | ---: | ---: | --- |
+| `ASSISTANT_HISTORY_TURNS`, `ANSWERING_HISTORY_TURNS` | 3 | 5 | The latest turns shown whole. Up to six turns before them are shown as short excerpts and the rest are left out. 0 turns history off for that agent: nothing is stored and every request is read alone. At most 50. |
+| `ASSISTANT_HISTORY_TURN_TOKENS`, `ANSWERING_HISTORY_TURN_TOKENS` | 1,500 | 400 | The most one turn counts for. A longer reply is cut at a word and says how much is shown. A plan is never cut part way: it is shown whole, then as one line naming what it used, then not at all. At least 64. |
+| `ASSISTANT_HISTORY_TOKENS`, `ANSWERING_HISTORY_TOKENS` | 6,000 | 2,000 | The most the whole shown conversation counts for. Newer turns are kept before older ones. At least the turn budget. |
+
+The conversation also never takes more than the request has room for after the
+catalog context, so it cannot be the reason a request is too large. For the
+planner, the datasets of the latest earlier plan are described in full ahead of
+what the follow-up alone ranks, since "now by status" names no dataset. Approved
+question wordings are still matched on the question alone, the rule-based
+planner reads each question on its own and says so in its notes, and Verify /
+ask continues only turns asked of the same domain.
+
+An answer's `conversation` reports `sent`, `shortened`, `omitted`, `tokens`,
+whether the plan `used` the earlier turns (the model says so) and whether this
+turn was `stored`. A follow-up the model declines reports what it was shown
+too. The run records the same counts and a **Conversation** step
+with what was shown; the questions and plans are run content, never `meta`.
+The stored turn keeps whether its plan used the earlier turns. `POST
+/api/examples` takes the answer's `session` and `turn` and refuses with 400 to
+propose a test from such a turn, because a test asks its question alone. A
+request that sends only a question cannot be checked.
+The assistant's context budget reports its turns under `history`.
+
+Conversations live in `conversations.db` beside `runs.db`, each belonging to
+the person and agent that started it: the same `session` from someone else is
+another conversation. They are working state, not a log, so
+`IHUB_CAPTURE_CONTENT=false` does not stop them; set an agent's turns to 0 for
+that. `IHUB_CONVERSATION_RETENTION_DAYS` (30, or `NEVER`) deletes conversations
+nobody has added to for that long, at startup and every hour. A conversation
+keeps its latest 200 turns and 32,000 characters of each question and reply.
+Resetting the catalog clears them. A conversation that cannot be read or
+written costs the follow-up its context, never the answer. Reloading the page
+starts a new conversation: the stored one is not shown again.
+`ihub_semantic.conversation_store.ConversationStore` is the contract another
+database implements, supplied as `ai.Services.conversations`.
+
 Developers and reviewers read everyone's runs. Business owners and viewers
 get 403.
 
@@ -751,16 +822,21 @@ each field at fault.
 `trace: true` from a developer or reviewer adds a trace of the answer's steps,
 retrieval candidates, planner context and usage. Every answer carries the
 `run_id` of its [recorded run](#agent-runs), and `session` names the
-conversation the question belongs to. **Verify / ask** shows the
+conversation the question belongs to, with `turn` naming the question within it. **Verify / ask** shows the
 suggestions as "Did you mean…", offers the example questions under a declined
 question, marks draft answers "Unapproved draft", states
 how each answer was routed, and gives developers and reviewers the planner
 choice and the trace panel. The page is a conversation: each question and its
 answer stay on screen until **New conversation**, a reload, or a change of
-persona or domain. Every question is still answered on its own, and no earlier
-turn is sent. Choosing a suggestion, giving a query's inputs, grouping and a
-session override ask the same question again and replace that answer in place;
-an override applies to that answer only. **Stop** cancels a running question,
+persona or domain. A question is read with the conversation's earlier turns,
+so a follow-up such as "now by status" continues the answer before it: see
+[Conversations](#conversations). An answer says when its plan depends on
+earlier turns, and such an answer cannot be saved as a test, because a test is
+one question that stands on its own: the button is disabled and the server
+refuses the turn. Choosing a suggestion, giving a query's
+inputs, grouping and a session override ask the same turn again and replace
+that answer in place; an override applies to that answer only and is not
+carried into a follow-up. **Stop** cancels a running question,
 and a failed one shows in its turn with **Retry**. For an existing local
 read-only SQLite source, set `CATALOG_PROFILE=local`, `CATALOG_SOURCE=sqlite`
 and `CATALOG_SQLITE_PATH` to the source file. Each resolved source path has

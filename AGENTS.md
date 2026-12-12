@@ -41,6 +41,14 @@ content unless it is false, `IHUB_RUN_RETENTION_DAYS` prunes it, and
 `IHUB_RUN_RESULT_ROWS` limits the rows of an answer a run keeps. See
 [Agent runs](apps/catalog/README.md#agent-runs).
 
+Verify / ask and the modeling assistant keep conversations on the server
+(`ihub_semantic.conversation`, `conversations.db`). A request joins one with
+`session` and `turn`. Change what a follow-up is shown only in
+`conversation.window`, and keep every store read bounded. A turn keeps the
+question with a reply or a plan and its outcome, never result rows. The
+`ASSISTANT_HISTORY_*` and `ANSWERING_HISTORY_*` settings limit size and never
+refuse a request. See [Conversations](apps/catalog/README.md#conversations).
+
 The app serves production databases: plan for 10,000 tables, 150,000 columns,
 tables of 100M+ rows and a 500-dataset catalog. No request reflects the whole
 schema or sends more than 500 bind parameters in one statement. Every source

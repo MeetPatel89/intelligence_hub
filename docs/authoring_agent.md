@@ -23,7 +23,9 @@ must have a `user` or `assistant` role and text content. A selection can be as p
 Knowledge Studio, the panel can also attach the current SQL, dialect and business question as
 `workbench`. The API resolves the user and role. Business owners, developers and reviewers can use
 the assistant. The panel keeps its conversation when an editor navigates or closes it. Reloading or
-switching personas starts a fresh conversation.
+switching personas starts a fresh conversation. The panel sends each new message alone, with the
+conversation's `session` and the message's `turn`; the server keeps the turns and reads the message with
+the ones before it ([Conversations](../apps/catalog/README.md#conversations)).
 [Panel and request construction](../apps/catalog/ui/src/panels.tsx#L63) ·
 [Identity and editor guard](../apps/catalog/src/catalog_api/auth.py)
 
@@ -142,7 +144,7 @@ restrictions, evidence and confirmation-role checks described below.
 | Input | How the context builder treats it |
 | --- | --- |
 | Current user, selection and workbench | Includes the user, selected definition and its certification state when available. Includes applicable dependencies, the reported trace for a correction, and the entire supplied workbench query. A changed definition is marked as draft alongside its published certification. |
-| Recent conversation | Keeps the latest message, then fits recent messages before optional evidence. Older messages may contribute short excerpts. The full workbench SQL and required definitions count toward the minimum. If that minimum exceeds capacity, the model path stops before its first generation call. |
+| Recent conversation | Keeps the latest message, then fits earlier turns before optional evidence: the latest `ASSISTANT_HISTORY_TURNS` whole, each within `ASSISTANT_HISTORY_TURN_TOKENS`, and all of them within `ASSISTANT_HISTORY_TOKENS`. Up to six turns before those may contribute short excerpts, and the rest are counted as omitted. The full workbench SQL and required definitions count toward the minimum. If that minimum exceeds capacity, the model path stops before its first generation call. |
 | Draft work and decision history | Fits active change-set proposals, open questions tied to the set or selection, decisions for the selected reference and its children, and domain instructions as space permits. A field selection can pick up a rejection about that field without bringing in a sibling field’s decisions. |
 | Search results | Ranks catalog objects, fields and source-table metadata using the latest user text. Selecting a domain includes records in that domain and records with no domain. Word matching works by itself. With an embedder and vector store, retrieval combines lexical and vector rankings. An embedding failure can fall back to word matching. If source discovery fails, local catalog definitions are still searchable. |
 
@@ -178,8 +180,9 @@ references and budget for a request.
 With `IHUB_CHAT_MODEL=openai:<model>`, the codec sends `POST /responses` with `store: false`. Within
 a turn it replays the ordered output items in `Message.provider_data`, including encrypted reasoning
 when returned. Each `function_call_output` carries the original function `call_id`. This lets the
-provider continue reasoning with the matching tool result. On the next HTTP turn the browser sends
-user and assistant text again, and the backend rebuilds catalog context from storage.
+provider continue reasoning with the matching tool result. On the next HTTP turn the backend reads
+the earlier turns' user and assistant text from the conversation store and rebuilds catalog context
+from storage. Tool calls, tool results and provider reasoning are not carried between turns.
 [Responses codec](../packages/ihub-providers/src/ihub_providers/responses.py) ·
 [Provider conversation state](../packages/ihub-providers/README.md#openai-conversation-state)
 

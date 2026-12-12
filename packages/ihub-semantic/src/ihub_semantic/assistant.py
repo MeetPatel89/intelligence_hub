@@ -6,6 +6,7 @@ It cannot accept, certify, or publish.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import logging
 import re
@@ -16,7 +17,8 @@ from ihub_core import (
     ProviderTimeoutError, RateLimitError, ResponseFormatError, ToolSpec, UnavailableError,
 )
 
-from . import accounting, ai, assistant_context, progress, refs, rename, retrieval, runlog, store, technical, tracing
+from . import (accounting, ai, assistant_context, conversation, progress, refs, rename, retrieval, runlog, store,
+               technical, tracing)
 from .assistant_window import AssistantWindow, WRITE_TOOLS
 from .budgets import BudgetStop, payload_bytes
 from .compiler import PlanError
@@ -75,10 +77,12 @@ Answer concisely in plain business language. Mention which proposals or question
 # ---------------------------------------------------------------- context assembly
 
 def build_context(selection: dict | None, cs_id: str | None, model: Model, user: dict,
-                  messages: list[dict] | None = None, workbench: dict | None = None) -> dict:
+                  messages: list[dict] | None = None, workbench: dict | None = None,
+                  earlier_turns: int | None = None) -> dict:
     with accounting.run("assistant_context", author=user["name"], domain=(selection or {}).get("domain") or model.default_domain()) as account:
         return assistant_context.build(selection, cs_id, model, user, system=SYSTEM_PROMPT, tools=TOOL_SPECS,
-                                       messages=messages, workbench=workbench, accountant=account)
+                                       messages=messages, workbench=workbench, accountant=account,
+                                       earlier_turns=earlier_turns)
 
 
 # ---------------------------------------------------------------- tools
@@ -443,9 +447,26 @@ def _provider_failure(error: ProviderError) -> str:
     return "The model provider could not complete this turn."
 
 
+@contextmanager
+def _stored_turn(session, turn, user, text, domain, run_id):
+    """The turn's place in its stored conversation, if it has one. Whatever the turn sets as `reply` and
+    `status` is kept when it ends; a turn that raises is kept as a question with no reply."""
+    kept = {"thread": conversation.open("assistant", session, turn, user, question=text, domain=domain, run_id=run_id),
+            "status": "failed", "reply": None}
+    try:
+        yield kept
+    finally:
+        if kept["thread"] is not None:
+            kept["thread"].complete(kept["status"], answer=kept["reply"])
+
+
 def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: dict, mode: str = "chat",
-         workbench: dict | None = None, session: str | None = None) -> dict:
-    """One assistant turn. `session` names the conversation the turn belongs to in the run record."""
+         workbench: dict | None = None, session: str | None = None, *, turn: str | None = None) -> dict:
+    """One assistant turn. `session` names the conversation the turn belongs to in the run record.
+
+    With `turn`, the page's id for this message and its reply, the conversation is kept on the server
+    (`conversation`): `messages` ends with the new message, the turns before it are read from the store, and
+    the reply is stored however the turn ends. Without it `messages` is the whole conversation."""
     if user["role"] not in store.ROLES:
         raise store.PermissionDenied("The modeling assistant is available to editors")
     if mode not in ("chat", "explain", "interview", "fix"):
@@ -464,9 +485,16 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
         domain = selected["name"]
     chat_model = ai.current().chat
     use_tools = chat_model is not None and chat_model.capabilities.tools
-    given = {"text": text, "history": messages, "mode": requested, "selection": selection, "workbench": workbench}
+    # A turn of a stored conversation is given its message alone: what it was read with is in the context step.
+    given = {"text": text, **({"turn": turn} if turn else {"history": messages}), "mode": requested,
+             "selection": selection, "workbench": workbench}
     with accounting.run("assistant", author=user["name"], domain=domain) as account, \
-            runlog.record("assistant", account, user=user, domain=domain, cs_id=cs_id, session=session, input=given) as run:
+            runlog.record("assistant", account, user=user, domain=domain, cs_id=cs_id, session=session, input=given) as run, \
+            _stored_turn(session, turn, user, text if isinstance(text, str) else "", domain, account.run_id) as kept:
+        earlier_turns = None
+        if kept["thread"] is not None:
+            messages = conversation.messages_of(kept["thread"].earlier) + messages[-1:]
+            earlier_turns = kept["thread"].total
         ctx = Ctx(cs_id, user, workbench, account=account)
         ctx.domain = domain
         capacity = account.limits.capacity(account.profile, tools=True)
@@ -474,7 +502,7 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
                             "compactions": [], "omitted": []}, "sections": [], "retrieval": {}}
         try:
             with tracing.span("Gathering context", kind="context") as step:
-                built = build_context(selection, cs_id, model, user, messages, workbench)
+                built = build_context(selection, cs_id, model, user, messages, workbench, earlier_turns)
                 step.update(sections=len(built["sections"]), omitted=len(built["budget"]["omitted"]),
                             estimated_tokens=built["budget"]["used"])
                 tracing.attach(parts=built["parts"], history=built["messages"])
@@ -498,6 +526,7 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
             reply = _provider_failure(exc)
             if ctx.proposals or ctx.questions:
                 reply += " Proposals and owner questions already created are saved for review."
+        kept.update(status=runlog.status_of(account.stop_reason), reply=reply)
         budget = built["budget"]
         budget.update(account.summary(), tool_calls=len(ctx.log))
         budget.setdefault("peak", budget["used"])
@@ -824,17 +853,24 @@ def draft_fix(correction_id: str, ctx: Ctx) -> str:
         except (PlanError, QueryRejected):
             key_set, row_count = None, None
         ex_id = f"ex_{corr['id'].lower().replace('-', '_')}"
-        test = {"name": ex_id, "domain": ds["domain"], "question": corr["question"],
-                "expects": {"dataset": query.dataset, "operations": expected_operations(query),
-                            "row_count": row_count, "key_set": key_set},
-                "origin": corr["id"], "note": corr["expected"]}
-        pe = _tool(ctx, "propose_change", {"kind": "test", "element_id": ex_id,
-                                           "edits": [{"op": "create", "value": test}],
-                                           "summary": f"Add regression test from {corr['id']}",
-                                           "evidence": [f"Corrected query returns {row_count} rows"],
-                                           "needs_confirmation_by": "business_owner"})
-        lines.append(f"Proposed regression test ({row_count} expected rows): {pe.get('summary', pe)}.")
-        store.update_correction(corr["id"], triage="model_defect", change_set_id=cs, tests_added=[ex_id],
+        if (trace.get("conversation") or {}).get("used"):
+            # A test asks its question alone. This one was a follow-up: without the turns before it, it asks something else.
+            lines.append("No regression test proposed: the reported answer continued earlier turns of its conversation, "
+                         "so its question does not stand on its own. Ask it in full on Verify to save one.")
+            tests = []
+        else:
+            test = {"name": ex_id, "domain": ds["domain"], "question": corr["question"],
+                    "expects": {"dataset": query.dataset, "operations": expected_operations(query),
+                                "row_count": row_count, "key_set": key_set},
+                    "origin": corr["id"], "note": corr["expected"]}
+            pe = _tool(ctx, "propose_change", {"kind": "test", "element_id": ex_id,
+                                               "edits": [{"op": "create", "value": test}],
+                                               "summary": f"Add regression test from {corr['id']}",
+                                               "evidence": [f"Corrected query returns {row_count} rows"],
+                                               "needs_confirmation_by": "business_owner"})
+            lines.append(f"Proposed regression test ({row_count} expected rows): {pe.get('summary', pe)}.")
+            tests = [ex_id]
+        store.update_correction(corr["id"], triage="model_defect", change_set_id=cs, tests_added=tests,
                                 status="in_change_set")
     elif step and step.get("kind") == "filter" and "identifier" in step.get("text", "").lower():
         _tool(ctx, "ask_owner", {"about": step["element"], "ask_role": "business_owner", "blocking": False,

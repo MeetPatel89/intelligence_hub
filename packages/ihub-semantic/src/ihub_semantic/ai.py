@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ihub_core import ChatModel, Embedder, ModelProfile, NoOpTelemetry, Telemetry, VectorStore
-from .budgets import RunBudget
+from .budgets import HistoryBudget, RunBudget
 
 
 @dataclass(frozen=True)
@@ -26,6 +26,13 @@ class Services:
     run_retention_days: int | None = None
     # How many rows of an answer its run keeps: None keeps every row the answer returned, 0 keeps none.
     run_result_rows: int | None = None
+    # Where conversations are kept (`conversation_store.ConversationStore`): None is this deployment's SQLite file.
+    conversations: Any = None
+    # How much of a conversation each agent is shown again with a follow-up: None reads the environment.
+    assistant_history: HistoryBudget | None = None
+    answering_history: HistoryBudget | None = None
+    # Days a conversation nobody adds to is kept before the server deletes it: None keeps it for good.
+    conversation_retention_days: int | None = None
 
     def __post_init__(self):
         if self.embedder is not None:

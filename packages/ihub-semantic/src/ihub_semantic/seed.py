@@ -10,7 +10,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import config, refs, run_store, store
+from . import config, conversation_store, refs, run_store, store
 from .sources import active_source
 from .db import CATALOG_DB, DATA_DIR, SOURCE_DB, changed
 
@@ -332,6 +332,7 @@ def seed_catalog() -> None:
         CATALOG_DB.unlink()
     store.init()
     run_store.clear()  # Recorded runs refer to the catalog that was just replaced.
+    conversation_store.current().clear()  # So do the plans that conversations would be continued from.
     changed(reset=True)
     if config.PROFILE in ("blank", "local"):
         return

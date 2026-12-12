@@ -21,6 +21,43 @@ def payload_bytes(value) -> int:
 
 
 @dataclass(frozen=True)
+class HistoryBudget:
+    """How much of a conversation an agent is shown again with a follow-up. A turn is one question and what
+    came of it. These limit size only: a conversation past them is shortened, never refused.
+
+    `turns` are the latest turns shown whole, and turns before them are shown as short excerpts; 0 keeps and
+    shows no history. `turn_tokens` is the most one turn counts for, and `tokens` the most all of them do."""
+    turns: int
+    turn_tokens: int
+    tokens: int
+
+    DEFAULTS = {"ASSISTANT": (3, 1500, 6000), "ANSWERING": (5, 400, 2000)}
+
+    @classmethod
+    def from_env(cls, agent: str, env: Mapping[str, str] | None = None):
+        """The budget of `agent` (ASSISTANT or ANSWERING) from `<agent>_HISTORY_TURNS`, `_TURN_TOKENS` and `_TOKENS`."""
+        env = os.environ if env is None else env
+        defaults = cls.DEFAULTS[agent]
+
+        def integer(key, default, low, high=None):
+            name = f"{agent}_HISTORY_{key}"
+            raw = (env.get(name) or "").strip()
+            try:
+                n = int(raw) if raw else default
+            except ValueError:
+                raise ValueError(f"{name} must be a whole number") from None
+            if n < low or (high is not None and n > high):
+                raise ValueError(f"{name} must be at least {low}" + (f" and at most {high}" if high is not None else ""))
+            return n
+        turns = integer("TURNS", defaults[0], 0, 50)
+        turn_tokens = integer("TURN_TOKENS", defaults[1], 64)
+        tokens = integer("TOKENS", max(defaults[2], turn_tokens), 64)
+        if tokens < turn_tokens:
+            raise ValueError(f"{agent}_HISTORY_TOKENS must be at least {agent}_HISTORY_TURN_TOKENS")
+        return cls(turns, turn_tokens, tokens)
+
+
+@dataclass(frozen=True)
 class RunBudget:
     input_ceiling: int | None = None
     max_run_tokens: int | None = None

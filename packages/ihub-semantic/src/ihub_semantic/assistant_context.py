@@ -8,7 +8,7 @@ import re
 from ihub_core import ChatRequest, Message, ToolSpec
 from .accounting import TokenAccountant
 
-from . import refs, retrieval, store
+from . import conversation, refs, retrieval, store
 from .model import Model
 
 
@@ -106,7 +106,12 @@ def _named(*texts: str) -> set[str]:
 
 def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *,
           system: str, tools: tuple[ToolSpec, ...], accountant: TokenAccountant, messages: list[dict] | None = None,
-          workbench: dict | None = None) -> dict:
+          workbench: dict | None = None, earlier_turns: int | None = None) -> dict:
+    """The system context and the conversation for one assistant turn, within the model's input capacity.
+
+    `messages` is the conversation, the new message last. Its earlier turns are shown within the assistant's
+    history budget (`conversation.window`): the latest whole, a few before them as excerpts. `earlier_turns`
+    is how many earlier turns the conversation has when `messages` holds only the latest of them."""
     messages = messages or []
     for message in messages:
         if message.get("role") not in ("user", "assistant") or not isinstance(message.get("content"), str):
@@ -249,29 +254,39 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
             minimum = estimate(required, latest, native=True)
     blocked = minimum.tokens > budget
     history = list(latest)
-    recent_start = len(messages) - 1
-    if not blocked:
-        for index in range(len(messages) - 2, max(-1, len(messages) - 8), -1):
-            candidate = [messages[index]] + history
+    earlier = conversation.units_of(messages[:-1])
+    earlier_total = max(earlier_turns or 0, len(earlier))
+    whole = shortened = excerpted = 0
+    summary = None
+    if earlier and not blocked:
+        # The local counter fits the turns to the history budget; the whole request is then checked as it is sent.
+        shown = conversation.window(earlier, conversation.policy("assistant"), accountant.text_tokens,
+                                    room=budget - minimum.tokens, total=earlier_total)
+        recent = [entry for entry in shown.shown if entry.form != "excerpt"]
+        for entry in reversed(recent):
+            candidate = [{"role": role, "content": content} for role, content in
+                         (("user", entry.question), ("assistant", entry.answer)) if content] + history
             before = estimate(required, candidate).tokens
             if before > budget:
                 events.append({"tier": "history", "reason": "hard", "before": before,
                                "after": estimate(required, history).tokens})
                 break
             history = candidate
-            recent_start = index
-    older = messages[:max(0, recent_start)]
-    summary = None
-    if older and not blocked:
-        excerpts = [{"role": m["role"], "excerpt": m["content"][:240]} for m in older[-12:]]
-        summary = {"role": "assistant", "content": "Earlier conversation excerpts (abbreviated; may omit details):\n"
-                   + json.dumps(excerpts, ensure_ascii=False)}
-        if estimate(required, [summary, *history]).tokens <= soft:
-            history.insert(0, summary)
-        else:
-            summary = None
-    if older and not summary:
-        omitted.append(f"Conversation history ({len(older)} older messages)")
+            whole += 1
+            shortened += entry.form == "shortened"
+        excerpts = [{"role": role, "excerpt": content} for entry in shown.shown if entry.form == "excerpt"
+                    for role, content in (("user", entry.question), ("assistant", entry.answer)) if content]
+        if excerpts and whole == len(recent):
+            summary = {"role": "assistant", "content": "Earlier conversation excerpts (abbreviated; may omit details):\n"
+                       + json.dumps(excerpts, ensure_ascii=False)}
+            if estimate(required, [summary, *history]).tokens <= soft:
+                history.insert(0, summary)
+                excerpted = sum(entry.form == "excerpt" for entry in shown.shown)
+            else:
+                summary = None
+    left_out = earlier_total - whole - excerpted
+    if left_out:
+        omitted.append(f"Conversation history ({left_out} older turns)")
     selected_sections = list(required)
     for section in sections:
         if section["required"]:
@@ -299,4 +314,7 @@ def build(selection: dict | None, cs_id: str | None, model: Model, user: dict, *
                        "estimator": used.raw.method, "blocked": blocked, "required": minimum.tokens,
                        "output_reserve": accountant.limits.output_reserve(accountant.profile),
                        "tool_reserve": accountant.limits.tool_reserve if tools else 0, "compactions": events,
-                       "omitted": omitted, "history_summarized": bool(summary)}}
+                       "omitted": omitted, "history_summarized": bool(summary),
+                       # Earlier turns of the conversation: shown whole or cut to the turn budget, shown as
+                       # excerpts, and not shown.
+                       "history": {"turns": whole, "shortened": shortened, "excerpts": excerpted, "omitted": left_out}}}

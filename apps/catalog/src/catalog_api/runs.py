@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ihub_semantic import run_store, store
+from ihub_semantic import conversation_store, run_store, store
 
 from .auth import observer
 
@@ -68,19 +68,26 @@ def _quietly(work, *args):
         logger.exception("Run housekeeping failed")
 
 
-async def _prune_hourly(days: int) -> None:
+async def _prune_hourly(days: int | None, conversation_days: int | None) -> None:
     while True:
-        pruned = await asyncio.to_thread(_quietly, run_store.prune, days)
-        if pruned:
-            logger.info("Pruned the content of %s runs older than %s days", pruned, days)
+        if days:
+            pruned = await asyncio.to_thread(_quietly, run_store.prune, days)
+            if pruned:
+                logger.info("Pruned the content of %s runs older than %s days", pruned, days)
+        if conversation_days:
+            dropped = await asyncio.to_thread(_quietly, conversation_store.current().prune, conversation_days)
+            if dropped:
+                logger.info("Deleted %s conversations idle for %s days", dropped, conversation_days)
         await asyncio.sleep(3600)
 
 
 @asynccontextmanager
-async def housekeeping(retention_days: int | None):
-    """While the server runs: mark the runs it was stopped under, and drop content past retention every hour."""
+async def housekeeping(retention_days: int | None, conversation_days: int | None = None):
+    """While the server runs: mark the runs it was stopped under, and every hour drop run content past its
+    retention and conversations nobody has added to for `conversation_days`."""
     await asyncio.to_thread(_quietly, run_store.interrupt)
-    task = asyncio.create_task(_prune_hourly(retention_days)) if retention_days else None
+    task = (asyncio.create_task(_prune_hourly(retention_days, conversation_days))
+            if retention_days or conversation_days else None)
     try:
         yield
     finally:

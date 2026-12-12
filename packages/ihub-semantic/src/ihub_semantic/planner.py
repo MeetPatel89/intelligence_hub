@@ -13,7 +13,7 @@ import re
 
 from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
-from . import accounting, ai, progress, refs, tracing
+from . import accounting, ai, conversation, progress, refs, tracing
 from .budgets import BudgetStop
 from .compiler import PlanError, compile_semantic, metric_home
 from .model import Model, value_groups
@@ -195,10 +195,12 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None, *
 
 
 class Unanswerable(PlanError):
-    """Nothing in the domain answers the question. Carries questions the domain does answer."""
+    """Nothing in the domain answers the question. Carries questions the domain does answer, and what the
+    model that declined it was shown of the conversation (see `plan_llm`)."""
     def __init__(self, message: str, planner: str, examples: list[str], trace: dict | None = None):
         super().__init__(message)
         self.planner, self.examples, self.trace = planner, examples, trace
+        self.conversation: dict | None = None
 
 
 class _Declined(Exception):
@@ -245,8 +247,50 @@ SYSTEM = (
 )
 
 
-def _validated(question: str, model: Model, text: str):
+# Added to the planner's instructions only when a conversation is shown, so a question asked on its own is
+# planned from the same prompt as before.
+CONTINUES = (
+    " The question may continue the conversation shown before it. When it leaves something unsaid (the dataset, "
+    "a filter, a grouping, a period), take that from the latest earlier plan and change only what the question "
+    "asks to change. When the question stands on its own, ignore the conversation. Add \"uses_conversation\": "
+    "true to the JSON object when the plan depends on the conversation."
+)
+# Room kept free of conversation for the one repair attempt: the rejected plan and the request to correct it.
+REPAIR_RESERVE = 1024
+# Datasets of the earlier plan described in full ahead of what the question alone ranks.
+CARRIED = 2
+
+
+def _flagged(text: str) -> tuple[object, bool]:
+    """The model's JSON without `uses_conversation`, which is said about the plan and is not part of it."""
     plan = json.loads(text)
+    used = isinstance(plan, dict) and plan.pop("uses_conversation", None) is True
+    return plan, used
+
+
+def _carried(model: Model, plan: dict | None) -> list[str]:
+    """The datasets an earlier plan read: its own, then the first it reached across a relationship."""
+    if not plan:
+        return []
+    names = []
+    if plan.get("type") == "metric":
+        first = (plan.get("metrics") or [{}])[0]
+        metric = model.get("metric", first.get("metric", "") if isinstance(first, dict) else str(first))
+        try:
+            names.append(metric_home(model, metric) if metric else None)
+        except PlanError:
+            pass
+    elif plan.get("type") == "rows":
+        names.append(plan.get("dataset"))
+    for key in ("related", "include"):
+        for item in plan.get(key) or []:
+            rel = model.get("relationship", item.get("relationship", "")) if isinstance(item, dict) else None
+            names += [rel["from"], rel["to"]] if rel else []
+    known = [n for n in dict.fromkeys(names) if n and model.get("dataset", n)]
+    return known[:CARRIED]
+
+
+def _validated(question: str, model: Model, plan):
     if isinstance(plan, dict) and plan.get("type") == "none":
         raise _Declined(plan["reason"] if isinstance(plan.get("reason"), str) else "")
     query = parse_query(plan)
@@ -280,30 +324,68 @@ def _validated(question: str, model: Model, text: str):
     return query
 
 
+def _conversation_block(shown) -> str:
+    lines = ["Conversation so far, oldest first. A plan is what its question was answered with."]
+    for entry in shown.shown:
+        lines.append(("Q (in brief): " if entry.form == "excerpt" else "Q: ") + entry.question)
+        if entry.answer:
+            lines.append(entry.answer)
+    if shown.omitted:
+        lines.insert(1, f"({shown.omitted} earlier turns are not shown.)")
+    return "\n".join(lines)
+
+
 def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[dict], *,
-             ranking: dict | None = None, today: str | None = None) -> dict:
+             ranking: dict | None = None, today: str | None = None, history=None) -> dict:
     """Ask the chat model for a typed query. The context leads with the datasets retrieval ranked best for
     the question. A plan that fails to parse or compile is sent back once with the error. The model may
-    decline a question the datasets cannot answer; that is final and raises Unanswerable."""
+    decline a question the datasets cannot answer; that is final and raises Unanswerable.
+
+    `history` is the conversation the question may continue (`conversation.Thread`). Its turns are shown
+    before the question within the answering agent's history budget and the room the request has left, and
+    the datasets of its latest plan are described in full, since a short follow-up ranks nothing well alone."""
     from datetime import date
     from .cards import planner_context
     if ranking is None:
         ranking = rank_datasets(question, model, domain_id)
     ranked = [refs.parse(c["ref"])[1] for c in ranking["candidates"]]
+    earlier = [turn for turn in (history.earlier if history else []) if conversation.answered(turn)]
+    carried = _carried(model, next((turn.plan for turn in reversed(earlier) if turn.plan), None))
+    if carried:
+        # A dataset the question names stays first. The ranking itself is left as the question ranked it.
+        ranked = list(dict.fromkeys((ranked[:1] if ranking.get("named") else []) + carried + ranked))
     catalog, full = planner_context(model, domain_id, ranked, today or date.today().isoformat(), question=question)
     system = SYSTEM.format(schema=schema_text(metrics=bool(model.all("metric"))))
     shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
-    user = f"Catalog:\n{catalog}\n\nVerified examples:\n{shots}\n\nQuestion: {question}"
     chat_model = ai.current().chat
     if chat_model is None or not chat_model.capabilities.json_output:
         raise InvalidRequestError("The planner requires a chat model with JSON output")
     caps = chat_model.capabilities
-    if caps.system_prompt:
-        messages = [Message.from_text("system", system), Message.from_text("user", user)]
-    else:
-        messages = [Message.from_text("user", system + "\n\n" + user)]
-    trace = {"system": system, "context": user, "datasets": full, "attempts": []}
+
+    def prompt(block: str = ""):
+        said = system + (CONTINUES if block else "")
+        asks = f"Catalog:\n{catalog}\n\nVerified examples:\n{shots}\n\n" + (f"{block}\n\n" if block else "") + f"Question: {question}"
+        if caps.system_prompt:
+            return said, asks, [Message.from_text("system", said), Message.from_text("user", asks)]
+        return said, asks, [Message.from_text("user", said + "\n\n" + asks)]
+
+    system, user, messages = prompt()
+    shown = None
     with accounting.run("planner", domain=domain_id) as meter:
+        if earlier:
+            with tracing.span("Conversation") as step:
+                # The conversation takes what the rest of the prompt leaves, so it is never why a request is too large.
+                capacity = meter.limits.capacity(meter.profile, tools=False)
+                room = capacity - meter.estimate(ChatRequest(tuple(messages), json_output=True)).tokens - REPAIR_RESERVE
+                shown = conversation.window(conversation.answer_units(earlier), conversation.policy("answering"),
+                                            meter.text_tokens, room=room, total=history.total)
+                step.update(**shown.counts(), carried=[model.ref(name) for name in carried])
+                tracing.attach(conversation=[{"tier": entry.form, "question": entry.question, "answer": entry.answer}
+                                             for entry in shown.shown])
+            if shown.sent:
+                system, user, messages = prompt(_conversation_block(shown))
+        trace = {"system": system, "context": user, "datasets": full, "attempts": []}
+        used = False
         for attempt in range(2):
             with tracing.span("Model call", kind="model", attempt=attempt + 1):
                 reply = meter.complete(ChatRequest(tuple(messages), json_output=True)).message
@@ -311,12 +393,16 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
                     progress.thought(summary, "reasoning")
                 text = reply.text
             try:
-                query = _validated(question, model, text)
+                plan, flagged = _flagged(text)
+                query = _validated(question, model, plan)
+                used = bool(shown and shown.sent) and flagged
             except _Declined as exc:
                 trace["attempts"].append({"output": text, "error": None, "declined": True})
                 tracing.add_step("Declined", attempt=attempt + 1, data={"output": text, "reason": str(exc)})
                 domain = model.get("domain", domain_id or model.default_domain() or "") or {}
-                raise unanswerable(domain, ranking, "llm", str(exc), trace) from None
+                declined = unanswerable(domain, ranking, "llm", str(exc), trace)
+                declined.conversation = {**shown.counts(), "used": False} if shown else None
+                raise declined from None
             except (ValueError, TypeError, KeyError, PlanError) as exc:
                 error = rejection_reason(exc)
                 trace["attempts"].append({"output": text, "error": error})
@@ -336,19 +422,25 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
             notes = ["Planned by LLM; validated by the compiler."]
             if attempt:
                 notes.append(f"The first plan was corrected after this error: {trace['attempts'][0]['error']}")
-            return {"query": query, "notes": notes, "planner": "llm", "llm": trace}
+            return {"query": query, "notes": notes, "planner": "llm", "llm": trace, "carried": carried,
+                    "conversation": {**shown.counts(), "used": used} if shown else None}
     raise AssertionError("unreachable")
 
 
+READ_ALONE = "Earlier turns of the conversation were not used: the rule-based planner reads each question on its own."
+
+
 def plan_question(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False, *,
-                  dense: bool = True) -> dict:
+                  dense: bool = True, history=None) -> dict:
+    """Plan a question. `history` is the conversation it may continue (see `plan_llm`); only the model
+    planner reads it, and a plan made by the rules says so."""
     domain = model.get("domain", domain_id or model.default_domain() or "") or {}
     with tracing.span("Rank datasets") as step:
         ranking = rank_datasets(question, model, domain.get("name"), dense=dense)
         step.update(chosen=ranking["dataset"]["name"] if ranking["dataset"] else None)
     with tracing.span("Plan") as step:
         try:
-            planned = _plan(question, model, domain_id, prefer_llm, ranking)
+            planned = _plan(question, model, domain_id, prefer_llm, ranking, history)
         except Unanswerable as exc:
             step.update(planner=exc.planner, declined=True)
             tracing.set_planner({"used": exc.planner, "requested": "llm" if prefer_llm else "rules", "llm": exc.trace})
@@ -356,18 +448,25 @@ def plan_question(question: str, model: Model, domain_id: str | None = None, pre
         step.update(planner=planned["planner"])
         tracing.set_planner({"used": planned["planner"], "requested": "llm" if prefer_llm else "rules",
                              "llm": planned.get("llm")})
+    if planned["planner"] == "rules" and history and any(conversation.answered(turn) for turn in history.earlier):
+        planned["notes"].append(READ_ALONE)
     return planned
 
 
-def _plan(question: str, model: Model, domain_id: str | None, prefer_llm: bool, ranking: dict) -> dict:
+def _plan(question: str, model: Model, domain_id: str | None, prefer_llm: bool, ranking: dict, history=None) -> dict:
     chat_model = ai.current().chat
     if prefer_llm and chat_model and chat_model.capabilities.json_output:
         try:
             examples = [e for e in model.all("test") if not domain_id or e["domain"] == domain_id]
-            planned = plan_llm(question, model, domain_id, examples, ranking=ranking)
+            planned = plan_llm(question, model, domain_id, examples, ranking=ranking, history=history)
             query = planned["query"]
             chosen = model.ref(query.dataset) if isinstance(query, RowsQuery) else None
-            planned["routing"] = routing_of(ranking, chosen, "The model chose from the ranked datasets.")
+            carried = [model.ref(name) for name in planned.pop("carried")]
+            continued = chosen in carried and chosen not in [c["ref"] for c in ranking["candidates"] if c["chosen"]]
+            planned["routing"] = routing_of(ranking, chosen, "Continued from the previous answer's dataset." if continued
+                                            else "The model chose from the ranked datasets.")
+            if carried:
+                planned["routing"]["carried"] = carried
             return planned
         except Unanswerable:
             raise  # a decline is an answer, not a failure for the rules to make up for

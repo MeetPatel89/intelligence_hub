@@ -82,6 +82,15 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
     setRightTab("inspector");
   };
   const chosen = res.routing?.chosen;
+  // What the planner was shown of the conversation, and whether the plan depends on it (see Verify).
+  const earlier = res.conversation;
+  const turns = (n: number) => `${n} earlier turn${n === 1 ? "" : "s"}`;
+  const continued = earlier?.sent > 0 && [
+    earlier.used ? `Follow-up: planned from this question and ${turns(earlier.sent)} of the conversation.`
+      : res.error ? `The planner read this question with ${turns(earlier.sent)} of the conversation.`
+      : `The planner was shown ${turns(earlier.sent)}; this answer does not depend on them.`,
+    earlier.omitted > 0 && `${turns(earlier.omitted)} ${earlier.omitted === 1 ? "was" : "were"} left out to fit.`,
+  ].filter(Boolean).join(" ");
 
   return <>
     {res.suggestions?.length > 0 && <section className="suggestions" aria-label={"Did you mean…" + which}>
@@ -103,6 +112,8 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
         <Button key={question} className="chip" disabled={busy} onClick={() => onAsk(question)}>{question}</Button>)}</div>
     </section>}
     {!!res.inputs?.length && <Inputs inputs={res.inputs} request={request} busy={busy} onRun={parameters => onRefine({ parameters })} />}
+    {continued && <p className="muted small">{continued}</p>}
+    {earlier && !earlier.stored && <p className="muted small">This turn could not be saved, so a follow-up will not be read with it.</p>}
     {res.error && res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} />}
     {res.error && canObserve(user) && res.run_id && <div className="chat-actions pinned"><InspectRun runId={res.run_id} /></div>}
     {!res.error && <>
@@ -178,7 +189,9 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
       </Disclosure>
       {res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} />}
       <div className="chat-actions pinned">
-        {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button size="small" onClick={onSave} title="Proposed in the change set; a business owner confirms the expected answer">Looks right — save as a test</Button>}
+        {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button size="small" onClick={onSave} disabled={!!earlier?.used}
+          title={earlier?.used ? "This answer depends on earlier turns. A test is one question that stands on its own: ask it in full to save it."
+            : "Proposed in the change set; a business owner confirms the expected answer"}>Looks right — save as a test</Button>}
         <Button size="small" onClick={() => onReport(null)}>Something is wrong — report</Button>
         <InspectRun runId={res.run_id} />
         <CopyButton label="Copy result" text={[res.columns.map((c: any) => cell(c.label ?? c)), ...res.rows.map((r: any[]) => r.map(cell))].map(r => r.join("\t")).join("\n")} />

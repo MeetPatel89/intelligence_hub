@@ -6,7 +6,7 @@ from collections import Counter
 import re
 
 from .compiler import PlanError, compile_semantic
-from . import tracing
+from . import conversation, tracing
 from .db import QueryRejected, run_source_query
 from .model import Model
 from .planner import Unanswerable, plan_question
@@ -79,11 +79,17 @@ def apply_overrides(query, model: Model, overrides: list[dict]) -> list[str]:
 
 def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: bool = False,
         overrides: list[dict] | None = None, parameters: dict | None = None, dimension: str | None = None, *,
-        verified_query: str | None = None, route: str = "auto", drafts: bool = False) -> dict:
+        verified_query: str | None = None, route: str = "auto", drafts: bool = False,
+        history: conversation.Thread | None = None) -> dict:
     """Answer a question. An exact approved wording, or a `verified_query` the person confirmed, runs that
     verified query; close ones come back as suggestions. `route="catalog"` skips verified queries (the
     person declined the suggestions) and plans from the datasets. `drafts` lets developers and reviewers
-    run draft verified queries in a change set, marked unapproved."""
+    run draft verified queries in a change set, marked unapproved.
+
+    `history` is the conversation the question may continue. Approved wordings are still matched on the
+    question alone; the planner is shown the earlier turns. The answer's `conversation` says how many it was
+    shown and whether the plan depended on them, and `history.plan` is set to the plan as it was made, before
+    this answer's overrides, for the next turn to continue from."""
     from .studio.consumption import answer
     if route not in ("auto", "catalog"):
         raise ValueError("route is auto or catalog")
@@ -93,14 +99,19 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
             recipe = answer(question, model, domain_id, parameters or {}, overrides, dimension, chosen=verified_query,
                             drafts=drafts)
         if recipe is not None:
+            if history is not None and isinstance(recipe.get("plan"), dict) and recipe["plan"].get("query"):
+                history.plan = {"type": "verified", "query": recipe["plan"]["query"]}
             return recipe
         if parameters or dimension:
             return {"question": question, "error": "No approved recipe accepts these parameters for this question."}
-        planned = plan_question(question, model, domain_id, prefer_llm)
+        planned = plan_question(question, model, domain_id, prefer_llm, history=history)
+        if history is not None:
+            history.plan = conversation.compact_plan(planned["query"])
         override_notes = apply_overrides(planned["query"], model, overrides or [])
         result = execute_query(planned["query"], model)
     except Unanswerable as e:
-        return {"question": question, "error": str(e), "element": None, "unanswerable": True, "examples": e.examples}
+        return {"question": question, "error": str(e), "element": None, "unanswerable": True, "examples": e.examples,
+                **({"conversation": e.conversation} if e.conversation else {})}
     except (PlanError, ValueError) as e:
         return {"question": question, "error": str(e), "element": getattr(e, "element", None)}
     return {
@@ -111,6 +122,7 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
         "planner": planned["planner"],
         "routing": planned["routing"],
         "model_version": model.version,
+        **({"conversation": planned["conversation"]} if planned.get("conversation") else {}),
         **result,
     }
 

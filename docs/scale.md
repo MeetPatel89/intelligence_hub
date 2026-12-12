@@ -450,6 +450,25 @@ The limit: the count is of characters, not the model's tokens, and the fields
 the question names are found by its words, not by meaning. A field the question
 describes without naming keeps its short line and the planner can still use it.
 
+A conversation shown again with a follow-up (`conversation.window`) is bounded
+however long it grows. The store reads the latest turns only: the agent's whole
+turns plus six for excerpts. One turn counts for at most its turn budget and
+all of them for at most the session budget, and never for more than the request
+has left after its other context, so a long conversation shortens and is not
+why a request fails. A reply is cut at a word and says how much is shown; a
+plan is shown whole, then as one line, then not at all. A conversation keeps
+its latest 200 turns and 32,000 characters of each text, and idle ones are
+deleted after `IHUB_CONVERSATION_RETENTION_DAYS`.
+
+The limits: turns are fitted by the local token counter, so the planner's
+conversation can run a little over its budget in the provider's own count; the
+assistant's is checked again as part of the whole request. The planner
+describes the earlier plan's datasets (at most two) ahead of the question's
+own, so with datasets too wide to share the context a follow-up that changes
+subject sees its new dataset by one line until it names it. `conversations.db`
+is one SQLite file: writers queue for at most a second, and a turn that cannot
+be written is dropped, not the answer.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -492,3 +511,4 @@ stated at the end of each section above.
 | D-12 | Schema snapshot | Held in memory as saved JSON, again as a parsed list for search and the technical page, and as parsed keys: 136 MB at the reference scale with the search documents. The snapshot is now held once, as the JSON, and a table is parsed when it is read; search and the technical page keep what they derive under the snapshot's revision (71 MB in all). Memory still grows with the schema, 1.9 KB a table | `test_scale.py` D-12 | enforced |
 | D-13 | `technical.profile`, `technical.key_check`, `technical.sample_values` | Read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they timed out instead of answering. Now each reads the first `CATALOG_CHECK_MAX_ROWS` rows and reports `truncated` | `test_scale.py` D-13, `test_checks.py` | enforced |
 | D-14 | Knowledge Studio inference | Candidate contracts went into the prompt as whole definitions, so a 400-field dataset among them was sent with every field (82 KB at the reference catalog). `inference.prompt_contracts` now sends a dataset by its key, the fields that are contracts themselves and the fields the query reads, with the others by name or by count, within `CONTRACT_BYTES` (16 KB); every key is kept | `test_scale.py` D-14, `test_studio_modeling.py` | enforced |
+| D-15 | Follow-up questions | New with server-kept conversations: a follow-up could have carried every earlier turn, and each plan of a wide dataset names every column. The store is read for a fixed number of turns, the shown conversation stays within its token budgets and the request's remaining room, and no plan is cut part way | `test_scale.py` D-15, `test_conversations.py` | enforced |

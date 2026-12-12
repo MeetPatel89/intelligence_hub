@@ -43,6 +43,8 @@ if PROFILE == "local":
 CATALOG_DB = DATA_DIR / "catalog.db"
 # Recorded agent runs, with the prompts and tool results they captured. Kept apart from the catalog.
 RUNS_DB = DATA_DIR / "runs.db"
+# The earlier turns of conversations, which follow-up questions are read with. Kept apart from both.
+CONVERSATIONS_DB = DATA_DIR / "conversations.db"
 SOURCE_DB = DATA_DIR / ("demo_source.db" if PROFILE == "licensing" else "clinvar_source.db")
 if PROFILE == "local":
     SOURCE_DB = local_path

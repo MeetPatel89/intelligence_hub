@@ -11,7 +11,8 @@ from threading import RLock
 from time import monotonic
 from uuid import uuid4
 
-from ihub_core import CallStats, ChatRequest, ChatResponse, Embeddings, ModelProfile, ResponseFormatError, TokenCount, Usage
+from ihub_core import (CallStats, ChatRequest, ChatResponse, Embeddings, Message, ModelProfile, ResponseFormatError,
+                       TokenCount, Usage)
 from ihub_core.errors import run_deadline
 from ihub_core.tokens import Calibration, heuristic_request, heuristic_text, percentile
 
@@ -121,6 +122,18 @@ class TokenAccountant:
                     return Estimate(count, response.usage.input_tokens + retained + appended, factor,
                                     opaque, appended, response.usage, previous_opaque)
         return Estimate(count, math.ceil(count.tokens * factor) + opaque, factor, opaque)
+
+    def text_tokens(self, text: str) -> int:
+        """About how many tokens `text` adds to a request as one message, by the local counter and this model's
+        calibration. For cutting text to a budget: it never asks the provider."""
+        if not text:
+            return 0
+        count = self._local(ChatRequest((Message.from_text("user", text),)))
+        delta = max(0, count.tokens - self._local(ChatRequest(())).tokens)
+        if count.method == "provider":
+            return delta
+        history = self.history(getattr(self.model, "model_id", "offline"), "chat", count.method)
+        return math.ceil(delta * history.ratios.factor(self.profile))
 
     def request_bytes(self, request):
         size = getattr(self.model, "request_bytes", None)

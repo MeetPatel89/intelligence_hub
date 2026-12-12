@@ -27,8 +27,10 @@ type Turn = {
   failure: { message: string; request: AskRequest; stopped: boolean } | null;
 };
 
-/** The answering agent as a conversation. Every question is answered on its own: earlier turns stay on screen for
- * comparison but are never sent along. App keys this page by persona and domain, so either change starts it afresh. */
+/** The answering agent as a conversation. The server keeps it: each question is sent alone with the conversation's
+ * id and its own turn id, and is read with the earlier turns' questions, plans and outcomes, so a follow-up can
+ * leave unsaid what an earlier answer settled. A refinement or Retry sends the same turn id, which replaces that
+ * turn and reads only the turns before it. App keys this page by persona and domain, so either change starts it afresh. */
 export function Verify() {
   const { model, csId, setCsId, status, toast, refreshAll, user, domain: domainId } = useApp();
   const domain: any = model.elements.domain[domainId];
@@ -47,7 +49,7 @@ export function Verify() {
   const activity = useActivity();
   const stopper = useRef<AbortController | null>(null);
   const nextId = useRef(1);
-  // Names this conversation in the run record: the same on Retry and refinements, new with New conversation.
+  // Names this conversation on the server and in the run record: the same on Retry and refinements, new with New conversation.
   const conversation = useRef(conversationId());
   const mounted = useRef(false);
   useEffect(() => {
@@ -72,7 +74,7 @@ export function Verify() {
         ...(developer ? { planner, trace: tracing } : {}),
         parameters: request.parameters, dimension: request.dimension,
         overrides: Object.entries(request.overrides).map(([element, o]) => ({ element, ...o })), ...request.pick,
-        session: conversation.current,
+        session: conversation.current, turn: String(id),
       }, { onEvent: activity.onEvent, signal: stop.signal });
       if (!mounted.current) return;
       patch(() => ({ request, res, activity: activity.finish() }));
@@ -104,9 +106,12 @@ export function Verify() {
     conversation.current = conversationId();
   };
 
-  const save = async (res: any) => {
+  // The turn is named so the server can refuse a question that only makes sense after the turns before it.
+  const save = async (res: any, id: number) => {
     try {
-      const r = await api.post("/api/examples", { question: res.question, cs_id: csId, domain: domainId });
+      const r = await api.post("/api/examples", {
+        question: res.question, cs_id: csId, domain: domainId, session: conversation.current, turn: String(id),
+      });
       if (r.change_set_id !== csId) setCsId(r.change_set_id);
       toast(`Test proposed in ${r.change_set_id}`);
       refreshAll();
@@ -149,7 +154,7 @@ export function Verify() {
               && `${res.planner} planner · ${request.target === "draft" ? `draft ${request.csId}` : `v${res.model_version}`}`}>
               {live ? <Activity key="live" run={activity.run} live /> : <Activity key="done" run={turn.activity} />}
               {res && <Answer n={i + 1} request={request} res={res} busy={busy} onRefine={change => run(turn.id, { ...request, ...change })} onAsk={ask}
-                onSave={() => save(res)} onReport={step => setReport({ turn: turn.id, step })} />}
+                onSave={() => save(res, turn.id)} onReport={step => setReport({ turn: turn.id, step })} />}
               {failure && !live && <ChatError alert={!failure.stopped} onRetry={() => run(turn.id, failure.request)}>{failure.message}{" "}
                 <InspectRun session={conversation.current} /></ChatError>}
             </AssistantTurn>

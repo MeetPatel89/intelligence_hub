@@ -298,6 +298,29 @@ its distinguishing argument. Setting `cancelled` makes the assistant stop
 before its next model or tool call with `stop_reason: "stopped"`, keeping
 proposals already saved. Without a listener these calls do nothing.
 
+### Conversations
+
+`conversation.open(agent, session, turn, user, question=...)` ties one turn to
+its stored conversation and returns a `Thread`: the turns asked before it, and
+`complete(...)` to keep what came of it. It returns None when the request names
+no turn or the agent's history is off. `runtime.ask(..., history=thread)` and
+`assistant.chat(..., session=..., turn=...)` read a follow-up with those turns.
+
+`conversation.window(units, budget, measure, room=...)` is the whole policy for
+what is shown again: the latest turns whole, a few before them as excerpts,
+the rest counted, within a `budgets.HistoryBudget` (`turns`, `turn_tokens`,
+`tokens`). Replace it to summarize or to keep a memory. `Services` takes
+`assistant_history` and `answering_history`; without them the budgets come
+from `ASSISTANT_HISTORY_*` and `ANSWERING_HISTORY_*`.
+
+Conversations are stored through `conversation_store.ConversationStore`: `begin`
+reserves a turn atomically in the order asked, `finish` keeps its outcome only
+for the newest attempt, `earlier` reads a bounded number of turns, `get` reads
+one, and `prune` and `clear` remove them. A turn's `continued` says its plan
+depended on the turns before it; `conversation.stored_turn` reads a person's
+turn for code that must know, such as saving a test. The default is a SQLite file, `conversations.db`.
+Supply another implementation as `Services.conversations`.
+
 ## Typed contract
 
 `semantic_query.py` defines what an agent may ask for. Its `SemanticQuery` is

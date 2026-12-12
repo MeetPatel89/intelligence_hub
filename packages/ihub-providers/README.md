@@ -90,8 +90,9 @@ array, including encrypted reasoning, item IDs, message phases and call order.
 The codec replays those items on the next request. The client keeps its state
 in the caller's history, so concurrent conversations can share one transport.
 Provider data participates in opt-in content capture and context budgeting.
-The catalog assistant carries it within a request's tool loop. The catalog's
-UI conversation history currently stores text turns across requests.
+The catalog assistant carries it within a request's tool loop. Across
+requests the catalog's conversation store keeps text turns only: a question
+and its reply, never provider data.
 
 ## Migrating an existing OpenAI selection
 
