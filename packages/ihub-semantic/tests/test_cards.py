@@ -82,10 +82,10 @@ def test_a_context_that_fits_is_whole_and_says_nothing_is_omitted():
     assert full == ["orders", "lines", "notes"] and "omitted" not in text
     assert text.split("\n") == [
         "Today is 2026-01-01.",
-        "DATASET orders (Orders): One row per orders", "  field id (Id; String)",
+        "DATASET orders (Orders): One row per orders", "  field id (Id; String, key)",
         "  field placed_on (Placed On; String): When it was placed",
-        "DATASET lines (Lines): One row per lines", "  field id (Id; String)",
-        "DATASET notes (Notes): One row per notes", "  field id (Id; String)",
+        "DATASET lines (Lines): One row per lines", "  field id (Id; String, key)",
+        "DATASET notes (Notes): One row per notes", "  field id (Id; String, key)",
         "RELATIONSHIP lines_to_orders (lines to orders): lines.id = orders.id (many_to_one)",
         "METRIC revenue (Revenue): SUM(x) over orders"]
 
@@ -100,7 +100,7 @@ def test_a_dataset_too_wide_for_the_context_keeps_its_key_and_the_fields_the_que
     # Every field is told. The key and the field the question names keep their whole line, though "measure" is in
     # every field's name; the room left goes to the others in order.
     whole = [line for line in lines if line.endswith("explained at length")]
-    assert "  field id (Id; String): The key" in lines and "omitted" not in text
+    assert "  field id (Id; String, key): The key" in lines and "omitted" not in text
     assert whole[0].startswith("  field measure_000 ") and any(line.startswith("  field measure_250 ") for line in whole)
     assert 2 < len(whole) < 100 and "  field measure_399 (Measure 399; String)" in lines
     assert sum(line.startswith("  field ") for line in lines) == 401 and lines[-1].startswith("OTHER DATASETS: other ")
@@ -108,7 +108,7 @@ def test_a_dataset_too_wide_for_the_context_keeps_its_key_and_the_fields_the_que
     small, _ = cards.planner_context(model, "d", ["facts", "other"], "2026-01-01", max_tokens=1000,
                                      question="sum of measure 250")
     lines = small.split("\n")
-    assert len(small) <= 4000 and "  field id (Id; String): The key" in lines
+    assert len(small) <= 4000 and "  field id (Id; String, key): The key" in lines
     assert any(line.startswith("  field measure_250 ") and line.endswith("explained at length") for line in lines)
     others = next(line for line in lines if line.startswith("  other fields: "))
     named, _, note = others.removeprefix("  other fields: ").partition(" (and ")
@@ -205,3 +205,85 @@ def test_a_verified_query_card_tells_its_inputs_and_groupings():
              "dimensions": ["placed_on"], "semantic_query": None}
     text = cards.card(catalog([dataset("orders", {"id": ""})]), "verified_query", query)
     assert "Inputs: state (orders.id): Two-letter state code" in text and "Can be grouped by: placed_on" in text
+
+
+# ---------------------------------------------------------------- what the planner is told beyond names and codes
+
+def told(model, question="", matched=(), ranked=("orders",), **options):
+    return cards.planner_context(model, "d", list(ranked), "2026-01-01", question=question, matched=matched, **options)[0]
+
+
+def test_a_field_is_told_with_its_synonyms_examples_and_each_values_synonyms():
+    model = mapped([("A", "Active", "", "in force"), ("T", "Terminated", "", "termed", "cancelled"), ("TX", "Terminated", "")])
+    status = model.dataset("orders")["fields"][1]
+    status["ai_context"] = {"synonyms": ["state of play"], "instructions": "Never guess a code.", "examples": ["termed orders"]}
+    lines = told(model).split("\n")
+    assert lines[2] == "  field id (Id; String, key)"
+    assert lines[3] == ("  field status (Status; String; also called: state of play) values: Active=['A'] (also: in force); "
+                        "Terminated=['T', 'TX'] (also: cancelled, termed) Instructions: Never guess a code. "
+                        "Example questions: termed orders")
+
+
+def test_the_values_the_question_names_are_told_first_with_the_codes_to_filter_on():
+    model = mapped([(f"C{i:04d}", f"Product line {i:04d}", "", f"plan{i:04d}") for i in range(500)])
+    products = dataset("products", {"id": "", "kind": ""})
+    products["fields"][1]["value_mapping"] = "status"
+    model.put("dataset", "products", products)
+    model.put("relationship", "of", relationship("orders", "products"))
+    text = told(model, "orders for plan0321 but not product line 0499")
+    lines = text.split("\n")
+    # What the words stand for, for the dataset's own field and for the one across the relationship.
+    assert lines[1:6] == ["VALUES NAMED IN THE QUESTION, with the stored codes to filter on:",
+                          '  "product line 0499" is Product line 0499: orders.status not in [\'C0499\']',
+                          '  "plan0321" is Product line 0321: orders.status in [\'C0321\']',
+                          '  "product line 0499" is Product line 0499: products.kind not in [\'C0499\']',
+                          '  "plan0321" is Product line 0321: products.kind in [\'C0321\']']
+    # A field with many values shows the named ones first and counts the rest.
+    status = next(line for line in lines if line.startswith("  field status "))
+    assert status.startswith("  field status (Status; String) values: Product line 0321=['C0321'] (also: plan0321); "
+                             "Product line 0499=['C0499'] (also: plan0499); Product line 0000=['C0000']")
+    assert status.endswith("; and 470 more values, which a filter may name by label") and status.count("=[") == cards.VALUES_SHOWN
+    assert len(text) < 8000 and "VALUES NAMED" not in told(model, "all orders")
+
+
+def test_what_the_question_matched_is_told_first_and_with_what_its_author_wrote(monkeypatch):
+    orders, lines_, notes = dataset("orders", {"id": ""}), dataset("lines", {"id": ""}), dataset("notes", {"id": ""})
+    metrics = [{"name": f"m{i}", "label": f"Metric {i}", "domain": "d", "expression": {"sql": "COUNT(*)"},
+                "dataset": "notes" if i else "orders", "description": f"Counts {i}.",
+                "ai_context": {"synonyms": [f"tally {i}"], "instructions": f"Use for {i}."}} for i in range(3)]
+    relationships = [relationship("lines", "orders") | {"description": "A line belongs to an order.",
+                                                        "ai_context": {"synonyms": ["order lines"]}},
+                     relationship("orders", "notes") | {"description": "An order may carry notes."}]
+    model = catalog([orders, lines_, notes], relationships, metrics)
+    model.put("concept", "backlog", {"name": "backlog", "domain": "d", "label": "Backlog", "bindings": ["dataset:notes"],
+                                     "description": "Orders not yet shipped.", "ai_context": {"synonyms": ["open orders"]}})
+    model.put("concept", "churn", {"name": "churn", "domain": "d", "label": "Churn", "bindings": ["dataset:orders/fields/id"],
+                                   "description": "Customers who left.", "ai_context": None})
+    model.put("concept", "other", {"name": "other", "domain": "d", "label": "Other", "bindings": ["dataset:elsewhere"],
+                                   "description": "Unrelated.", "ai_context": None})
+    monkeypatch.setattr(cards, "FULL_DATASETS", 2)  # describe orders and lines, and leave notes as one line
+    text = told(model, matched=["metric:m2", "concept:backlog", "relationship:orders_to_notes"], ranked=("orders", "lines"))
+    lines = [line for line in text.split("\n") if line.startswith(("RELATIONSHIP", "METRIC", "CONCEPT"))]
+    assert lines == [
+        # The matched relationship, then the one between the described datasets: both with their detail.
+        "RELATIONSHIP orders_to_notes (orders to notes): orders.id = notes.id (many_to_one) | An order may carry notes.",
+        "RELATIONSHIP lines_to_orders (lines to orders): lines.id = orders.id (many_to_one) | A line belongs to an order. "
+        "| Also called: order lines",
+        # The matched metric, the metric of a described dataset, then the rest by one line.
+        "METRIC m2 (Metric 2): COUNT(*) over notes | Counts 2. | Also called: tally 2 | Instructions: Use for 2.",
+        "METRIC m0 (Metric 0): COUNT(*) over orders | Counts 0. | Also called: tally 0 | Instructions: Use for 0.",
+        "METRIC m1 (Metric 1): COUNT(*) over notes",
+        # The matched concept, then the one bound to a described dataset. The unrelated one is left out.
+        "CONCEPT Backlog (backlog): implemented by dataset:notes | Orders not yet shipped. | Also called: open orders",
+        "CONCEPT Churn (churn): implemented by dataset:orders/fields/id | Customers who left."]
+
+
+def test_a_domain_description_leads_the_context_and_long_lists_of_concepts_are_counted():
+    model = catalog([dataset("orders", {"id": ""})])
+    model.elements["domain"]["d"]["description"] = "Orders taken by the shop."
+    for i in range(9):
+        model.put("concept", f"c{i}", {"name": f"c{i}", "domain": "d", "label": f"Concept {i}", "description": "",
+                                       "bindings": ["dataset:orders"], "ai_context": None})
+    lines = told(model).split("\n")
+    assert lines[1] == "Catalog D: Orders taken by the shop."
+    assert sum(line.startswith("CONCEPT ") for line in lines) == cards.CONCEPTS_SHOWN

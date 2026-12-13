@@ -473,6 +473,19 @@ other datasets, the relationships (those between described datasets first) and
 the metrics are listed while they fit, each list ending with a count such as
 "and 493 more datasets omitted".
 
+Detail follows relevance, so what an author wrote reaches the planner without
+every object being told in full. A field's line lists at most 30 values
+(`VALUES_SHOWN`), each with its synonyms, the ones the question names first,
+and counts the rest; the planner may write a counted value by its label, which
+the plan check turns into codes (`planner.hold_values`). The values the
+question names are resolved by lookup and told in the head, at most 20 lines
+(`NAMED_VALUES`), with the codes to filter on. The metrics, relationships and
+concepts the question matched in dataset ranking come first in their lists with
+their description, synonyms and instructions; so do the metrics of the described
+datasets and the relationships between them. The others keep one line. At most
+five concepts are told (`CONCEPTS_SHOWN`): the matched ones, then those bound to
+a described dataset.
+
 The limit: the count is of characters, not the model's tokens, and the fields
 the question names are found by its words, not by meaning. A field the question
 describes without naming keeps its short line and the planner can still use it.
@@ -540,4 +553,5 @@ stated at the end of each section above.
 | D-14 | Knowledge Studio inference | Candidate contracts went into the prompt as whole definitions, so a 400-field dataset among them was sent with every field (82 KB at the reference catalog). `inference.prompt_contracts` now sends a dataset by its key, the fields that are contracts themselves and the fields the query reads, with the others by name or by count, within `CONTRACT_BYTES` (16 KB); every key is kept | `test_scale.py` D-14, `test_studio_modeling.py` | enforced |
 | D-15 | Follow-up questions | New with server-kept conversations: a follow-up could have carried every earlier turn, and each plan of a wide dataset names every column. The store is read for a fixed number of turns, the shown conversation stays within its token budgets and the request's remaining room, and no plan is cut part way | `test_scale.py` D-15, `test_conversations.py` | enforced |
 | D-16 | `planner` value matching | Compiled one regular expression per label, synonym and code of the chosen dataset and its direct relationships for every question, and once more for a repaired plan. Value words are now found by lookup in an index built once per catalog content (`values.Lexicon`), by the words of the question | `test_values.py` | enforced |
+| D-18 | `cards.planner_context` field lines | Wrote every value of a field's mapping on its line, so a field mapped to thousands of codes lost its whole line to the budget, and wrote no synonym at all. A line now lists 30 values with their synonyms, the ones the question names first, and counts the rest | `test_cards.py` | enforced |
 | D-17 | `cards.card` for a value mapping | Listed the first 40 labels and every synonym on one line, so the labels after them were not searchable and a long card was cut at 8,000 characters for embedding. The card now tells every label with its codes, synonyms and description, in parts within the embedding input when it is long | `test_cards.py` | enforced |

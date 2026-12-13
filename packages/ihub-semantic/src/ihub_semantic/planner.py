@@ -203,7 +203,11 @@ SYSTEM = (
     "`include` only to show the related rows' columns. Filters on a related dataset go in that step's "
     "`where`. Use a metric query when a listed metric measures what is asked. Any field can be filtered: "
     "use gt, gte, lt, lte or between for numbers and dates, and resolve written or relative dates against "
-    "today's date. Schema: {schema}. When the listed datasets cannot answer the question, do not pick the "
+    "today's date. People name things by other words than the catalog's: a field, metric, relationship or "
+    "concept lists them after `also called`, and a value after `also:`. When the catalog lists values named in "
+    "the question, filter on the stored codes it gives for each, on the field it names. Filter a field that "
+    "lists values by stored codes; for a value among the ones a field counts but does not list, write its "
+    "business label. Never invent a code. Schema: {schema}. When the listed datasets cannot answer the question, do not pick the "
     'nearest one: respond with {{"type": "none", "reason": str}}, the reason one sentence on what the catalog '
     "lacks. Respond with the JSON object only."
 )
@@ -413,7 +417,8 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
     if carried:
         # A dataset the question names stays first. The ranking itself is left as the question ranked it.
         ranked = list(dict.fromkeys((ranked[:1] if ranking.get("named") else []) + carried + ranked))
-    catalog, full = planner_context(model, domain_id, ranked, today or date.today().isoformat(), question=question)
+    catalog, full = planner_context(model, domain_id, ranked, today or date.today().isoformat(), question=question,
+                                    matched=ranking.get("matched") or ())
     system = SYSTEM.format(schema=schema_text(metrics=bool(model.all("metric"))))
     shots = "\n".join(f"Q: {e['question']}\nExpected operations: {json.dumps(e['expects'])}" for e in examples[:5])
     chat_model = ai.current().chat

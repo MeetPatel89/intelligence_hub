@@ -152,7 +152,14 @@ description, then the fields that use the mapping; one too long for the
 embedding input is told in parts, as a wide source table is. `cards.planner_context` builds what the LLM planner
 sees, in whole lines within `PLANNER_CONTEXT_TOKENS`: it takes the `question` to
 keep the fields it names whole when a dataset is too wide to describe in full,
-and ends each shortened list with how many it omitted. A release receipt does not cover a verified query's label, description or
+and ends each shortened list with how many it omitted. Detail follows relevance.
+A described dataset's fields are told with their synonyms, key mark and examples,
+and at most `VALUES_SHOWN` values with each value's synonyms, the ones the
+question names first. The values the question names are resolved by lookup
+(`values.bind`) and told ahead of the datasets with the codes to filter on.
+`matched`, the other cards the question matched in `routing.rank_datasets`, puts
+those metrics, relationships and concepts first in their lists with their
+description, synonyms and instructions. A release receipt does not cover a verified query's label, description or
 `ai_context`, nor the `ai_context` of the datasets and fields it reads
 (`studio/provenance.signed_body`), so guidance can improve without a new approval. `expressions.py` parses Ossie
 expressions with sqlglot, checks them against the portable subset (validated
