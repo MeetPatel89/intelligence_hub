@@ -22,7 +22,8 @@ CASES = Path(__file__).with_name("assets") / "modeling_tasks.json"
 
 def run_evaluation(use_llm: bool = False) -> dict:
     env = dict(os.environ)
-    env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite")
+    # The worker reseeds its catalog: it gets SQLite files of its own, never the deployment's store.
+    env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite", CATALOG_STORE="sqlite")
     worker = [sys.executable, "-m", "ihub_semantic.evaluate", "--worker"]
     if use_llm:
         worker.append("--llm")

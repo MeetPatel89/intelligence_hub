@@ -252,11 +252,14 @@ def main():
     from ihub_semantic import config, seed
 
     if command == "migrate":
-        from ihub_semantic.migrate import migrate
-        from ihub_semantic.db import CATALOG_DB
-        if not CATALOG_DB.exists():
-            parser.exit(1, f"No catalog database at {CATALOG_DB}\n")
-        print(json.dumps(migrate(backup=not args.no_backup, dry_run=args.dry_run), indent=2))
+        from ihub_semantic.migrate import NotSqlite, migrate
+        from ihub_semantic.db import CATALOG_DB, catalog_database
+        try:
+            if catalog_database().dialect == "sqlite" and not CATALOG_DB.exists():
+                parser.exit(1, f"No catalog database at {CATALOG_DB}\n")
+            print(json.dumps(migrate(backup=not args.no_backup, dry_run=args.dry_run), indent=2))
+        except NotSqlite as exc:
+            parser.exit(1, f"{exc}\n")
         return
 
     if command == "login":

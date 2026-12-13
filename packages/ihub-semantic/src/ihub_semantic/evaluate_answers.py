@@ -28,7 +28,8 @@ DOMAIN = "producer_licensing"
 
 def run_evaluation(use_llm: bool = False) -> dict:
     env = dict(os.environ)
-    env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite")
+    # The worker reseeds its catalog: it gets SQLite files of its own, never the deployment's store.
+    env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite", CATALOG_STORE="sqlite")
     if not use_llm:
         env.update(IHUB_CHAT_MODEL="", IHUB_EMBEDDING_MODEL="", LLM_MODEL="", EMBEDDING_MODEL="")
     worker = [sys.executable, "-m", "ihub_semantic.evaluate_answers", "--worker"] + (["--llm"] if use_llm else [])

@@ -479,7 +479,9 @@ applying an unchanged export proposes nothing. `apply` adds deletions only with
 format, after copying it to `catalog.db.format<N>-<time>.bak`. It rebuilds
 history, proposals, certifications, decisions and Studio release receipts under
 the new names. The app refuses to start on an older format and names this
-command. Uploaded `catalog/v1` YAML is upgraded on import.
+command. Older formats exist only in SQLite catalogs: on a PostgreSQL or Azure
+SQL store the command says so, and the way there is `catalog migrate` on the
+data directory, then `catalog store copy --from` it. Uploaded `catalog/v1` YAML is upgraded on import.
 
 Format 4 removes base queries. A base query over one table becomes a dataset of
 the same name; any other becomes a draft verified query, and the relationships,

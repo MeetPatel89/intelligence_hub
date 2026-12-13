@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import refs, rename
-from .db import CATALOG_DB, catalog_conn, catalog_transaction
+from .db import CATALOG_DB, catalog_conn, catalog_database, catalog_transaction
 from .deps import dependencies
 from .describe import describe_change
 from .diff import apply as apply_changes, diff, item_key
@@ -160,10 +160,20 @@ class _DryRun(Exception):
     pass
 
 
+class NotSqlite(ValueError):
+    """The configured store is a server, where there is no older format to upgrade."""
+
+
 def migrate(backup: bool = True, dry_run: bool = False) -> dict:
     """Upgrade the configured catalog database in place and return a report.
 
-    With `dry_run` nothing is written: the upgrade runs in a transaction that is rolled back."""
+    With `dry_run` nothing is written: the upgrade runs in a transaction that is rolled back.
+
+    Older formats exist only in SQLite catalogs, and this module reads them with SQLite's SQL. A PostgreSQL or
+    Azure SQL store is created at the current format, or filled from a current SQLite catalog."""
+    if catalog_database().dialect != "sqlite":
+        raise NotSqlite("Older object formats exist only in SQLite catalogs. Run `catalog migrate` with "
+                        "CATALOG_STORE=sqlite on the data directory, then `catalog store copy --from` it.")
     path = Path(CATALOG_DB)
     init()
     found = schema_version()

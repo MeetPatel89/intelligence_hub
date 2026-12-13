@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from ihub_semantic import store
+from ihub_semantic import storage, store
 from ihub_semantic.db import CATALOG_DB
 from ihub_semantic.migrate import migrate
 from ihub_semantic.runtime import ask, run_examples
@@ -15,6 +15,8 @@ from ihub_semantic.sources import active_source
 from ihub_semantic.studio.provenance import receipt, schema_signature
 from ihub_semantic.validation import validate
 
+# Older formats exist only in SQLite catalogs: a server store is created at the current one.
+pytestmark = pytest.mark.skipif(storage.settings().kind != "sqlite", reason="migrates a SQLite catalog")
 FIXTURE = Path(__file__).parent / "fixtures" / "catalog_v1.json"
 _spec = importlib.util.spec_from_file_location("golden_answers", Path(__file__).with_name("test_golden_answers.py"))
 golden = importlib.util.module_from_spec(_spec)

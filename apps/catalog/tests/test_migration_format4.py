@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from ihub_semantic import refs, store
+from ihub_semantic import refs, storage, store
 from ihub_semantic.db import CATALOG_DB
 from ihub_semantic.migrate import _Format3, _format3_signature, migrate
 from ihub_semantic.runtime import execute_query
@@ -22,6 +22,7 @@ FROM PRODUCER_LICENSES l
 JOIN PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
 JOIN RegEd_LOA_Codes_Licenses m ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.State = l.LIC_JURIS_ID_C"""
 DOMAIN = "producer_licensing"
+pytestmark = pytest.mark.skipif(storage.settings().kind != "sqlite", reason="migrates a SQLite catalog")
 
 
 def base_query(name, sql, fields, **extra):
