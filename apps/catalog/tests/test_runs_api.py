@@ -97,7 +97,7 @@ def test_startup_marks_interrupted_runs_and_prunes_only_when_retention_is_set():
     http = TestClient(app)
     old = ask(http, "How many licenses")["run_id"]
     with run_store._conn() as conn:
-        conn.execute("UPDATE agent_runs SET started_at='2020-01-01T00:00:00.000Z' WHERE id=?", (old,))
+        conn.execute(run_store.runs.update().where(run_store.runs.c.id == old).values(started_at="2020-01-01T00:00:00.000Z"))
     run_store.start({"id": "RUN-OPEN", "agent": "assistant", "status": "running", "started_at": run_store.timestamp(),
                      "content_state": "captured"})
 

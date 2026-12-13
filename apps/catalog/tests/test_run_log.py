@@ -254,7 +254,7 @@ def test_pruning_drops_the_content_of_old_runs_and_keeps_the_runs():
     _, old = tool_turn()
     _, recent = tool_turn()
     with run_store._conn() as conn:
-        conn.execute("UPDATE agent_runs SET started_at='2020-01-01T00:00:00.000Z' WHERE id=?", (old["id"],))
+        conn.execute(run_store.runs.update().where(run_store.runs.c.id == old["id"]).values(started_at="2020-01-01T00:00:00.000Z"))
     assert run_store.prune(30) == 1 and run_store.prune(30) == 0
     pruned = run_store.get(old["id"])
     assert (pruned["content"], pruned["title"], pruned["content_state"]) == (None, None, "pruned")

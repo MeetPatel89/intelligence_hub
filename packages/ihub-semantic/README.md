@@ -302,8 +302,9 @@ without bodies.
 
 `runlog.record(agent, account, user=..., session=..., input=...)` wraps one
 run of the modeling assistant (`assistant`), the answering agent (`answering`)
-or Knowledge Studio (`studio`) and stores its record in `runs.db` through
-`run_store.py`. `transport="background"` marks work that no request waits on. The run is added as `running` when it begins
+or Knowledge Studio (`studio`) and stores its record through `run_store.py`,
+in `runs.db` on SQLite or the configured database
+([Where state is kept](#where-state-is-kept)). `transport="background"` marks work that no request waits on. The run is added as `running` when it begins
 and completed when it ends, with the status the wrapped code gives it through
 `run.finish(status, output)`. An exception that leaves the block is recorded
 as `error`, `stopped` or `limit` and raised again. Code that handles a failure
