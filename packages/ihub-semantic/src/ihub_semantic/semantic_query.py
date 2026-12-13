@@ -44,7 +44,8 @@ class Strict(BaseModel):
 class Filter(Strict):
     field: str = PField(description="Field of the dataset the filter applies to.")
     op: FilterOp = "in"
-    values: list[Scalar] = PField(default_factory=list, description="Stored codes; value-mapping labels are resolved.")
+    values: list[Scalar] = PField(default_factory=list, description="Stored codes. A value-mapping label or synonym is replaced "
+                                 "by its codes when the plan is checked (`planner.hold_values`).")
     resolved_from: str | None = PField(default=None, description="Set by the planner for the trace.")
 
 

@@ -9,7 +9,7 @@ from .compiler import PlanError, compile_semantic
 from . import conversation, tracing
 from .db import QueryRejected, run_source_query
 from .model import Model
-from .planner import Unanswerable, plan_question
+from .planner import Unanswerable, hold_values, plan_question, written_as_given
 from .semantic_query import Include, MetricQuery, Related, RowsQuery, VerifiedCall, parse_query, rejection_reason
 
 USE_LABEL = {"qualify": "keep rows that have a match", "exclude": "keep rows that have no match",
@@ -34,6 +34,11 @@ def execute_query(query: RowsQuery | MetricQuery | VerifiedCall, model: Model) -
         step.update(rows=len(res["rows"]))
     return {**compiled, "sql": res["sql"], "params": res["params"], "rows": res["rows"], "truncated": res["truncated"],
             "row_count": len(res["rows"])}
+
+
+def _nothing(rows: list) -> bool:
+    """No rows, or the one row of a count or a measure that found nothing."""
+    return not rows or (len(rows) == 1 and all(v in (0, None) for v in rows[0]))
 
 
 def apply_overrides(query, model: Model, overrides: list[dict]) -> list[str]:
@@ -109,6 +114,9 @@ def ask(question: str, model: Model, domain_id: str | None = None, prefer_llm: b
             history.plan = conversation.compact_plan(planned["query"])
         override_notes = apply_overrides(planned["query"], model, overrides or [])
         result = execute_query(planned["query"], model)
+        if planned["planner"] == "llm" and _nothing(result["rows"]):
+            # A model chose these values; when nothing matched, say which of them it had no list to choose from.
+            override_notes = override_notes + written_as_given(planned["query"], model)
     except Unanswerable as e:
         return {"question": question, "error": str(e), "element": None, "unanswerable": True, "examples": e.examples,
                 **({"conversation": e.conversation} if e.conversation else {})}
@@ -136,7 +144,7 @@ def ask_query(query: dict, model: Model, question: str = "", overrides: list[dic
     try:
         typed = parse_query(query)
         override_notes = apply_overrides(typed, model, overrides or [])
-        notes = list(override_notes)
+        notes = hold_values(typed, model) + list(override_notes)
         extra = {}
         if isinstance(typed, VerifiedCall) and (vq := model.get("verified_query", typed.query)):
             release, reason = gate(vq, model, drafts=drafts and model.version is None)

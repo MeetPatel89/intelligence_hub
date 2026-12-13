@@ -164,3 +164,87 @@ def test_the_trace_shows_steps_retrieval_context_and_usage_to_developers_only():
     assert trace["duration_ms"] >= trace["spans"][-1]["duration_ms"]
     for role in ("business_owner", "viewer"):
         assert "trace" not in http.post("/api/ask", json={**body, "planner": "rules"}, headers={"X-Role": role}).json()
+
+
+# ---------------------------------------------------------------- values in a model's plan
+
+def planned_with(question, *filters, **plan):
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "filters": list(filters), **plan})])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question(question, store.published_model(), DOMAIN, prefer_llm=True)
+    assert planned["planner"] == "llm" and len(fake.requests) == 1
+    return planned
+
+
+def test_a_label_or_synonym_written_as_a_filter_value_becomes_its_stored_codes():
+    # Sent to the source as written, each of these matched no row and the answer was empty without a reason.
+    for op, written in (("in", "Terminated"), ("in", "termed"), ("in", "TERMINATED"), ("eq", "Terminated"), ("in", "t")):
+        planned = planned_with("termed licenses", {"field": "status", "op": op, "values": [written]})
+        flt = planned["query"].filters[0]
+        assert (flt.op, flt.values) == (op, ["T"]), written
+        assert flt.resolved_from == f'"{written}" → Terminated (T)' and len(planned["notes"]) == 1
+    # A stored code is left as the model wrote it.
+    planned = planned_with("termed licenses", {"field": "status", "op": "in", "values": ["T"]})
+    assert planned["query"].filters[0].values == ["T"] and planned["query"].filters[0].resolved_from is None
+    answer = ask("termed licenses", store.published_model(), DOMAIN)  # what the rules answer
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "filters": [
+        {"field": "status", "op": "ne", "values": ["Terminated"]}]})])
+    with ai.use(ai.Services(chat=fake)):
+        others = ask("licenses that are not termed", store.published_model(), DOMAIN, prefer_llm=True)
+    assert others["query"]["filters"][0]["values"] == ["T"] and 0 < answer["row_count"] and 0 < others["row_count"]
+    assert any('Status is not Terminated (T) ("Terminated" → Terminated (T))' in s["text"] for s in others["steps"])
+
+
+def test_a_value_the_plan_names_across_a_relationship_is_resolved_too():
+    fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "related": [
+        {"relationship": "covers_product_line", "where": [{"field": "product_line", "op": "eq", "values": ["a&h"]}]}]})])
+    with ai.use(ai.Services(chat=fake)):
+        planned = plan_question("licenses with accident and health", store.published_model(), DOMAIN, prefer_llm=True)
+    assert planned["query"].related[0].where[0].values == ["AH"] and len(planned["notes"]) == 1
+
+
+def test_a_value_that_is_not_listed_is_used_as_written_and_said():
+    planned = planned_with("revoked licenses", {"field": "status", "op": "in", "values": ["Revoked", "A"]})
+    assert planned["query"].filters[0].values == ["Revoked", "A"]
+    assert planned["notes"][1:] == ['"Revoked" is not a listed value of Status; it was used as written.']
+    # A field without a mapping is not checked.
+    free = planned_with("license L-1", {"field": "license_number", "op": "eq", "values": ["L-1"]})
+    assert free["query"].filters[0].values == ["L-1"] and len(free["notes"]) == 1
+
+
+def test_a_value_the_question_names_that_the_plan_does_not_filter_on_is_said():
+    missing = planned_with("termed licenses in Ohio", {"field": "state", "op": "in", "values": ["OH"]})
+    assert missing["notes"][1:] == [
+        'The question says "termed", which is Terminated in Status; this answer does not filter on it.']
+    wrong = planned_with("termed licenses", {"field": "status", "op": "in", "values": ["A"]})
+    assert wrong["query"].filters[0].values == ["A"] and "does not filter on it" in wrong["notes"][1]
+    # Grouping by the field uses the value; nothing is said.
+    grouped = planned_with("how many termed and active licenses by status", count={"group_by": ["status"]})
+    assert len(grouped["notes"]) == 1
+
+
+def test_a_typed_query_is_held_to_stored_codes_as_well():
+    answer = TestClient(app).post("/api/ask", json={"domain": DOMAIN, "query": {
+        "type": "rows", "dataset": "licenses", "filters": [{"field": "status", "op": "eq", "values": ["termed"]},
+                                                           {"field": "state", "op": "in", "values": ["Ohio", "ZZ"]}]}}).json()
+    assert [f["values"] for f in answer["query"]["filters"]] == [["T"], ["OH", "ZZ"]]
+    assert answer["notes"] == ['"ZZ" is not a listed value of License state; it was used as written.']
+
+
+def test_an_empty_answer_says_which_text_the_model_compared_without_a_list_to_choose_from():
+    def asked(*filters, **plan):
+        fake = FakeChatModel([reply({"type": "rows", "dataset": "licenses", "filters": list(filters), **plan})])
+        with ai.use(ai.Services(chat=fake)):
+            return ask("licenses", store.published_model(), DOMAIN, prefer_llm=True)
+
+    said = 'Nothing matched. Holder producer type lists no values in the catalog, so "People" was compared as written'
+    empty = asked({"field": "holder_type", "op": "eq", "values": ["People"]})
+    assert empty["row_count"] == 0 and empty["notes"][-1].startswith(said)
+    counted = asked({"field": "holder_type", "op": "in", "values": ["People"]}, count={"group_by": []})
+    assert counted["rows"] == [[0]] and counted["notes"][-1].startswith(said)
+    # Rows were found, the field lists its values, or the value is a number or a key: nothing to say.
+    for filters in ([{"field": "holder_type", "op": "eq", "values": ["Individual"]}],
+                    [{"field": "status", "op": "eq", "values": ["Z"]}],
+                    [{"field": "license_id", "op": "eq", "values": ["NOPE"]}],
+                    [{"field": "license_number", "op": "eq", "values": ["000"]}]):
+        assert not any(note.startswith("Nothing matched") for note in asked(*filters)["notes"]), filters

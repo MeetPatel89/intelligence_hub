@@ -252,38 +252,135 @@ def _carried(model: Model, plan: dict | None) -> list[str]:
     return known[:CARRIED]
 
 
+# Filter operators that compare a field with listed values, and whether each excludes them.
+_LISTED = {"in": False, "not_in": True, "eq": False, "ne": True}
+
+
+def _home(query, model: Model) -> dict | None:
+    """The dataset a rows or metric query starts from."""
+    if isinstance(query, MetricQuery):
+        metric = model.get("metric", query.metrics[0].metric)
+        return model.dataset(metric_home(model, metric)) if metric else None
+    return model.dataset(query.dataset) if isinstance(query, RowsQuery) else None
+
+
+def _filter_scopes(query, model: Model, base: dict) -> list[tuple]:
+    """Each list of filters of a query: the relationship it is across (None for the home dataset), the dataset
+    whose fields it names, whether the step excludes its matches, and the filters."""
+    def across(name: str) -> dict | None:
+        rel = model.relationship(name)
+        return model.dataset(rel["to"] if rel["from"] == base["name"] else rel["from"]) if rel else None
+
+    scopes = [(None, base, False, query.filters)]
+    scopes += [(r.relationship, across(r.relationship), not r.exists, r.where) for r in query.related]
+    scopes += [(i.relationship, across(i.relationship), False, i.where) for i in getattr(query, "include", [])]
+    return scopes
+
+
+def written_as_given(query, model: Model) -> list[str]:
+    """Notes for an empty answer to a model's plan: the text it compared with a field that lists no values.
+
+    A field without a value mapping gives a model nothing to choose a stored value from, so it writes what the
+    question says ("Texas" where the column holds TX). That matches nothing, and an empty answer then reads as
+    "there are none". Nothing can be resolved here, so the answer says what was compared. Keys and numbers are
+    left out: an identifier that finds nothing is a plain answer."""
+    base = _home(query, model)
+    if not base:
+        return []
+    notes = []
+    for _, ds, excluded, filters in _filter_scopes(query, model, base):
+        keys = set((ds or {}).get("primary_key") or [])
+        for f in filters:
+            field = next((x for x in ds["fields"] if x["name"] == f.field), None) if ds else None
+            if not field or f.op not in ("in", "eq") or excluded or field.get("value_mapping") or f.field in keys:
+                continue
+            text = [v for v in f.values if isinstance(v, str) and re.search(r"[^\W\d_]", v)]
+            if text:
+                notes.append(f"Nothing matched. {field['label']} lists no values in the catalog, so "
+                             + ", ".join(f'"{v}"' for v in text[:5]) + " was compared as written; the data may "
+                             "store it another way.")
+    return notes
+
+
+def hold_values(query, model: Model, question: str = "") -> list[str]:
+    """Hold the filters of a plan on fields with a value mapping to the mapping's stored codes.
+
+    A model, or a caller, can write a value by its business label or a synonym, or a code in the wrong case.
+    Sent to the source as written, that matches no row and the answer is empty without a reason. So for `in`,
+    `not_in`, `eq` and `ne` on a mapped field: a stored code stays; a label or synonym of the field's mapping
+    becomes its codes, and so does a code in another case that one code matches (`values.Lexicon.resolve`); any
+    other value stays, with a note, since a mapping can be incomplete. A value `question` names decides which
+    codes it covers: every code of a label, or the one code written. `eq` and `ne` become `in` and `not_in` when
+    they end with several codes.
+
+    Returns notes for the person: values that are not listed, and, for a rows query, values the question names
+    that no filter of the plan uses. Nothing is added to the plan."""
+    base = _home(query, model)
+    if not base or not model.elements.get("value_mapping"):
+        return []
+    lexicon = values.lexicon(model)
+    matches = list(values.bind(question, model, base, [])) if question else []
+    applied: set[int] = set()
+    notes: list[str] = []
+
+    def across(name: str) -> dict | None:
+        rel = model.relationship(name)
+        return model.dataset(rel["to"] if rel["from"] == base["name"] else rel["from"]) if rel else None
+
+    for scope, ds, excluded, filters in _filter_scopes(query, model, base):
+        for f in filters:
+            field = next((x for x in ds["fields"] if x["name"] == f.field), None) if ds else None
+            mapping = (field or {}).get("value_mapping")
+            if f.op not in _LISTED or not model.value_mapping(mapping):
+                continue
+            given, how = [], []
+            for value in f.values:
+                found = lexicon.resolve(mapping, value)
+                if found:
+                    given += found[1]
+                    how.append(f'"{value}" → {found[0]} ({", ".join(found[1])})')
+                    continue
+                given.append(str(value))
+                if not lexicon.is_code(mapping, value):
+                    notes.append(f'"{value}" is not a listed value of {field["label"]}; it was used as written.')
+            # A value the question names decides its codes: every code of the label, or the one code written.
+            said = [n for n, (owner, name, _, group, _, _) in enumerate(matches)
+                    if (owner, name) == (scope, f.field) and set(given).intersection(group)]
+            applied.update(said)
+            agreeing = [matches[n] for n in said if matches[n][4] == (_LISTED[f.op] != excluded)]
+            if agreeing:
+                covered = {code for match in agreeing for code in match[3]}
+                given = [code for match in agreeing for code in match[2]] + [v for v in given if v not in covered]
+            given = list(dict.fromkeys(given))
+            if given != [str(v) for v in f.values]:
+                f.values = given
+                if how and not f.resolved_from:
+                    f.resolved_from = "; ".join(how)
+            if f.op in ("eq", "ne") and len(f.values) > 1:
+                f.op = "in" if f.op == "eq" else "not_in"
+    if isinstance(query, RowsQuery):
+        grouped = set(query.count.group_by) if query.count else set()
+        for n, (owner, name, _, _, _, how) in enumerate(matches):
+            if n in applied or (owner is None and name in grouped):
+                continue
+            phrase, _, meaning = how.partition(" → ")
+            holder = base if owner is None else across(owner)
+            label = (model.field(holder["name"], name) or {}).get("label", name) if holder else name
+            notes.append(f"The question says {phrase}, which is {meaning.rpartition(' (')[0]} in {label}; "
+                         f"this answer does not filter on it.")
+    return notes
+
+
 def _validated(question: str, model: Model, plan):
+    """The typed query of a model's plan and the notes of `hold_values`, or the reason the plan is refused."""
     if isinstance(plan, dict) and plan.get("type") == "none":
         raise _Declined(plan["reason"] if isinstance(plan.get("reason"), str) else "")
     query = parse_query(plan)
     if not isinstance(query, (RowsQuery, MetricQuery)):
         raise ValueError("The planner proposes rows or metric queries")
-    if isinstance(query, MetricQuery):
-        metric = model.get("metric", query.metrics[0].metric)
-        base = model.dataset(metric_home(model, metric)) if metric else None
-    else:
-        base = model.dataset(query.dataset)
-    if base:
-        # The catalog decides which raw codes a named value covers, including
-        # case-sensitive raw literals. Keep other LLM-inferred constraints.
-        matches = list(values.bind(question, model, base, []))
-        scopes = [(None, False, query.filters)] + [(r.relationship, not r.exists, r.where) for r in query.related] + [
-            (i.relationship, False, i.where) for i in getattr(query, "include", [])]
-        for scope, excluded, filters in scopes:
-            for f in filters:
-                if f.op not in ("in", "not_in"):
-                    continue
-                negated_filter = not excluded if f.op == "not_in" else excluded
-                given = [str(v) for v in f.values]
-                replacements = [(literals, group) for owner, field, literals, group, negated, _ in matches
-                                if (owner, field, negated) == (scope, f.field, negated_filter)
-                                and set(given).intersection(group)]
-                if replacements:
-                    covered = {v for _, group in replacements for v in group}
-                    codes = [v for literals, _ in replacements for v in literals]
-                    f.values = list(dict.fromkeys(codes + [v for v in given if v not in covered]))
+    notes = hold_values(query, model, question)
     compile_semantic(query, model)
-    return query
+    return query, notes
 
 
 def _conversation_block(shown) -> str:
@@ -356,7 +453,7 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
                 text = reply.text
             try:
                 plan, flagged = _flagged(text)
-                query = _validated(question, model, plan)
+                query, held = _validated(question, model, plan)
                 used = bool(shown and shown.sent) and flagged
             except _Declined as exc:
                 trace["attempts"].append({"output": text, "error": None, "declined": True})
@@ -384,6 +481,7 @@ def plan_llm(question: str, model: Model, domain_id: str | None, examples: list[
             notes = ["Planned by LLM; validated by the compiler."]
             if attempt:
                 notes.append(f"The first plan was corrected after this error: {trace['attempts'][0]['error']}")
+            notes += held
             return {"query": query, "notes": notes, "planner": "llm", "llm": trace, "carried": carried,
                     "conversation": {**shown.counts(), "used": used} if shown else None}
     raise AssertionError("unreachable")

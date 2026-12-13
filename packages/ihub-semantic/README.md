@@ -352,8 +352,16 @@ a union discriminated by `type`:
   `other.field` along a many-to-one path) and an optional time `grain`.
 - `verified`: a verified query by name, with parameter values.
 
-Filters are an AND-list of `{field, op, values}` on any field. The engine resolves
-value-mapping labels to codes, and the compiler binds values by the field's data
+Filters are an AND-list of `{field, op, values}` on any field. On a field with a
+value mapping, `planner.hold_values` holds `in`, `not_in`, `eq` and `ne` to the
+mapping's stored codes before a model's plan or a caller's typed query is
+compiled: a label or synonym becomes its codes, a code in another case becomes
+the code when only one matches, and any other value is used as written with a
+note, since a mapping can be incomplete. For a model's rows plan the notes also
+name a value the question says that no filter uses; nothing is added to the
+plan. When a model's plan finds nothing, `planner.written_as_given` names the
+text it compared with a field that lists no values, since the model had nothing
+to choose a stored value from. The compiler binds values by the field's data
 type: ISO dates for date fields (a date alone on a date-time field means the whole
 day), numbers for numeric fields, true or false for booleans. Reversed `between`
 bounds are put in order and noted; a value of the wrong form fails with the field
