@@ -442,6 +442,56 @@ value outside its range stops the server at startup.
 | `CATALOG_CHECK_BUDGET_S` | 120 | One run of checks, publish's affected checks and a Studio comparison, 5 s to an hour |
 | `CATALOG_IMPLICIT_CHECKS` | 8 | Source statements a page about one element spends on its checks, 0 to 50 |
 
+### Where the app keeps its state
+
+The app keeps four stores of its own: the catalog (the model, change sets,
+reviews and Knowledge Studio sessions), the recorded runs, the conversations,
+and the source schema as discovery last read it with the kept check results.
+By default each is a SQLite file under the data directory. All four can
+instead be tables in one schema of a PostgreSQL or Azure SQL database, which
+several app instances can share. This is the app's own state, never the source
+the catalog describes, and it may be a different server from the source.
+
+| Setting | Meaning |
+| --- | --- |
+| `CATALOG_STORE` | `sqlite` (the default), `postgresql` or `azure-sql` |
+| `CATALOG_STORE_DSN` | PostgreSQL: a URI, `postgresql://user:password@host:5432/database`. Azure SQL: an ODBC connection string |
+| `CATALOG_STORE_SCHEMA` | The schema that holds the tables, `ihub` unless set. It is created when missing |
+| `CATALOG_STORE_AZURE_AUTH` | `dsn` (the default: the connection string signs in), `cli` or `browser`, as for the source |
+| `CATALOG_STORE_AZURE_SERVER`, `CATALOG_STORE_AZURE_DATABASE` | The server and database, with `cli` or `browser` sign-in |
+
+The account needs to create a schema, tables, indexes, triggers and, on
+PostgreSQL, a function, the first time; after that it reads and writes rows. On
+SQL Server the database must allow snapshot isolation, which Azure SQL does
+and a SQL Server instance does not until an administrator runs
+`ALTER DATABASE [name] SET ALLOW_SNAPSHOT_ISOLATION ON`. The connection string
+is never logged or shown: `GET /api/status` and `catalog store check` name
+only the kind, schema, host and database. Embedding vectors and the Azure
+sign-in record stay files under the data directory on every store.
+
+```bash
+uv run catalog store init     # create what the configured store lacks; safe to repeat
+uv run catalog store check    # connect and report each store's tables, layout and rows
+uv run catalog store copy --from data/blank
+```
+
+`catalog store copy --from <data directory>` moves a SQLite deployment to the
+configured store. It reads `catalog.db`, `runs.db`, `conversations.db` and
+`source_schema.db` from that directory and writes the same rows, with the
+numbers the database gave them, so lists keep their order and the catalog keeps
+its identity. Each store is copied in one transaction and then counted, and
+the published model is read back and compared; a store that fails is left as
+it was. It refuses a target store that already holds rows, and a catalog in
+an older object format. The source files are only read. `--stores
+catalog,conversations` copies some of them: recorded runs are the large one
+and can be left behind.
+
+To move an existing deployment: stop the app, run `catalog migrate` if the
+catalog is in an older format, set the `CATALOG_STORE` settings, run
+`catalog store copy --from` the data directory, and start the app. Keep the
+data directory: the vectors are still read from it. `catalog migrate` works on
+SQLite catalogs only, since older formats exist nowhere else.
+
 Open **Knowledge Studio → Add queries** to preview SQL, inspect evidence, compare
 variants or analyze a batch. **Create object** opens catalog forms directly. From a
 finding, open the proposed object or one of its dependencies, save into the selected

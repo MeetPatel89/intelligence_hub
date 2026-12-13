@@ -19,7 +19,7 @@ from ihub_semantic import (
     tracing, usage_ledger,
 )
 from ihub_semantic.budgets import BudgetStop
-from ihub_semantic import config
+from ihub_semantic import config, storage
 from ihub_semantic.sources import SourceNotReady, SourceTimeout, active_source
 from ihub_semantic.compiler import q
 from ihub_semantic.compare import compare
@@ -161,6 +161,8 @@ def status(request: Request):
     index = services.index.status() if services.index is not None else {"state": "off"}
     result = {"version": store.published_version(), "llm": services.info(), "token_counting": counting, "users": USERS,
               "index": index,
+              # Where the app keeps its own state: the kind, and on a server the schema, host and database.
+              "store": storage.settings().describe(),
               "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days,
                                 "result_rows": services.run_result_rows},
               # How many earlier turns each agent is shown whole with a follow-up (0: it keeps no conversation).

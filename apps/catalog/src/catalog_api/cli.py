@@ -15,6 +15,13 @@ Apache Ossie documents (one semantic model per domain) move a domain to and from
 
 `catalog migrate` upgrades a catalog database written in an older object format (it copies the file first).
 
+The app keeps its catalog, runs and conversations in SQLite files, or in the PostgreSQL or Azure SQL database
+that `CATALOG_STORE` names:
+
+    catalog store init                  create what the configured store lacks
+    catalog store check                 connect and report what each store holds
+    catalog store copy --from DIR       copy a data directory's SQLite stores into the configured store
+
 The server keeps the search index current by itself. These commands work beside a running server:
 
     catalog index status                how much of the catalog is indexed (embeds nothing)
@@ -103,7 +110,36 @@ def _parser():
     index.add_parser("rebuild", help="Embed what is missing and remove vectors nothing uses")
     ireset = index.add_parser("reset", help="Delete the search index, then rebuild it")
     ireset.add_argument("--no-rebuild", action="store_true", help="Only delete the index")
+    kept = sub.add_parser("store", help="Create, check or fill the store the app keeps its own state in").add_subparsers(
+        dest="store_command", metavar="action", required=True)
+    kept.add_parser("init", help="Create the tables the configured store lacks; safe to repeat")
+    kept.add_parser("check", help="Connect to the configured store and report what each store holds")
+    scopy = kept.add_parser("copy", help="Copy a data directory's SQLite stores into the configured store")
+    scopy.add_argument("--from", dest="source", required=True, metavar="DIRECTORY",
+                       help="The data directory that holds catalog.db, such as data/blank")
+    scopy.add_argument("--stores", default="catalog,runs,conversations,snapshot",
+                       help="Which stores to copy, separated by commas (default: all four)")
     return parser
+
+
+def _store_command(args, parser):
+    from sqlalchemy.exc import SQLAlchemyError
+    from ihub_semantic import store_admin
+
+    try:
+        if args.store_command == "copy":
+            report = store_admin.copy(args.source, tuple(name.strip() for name in args.stores.split(",") if name.strip()))
+        else:
+            report = store_admin.init() if args.store_command == "init" else store_admin.check()
+    except ValueError as exc:
+        parser.exit(1, f"{exc}\n")
+    except SQLAlchemyError as exc:
+        # The driver's own message, which names the server and the failure and never the connection string.
+        reason = str(getattr(exc, "orig", None) or exc).strip().splitlines()[0][:400]
+        parser.exit(1, f"The store could not be reached or written: {reason}\n")
+    print(json.dumps(report, indent=2))
+    if report.get("problems"):
+        parser.exit(1)
 
 
 def _index_command(args, parser):
@@ -249,6 +285,8 @@ def main():
         return _ossie_command(args, parser)
     if command == "index":
         return _index_command(args, parser)
+    if command == "store":
+        return _store_command(args, parser)
     from ihub_semantic import config, seed
 
     if command == "migrate":

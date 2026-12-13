@@ -8,7 +8,7 @@ may already exist, and waiting a bounded time for a lock.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 import sqlite3
 import threading
@@ -354,6 +354,43 @@ class Database:
         """Whether the table has been created."""
         with self.engine.connect() as connection:
             return sa.inspect(connection).has_table(table.name, schema=self.schema)
+
+    def problems(self) -> list[str]:
+        """What the database must allow for these stores and does not, each with the statement that allows it."""
+        if self.dialect != "mssql":
+            return []
+        with self.engine.connect() as connection:
+            name, allowed = connection.execute(sa.text(
+                "SELECT name, snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()")).one()
+        if allowed == 1:
+            return []
+        return [f"Snapshot isolation is off in database {name}, and a model is read in one committed state with "
+                f"it. A database administrator runs: ALTER DATABASE [{name}] SET ALLOW_SNAPSHOT_ISOLATION ON"]
+
+    @contextmanager
+    def keeping_numbers(self, conn: Conn, table: sa.Table) -> Iterator[None]:
+        """Rows written in the block keep the numbers they bring in the columns the database numbers, as a copy
+        from another store needs. Afterwards the database numbers on from the highest."""
+        numbered = [c for c in table.c if c.identity is not None or (c.primary_key and c.autoincrement is True)]
+        if not numbered or self.dialect == "sqlite":
+            yield  # SQLite takes the rowid it is given and numbers on from the highest by itself
+        elif self.dialect == "mssql":
+            name = self.qualified(table.name)
+            conn.sa.exec_driver_sql(f"SET IDENTITY_INSERT {name} ON")
+            try:
+                yield
+            finally:
+                # The setting belongs to the pooled connection, so it is taken back even when the block failed.
+                with suppress(sa.exc.DBAPIError):
+                    conn.sa.exec_driver_sql(f"SET IDENTITY_INSERT {name} OFF")
+        else:
+            yield
+            quote = self.engine.dialect.identifier_preparer.quote
+            for column in numbered:
+                highest = f"(SELECT MAX({quote(column.name)}) FROM {self.qualified(table.name)})"
+                conn.sa.execute(sa.text(
+                    f"SELECT setval(pg_get_serial_sequence(:name, :column), COALESCE({highest}, 1), "
+                    f"{highest} IS NOT NULL)"), {"name": self.qualified(table.name), "column": column.name})
 
     def drop(self, tables: Sequence[sa.Table]) -> None:
         with self.engine.connect() as connection:

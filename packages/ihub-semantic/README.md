@@ -597,6 +597,13 @@ kept for tests. Each test makes a schema of its own there and drops it.
 PostgreSQL needs the `postgres` extra (`psycopg` 3); Azure SQL the `azure-sql`
 extra.
 
+`store_admin` is what `catalog store init`, `check` and `copy` run: it creates
+the four stores in the configured place, reports what each holds, and copies
+a data directory's SQLite files there (`store_admin.copy`), one store in one
+transaction, with row counts and the published model compared afterwards.
+`migrate.py` upgrades older object formats and runs on a SQLite catalog only;
+a server store is created at the current format.
+
 ## Embedding the catalog in another application
 
 The domain imports model and vector contracts from `ihub_core` and ranking
