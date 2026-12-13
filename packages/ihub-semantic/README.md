@@ -225,11 +225,18 @@ them.
    `drafts=True` lets developers and reviewers run draft verified queries,
    answered as planner `draft_recipe` with `approved: false`. `ask_query` applies
    the same gate to a typed `verified` call.
-2. **Datasets.** `routing.rank_datasets` searches the dataset and field cards in
-   scope and reads the best `ROUTING_HITS` (200) of them. A dataset scores its
-   best word and meaning match among those, relative to the top;
-   datasets within `DATASET_TIE_MARGIN` (10%) are tied and the one the question
-   names earliest wins. With no match, the named dataset, the identifier-default
+2. **Datasets.** `routing.rank_datasets` searches the cards in scope that say
+   something about a dataset and reads the best `ROUTING_HITS` (200) of them:
+   dataset and field cards, and the cards of the metrics, value mappings,
+   relationships and concepts that point at a dataset
+   (`routing.targets`: a metric's home, the fields that use a mapping, a
+   relationship's two sides, a concept's bindings).
+   So a question that names a dataset only by a metric's synonym, a value's
+   synonym or a concept's term still reaches it. A dataset scores its best word
+   and meaning match among the cards credited to it, relative to the top; a
+   relationship counts for half with each side. Datasets within
+   `DATASET_TIE_MARGIN` (10%) are tied and the one the question names earliest
+   wins. `matched` lists the other cards that matched, for the planner. With no match, the named dataset, the identifier-default
    dataset or the first dataset answers, with a note. Every answer carries
    `routing` with the decision, the choice, the reason and the candidates. The
    ranking keeps the best `CANDIDATES` (50) datasets, the chosen one among them,

@@ -396,6 +396,13 @@ texts when the scope is a small share of the collection, and is never listed
 by a search. The indexer counts the collection instead of listing it, and
 looks up only the texts of a source whose signature changed.
 
+Dataset ranking reads the best 200 cards of one search over six kinds: datasets,
+fields, and the metrics, value mappings, relationships and concepts that
+point at a dataset. Each hit is credited to the datasets it points at
+through an index kept with the value lexicon, so a mapping used by hundreds of
+fields costs one card and a loop over those fields, and the number of cards
+read does not grow with the kinds searched.
+
 Measured at the reference scale (18,515 documents): the first search builds
 the cards and the index in 0.57 s; after that a search by words takes 6 to
 9 ms, of which 6 ms is the model's digest, and a search with vectors 15 ms.

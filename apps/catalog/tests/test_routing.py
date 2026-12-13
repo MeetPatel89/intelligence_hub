@@ -108,3 +108,64 @@ def test_an_unanswerable_question_names_a_few_datasets_and_counts_the_rest(monke
     message = str(planner.unanswerable({"label": "Routing"}, many, "llm"))
     assert message.endswith("The Routing catalog holds Ledger 000, Ledger 001, Ledger 002, Ledger 003, Ledger 004, "
                             "Ledger 005, Orders, Shipments and 34 more datasets.")
+
+
+# ---------------------------------------------------------------- cards that point at a dataset
+
+def hit(ref, lexical, label="x"):
+    return {"ref": ref, "label": label, "lexical_score": lexical, "vector_score": 0.0}
+
+
+def test_a_match_on_a_card_that_points_at_a_dataset_counts_for_that_dataset(monkeypatch):
+    m = model()
+    m.put("value_mapping", "codes", {"name": "codes", "domain": DOMAIN, "label": "Codes", "values": []})
+    m.dataset("shipments")["fields"][0]["value_mapping"] = "codes"
+    m.put("metric", "late", {"name": "late", "domain": DOMAIN, "label": "Late shipments", "dataset": "shipments",
+                             "expression": {"sql": "COUNT(shipments.code)"}})
+    m.put("relationship", "ships", {"name": "ships", "domain": DOMAIN, "label": "Ships", "from": "shipments",
+                                    "to": "orders", "from_columns": ["code"], "to_columns": ["code"]})
+    m.put("concept", "backlog", {"name": "backlog", "domain": DOMAIN, "label": "Backlog", "description": "",
+                                 "bindings": ["dataset:shipments/fields/code", "metric:late", "verified_query:none"]})
+    m.put("test", "t", {"name": "t", "domain": DOMAIN, "question": "q", "expects": {"dataset": "shipments"}})
+    uses = {"codes": [("shipments", "code")]}
+    assert routing.targets(m, "dataset:orders/fields/code", uses) == ["orders"]
+    assert [routing.targets(m, ref, uses) for ref in ("value_mapping:codes", "metric:late", "concept:backlog")] \
+        == [["shipments"]] * 3
+    assert routing.targets(m, "test:t", uses) == [] and "test" not in routing.ROUTING_KINDS  # an example, not evidence
+    assert routing.targets(m, "relationship:ships", uses) == ["shipments", "orders"]
+    assert routing.targets(m, "value_mapping:unused", uses) == [] and routing.targets(m, "metric:gone", uses) == []
+
+    def ranked(*hits):
+        monkeypatch.setattr(routing, "search", lambda *a, **k: {"hits": list(hits), "mode": "lexical", "warnings": []})
+        return routing.rank_datasets("the late ones", m, DOMAIN)
+    for ref, label, via in (("value_mapping:codes", "Codes", "Value mapping Codes"), ("metric:late", "Late shipments", "Metric Late shipments"),
+                            ("concept:backlog", "Backlog", "Business concept Backlog")):
+        ranking = ranked(hit("dataset:orders", 6.0, "Orders"), hit(ref, 9.0, label))
+        assert ranking["dataset"]["name"] == "shipments" and ranking["matched"] == [ref]
+        assert ranking["candidates"][0]["via"] == via and ranking["reason"] == f"Shipments is the best catalog match (via {via})."
+    # A relationship is evidence for either side: half for each, so a dataset's own match outranks it.
+    ranking = ranked(hit("dataset:orders", 6.0, "Orders"), hit("relationship:ships", 9.0, "Ships"))
+    assert ranking["dataset"]["name"] == "orders" and [c["lexical"] for c in ranking["candidates"]] == [6.0, 4.5]
+    # A card that leads to no dataset in scope changes nothing and is not kept for the planner.
+    ranking = ranked(hit("dataset:orders", 6.0, "Orders"), hit("value_mapping:unused", 9.0))
+    assert ranking["dataset"]["name"] == "orders" and ranking["matched"] == []
+
+
+def test_a_question_that_names_its_dataset_only_by_a_synonym_or_a_concept_is_routed_there():
+    published = store.published_model().copy()
+
+    def ranking(question):
+        return routing.rank_datasets(question, published, "producer_licensing", dense=False)
+    # "termed" is a synonym of a status value: only the value mapping's card holds the word.
+    termed = ranking("the termed ones")
+    assert not termed["fallback"] and termed["dataset"]["name"] == "licenses"
+    assert termed["candidates"][0]["via"] == "Value mapping License status" and termed["matched"] == ["value_mapping:license_status"]
+    # A metric's synonym leads to the metric's home.
+    in_force = ranking("everything in force")
+    assert in_force["dataset"]["name"] == "licenses" and in_force["matched"][0] == "metric:active_licenses"
+    # A concept leads to what it is bound to.
+    published.put("concept", "book", {"name": "book", "domain": "producer_licensing", "label": "Book of business",
+                                      "description": "Everyone the carrier sells through.", "category": "concept",
+                                      "bindings": ["dataset:producers"], "ai_context": None})
+    book = ranking("the book of business")
+    assert book["dataset"]["name"] == "producers" and book["candidates"][0]["via"] == "Business concept Book of business"
