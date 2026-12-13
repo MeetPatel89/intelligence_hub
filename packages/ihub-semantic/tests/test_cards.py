@@ -214,13 +214,14 @@ def told(model, question="", matched=(), ranked=("orders",), **options):
 
 
 def test_a_field_is_told_with_its_synonyms_examples_and_each_values_synonyms():
-    model = mapped([("A", "Active", "", "in force"), ("T", "Terminated", "", "termed", "cancelled"), ("TX", "Terminated", "")])
+    model = mapped([("A", "Active", "", "in force"), ("T", "Terminated", "Ended by the carrier", "termed", "cancelled"),
+                    ("TX", "Terminated", "")])
     status = model.dataset("orders")["fields"][1]
     status["ai_context"] = {"synonyms": ["state of play"], "instructions": "Never guess a code.", "examples": ["termed orders"]}
     lines = told(model).split("\n")
     assert lines[2] == "  field id (Id; String, key)"
     assert lines[3] == ("  field status (Status; String; also called: state of play) values: Active=['A'] (also: in force); "
-                        "Terminated=['T', 'TX'] (also: cancelled, termed) Instructions: Never guess a code. "
+                        "Terminated=['T', 'TX'] (also: cancelled, termed; means: Ended by the carrier) Instructions: Never guess a code. "
                         "Example questions: termed orders")
 
 

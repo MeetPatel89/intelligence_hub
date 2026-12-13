@@ -475,8 +475,8 @@ the metrics are listed while they fit, each list ending with a count such as
 
 Detail follows relevance, so what an author wrote reaches the planner without
 every object being told in full. A field's line lists at most 30 values
-(`VALUES_SHOWN`), each with its synonyms, the ones the question names first,
-and counts the rest; the planner may write a counted value by its label, which
+(`VALUES_SHOWN`), each with its synonyms and the first 160 characters of what
+it means, the ones the question names first, and counts the rest; the planner may write a counted value by its label, which
 the plan check turns into codes (`planner.hold_values`). The values the
 question names are resolved by lookup and told in the head, at most 20 lines
 (`NAMED_VALUES`), with the codes to filter on. The metrics, relationships and

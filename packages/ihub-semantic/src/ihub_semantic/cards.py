@@ -19,6 +19,89 @@ from .model import Model, value_groups
 TABLE_CARD_CHARS = MAX_EMBED_CHARS
 
 
+# How answering uses what an author writes. SEARCH: it is in a card that answering searches, by words and by
+# embeddings (dataset ranking reads `routing.ROUTING_KINDS`; an approved wording is matched on its verified
+# query's card). PROMPT: the LLM planner is told it when its object is described or the question matched it
+# (`planner_context`). RESOLVE: a question's or a plan's words are turned into stored codes by lookup of it
+# (`values.Lexicon`). A sentence instead says why answering leaves the attribute out.
+SEARCH, PROMPT, RESOLVE = "search", "prompt", "resolve"
+_NAMED = (PROMPT,)  # an identifier or a reference: the planner is shown it and writes it; people say the label
+_MEANING = (SEARCH, PROMPT)
+_AI = {"ai_context.instructions": _MEANING, "ai_context.synonyms": _MEANING, "ai_context.examples": _MEANING}
+_DOMAIN = "Every object is listed under the domain a question is asked in."
+_PHYSICAL = "Physical SQL: the compiler reads it. A question is asked and planned in business terms."
+_RECORD = "A record of who owns, approved or produced it, not of what it means."
+_EXPRESSION = {"expression.sql": _NAMED, "expression.dialects.dialect": _PHYSICAL, "expression.dialects.expression": _PHYSICAL}
+_TEST = ("A test checks answers; it does not describe the catalog. Dataset ranking leaves tests out, since a test's "
+         "wording outvoted the dataset a new question named (`routing.ROUTING_KINDS`).")
+# Every attribute of every kind of catalog object (`models.KIND_MODELS`), by its stored path. Adding an attribute
+# to a model fails `test_attribute_coverage.py` until it is declared here, and the test holds each declaration
+# of a text attribute to what the cards and the planner context really contain.
+ATTRIBUTE_USE: dict[str, dict[str, tuple[str, ...] | str]] = {
+    "domain": {
+        "name": _NAMED, "label": (PROMPT,), "description": (PROMPT,),
+        "owners.business": _RECORD, "owners.developer": _RECORD, "owners.reviewer": _RECORD,
+        "identifier_default.field": (PROMPT,), "identifier_default.pattern": (PROMPT,),
+        "identifier_default.example": "Shown to the author beside the pattern; the pattern is what the planner is told.",
+        "ai_context.instructions": (PROMPT,),
+        "ai_context.synonyms": "A question is asked inside a domain the person chose; nothing ranks domains.",
+        "ai_context.examples": "A question is asked inside a domain the person chose; nothing ranks domains.",
+    },
+    "concept": {
+        "name": _NAMED, "domain": _DOMAIN, "label": _MEANING, "description": _MEANING,
+        "category": "Says whether the concept is a thing or a property of one, for the Domain page.",
+        "bindings": _NAMED, **_AI,
+    },
+    "dataset": {
+        "name": _NAMED, "domain": _DOMAIN, "label": _MEANING, "description": _MEANING, "row_meaning": _MEANING,
+        "connection": _PHYSICAL, "source": _PHYSICAL, "filter.sql": _PHYSICAL, "filter.dialects.dialect": _PHYSICAL,
+        "filter.dialects.expression": _PHYSICAL, "primary_key": _NAMED,
+        "unique_keys": "Used to check a relationship's cardinality; the planner is told the primary key.",
+        "distinct": (PROMPT,),
+        "settings.default_columns": "The columns an answer shows when the plan names none (`compiler`).",
+        "fields.name": _NAMED, "fields.label": _MEANING, "fields.description": _MEANING,
+        "fields.expression.sql": _PHYSICAL, "fields.expression.dialects.dialect": _PHYSICAL,
+        "fields.expression.dialects.expression": _PHYSICAL,
+        "fields.datatype": (PROMPT,), "fields.dimension.is_time": (PROMPT,), "fields.value_mapping": (RESOLVE,),
+        **{f"fields.{path}": use for path, use in _AI.items()}, **_AI,
+    },
+    "relationship": {
+        "name": _NAMED, "domain": _DOMAIN, "label": _MEANING, "description": _MEANING,
+        "from": _NAMED, "to": _NAMED, "from_columns": _NAMED, "to_columns": _NAMED, "cardinality": (PROMPT,),
+        "join_type": "How the compiler joins; a plan says whether related rows are required (`related`, `include`).",
+        **_AI,
+    },
+    "metric": {
+        "name": _NAMED, "domain": _DOMAIN, "label": _MEANING, "description": _MEANING, "dataset": _NAMED,
+        **_EXPRESSION, "datatype": "How a result is formatted; the planner picks a metric by what it measures.",
+        **_AI,
+    },
+    "value_mapping": {
+        "name": "A field names its mapping; the planner is told the values on the field's line.",
+        "domain": _DOMAIN, "label": (SEARCH,), "description": (SEARCH,),
+        "values.value": (SEARCH, PROMPT, RESOLVE), "values.label": (SEARCH, PROMPT, RESOLVE),
+        "values.description": _MEANING, "values.synonyms": (SEARCH, PROMPT, RESOLVE),
+    },
+    # A verified query answers as it was reviewed: it is found by search and never planned.
+    "verified_query": {
+        "name": "An identifier; an approved wording is matched by the question.", "domain": _DOMAIN,
+        "label": (SEARCH,), "question": (SEARCH,), "questions": (SEARCH,), "description": (SEARCH,),
+        "scope": (SEARCH,), "tags": (SEARCH,), "parameters.name": (SEARCH,), "parameters.field": (SEARCH,),
+        "parameters.description": (SEARCH,), "dimensions": (SEARCH,),
+        "ai_context.instructions": (SEARCH,), "ai_context.synonyms": (SEARCH,), "ai_context.examples": (SEARCH,),
+        "connection": _PHYSICAL, "dialect": _PHYSICAL, "sql": _PHYSICAL,
+        "parameters.datatype": "How an input is read and bound.", "parameters.default": "The value an input takes when none is given.",
+        "semantic_query": "The reviewed SQL's modelled form, checked on validation; the SQL is what runs.",
+        "status": "Decides whether the query may answer (`studio.consumption.gate`).",
+        "use_as_onboarding_question": "Lists the question as a suggestion on the Ask page.",
+        "verified_at": _RECORD, "verified_by": _RECORD, "owner": _RECORD, "artifact": _RECORD,
+        "source_assets": _RECORD, "result_columns": "The reviewed result's columns, kept to detect a change in them.",
+    },
+    "test": dict.fromkeys(("name", "domain", "question", "expects.dataset", "expects.operations", "expects.row_count",
+                           "expects.key_set", "expects.key_counts", "origin", "note"), _TEST),
+}
+
+
 def _ai(body: dict) -> list[str]:
     ai = body.get("ai_context") or {}
     out = []
@@ -237,6 +320,8 @@ PLANNER_REST_SHARE = 0.25
 # Values of one field the planner is shown, the ones the question names first. The rest are counted: the planner
 # may write one by its label, and the plan check turns that into its codes (`planner.hold_values`).
 VALUES_SHOWN = 30
+# Of a value's description, what its field's line tells.
+VALUE_MEANING_CHARS = 160
 # Lines that say which stored codes the question's own words stand for.
 NAMED_VALUES = 20
 # Concepts the planner is shown: the ones the question matched, then those bound to a described dataset.
@@ -260,14 +345,21 @@ def _field_line(model: Model, f: dict, *, detail: bool = True, key: bool = False
     mapping = model.value_mapping(f.get("value_mapping"))
     if mapping:
         synonyms: dict[str, set[str]] = {}
+        meaning: dict[str, str] = {}
         for v in mapping["values"]:
             synonyms.setdefault(v["label"], set()).update(v.get("synonyms") or [])
+            if v.get("description"):
+                meaning.setdefault(v["label"], v["description"])
         groups = list(value_groups(mapping).items())
         if named:  # stable: the mapping's order among the named, then among the others
             groups.sort(key=lambda group: not any(str(code) in named for code in group[1]))
-        told = "; ".join(f"{label}={list(map(str, codes))}" + (f" (also: {', '.join(sorted(synonyms[label]))})"
-                                                               if synonyms[label] else "")
-                         for label, codes in groups[:VALUES_SHOWN])
+
+        def value(label: str, codes: list) -> str:
+            notes = ([f"also: {', '.join(sorted(synonyms[label]))}"] if synonyms[label] else []) + (
+                [f"means: {_within(meaning[label], VALUE_MEANING_CHARS)}"] if label in meaning else [])
+            return f"{label}={list(map(str, codes))}" + (f" ({'; '.join(notes)})" if notes else "")
+
+        told = "; ".join(value(label, codes) for label, codes in groups[:VALUES_SHOWN])
         more = len(groups) - VALUES_SHOWN
         text += " values: " + told + (f"; and {more} more values, which a filter may name by label" if more > 0 else "")
     if ai.get("instructions"):
@@ -407,7 +499,7 @@ def planner_context(model: Model, domain: str | None, ranked: list[str], today: 
 
     The top FULL_DATASETS datasets of `ranked` (names, best first) are described in full: description, AI
     context, and every field's name, label, synonyms, data type, time and key flags, description, stored codes
-    with their synonyms, instructions and examples. Other datasets get one line. Relationships that touch a
+    with their synonyms and what each means, instructions and examples. Other datasets get one line. Relationships that touch a
     described dataset, the domain's metrics and a few concepts follow. Returns the text and the datasets
     described in full.
 

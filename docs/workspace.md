@@ -25,6 +25,13 @@ The semantic library uses core and retrieval. Retrieval, vector storage,
 telemetry and the provider kit each depend on core. MetIQ adds its codecs to
 the kit through distribution entry points.
 
+An attribute added to a catalog object in `ihub_semantic/models.py` must be
+declared in `cards.ATTRIBUTE_USE`: whether dataset ranking searches it, whether
+the LLM planner is told it, whether values are resolved by it, or the reason
+answering leaves it out. `test_attribute_coverage.py` fails until it is, and
+holds each declared text attribute to what the cards and the planner context
+contain. See [how a question is answered](../packages/ihub-semantic/README.md).
+
 ## First local run
 
 Run these commands from the repository root. The SQLite licensing profile

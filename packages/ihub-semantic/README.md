@@ -159,7 +159,17 @@ question names first. The values the question names are resolved by lookup
 (`values.bind`) and told ahead of the datasets with the codes to filter on.
 `matched`, the other cards the question matched in `routing.rank_datasets`, puts
 those metrics, relationships and concepts first in their lists with their
-description, synonyms and instructions. A release receipt does not cover a verified query's label, description or
+description, synonyms and instructions.
+
+`cards.ATTRIBUTE_USE` declares how answering uses every attribute of every kind:
+`search` (in a card dataset ranking or verified-query matching searches),
+`prompt` (told to the LLM planner when its object is described or matched),
+`resolve` (looked up to turn words into stored codes), or a sentence saying why
+it is left out, as physical SQL and ownership records are.
+`tests/test_attribute_coverage.py` walks the pydantic models and fails on an
+attribute the table does not name, then builds a catalog in which every text
+attribute is a word of its own and holds each declaration to where that word
+turns up. Names, references, flags and SQL are declared and not checked by word. A release receipt does not cover a verified query's label, description or
 `ai_context`, nor the `ai_context` of the datasets and fields it reads
 (`studio/provenance.signed_body`), so guidance can improve without a new approval. `expressions.py` parses Ossie
 expressions with sqlglot, checks them against the portable subset (validated
