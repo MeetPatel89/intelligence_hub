@@ -248,3 +248,35 @@ def test_an_empty_answer_says_which_text_the_model_compared_without_a_list_to_ch
                     [{"field": "license_id", "op": "eq", "values": ["NOPE"]}],
                     [{"field": "license_number", "op": "eq", "values": ["000"]}]):
         assert not any(note.startswith("Nothing matched") for note in asked(*filters)["notes"]), filters
+
+
+# ---------------------------------------------------------------- the answering evaluation
+
+def test_the_answering_evaluation_passes_offline_without_touching_the_catalog():
+    from ihub_semantic import evaluate_answers
+
+    before = store.published_model().to_json()
+    report = evaluate_answers.run_evaluation()
+    assert report["passed"] and report["model"] == "rules", report
+    ran = [case for case in report["cases"] if not case.get("skipped")]
+    assert len(ran) == 5 and len(report["cases"]) == 10 and all(case["planner"] == "rules" for case in ran)
+    assert store.published_model().to_json() == before
+
+    # A plan is scored on what it reads: the dataset, each filter's stored codes and which way it cuts.
+    model = store.published_model()
+    wanted = {"dataset": "licenses", "filters": [{"field": "status", "values": ["T"], "exclude": True}]}
+    plan = {"type": "rows", "dataset": "licenses", "filters": [{"field": "status", "op": "not_in", "values": ["T"]}]}
+    assert evaluate_answers.score(wanted, plan, model) == {"dataset": True, "codes_of_status": True}
+    kept = {**plan, "filters": [{"field": "status", "op": "in", "values": ["T"]}]}
+    assert evaluate_answers.score(wanted, kept, model) == {"dataset": True, "codes_of_status": False}
+    across = {"dataset": "licenses", "filters": [{"field": "product_line", "values": ["AH"], "across": "covers_product_line"}]}
+    related = {"type": "rows", "dataset": "licenses", "related": [{"relationship": "covers_product_line", "exists": True, "where": [
+        {"field": "product_line", "op": "eq", "values": ["AH"]}]}]}
+    assert evaluate_answers.score(across, related, model) == {"dataset": True, "codes_of_product_line": True}
+    assert evaluate_answers.score({"metric": "active_licenses", "dataset": "licenses"},
+                                  {"type": "metric", "metrics": [{"metric": "active_licenses"}]}, model) == {
+        "dataset": True, "metric": True}
+    # A label where a code belongs is an invented code; a value on a field that lists none is not judged.
+    assert evaluate_answers.invents_no_code(plan, model) and evaluate_answers.invents_no_code(related, model)
+    assert not evaluate_answers.invents_no_code({**plan, "filters": [{"field": "status", "op": "in", "values": ["Terminated"]}]}, model)
+    assert evaluate_answers.invents_no_code({**plan, "filters": [{"field": "holder_type", "op": "eq", "values": ["Anything"]}]}, model)

@@ -301,7 +301,14 @@ that cross SQL, HTTP, UI-facing response shapes or persisted state.
 uv run tools/check.py
 npm --prefix apps/catalog/ui run build
 uv run python -m ihub_semantic.evaluate
+uv run python -m ihub_semantic.evaluate_answers
 ```
+
+Both evaluations run offline on synthetic fixtures in a disposable database.
+Add `--llm` to run either with the configured chat model: after a change to
+what the planner is told or to how values are resolved, run
+`evaluate_answers --llm` before and after, since unit tests show what is sent
+and not whether a model stops guessing.
 
 A change must also hold at the reference scale in
 [Designing for production scale](scale.md): 10,000 source tables, 150,000

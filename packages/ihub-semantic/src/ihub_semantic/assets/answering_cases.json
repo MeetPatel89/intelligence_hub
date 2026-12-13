@@ -1,0 +1,261 @@
+{
+  "authored": {
+    "value_synonyms": [
+      {
+        "mapping": "license_status",
+        "value": "I",
+        "synonyms": [
+          "dormant"
+        ]
+      },
+      {
+        "mapping": "license_status",
+        "value": "P",
+        "synonyms": [
+          "in the pipeline"
+        ]
+      },
+      {
+        "mapping": "us_states",
+        "value": "OH",
+        "synonyms": [
+          "the Buckeye State"
+        ]
+      },
+      {
+        "mapping": "product_line",
+        "value": "PC",
+        "synonyms": [
+          "casualty cover"
+        ]
+      }
+    ],
+    "field_synonyms": [
+      {
+        "dataset": "licenses",
+        "field": "holder_type",
+        "synonyms": [
+          "entity kind"
+        ]
+      }
+    ],
+    "metric_synonyms": [
+      {
+        "metric": "active_licenses",
+        "synonyms": [
+          "live book"
+        ]
+      }
+    ],
+    "concepts": [
+      {
+        "name": "book_of_business",
+        "label": "Book of business",
+        "description": "Every license the company holds for its producers.",
+        "bindings": [
+          "dataset:licenses"
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "value-synonym",
+      "names": "a value by a synonym",
+      "rules": true,
+      "question": "Dormant licenses",
+      "expects": {
+        "dataset": "licenses",
+        "filters": [
+          {
+            "field": "status",
+            "values": [
+              "I"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "value-phrases",
+      "names": "two values by phrases",
+      "rules": true,
+      "question": "Show licenses in the pipeline in the Buckeye State",
+      "expects": {
+        "dataset": "licenses",
+        "filters": [
+          {
+            "field": "status",
+            "values": [
+              "P"
+            ]
+          },
+          {
+            "field": "state",
+            "values": [
+              "OH"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "value-negated",
+      "names": "a value by a synonym, excluded",
+      "rules": true,
+      "question": "Licenses not dormant",
+      "expects": {
+        "dataset": "licenses",
+        "filters": [
+          {
+            "field": "status",
+            "values": [
+              "I"
+            ],
+            "exclude": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "value-across-relationship",
+      "names": "a related dataset's value by a synonym",
+      "rules": true,
+      "question": "Licenses with casualty cover",
+      "expects": [
+        {
+          "dataset": "licenses",
+          "filters": [
+            {
+              "field": "product_line",
+              "values": [
+                "PC"
+              ],
+              "across": "covers_product_line"
+            }
+          ]
+        },
+        {
+          "dataset": "license_product_lines",
+          "filters": [
+            {
+              "field": "product_line",
+              "values": [
+                "PC"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "concept",
+      "names": "a dataset by a concept",
+      "rules": true,
+      "question": "Our book of business in Ohio",
+      "expects": {
+        "dataset": "licenses",
+        "filters": [
+          {
+            "field": "state",
+            "values": [
+              "OH"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "value-synonym-asked",
+      "names": "a value by a synonym, in a full sentence",
+      "rules": false,
+      "question": "How many dormant licenses are there?",
+      "expects": {
+        "dataset": "licenses",
+        "filters": [
+          {
+            "field": "status",
+            "values": [
+              "I"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "value-across-relationship-asked",
+      "names": "a related dataset's value by a synonym, in a full sentence",
+      "rules": false,
+      "question": "Which licenses have casualty cover?",
+      "expects": [
+        {
+          "dataset": "licenses",
+          "filters": [
+            {
+              "field": "product_line",
+              "values": [
+                "PC"
+              ],
+              "across": "covers_product_line"
+            }
+          ]
+        },
+        {
+          "dataset": "license_product_lines",
+          "filters": [
+            {
+              "field": "product_line",
+              "values": [
+                "PC"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "field-synonym",
+      "names": "a field by a synonym",
+      "rules": false,
+      "question": "Count licenses by entity kind",
+      "expects": {
+        "dataset": "licenses",
+        "group_by": [
+          "holder_type"
+        ]
+      }
+    },
+    {
+      "id": "metric-synonym",
+      "names": "a metric by a synonym",
+      "rules": false,
+      "question": "What is our live book?",
+      "expects": [
+        {
+          "metric": "active_licenses"
+        },
+        {
+          "dataset": "licenses",
+          "filters": [
+            {
+              "field": "status",
+              "values": [
+                "A"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "unknown-value",
+      "names": "a value the catalog does not list",
+      "rules": false,
+      "may_decline": true,
+      "question": "How many licenses are frozen?",
+      "expects": {
+        "dataset": "licenses"
+      }
+    }
+  ]
+}

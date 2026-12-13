@@ -568,6 +568,16 @@ the installed application's `ihub.semantic_wiring/catalog` entry point
 after selecting its temporary data directory. This keeps evaluation usable
 from the domain wheel and lets the application own live provider selection.
 
+`python -m ihub_semantic.evaluate_answers` does the same for answering. Its
+cases (`assets/answering_cases.json`) ask for a value, a field, a metric or a
+dataset only by a synonym or a concept, written into the licensing fixture for
+the run. A plan is scored on what it reads: the dataset, the stored codes each
+filter holds and which way it cuts, the grouping or the metric, and that no
+filter on a field with listed values holds a code the catalog does not list.
+Offline, the rule planner answers the cases it can and the others are skipped.
+With `--llm` the configured chat model plans every case, which calls the
+provider.
+
 ## Query-first builder
 
 `ihub_semantic.studio` supports individual queries and durable batch sessions over the existing
