@@ -146,7 +146,9 @@ def check_api():
 
 @pytest.mark.parametrize("vendor", ["sqlite", "azure-sql"])
 def test_sample_profile(tmp_path, vendor):
-    env = dict(os.environ, CATALOG_PROFILE="clinvar", CATALOG_SOURCE=vendor, CATALOG_DATA_DIR=str(tmp_path))
+    # A second workspace keeps its state in files of its own, whatever store the suite runs on.
+    env = dict(os.environ, CATALOG_PROFILE="clinvar", CATALOG_SOURCE=vendor, CATALOG_DATA_DIR=str(tmp_path),
+               CATALOG_STORE="sqlite")
     if vendor == "azure-sql":
         for target in ("CATALOG_SOURCE_DSN", "CATALOG_LOAD_DSN"):
             test_dsn = os.environ.get(target.replace("CATALOG_", "CATALOG_TEST_"))

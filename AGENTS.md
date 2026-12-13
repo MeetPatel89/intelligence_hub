@@ -10,8 +10,8 @@ lockfile and shared development tools belong at the root. Runtime dependencies
 belong in the member that imports them. Keep concrete provider selection in
 `apps/catalog`. The semantic library receives its AI services by injection.
 
-Plain `uv sync --frozen` includes Azure SQL and Entra support because the app
-depends on `ihub-semantic[azure-sql]` for its default source. The semantic library
+Plain `uv sync --frozen` includes Azure SQL, Entra and PostgreSQL support because the app
+depends on `ihub-semantic[azure-sql,postgres]` for its default source and its store. The semantic library
 keeps those dependencies optional for other consumers. Use
 `uv sync --frozen --all-packages --all-extras` for every workspace integration.
 Sync removes unselected packages. Selecting only `--package catalog-app` excludes
@@ -48,6 +48,17 @@ Verify / ask and the modeling assistant keep conversations on the server
 question with a reply or a plan and its outcome, never result rows. The
 `ASSISTANT_HISTORY_*` and `ANSWERING_HISTORY_*` settings limit size and never
 refuse a request. See [Conversations](apps/catalog/README.md#conversations).
+
+The app keeps its own state (catalog, runs, conversations, schema snapshot)
+in SQLite files, or in the PostgreSQL or Azure SQL database `CATALOG_STORE`
+names. Define a table once in `ihub_semantic.storage.tables` and write every
+statement against these stores as a SQLAlchemy Core expression, never as SQL
+text, so it runs on all three. What the databases do differently belongs in
+`storage.engine`. Give a read whose order shows an `ORDER BY`. Run
+`packages/ihub-semantic/tests/test_storage.py` and, for a change to what is
+stored, the app suite with `CATALOG_TEST_STORE` on each server. See
+[Where state is kept](packages/ihub-semantic/README.md#where-state-is-kept)
+and [Check a change](docs/workspace.md#check-a-change).
 
 The app serves production databases: plan for 10,000 tables, 150,000 columns,
 tables of 100M+ rows and a 500-dataset catalog. No request reflects the whole

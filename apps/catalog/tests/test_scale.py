@@ -58,6 +58,7 @@ CHECKS = {
     "D-9 model bytes": None,
     "D-11 validation issues": None,
     "D-12 snapshot memory": None,
+    "D-20 store statements": None,
     "D-14 studio contracts": None,
     "D-15 conversation history": None,
 }
@@ -105,6 +106,7 @@ class Meter:
 
 def main():
     from fastapi.testclient import TestClient
+    import sqlalchemy as sa
     from ihub_core import ChatResponse, Message
     from ihub_core.testing import FakeChatModel
     from ihub_semantic import ai, assistant, cards, config, db, retrieval, routing, seed, store, technical, validation
@@ -553,6 +555,39 @@ def main():
             scans = [k for k, p in plans.items() if p.startswith("SCAN")]
             return not scans, {"scans": scans}
 
+        @check("D-20 store statements", limit=None)
+        def _():
+            # On PostgreSQL or Azure SQL each statement to the catalog's store is a round trip. A request sends
+            # a fixed few, whatever the catalog holds: a server store adds its lock and limits to these counts.
+            sent = []
+
+            def count(*_):
+                sent.append(1)
+            engine = db.catalog_database().engine
+            sa.event.listen(engine, "before_cursor_execute", count)
+
+            def statements(call):
+                del sent[:]
+                assert call().status_code == 200
+                return len(sent)
+            try:
+                draft = store.create_change_set("Scale statements", "j.doe")["id"]
+                asked = {"domain": sf.DOMAIN, "question": f"How many {plain['label']} are there?"}
+                found = {
+                    "index": statements(lambda: client.get("/api/model")),
+                    "dataset": statements(lambda: client.get(f"/api/model/dataset/{plain['name']}")),
+                    "search": statements(lambda: client.get("/api/model/search", params={"q": "party"})),
+                    "ask": statements(lambda: client.post("/api/ask", headers=editor, json=asked)),
+                    "edit": statements(lambda: client.post("/api/edit", headers=editor, json={
+                        "cs_id": draft, "kind": "dataset", "element_id": plain["name"],
+                        "after": {**plain, "description": "Counted"}})),
+                }
+                store.abandon_change_set(draft, "j.doe", "developer")
+            finally:
+                sa.event.remove(engine, "before_cursor_execute", count)
+            limits = {"index": 4, "dataset": 4, "search": 4, "ask": 4, "edit": 12}
+            return all(found[name] <= limit for name, limit in limits.items()), found
+
         @check("D-8 model reads", limit=None)
         def _():
             draft = store.create_change_set("Scale bulk", "j.doe")["id"]
@@ -651,7 +686,7 @@ def main():
 def outcome(tmp_path_factory):
     path = sf.cached_sqlite(PROFILE)
     env = dict(os.environ, CATALOG_PROFILE="local", CATALOG_SOURCE="sqlite", CATALOG_SQLITE_PATH=str(path),
-               CATALOG_DATA_DIR=str(tmp_path_factory.mktemp("scale-data")))
+               CATALOG_DATA_DIR=str(tmp_path_factory.mktemp("scale-data")), CATALOG_STORE="sqlite")
     run = subprocess.run([sys.executable, __file__], cwd=PATHS.home, env=env, capture_output=True, text=True,
                          timeout=1800 if PROFILE == "reference" else 600)
     assert run.returncode == 0, run.stderr[-6000:]

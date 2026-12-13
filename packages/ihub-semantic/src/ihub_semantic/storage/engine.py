@@ -25,6 +25,10 @@ from .settings import StoreSettings, _postgres_url
 BATCH_PARAMETERS = 480
 
 
+class TooLong(ValueError):
+    """A key is longer than the store can index."""
+
+
 class LockTimeout(Exception):
     """A lock was not granted in the time allowed. The caller decides whether that loses anything."""
 
@@ -593,6 +597,15 @@ def server_engine(settings: StoreSettings) -> sa.Engine:
     url = sa.URL.create("mssql+pyodbc", query={"odbc_connect": dsn})
     engine = sa.create_engine(url, hide_parameters=True, connect_args={"timeout": 10}, pool_pre_ping=True,
                               pool_recycle=3000, fast_executemany=True)
+
+    @sa.event.listens_for(engine, "handle_error")
+    def too_long(context):
+        # SQL Server indexes at most 1,700 bytes, so a key column holds KEY_CHARS characters and refuses more
+        # (errors 2628 and 8152). Say which limit was met instead of failing as a database error.
+        if any(f"({number})" in str(context.original_exception) for number in (2628, 8152)):
+            raise TooLong("A name, id or reference is too long for an Azure SQL store, which keeps at most "
+                          "400 characters of one.") from context.original_exception
+
     if credential is not None:
         from ..azure_auth import token_attributes
 

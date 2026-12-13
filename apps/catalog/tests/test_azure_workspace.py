@@ -48,7 +48,7 @@ def test_profile_defaults_to_blank(tmp_path, profile_line, expected_profile, exp
 
 def test_empty_profile_starts_empty_authoring_workspace(tmp_path):
     env = dict(os.environ, CATALOG_PROFILE="", CATALOG_SOURCE="azure-sql",
-               CATALOG_DATA_DIR=str(tmp_path))
+               CATALOG_DATA_DIR=str(tmp_path), CATALOG_STORE="sqlite")
     script = """
 from fastapi.testclient import TestClient
 from catalog_api.app import app
@@ -237,7 +237,8 @@ def test_blank_workspace_api(tmp_path):
     if not dsn:
         pytest.skip("Set CATALOG_TEST_BLANK_DSN to a database with the seven baseline producer tables")
     env = dict(os.environ, CATALOG_PROFILE="blank", CATALOG_SOURCE="azure-sql", CATALOG_AZURE_AUTH="dsn",
-               CATALOG_SOURCE_DSN=dsn, CATALOG_SOURCE_SCHEMA="dbo", CATALOG_DATA_DIR=str(tmp_path))
+               CATALOG_SOURCE_DSN=dsn, CATALOG_SOURCE_SCHEMA="dbo", CATALOG_DATA_DIR=str(tmp_path),
+               CATALOG_STORE="sqlite")
     subprocess.run([sys.executable, __file__], env=env, cwd=ROOT, check=True, timeout=180)
     check = subprocess.run([sys.executable, "-m", "catalog_api.cli", "check-source"], env=env, cwd=ROOT,
                            check=True, capture_output=True, text=True, timeout=30)

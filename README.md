@@ -147,7 +147,7 @@ Open **http://localhost:5173** for frontend development. Vite forwards `/api` re
 
 ### Reset the demo and run tests
 
-To discard the active profile's local catalog edits, stop the server and start it with `--reset`. Set `CATALOG_PROFILE=clinvar` for the public sample.
+To discard the active profile's local catalog edits, stop the server and start it with `--reset`. Set `CATALOG_PROFILE=clinvar` for the public sample. When `CATALOG_STORE` names a PostgreSQL or Azure SQL database, `--reset` empties the catalog tables of that shared store for everyone who uses it.
 
 ```bash
 uv run catalog serve --reset

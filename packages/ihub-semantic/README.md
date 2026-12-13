@@ -566,9 +566,12 @@ an error.
 | One writer at a time | `connect(write=True)` | `BEGIN IMMEDIATE` | `pg_advisory_xact_lock` | `sp_getapplock` |
 | Several reads of one state | `connect(snapshot=True)` | `BEGIN` | `REPEATABLE READ` | `SNAPSHOT` isolation |
 | A bounded wait | `LockTimeout` after the store's limit | busy timeout | `lock_timeout` | `SET LOCK_TIMEOUT` |
-| Write a row that may exist | `conn.upsert`, `conn.insert_new` | `ON CONFLICT` | `ON CONFLICT` | `MERGE WITH (HOLDLOCK)` |
+| Write a row that may exist | `conn.upsert`, `conn.insert_new` | `ON CONFLICT` | `ON CONFLICT` | `MERGE`, repeated when the key has just appeared |
 | The order rows were added in | the `rowid` column | SQLite's rowid | identity column | identity column |
 | A value of a JSON text column | `database.json_text` | `json_extract` | `jsonb ->>` | `JSON_VALUE` |
+| The items of a JSON array column | `database.json_items` | `json_each` | `jsonb_array_elements` | `OPENJSON` |
+| Rows that keep the numbers they bring | `database.keeping_numbers` | given rowid | `setval` afterwards | `IDENTITY_INSERT` |
+| A key too long to index | `storage.TooLong`, a `ValueError` | kept | kept | refused past 400 characters |
 | A layout version | `database.layout`, `set_layout` | `PRAGMA user_version` | `store_versions` table | `store_versions` table |
 
 `storage.Held` keeps one SQLite connection open for a store written in many
@@ -585,7 +588,23 @@ Rules that keep one statement right on all three:
   on SQLite. SQL Server cannot index unbounded text, so a key holds at most
   400 characters there.
 - `conn.upsert` replaces a row where it is, so it keeps its `rowid` and its
-  place in a list. SQLite's `INSERT OR REPLACE` gave it a new one.
+  place in a list. SQLite's `INSERT OR REPLACE` gave it a new one. Where the
+  new place is wanted, delete the row and insert it: publishing writes an
+  object that way, so a model lists its objects in the order they were last
+  written.
+- A read whose order shows anywhere has an `ORDER BY`. SQLite returns a
+  table's rows in the order they were added and the servers in any order, and
+  the dataset a question is sent to can turn on which dataset comes first.
+- Compare with a value that may be None on purpose only: Core writes
+  `column == None` as `IS NULL`, where SQL text with a bound NULL matched
+  nothing.
+- On SQL Server a writer of a row that may exist takes no key-range lock.
+  Writers of different rows deadlocked on one, so `conn.upsert` repeats its
+  statement when the key has just appeared instead.
+- The catalog and the conversations take their store's one-writer lock before
+  the first write of a transaction, on every database, as writers of one
+  SQLite file wait for each other. Runs and the snapshot write whole rows that
+  depend on no read, and do not.
 - A multi-row write is split to stay within 500 bind parameters.
 - Times are ISO-8601 text written by the application, never by the database.
 

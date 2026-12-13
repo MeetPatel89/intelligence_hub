@@ -264,12 +264,69 @@ about those rows, not a statistical sample of the table.
 
 ## Catalog store
 
-`catalog.db` grows with use: history gains a row per published revision,
+The catalog grows with use: history gains a row per published revision,
 proposals a row per edit, and decisions, questions and corrections a row per
 event. Every lookup by something other than a primary key has an index
-(`store.SCHEMA`), and `test_store_scale.py` reads SQLite's query plan for each
+(`storage.tables`), and `test_store_scale.py` reads SQLite's query plan for each
 lookup shape and fails on a table scan or on a sort of a whole index. `store.init`
 adds the indexes to an existing database, so no migration is needed.
+
+The catalog, the runs, the conversations and the schema snapshot are SQLite
+files, or tables of one schema in PostgreSQL or Azure SQL (`CATALOG_STORE`).
+The tables, indexes and statements are one definition for all three, so what
+this section says of lookups and pages holds on each. On a server every
+statement is also a network round trip, so the count per request matters
+more than it did on a local file. Measured on the 500-dataset catalog
+(1,201 objects), statements sent to the store:
+
+| Request | SQLite | PostgreSQL | Azure SQL |
+| --- | ---: | ---: | ---: |
+| `GET /api/model`, the model index | 3 | 4 | 4 |
+| `GET /api/model/dataset/<id>` | 3 | 4 | 4 |
+| `GET /api/model/search` | 2 | 2 | 2 |
+| `POST /api/ask` | 2 | 2 | 2 |
+| `GET /api/changesets` | 3 | 4 | 4 |
+| `POST /api/edit`, one dataset | 10 | 11 | 11 |
+| `POST /api/proposals/<id>/decide` | 10 | 16 | 16 |
+| `POST /api/changesets/<id>/publish`, 8 changed objects | 79 | 84 | 84 |
+
+A read is the two counters and, only after a write, the rows; no request sends
+a statement per dataset. Publishing sends about ten statements for each object
+it changes (its revision, the object, its history row, the certifications it
+revokes, the decision it records), most of them inside one transaction. That
+is a limit by design: it grows with the change set, not with the catalog, and
+is fine for tens of objects and about 5,000 round trips for a change set that
+rewrites 500. `test_scale.py` D-20 holds the read and edit paths to a fixed
+number of statements on the reference catalog.
+
+What a server store changes besides round trips:
+
+- One writer at a time is a lock the app asks the database for
+  (`pg_advisory_xact_lock`, `sp_getapplock`), taken before a transaction's
+  first write and held until it ends. Authoring actions of every app instance
+  on the store queue behind it, as they do on one SQLite file, for at most 5 s.
+  Conversations take theirs for at most 1 s and drop the write otherwise, and
+  runs take none: each run is rows of its own.
+- A model is read in one committed state: `REPEATABLE READ` on PostgreSQL and
+  `SNAPSHOT` isolation on SQL Server, which the database must allow
+  (`catalog store check` says when it does not).
+- Several instances share the kept model through the same two counters, so an
+  edit made by one is seen by the others on their next read. Each instance
+  keeps its own parsed copy in memory.
+- `run_store.interrupt` marks every run still `running` as interrupted when an
+  instance starts. With several instances on one store, a restart of one marks
+  the runs another is still doing; they complete and overwrite the mark.
+- Startup creates what is missing: about 50 `CREATE … IF NOT EXISTS`
+  statements, or one catalog query on SQL Server, behind a lock so two
+  instances starting together create each thing once.
+- A key (a name, id or ref) holds at most 400 characters on SQL Server, which
+  cannot index longer text.
+
+`catalog store copy` reads the SQLite files in batches of 500 rows or 8 MB and
+writes each store in one transaction, so a failed copy leaves nothing. The
+recorded runs are the large store (a run's content is a compressed document
+of up to megabytes, kept for `IHUB_RUN_RETENTION_DAYS`): on a database with a
+small transaction log, copy them apart or leave them, with `--stores`.
 
 Lists that grow with use are served a page at a time (`store.page_change_sets`,
 `page_questions`, `page_corrections`, `page_decisions`, `page_history`,
@@ -277,8 +334,8 @@ Lists that grow with use are served a page at a time (`store.page_change_sets`,
 asked, newest first. `next` is an opaque cursor to pass back for the page after;
 it names the position the page ended at, so reading page 40 costs the same as
 page 1 and rows added while someone pages neither shift nor repeat one. Rows are
-ordered by the order they were added in (SQLite's rowid, or an element's
-revision), which never ties as timestamps do, and an index on each filtered
+ordered by the order they were added in (the `rowid` column: SQLite's own, an
+identity column on a server; or an element's revision), which never ties as timestamps do, and an index on each filtered
 column keeps that order within a value. The `list_*` functions return the newest
 page for callers that want the latest few. Record ids carry 48 random bits, so
 ids do not collide as the tables reach millions of rows. A change set's id is
@@ -293,7 +350,7 @@ the result under those counters, so a read at unchanged counters queries and
 parses nothing and a write by another process is seen on the next read. There is no
 time-based expiry, and nothing to clear by hand. Inside `catalog_transaction` a
 model is kept only for that transaction, since its counters can be rolled back.
-A replaced `catalog.db` has a new identity (`catalog_id`); restart the server
+A replaced catalog has a new identity (`catalog_id`); restart the server
 after restoring a backup over a running one, because a backup carries the
 identity and counters it was taken at.
 
@@ -586,3 +643,4 @@ stated at the end of each section above.
 | D-18 | `cards.planner_context` field lines | Wrote every value of a field's mapping on its line, so a field mapped to thousands of codes lost its whole line to the budget, and wrote no synonym at all. A line now lists 30 values with their synonyms, the ones the question names first, and counts the rest | `test_cards.py` | enforced |
 | D-17 | `cards.card` for a value mapping | Listed the first 40 labels and every synonym on one line, so the labels after them were not searchable and a long card was cut at 8,000 characters for embedding. The card now tells every label with its codes, synonyms and description, in parts within the embedding input when it is long | `test_cards.py` | enforced |
 | D-19 | Word search (`ihub_retrieval`) | Kept a tokenizer, a 13-word stop list and a scoring formula of its own. The words a question is asked with ("how many … are there") are rare in the cards, so they outweighed the words the question was about and sent it to the wrong dataset, and a second stop list in `studio/consumption.py` disagreed with the first. Words are now read, stemmed and ranked by SQLite FTS5 in memory, with the Snowball English stop list left out of the question. A word in a name counts a fixed amount, so a long card does not hide its name. A search is one statement answering in one row, so searches of one index run side by side on four connections | `test_retrieval.py`, the full-sentence cases of `evaluate_answers`, `test_scale.py` D-3 and D-5 | enforced |
+| D-20 | The app's own stores | Were SQLite files only, written with SQL text in sixteen modules, so several app instances could not share a catalog. They are now one set of table definitions and Core statements that run on SQLite, PostgreSQL and Azure SQL (`CATALOG_STORE`). On a server each statement is a round trip: a request reads the model in 2 to 4 statements and an edit sends 11, whatever the catalog's size. Found on the way: a model read without an `ORDER BY` listed datasets in any order on a server, which moved routing; and a serializable `MERGE` deadlocked concurrent run records on SQL Server | `test_storage.py` on each database, `test_scale.py` D-20, the app suite with `CATALOG_TEST_STORE` | enforced |

@@ -214,7 +214,18 @@ before starting the Python process. The home supplies `.env` and the default
 data directory. Exported variables take precedence. Installed applications
 launched outside a checkout default to the current working directory.
 
-The authoring database is `catalog.db` under the selected profile's data
+The app keeps its own state in SQLite files unless `CATALOG_STORE` names a
+PostgreSQL or Azure SQL database, where the same four stores are tables of one
+schema (`CATALOG_STORE_DSN`, `CATALOG_STORE_SCHEMA`, and the
+`CATALOG_STORE_AZURE_*` settings for token sign-in). `catalog store init`,
+`check` and `copy --from <data directory>` create, inspect and fill that
+store. Write a statement against these stores as a SQLAlchemy Core expression
+over `ihub_semantic.storage.tables`, never as SQL text: one definition then
+runs on all three databases.
+[Store settings and commands](../apps/catalog/README.md#where-the-app-keeps-its-state),
+[the storage layer](../packages/ihub-semantic/README.md#where-state-is-kept)
+
+On SQLite, the authoring database is `catalog.db` under the selected profile's data
 directory. Recorded agent runs are in `runs.db` beside it, apart from the
 catalog so that prompts and tool results stay out of the authoring database.
 Conversations are in `conversations.db`, kept for

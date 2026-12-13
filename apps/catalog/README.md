@@ -23,7 +23,7 @@ sign-in guidance, without raw driver details. A successful retry reloads tables.
 
 The server reads the source schema in the background from startup, and again
 every `CATALOG_DISCOVERY_REFRESH_S` seconds (600), into `source_schema.db` in the
-data directory. Startup never waits for it. While the first read runs, a request
+data directory or the configured store. Startup never waits for it. While the first read runs, a request
 that needs the schema returns HTTP 503 with `Retry-After: 5`, a `detail` such as
 "The source schema is still being read (400 of 10,000 tables read)" and the
 progress under `discovery`; search covers catalog definitions meanwhile. A source
@@ -709,7 +709,8 @@ totals and timings survive. The server prunes at startup and every hour.
 Problem reports keep their own copy of the answer they were filed against,
 which retention does not reach.
 
-Runs live in `runs.db` beside `catalog.db`, so the catalog database holds no
+Runs live in `runs.db` beside `catalog.db`, or in their own tables of the
+[configured store](#where-the-app-keeps-its-state), so the catalog's tables hold no
 prompt or response text and `catalog migrate` does not carry runs. Resetting
 the catalog clears them. Recording a run cannot fail it: a record that cannot
 be written is logged and dropped.
@@ -769,7 +770,8 @@ propose a test from such a turn, because a test asks its question alone. A
 request that sends only a question cannot be checked.
 The assistant's context budget reports its turns under `history`.
 
-Conversations live in `conversations.db` beside `runs.db`, each belonging to
+Conversations live in `conversations.db` beside `runs.db`, or in the
+configured store, each belonging to
 the person and agent that started it: the same `session` from someone else is
 another conversation. They are working state, not a log, so
 `IHUB_CAPTURE_CONTENT=false` does not stop them; set an agent's turns to 0 for

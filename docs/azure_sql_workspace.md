@@ -44,12 +44,13 @@ CATALOG_AZURE_TENANT_ID=00000000-0000-0000-0000-000000000000
 | `CATALOG_AZURE_TENANT_ID` | Entra directory issuing the SQL access token. Use the database's tenant when signing in as a guest. |
 | `CATALOG_AZURE_CLIENT_ID`, `CATALOG_AZURE_REDIRECT_URI` | Optional public client and redirect URI for browser sign-in. The redirect defaults to `http://localhost:8400`. |
 | `CATALOG_DATA_DIR` | Optional base directory for local catalog files. The blank profile appends `/blank/catalog.db`. |
+| `CATALOG_STORE` and `CATALOG_STORE_*` | Optional. Keep the catalog, runs and conversations in a PostgreSQL or Azure SQL database instead of local files. [Where the app keeps its state](../apps/catalog/README.md#where-the-app-keeps-its-state) |
 
 The backend reads the repository-root `.env` automatically, including when started from another directory. Exported environment variables take precedence. Restart the backend after changing settings. `.env` is ignored by Git, and `.env.example` contains placeholders.
 
 The file holds connection settings. Microsoft handles your password and MFA during sign-in. Azure CLI manages its local token cache under its user configuration directory, normally `~/.azure`. The backend and CLI must run under the same OS user with the same `AZURE_CONFIG_DIR`, if you set one. Choose your account in the Microsoft sign-in window.
 
-Use a separate `CATALOG_DATA_DIR` for each target database so each database has its own semantic definitions and history.
+Use a separate `CATALOG_DATA_DIR` for each target database so each database has its own semantic definitions and history. With `CATALOG_STORE=azure-sql` the definitions and history are tables in the store's database instead: give each target database its own `CATALOG_STORE_SCHEMA`. The store can be the source's server or another one. The app creates and writes only inside that schema, and the account needs the right to create it. `uv run catalog store copy --from data/blank` brings a workspace that began in local files.
 
 Install ODBC Driver 18 or 17 and the Azure CLI for the host operating system. The catalog uses Driver 18 when both are installed. It runs the `az` executable found on the service account's PATH; on Windows it runs `az.cmd` through `cmd.exe`. Browser sign-in does not need Azure CLI. Verify the installation with `az version`. [Microsoft Azure CLI installation](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli) · [ODBC Driver 18 installation](https://learn.microsoft.com/en-us/sql/connect/odbc/download-odbc-driver-for-sql-server)
 
@@ -118,7 +119,8 @@ sign-in, use **Retry connection** to reload the tables. An empty table list is
 shown only after a successful discovery that found no tables in the schema.
 
 The server reads the schema in the background from startup and saves it in
-`source_schema.db` in the data directory, so a restart does not read it again.
+`source_schema.db` in the data directory (or in the store `CATALOG_STORE`
+names), so a restart does not read it again.
 A large schema takes a while the first time: about 17 seconds for 10,000 tables
 on a local SQL Server, longer on a busy Azure database. Until then Technical
 catalog says the schema is still being read and how many tables are done;

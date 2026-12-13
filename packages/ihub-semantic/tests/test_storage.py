@@ -14,7 +14,7 @@ import pytest
 import sqlalchemy as sa
 
 from ihub_semantic import storage
-from ihub_semantic.storage import Database, LockTimeout, StoreSettings, tables as T
+from ihub_semantic.storage import Database, LockTimeout, StoreSettings, TooLong, tables as T
 from ihub_semantic.storage.engine import server_engine
 from ihub_semantic.storage.settings import _postgres_url
 
@@ -104,6 +104,23 @@ def test_keys_compare_by_code_point_so_case_matters_and_a_prefix_is_one_range(db
         if db.dialect != "sqlite":
             like = T.elements.c.id.like("ds/%", escape="\\")
             assert sorted(c.column(sa.select(T.elements.c.id).where(like))) == ["ds/a", "ds/b", "ds/é"]
+
+
+def test_a_key_too_long_to_index_is_refused_with_its_reason(db):
+    db.create(T.CATALOG)
+    long = "k" * (T.KEY_CHARS + 1)
+    with db.connect(write=True) as c:
+        c.upsert(T.meta, {"key": "k" * T.KEY_CHARS, "value": "fits"})
+    if db.dialect != "mssql":
+        with db.connect(write=True) as c:
+            c.upsert(T.meta, {"key": long, "value": "kept"})
+        return
+    for write in (lambda c: c.upsert(T.meta, {"key": long, "value": "refused"}),
+                  lambda c: c.execute(T.meta.insert().values(key=long, value="refused"))):
+        with pytest.raises(TooLong, match="400 characters"), db.connect(write=True) as c:
+            write(c)
+    with db.connect() as c:
+        assert c.scalar(sa.select(sa.func.count()).select_from(T.meta).where(T.meta.c.key == long)) == 0
 
 
 def test_text_bytes_and_reserved_names_are_stored_as_written(db):
