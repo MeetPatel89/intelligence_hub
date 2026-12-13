@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ihub_retrieval import terms
+from ihub_retrieval import spelled, terms
 
 from .. import tracing
 from ..compiler import PlanError, bind_parameters, compile_metric, literal_sql
@@ -13,8 +13,6 @@ from ..sources import active_source
 from .analysis import inspect_query, parsed, physical_tables
 from .provenance import receipt, schema_signature
 
-STOP = {"how", "many", "there", "are", "the", "a", "of", "what", "is", "show", "which", "me", "list", "get", "give",
-        "fetch", "find", "do", "does", "all", "for", "in", "with"}
 # A verified query is suggested when its wording shares at least MIN_SHARED content terms with the question
 # and covers most of its own terms (MIN_COVERAGE) or most of both (MIN_OVERLAP), or when it is close in
 # meaning (MIN_VECTOR, cosine similarity of the embeddings). At most MAX_SUGGESTIONS are offered.
@@ -30,7 +28,9 @@ def normalized(question):
 
 
 def content_terms(text):
-    return terms(text) - STOP
+    """The words of a text that say what it is about: stems as the search index reads them, without the stop
+    words a search leaves out (`ihub_retrieval.words`)."""
+    return terms(text)
 
 
 @dataclass
@@ -50,6 +50,7 @@ def wordings(q):
 def closeness(question: str, q: dict, vector: float) -> dict | None:
     """Why a verified query is close to a question, or None when it is not."""
     words = content_terms(question)
+    asked = spelled(question)  # a shared term is shown as the question wrote it, not as its stem
     best = None
     for v in wordings(q):
         known = content_terms(v)
@@ -58,7 +59,7 @@ def closeness(question: str, q: dict, vector: float) -> dict | None:
             continue
         coverage, overlap = len(shared) / len(known), len(shared) / len(known | words)
         if len(shared) >= MIN_SHARED and (coverage >= MIN_COVERAGE or overlap >= MIN_OVERLAP):
-            candidate = {"wording": v, "shared": sorted(shared), "coverage": round(coverage, 3),
+            candidate = {"wording": v, "shared": sorted(asked[term] for term in shared), "coverage": round(coverage, 3),
                          "overlap": round(overlap, 3),
                          "why": f"Shares {len(shared)} of its {len(known)} key terms"}
             if not best or (coverage, overlap) > (best["coverage"], best["overlap"]):

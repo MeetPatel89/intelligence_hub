@@ -249,7 +249,12 @@ them.
    (`routing.targets`: a metric's home, the fields that use a mapping, a
    relationship's two sides, a concept's bindings).
    So a question that names a dataset only by a metric's synonym, a value's
-   synonym or a concept's term still reaches it. A dataset scores its best word
+   synonym or a concept's term still reaches it. Words are matched by SQLite
+   FTS5 (`ihub_retrieval`): a card is searched as what the object is called
+   (its label, name and synonyms), what the card says and the example
+   questions it gives (`cards.search_parts`), and the words a question is
+   asked with ("how many", "show me", "are there") are left out, so they
+   cannot outvote the words it is about. A dataset scores its best word
    and meaning match among the cards credited to it, relative to the top; a
    relationship counts for half with each side. Datasets within
    `DATASET_TIE_MARGIN` (10%) are tied and the one the question names earliest
@@ -486,7 +491,9 @@ these documents the caller may see, then ranks them with `ihub_retrieval`.
 Each part is indexed once as an `ihub_retrieval.Corpus`
 (`retrieval.corpora(model, tables)`), and what a domain and kinds may see is a
 `Scope` kept with the model's cards, 16 at most. A search therefore reads the
-postings of its words and a bounded number of nearest vectors.
+postings of its words and a bounded number of nearest vectors. Compare words
+with `ihub_retrieval.terms`, which stems as the index does; keep no word list
+or tokenizer of your own.
 Pass `anchor=<ref>` to also rank documents similar to the object a person is
 working on; the anchor itself is not returned.
 

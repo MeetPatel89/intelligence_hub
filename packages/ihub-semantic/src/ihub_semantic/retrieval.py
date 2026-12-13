@@ -81,7 +81,8 @@ class _Cards:
     def corpus(self) -> Corpus:
         with self._lock:
             if self._corpus is None:
-                self._corpus = Corpus(Document(d.get("id", d["ref"]), d["label"], d["text"]) for d in self.docs)
+                self._corpus = Corpus(Document(d.get("id", d["ref"]), d["label"], d["text"],
+                                               cards.search_parts(d["text"], d["names"])) for d in self.docs)
             return self._corpus
 
 
@@ -189,8 +190,9 @@ def _view(model: Model, tables: list[dict], key: str, schema: str, domain: str |
     return own.view((schema, domain, tuple(sorted(set(kinds))) if kinds else None), build)
 
 
-def _document(ref, kind, text, domains, label) -> dict:
-    return {"ref": ref, "kind": kind, "label": label, "domains": sorted(domains), "text": text}
+def _document(ref, kind, text, domains, label, names) -> dict:
+    """`names` is what the object is called, for word search (`cards.search_parts`): its label and its name."""
+    return {"ref": ref, "kind": kind, "label": label, "domains": sorted(domains), "text": text, "names": names}
 
 
 def _model_cards(model: Model) -> list[dict]:
@@ -208,16 +210,18 @@ def _model_cards(model: Model) -> list[dict]:
             label = body.get("label") or body.get("question") or eid
             if kind == "value_mapping":
                 for part, text in enumerate(cards.mapping_cards(model, body, used_by.get(eid, [])), 1):
-                    doc = _document(refs.make(kind, eid), kind, text, domains, label)
+                    doc = _document(refs.make(kind, eid), kind, text, domains, label, [label, eid])
                     if part > 1:
                         doc["id"] = f"{doc['ref']}\x00{part}"
                     docs.append(doc)
                 continue
-            docs.append(_document(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label))
+            docs.append(_document(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label,
+                                  [label, eid, *body.get("questions", ())]))
             if kind == "dataset":
                 for f in body["fields"]:
                     docs.append(_document(refs.make(kind, eid, "fields", f["name"]), "field",
-                                          cards.field_card(model, body, f), domains, f"{body['label']} › {f['label']}"))
+                                          cards.field_card(model, body, f), domains, f"{body['label']} › {f['label']}",
+                                          [f["label"], f["name"]]))
     return docs
 
 
@@ -227,11 +231,16 @@ def _table_cards(tables: list[dict]) -> list[dict]:
     docs = []
     for table in tables:
         for part, text in enumerate(cards.table_cards(table), 1):
-            doc = _document(f"technical:{table['name']}", "technical", text, (), table["name"])
+            doc = _document(f"technical:{table['name']}", "technical", text, (), table["name"], [table["name"]])
             if part > 1:
                 doc["id"] = f"{doc['ref']}\x00{part}"
             docs.append(doc)
     return docs
+
+
+def _rounded(score: float) -> float:
+    """A word score to four significant digits. A word most cards hold scores millionths, and is still a match."""
+    return float(f"{score:.4g}")
 
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,
@@ -279,11 +288,11 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         step.update(mode=result.mode, hits=len(result.hits))
         tracing.attach(query=query, warnings=warnings + list(result.warnings), hits=[
             {"ref": hit.id, "label": doc["label"], "score": round(hit.score, 6),
-             "lexical": round(hit.lexical_score, 4), "vector": round(hit.vector_score, 4)} for hit, doc in found])
+             "lexical": _rounded(hit.lexical_score), "vector": round(hit.vector_score, 4)} for hit, doc in found])
     if index is not None and PENDING_WARNING in result.warnings:
         index.nudge()
     hits = [{k: doc[k] for k in ("ref", "kind", "label", "domains")} | {
         "summary": doc["text"][:1200], "score": round(hit.score, 6),
-        "lexical_score": round(hit.lexical_score, 4), "vector_score": round(hit.vector_score, 4)}
+        "lexical_score": _rounded(hit.lexical_score), "vector_score": round(hit.vector_score, 4)}
         for hit, doc in found]
     return {"hits": hits, "mode": result.mode, "warnings": warnings + list(result.warnings)}

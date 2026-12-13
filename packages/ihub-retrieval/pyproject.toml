@@ -1,7 +1,7 @@
 [project]
 name = "ihub-retrieval"
 version = "0.1.0"
-description = "Lexical and dense retrieval over injected model and vector contracts"
+description = "SQLite FTS5 word search and dense retrieval over injected model and vector contracts"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = ["ihub-core==0.1.0"]
@@ -11,4 +11,4 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }, { file = "src/ihub_retrieval/stopwords/*" }]

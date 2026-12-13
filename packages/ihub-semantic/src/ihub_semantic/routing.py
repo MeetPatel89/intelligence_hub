@@ -163,7 +163,7 @@ def rank_datasets(question: str, model: Model, domain: str | None = None, *, den
         ranked = ranked[:CANDIDATES - 1] + [chosen]
     tied_names = set(tied)
     candidates = [{"ref": model.ref(n), "label": names[n]["label"], "score": round(scores[n], 4),
-                   "lexical": round(lexical.get(n, 0.0), 4), "vector": round(vector.get(n, 0.0), 4),
+                   "lexical": float(f"{lexical.get(n, 0.0):.4g}"), "vector": round(vector.get(n, 0.0), 4),
                    "via": via[n][1] if n in via else None, "named": positions[n] is not None,
                    "tied": n in tied_names and len(tied) > 1, "chosen": n == chosen} for n in ranked[:CANDIDATES]]
     tracing.add_retrieval("datasets", result, candidates, reason=reason, tie_margin=DATASET_TIE_MARGIN,

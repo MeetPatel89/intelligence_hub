@@ -5,23 +5,26 @@ published version of a corpus: equal text is embedded once, changed text adds a 
 two callers can never overwrite each other's vectors. Callers filter which documents a search may see; the index
 only answers "what is this text's vector".
 
-Documents are indexed once as a `Corpus` (terms to the documents that hold them) and searched many times through a
-`Scope` (the documents one search may see). A search reads the postings of its own terms and asks the vector
-store for the nearest texts, so its work grows with what matches, not with the corpus.
+Documents are indexed once as a `Corpus` and searched many times through a `Scope` (the documents one search may
+see). Words are matched and ranked by SQLite FTS5, held in memory: its tokenizer and Porter stemmer read the
+documents and the query (`words`), and its BM25 ranks what matches. A search reads the postings of its own words
+and asks the vector store for the nearest texts, so its work grows with what matches, not with the corpus.
 """
 
-from array import array
-from collections import Counter, OrderedDict
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
 import hashlib
 import heapq
+import itertools
 import json
 import logging
 import math
-import re
-import sys
+import os
+import queue
+import sqlite3
 from threading import Lock
 import time
 from typing import Literal
@@ -30,8 +33,9 @@ import weakref
 from ihub_core import (Embedder, InvalidRequestError, ProviderError, ResponseFormatError, VectorRecord,
                        VectorStore)
 
+from .words import STOP_WORDS as STOP_WORDS, TOKENIZER, match, spelled as spelled, terms as terms
+
 log = logging.getLogger(__name__)
-_STOP = {"a", "an", "and", "the", "for", "of", "to", "in", "is", "with", "me", "this", "that"}
 
 # Embedding input is cut to this many characters (about 2,000 tokens). The fingerprint still covers the full text.
 MAX_EMBED_CHARS = 8000
@@ -47,13 +51,35 @@ PENDING_WARNING = "Search index is still building; some definitions were matched
 RANK_WINDOW = 200
 # A scope asks the store about all of its texts again after this long; between, only about those it found absent.
 ABSENT_RECHECK_S = 300
+# What a word counts for by where a document holds it. In what the document says and in the example questions
+# it answers, FTS5's BM25 scores it, with these weights. In what the document is called it counts the same
+# whatever the word and however long the name: `NAME_WEIGHT` times what one occurrence of a word no other
+# document has scores in a text of usual length (`Corpus.rarest`).
+#
+# BM25 is not used for names. It scales a match down by how long its text is, with a strength FTS5 fixes, so
+# beside its card the name of a table of a thousand columns counted for an eighth of a usual one. And it weighs
+# a word by how few names hold it, which says nothing of what a question is about: "licenses for producer X"
+# went to Producers because more names hold "license".
+#
+# The sample catalogs' tests pass alike with the name at 1, 2 and 4. These values give the right dataset its
+# widest lead over the next one on the licensing sample's questions; the package guide has the numbers.
+NAME_WEIGHT, BODY_WEIGHT, EXAMPLE_WEIGHT = 1.0, 1.0, 2.0
+READERS = 4
+# SQLite's `memdb` VFS lets several connections read one in-memory database. Before 3.36 a corpus has one.
+_SHARED = sqlite3.sqlite_version_info >= (3, 36)
+_serial = itertools.count(1)
 
 
 @dataclass(frozen=True)
 class Document:
+    """A text to find. `text` is what an embedding reads and what the vector is stored under.
+
+    `parts` says how words find it: (what the document is called, what it says, example questions it answers),
+    each weighted on its own. Left out, the label and the text."""
     id: str
     label: str
     text: str
+    parts: tuple[str, str, str] | None = None
 
     @cached_property
     def fingerprint(self) -> str:
@@ -88,16 +114,6 @@ class IndexResult:
     skipped: list[str] = field(default_factory=list)
 
 
-def terms(text: str) -> set[str]:
-    return set(_tokens(text))
-
-
-def _tokens(text: str):
-    for token in re.findall(r"[^\W_]+", text.lower()):
-        if token not in _STOP:
-            yield token.rstrip("s") if len(token) > 4 else token
-
-
 class _Bounded:
     """A small thread-safe LRU map."""
 
@@ -119,25 +135,35 @@ class _Bounded:
                 self.items.popitem(last=False)
 
 
-# Term counts of recently indexed texts, keyed by fingerprint: a corpus that differs from the last one by a few
-# texts (a draft after an edit) is indexed without tokenising the rest again.
-_term_counts = _Bounded(32768)
+def _close(connections: list[sqlite3.Connection]) -> None:
+    for conn in connections:
+        conn.close()
 
 
-def _counts(key: str, text: str) -> tuple[tuple[str, ...], array]:
-    counts = _term_counts.get(key)
-    if counts is None:
-        counted = Counter(_tokens(text))
-        counts = (tuple(sys.intern(term) for term in counted), array("I", counted.values()))
-        _term_counts.put(key, counts)
-    return counts
+def _matches(words: int, where: str = "") -> str:
+    """(id, score) of the documents matching the question: a row for each of its words that is in what a
+    document is called, and one for a match in what it says or its examples. FTS5's bm25 is lower for a better
+    match; a score is higher."""
+    named = "".join(f"SELECT rowid AS id, :named AS score FROM names WHERE names MATCH :w{n}{where} UNION ALL "
+                    for n in range(words))
+    return (f"{named}SELECT rowid, -bm25(cards, {BODY_WEIGHT!r}, {EXAMPLE_WEIGHT!r}) FROM cards "
+            f"WHERE cards MATCH :asked{where}")
+
+
+# Ranked rows as one value, "id:score id:score".
+_ANSWER = "SELECT group_concat(id || ':' || printf('%!.17g', score), ' ') FROM (SELECT id, sum(score) AS score FROM ("
+
+
+def _read(answer: str | None) -> list[tuple[float, int]]:
+    """(score, document number) of each row of an `_ANSWER`."""
+    return [(float(score), int(rowid) - 1) for rowid, _, score in (row.partition(":") for row in (answer or "").split())]
 
 
 class Corpus:
-    """Documents indexed for search: each term's documents and counts, label terms and text fingerprints.
+    """Documents indexed for search: FTS5 tables in memory, with each document's label and text fingerprint.
 
     Build one per document set and share it: it is never changed. A document is known by its number, its place
-    in the order given."""
+    in the order given. A word's rarity is counted over the whole corpus, whatever part of it a search may see."""
 
     def __init__(self, documents: Iterable[Document]):
         self.ids: list[str] = []
@@ -145,10 +171,9 @@ class Corpus:
         self.texts: list[str] = []
         self.fingerprints: list[str] = []
         self._numbers: dict[str, int] = {}
-        self._postings: dict[str, tuple[array, array]] = {}
-        self._labelled: dict[str, set[int]] = {}
         self._by_text: dict[str, list[int]] | None = None
         self._lock = Lock()
+        names, cards = [], []
         for doc in documents:
             number = len(self.ids)
             if self._numbers.setdefault(doc.id, number) != number:
@@ -157,14 +182,81 @@ class Corpus:
             self.labels.append(doc.label)
             self.texts.append(doc.text)
             self.fingerprints.append(doc.fingerprint)
-            for term, count in zip(*_counts(doc.fingerprint, doc.text)):
-                posting = self._postings.get(term)
-                if posting is None:
-                    posting = self._postings[term] = (array("I"), array("I"))
-                posting[0].append(number)
-                posting[1].append(count)
-            for term in terms(doc.label):
-                self._labelled.setdefault(term, set()).add(number)
+            name, body, examples = doc.parts or (doc.label, doc.text, "")
+            names.append((number + 1, name))
+            cards.append((number + 1, body, examples))
+        self._uri = f"file:/ihub-corpus-{os.getpid()}-{next(_serial)}?vfs=memdb" if _SHARED else ":memory:"
+        self._connections: list[sqlite3.Connection] = []
+        self._idle: "queue.LifoQueue[sqlite3.Connection]" = queue.LifoQueue()
+        weakref.finalize(self, _close, self._connections)
+        conn = self._connect()
+        conn.execute("BEGIN")
+        conn.execute(f"CREATE VIRTUAL TABLE names USING fts5(name, tokenize='{TOKENIZER}')")
+        conn.execute(f"CREATE VIRTUAL TABLE cards USING fts5(body, examples, tokenize='{TOKENIZER}')")
+        conn.executemany("INSERT INTO names(rowid, name) VALUES (?, ?)", names)
+        conn.executemany("INSERT INTO cards(rowid, body, examples) VALUES (?, ?, ?)", cards)
+        conn.execute("COMMIT")
+        self._idle.put(conn)
+        # What one occurrence of a word that a single document holds scores in a text of usual length: BM25's
+        # greatest rarity for a corpus of this size.
+        self.rarest = math.log((len(self.ids) + 0.5) / 1.5) if len(self.ids) > 1 else 1.0
+
+    def _asked(self, asked: str) -> dict:
+        """The parameters of a statement of `_matches`: the query, each of its words, and what a name counts."""
+        words = asked.split(" OR ")
+        return {"asked": asked, "named": NAME_WEIGHT * self.rarest, **{f"w{n}": word for n, word in enumerate(words)}}
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._uri, uri=True, check_same_thread=False, isolation_level=None)
+        self._connections.append(conn)
+        return conn
+
+    @contextmanager
+    def _reader(self):
+        """A connection for one search. A corpus opens up to `READERS`, so searches run side by side."""
+        try:
+            conn = self._idle.get_nowait()
+        except queue.Empty:
+            with self._lock:
+                conn = self._connect() if _SHARED and len(self._connections) < READERS else None
+            if conn is None:
+                conn = self._idle.get()
+        try:
+            yield conn
+        finally:
+            self._idle.put(conn)
+
+    def ranked(self, asked: str, marks: bytes | bytearray | None = None,
+               window: int | None = None) -> list[tuple[float, int]]:
+        """(score, number) of the marked documents that match an FTS5 query (`words.match`): the best `window`,
+        or every one. A higher score is a better match. Of documents that score the same at the edge of the
+        window, those given first are kept.
+
+        The statement filters, ranks and cuts, and answers in one row: a search then holds the interpreter for
+        one call instead of one per document, which is what lets searches run side by side."""
+        if not asked or (window is not None and window <= 0):
+            return []
+        marked = "" if marks is None else " AND substr(:marks, rowid, 1) <> x'00'"
+        given = self._asked(asked)
+        with self._reader() as conn:
+            found = conn.execute(
+                _ANSWER + _matches(len(given) - 2, marked) + ") GROUP BY id ORDER BY score DESC, id LIMIT :window)",
+                {**given, "window": -1 if window is None else window,
+                 **({} if marks is None else {"marks": bytes(marks)})}).fetchone()[0]
+        return _read(found)
+
+    def scores(self, asked: str, numbers: Iterable[int]) -> dict[int, float]:
+        """The score of each of these documents that matches the query."""
+        found: dict[int, float] = {}
+        wanted = [number + 1 for number in numbers]
+        given = self._asked(asked) if asked else {}
+        with self._reader() as conn:
+            for start in range(0, len(wanted) if asked else 0, 400):
+                some = {f"r{n}": rowid for n, rowid in enumerate(wanted[start:start + 400])}
+                among = f" AND rowid IN ({','.join(':' + name for name in some)})"
+                found.update((number, score) for score, number in _read(conn.execute(
+                    _ANSWER + _matches(len(given) - 2, among) + ") GROUP BY id)", {**given, **some}).fetchone()[0]))
+        return found
 
     def __len__(self) -> int:
         return len(self.ids)
@@ -196,7 +288,8 @@ class Scope:
 
     A part is a `Corpus`, or `(corpus, marks)` where `marks` is a bytes-like with one byte per document, nonzero
     for the documents in scope. Document IDs must not repeat between parts. Keep a scope with its corpora: it
-    remembers which of its texts the vector store lacks, so a later search does not ask about all of them."""
+    remembers which of its texts the vector store lacks, so a later search does not ask about all of them.
+    Marks decide what a search returns, not how a word is weighted: that is the corpus's own count."""
 
     def __init__(self, *parts: "Corpus | tuple[Corpus, bytes | bytearray | None]"):
         self.parts: list[tuple[Corpus, bytes | bytearray | None]] = []
@@ -264,48 +357,18 @@ def _scope(documents: "Sequence[Document] | Corpus | Scope") -> Scope:
     return Scope(documents if isinstance(documents, Corpus) else Corpus(documents))
 
 
-def _matched(scope: Scope, query_terms: set[str]) -> list[dict[int, float]]:
-    """Word score of each document in scope that holds a query term, by number, for each part of the scope.
+def _best(scope: Scope, asked: str, window: int | None) -> dict[str, float]:
+    """Word score by document ID of the documents in scope that match, the `window` best or all, ties by ID.
 
-    Term frequency is damped, a term counts for more the fewer documents in scope hold it, and a term of the
-    document's label adds two. Only the postings of the query's terms are read."""
-    scores: list[dict[int, float]] = [{} for _ in scope.parts]
-    damped: dict[int, float] = {}
-    for term in sorted(query_terms):  # in one order, so a document's score is summed the same way every time
-        found, containing = [], 0
-        for position, (corpus, marks) in enumerate(scope.parts):
-            posting = corpus._postings.get(term)
-            if posting is None:
-                continue
-            pairs = list(zip(*posting)) if marks is None else [(n, c) for n, c in zip(*posting) if marks[n]]
-            if pairs:
-                found.append((position, pairs, corpus._labelled.get(term, ())))
-                containing += len(pairs)
-        if not containing:
-            continue
-        rarity = math.log(1 + scope.size / containing)
-        for position, pairs, labelled in found:
-            part = scores[position]
-            for number, count in pairs:
-                weight = damped.get(count)
-                if weight is None:
-                    weight = damped[count] = 1 + math.log(count)
-                part[number] = part.get(number, 0) + (weight * rarity + 2 * (number in labelled))
-    return scores
-
-
-def _best(scope: Scope, scores: list[dict[int, float]], window: int) -> dict[str, float]:
-    """The `window` highest scores by document ID, ties by ID."""
-    scored = ((-score, corpus.ids[number]) for (corpus, _), part in zip(scope.parts, scores)
-              for number, score in part.items())
-    return {key: -score for score, key in heapq.nsmallest(max(0, window), scored)}
+    Each corpus ranks its own documents, with its own count of how rare a word is, and the scores are merged."""
+    scored = [(-score, corpus.ids[number]) for corpus, marks in scope.parts
+              for score, number in corpus.ranked(asked, marks, window)]
+    return {key: -score for score, key in (sorted(scored) if window is None else heapq.nsmallest(window, scored))}
 
 
 def lexical_scores(documents: "Sequence[Document] | Corpus | Scope", query: str) -> dict[str, float]:
-    """Word score of every document that holds a term of the query."""
-    scope = _scope(documents)
-    return {corpus.ids[number]: score for (corpus, _), part in zip(scope.parts, _matched(scope, terms(query)))
-            for number, score in part.items()}
+    """Word score of every document that holds a word of the query."""
+    return _best(_scope(documents), match(query), None)
 
 
 def reciprocal_rank_fusion(*rankings: Mapping[str, float], weights: Sequence[float] | None = None) -> dict[str, float]:
@@ -503,15 +566,14 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
 
     `documents` is a list of documents, or a `Corpus` or `Scope` built once and searched many times. Each ranking
     gives the fusion its best `window` documents (`RANK_WINDOW`, or four times `limit` when that is more)."""
-    query_terms = terms(query)
-    if not query_terms:
+    asked = match(query)
+    if not asked:
         return SearchResult()
     scope = _scope(documents)
     limit = max(0, limit)
     window = max(RANK_WINDOW, 4 * limit) if window is None else window
     focus = scope.find(anchor) if anchor else None
-    matched = _matched(scope, query_terms)
-    lexical = _best(scope, matched, window)
+    lexical = _best(scope, asked, window)
     semantic, near, warnings, probe = {}, {}, (), None
     if embedder is not None and store is not None:
         try:
@@ -527,7 +589,7 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
         if near:
             like = {k: v for k, v in near.items() if v > 0.15}
         else:  # Without vectors, the words of the anchor's label stand in for its vector.
-            like = _best(scope, _matched(scope, terms(focus[0].labels[focus[1]])), window + 1)
+            like = _best(scope, match(focus[0].labels[focus[1]]), window + 1)
             like.pop(anchor, None)
         rankings.append(like)
         weights.append(anchor_weight)
@@ -535,8 +597,11 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
     best = sorted(fused, key=lambda key: (-fused[key], key))[:limit]
     # A hit that one ranking brought in may lie below the other ranking's window: its own scores are read for it.
     placed = {key: scope.find(key) for key in best}
-    words = {key: lexical[key] if key in lexical else matched[_part(scope, placed[key][0])].get(placed[key][1], 0)
-             for key in best}
+    words = {key: lexical[key] for key in best if key in lexical}
+    for corpus, _ in scope.parts:
+        below = [placed[key][1] for key in best if key not in lexical and placed[key][0] is corpus]
+        if below:
+            words.update((corpus.ids[number], score) for number, score in corpus.scores(asked, below).items())
     vectors = {key: semantic[key] for key in best if key in semantic}
     unscored = {placed[key][0].fingerprints[placed[key][1]] for key in best if key not in semantic}
     if probe is not None and unscored:
@@ -547,7 +612,7 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
                             and (text := placed[key][0].fingerprints[placed[key][1]]) in by_text})
         except (KeyError, ValueError, OSError):
             log.warning("Vector scores of the hits could not be read", exc_info=True)
-    hits = tuple(Hit(key, fused[key], words[key], vectors.get(key, 0)) for key in best)
+    hits = tuple(Hit(key, fused[key], words.get(key, 0), vectors.get(key, 0)) for key in best)
     return SearchResult(hits, "hybrid" if semantic else "lexical", warnings)
 
 

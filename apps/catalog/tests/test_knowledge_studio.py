@@ -473,7 +473,7 @@ def test_close_wordings_are_suggested_and_run_after_confirmation():
     assert offered["routing"]["decision"] == "suggestions" and "Did you mean" in offered["error"]
     [suggestion] = offered["suggestions"]
     assert suggestion["name"] == q["name"] and suggestion["inputs"] == ["state"]
-    assert {"license", "georgia"} <= set(suggestion["shared"])
+    assert {"license", "georgia"} <= set(suggestion["shared"])  # as the question spells them, not their stems
     # Confirming runs the reviewed SQL under its receipt; declining answers from the datasets.
     confirmed = post("/api/ask", {**ask, "verified_query": q["name"], "parameters": {"state": "GA"}})
     assert confirmed["planner"] == "published_recipe" and confirmed["routing"]["reason"] == "You chose this verified query."

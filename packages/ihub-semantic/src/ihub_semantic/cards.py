@@ -102,16 +102,39 @@ ATTRIBUTE_USE: dict[str, dict[str, tuple[str, ...] | str]] = {
 }
 
 
+# How a card's line of synonyms and its line of example questions begin. `search_parts` finds them again.
+ALSO_CALLED = "Also called: "
+EXAMPLE_QUESTIONS = "Example questions: "
+
+
 def _ai(body: dict) -> list[str]:
     ai = body.get("ai_context") or {}
     out = []
     if ai.get("synonyms"):
-        out.append("Also called: " + ", ".join(ai["synonyms"]))
+        out.append(ALSO_CALLED + ", ".join(ai["synonyms"]))
     if ai.get("instructions"):
         out.append("Instructions: " + ai["instructions"])
     if ai.get("examples"):
-        out.append("Example questions: " + "; ".join(ai["examples"]))
+        out.append(EXAMPLE_QUESTIONS + "; ".join(ai["examples"]))
     return out
+
+
+def search_parts(text: str, names: list[str]) -> tuple[str, str, str]:
+    """A card as word search weighs it (`ihub_retrieval.Document.parts`): what the object is called (`names` and
+    the card's synonyms), what the card says, and the example questions it gives.
+
+    A word in a name counts the same whatever the word. In an example question, where an author says which
+    object answers such a question, it counts twice what it does in the rest of the card. An embedding reads
+    the card whole."""
+    called, says, examples = list(names), [], []
+    for line in text.split("\n"):
+        if line.startswith(EXAMPLE_QUESTIONS):
+            examples.append(line[len(EXAMPLE_QUESTIONS):])
+        elif line.startswith(ALSO_CALLED):
+            called.append(line[len(ALSO_CALLED):])
+        else:
+            says.append(line)
+    return "\n".join(called), "\n".join(says), "\n".join(examples)
 
 
 def _values(model: Model, mapping_name: str | None, limit: int = 12) -> str:

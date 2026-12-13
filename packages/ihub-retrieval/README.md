@@ -1,21 +1,80 @@
 # ihub-retrieval
 
 Pass a list of `Document(id, label, text)` to `search(documents, query)`.
-Lexical search normalizes terms, weights term and document frequency, and
-boosts label matches. Supplying both an `Embedder` and a `VectorStore`
-enables cosine scoring. Reciprocal rank fusion combines the lexical ranking
-and dense hits above 0.15. Ties break by ID. Results expose both component scores.
+Words are matched and ranked by SQLite FTS5, held in memory. Supplying both
+an `Embedder` and a `VectorStore` enables cosine scoring. Reciprocal rank
+fusion combines the word ranking and dense hits above 0.15. Ties break by ID.
+Results expose both component scores.
+
+## Word search
+
+This package keeps no tokenizer, stemmer or scoring formula of its own.
+
+- **Reading.** FTS5's `unicode61` tokenizer splits text into words and folds
+  case and diacritics, and its `porter` tokenizer stems them, so `licenses`,
+  `License` and `licensing` are one word. English only.
+- **Ranking.** FTS5's BM25 for what a document says and the example
+  questions it answers. A word counts for more the fewer documents hold it,
+  and a long document needs more of a word than a short one.
+- **Where a word is.** A document is searched in three parts: what it is
+  called, what it says and the example questions it answers. Pass them as
+  `Document(..., parts=(names, body, examples))`. Left out, the label is the
+  name and the text the body. Embeddings always read `text`.
+- **Names.** A question word found in a name adds a fixed amount, whatever
+  the word and however long the name: `NAME_WEIGHT` times what BM25 gives
+  one occurrence of a word that a single document holds, in a text of usual
+  length. FTS5 matches the names (a table of their own) and does not score
+  them, for two reasons that were both measured. BM25 scales a match down by
+  how long its text is, with a strength FTS5 fixes: with the name beside its
+  card, a table of 1,000 columns counted its own name for an eighth of a
+  usual card's and lost a search for it. And BM25 weighs a word by how few
+  names hold it, which says nothing of what a question is about: "licenses
+  for producer A9906586 in Ohio" went to Producers because more names hold
+  "license" than "producer".
+- **Weights.** `NAME_WEIGHT` 1, `BODY_WEIGHT` 1, `EXAMPLE_WEIGHT` 2. The
+  sample catalogs' tests (routing, golden answers, both evaluations, the scale
+  checks) pass alike with the name at 1, 2 and 4, so the values were chosen by
+  margin: how far the right dataset leads the next one, by words alone, over
+  16 questions of the licensing sample. The narrowest lead was 1.24 with the
+  name at 0.5, 1.38 at 1, 1.19 at 2 and 1.10 at 4, where 1.10 is a tie to
+  dataset ranking. A heavier name helps a question that names its dataset
+  and says little else, and hurts one whose evidence is in the card text.
+  With the examples at 1 the narrowest lead was 1.22, and at 4 it was 1.38
+  as at 2. This is a judgement on one small catalog. Measure again before
+  changing it.
+- **Stop words.** `stopwords/english.stop` is the Snowball English list as
+  PostgreSQL ships it. `stopwords/requests.stop` adds the few words people
+  ask with ("show", "list", "many", "ones"), and is the only word list kept
+  here.
+  Stop words are left out of the query. Documents are indexed whole. A query
+  of stop words alone finds nothing.
+- **Outside the index.** `terms(text)` gives the stems of a text as the index
+  holds them, without stop words unless `stop=False`. Use it wherever words
+  are compared, so nothing stems differently from the index.
+
+BM25 counts how rare a word is over every card text of the corpus, so two
+limits follow. A word that more than half of a corpus holds scores almost
+nothing (millionths), which is right in a large catalog and makes a very small
+one rank mostly by its names and rarer words. And SQLite must be built with
+FTS5, which the python.org and uv builds are. Importing the package says so
+when it is not.
 
 For a document set that is searched more than once, build a `Corpus(documents)`
-and keep it. It indexes each term's documents and counts once, so a search
-reads the postings of its own terms instead of every document. A `Scope` is
+and keep it. It is two FTS5 tables in memory and is never changed. A `Scope` is
 what one search may see: `Scope(corpus)`, or `Scope((corpus, marks), ...)` with
 one byte per document, nonzero for the documents in scope, over one or more
-corpora. Word scores are computed as if nothing outside the scope existed, so
-a scope ranks exactly as a list of its documents would. `search` takes a list,
-a `Corpus` or a `Scope`. Keep a scope with its corpora: it remembers which of
-its texts the store lacks, and asks about all of them again only when the
-collection has shrunk or after `ABSENT_RECHECK_S`.
+corpora. Marks decide which documents a search returns, inside the SQL
+statement that ranks them. They do not change a score: a word's rarity is the
+corpus's own count, whatever the scope. Each corpus of a scope ranks its own
+documents and the scores are merged. `search` takes a list, a `Corpus` or a
+`Scope`. Keep a scope with its corpora: it remembers which of its texts the
+store lacks, and asks about all of them again only when the collection has
+shrunk or after `ABSENT_RECHECK_S`.
+
+A corpus opens up to `READERS` (4) connections to its tables, so searches run
+side by side. A search is one statement that filters, ranks, cuts to the
+window and answers in one row. Reading ranked rows one at a time would hand
+Python's interpreter lock back and forth between the threads.
 
 Each ranking gives the fusion its best `window` documents: `RANK_WINDOW` (200),
 or four times `limit` when that is more. A document below the window in one
@@ -58,10 +117,9 @@ document, at `anchor_weight` (half by default) in the fusion. Without vectors,
 the anchor's label words stand in for its vector. The anchor itself is not
 boosted.
 
-Recent query vectors are cached per embedder instance, and term counts per text
-fingerprint, so repeated questions cost no provider call and a corpus that
-differs from the last one by a few texts is indexed without tokenising the
-rest again. A provider, storage or dimension failure yields lexical
+Recent query vectors are cached per embedder instance, so repeated questions
+cost no provider call. A corpus is indexed whole each time one is built: 0.1 s
+for 18,500 documents. A provider, storage or dimension failure yields lexical
 results and a content-free warning that names the error type. The failure and
 its traceback are logged on the `ihub_retrieval` logger. The catalog builds its own documents and
 translates these neutral hits into its HTTP response.

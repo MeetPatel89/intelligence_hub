@@ -6,6 +6,8 @@ from ihub_core import (Collection, InvalidRequestError, UnavailableError, Vector
 from ihub_core.testing import FakeEmbedder
 from ihub_retrieval import (PENDING_WARNING, Corpus, Document, Scope, collection_name, index_documents,
                             lexical_scores, missing, prune, reciprocal_rank_fusion, search, terms)
+from ihub_retrieval import STOP_WORDS, _best, spelled
+from ihub_retrieval.words import match
 
 DOCS = [Document("b", "Field", "policy records"), Document("a", "Policy", "policy policy")]
 
@@ -199,34 +201,38 @@ def test_batches_are_bounded_by_count_and_size():
     assert [len(texts) for texts, _ in wide.calls] == [INDEX_BATCH_CHARS // 8000, 1]
 
 
-def linear_scores(documents, query):
-    """Word scoring as it was before the index: every document is tokenised and scored. The oracle."""
-    from collections import Counter
-    import re
-    stop = {"a", "an", "and", "the", "for", "of", "to", "in", "is", "with", "me", "this", "that"}
-
-    def tokens(text):
-        return [t.rstrip("s") if len(t) > 4 else t for t in re.findall(r"[^\W_]+", text.lower()) if t not in stop]
-
-    wanted = set(tokens(query))
-    counts = [Counter(tokens(d.text)) for d in documents]
-    containing = Counter(term for count in counts for term in count.keys() & wanted)
-    scores = {}
-    for doc, count in zip(documents, counts):
-        matched = count.keys() & wanted
-        if matched:
-            label = set(tokens(doc.label))
-            scores[doc.id] = sum((1 + math.log(count[t])) * math.log(1 + len(documents) / containing[t])
-                                 + 2 * (t in label) for t in sorted(matched))
-    return scores
+def test_words_are_read_as_the_index_reads_them_and_stop_words_are_left_out_of_what_is_asked():
+    assert terms("Policies of the party_id") == {"polici", "parti", "id"}
+    assert terms("Policies of the party_id", stop=False) == {"polici", "of", "the", "parti", "id"}
+    assert terms("État") == terms("etat") and terms("Licenses") == terms("license") == terms("licensing")
+    assert terms("How many are there? Show me the list.") == frozenset()
+    assert {"how", "are", "there", "which", "many", "show", "ones"} <= STOP_WORDS and "license" not in STOP_WORDS
+    assert spelled("Which licensed producers hold Licenses?") == {"licens": "licensed", "produc": "producers", "hold": "hold"}
+    docs = [Document("lines", "License product lines", "Rows are distinct combinations. How many lines there are."),
+            Document("licenses", "Licenses", "A permit to sell. Status: active, dormant."),
+            *(Document(f"other{i}", "Producer", f"A person or agency {i}") for i in range(6))]
+    # The words a question is asked with find nothing, so they cannot outvote the words it is about.
+    assert search(docs, "How many are there?").hits == ()
+    assert [h.id for h in search(docs, "How many dormant ones are there?").hits] == ["licenses"]
+    # A stop word is still indexed: it is what is asked that leaves it out.
+    assert lexical_scores(docs, "distinct")["lines"] > 0 and Corpus(docs).ranked('"are"') != []
 
 
-def same(found, expected):
-    """Equal scores up to the rounding of a sum: the oracle's `sum` is compensated, the index adds as it reads."""
-    return found.keys() == expected.keys() and all(found[k] == pytest.approx(expected[k], rel=1e-12) for k in found)
+def test_a_word_counts_by_where_a_document_holds_it():
+    docs = [Document("name", "x", "one", parts=("premium", "what it says here", "")),
+            Document("body", "x", "two", parts=("other", "premium it says here", "")),
+            Document("example", "x", "three", parts=("other", "what it says here", "premium")),
+            *(Document(f"d{i}", "x", f"text {i}", parts=("other", "what it says here", "")) for i in range(8))]
+    scores = lexical_scores(docs, "premiums")
+    assert scores.keys() == {"name", "body", "example"}
+    assert scores["name"] > scores["example"] > scores["body"] > 0
+    # Left out, the label is what the document is called and the text what it says.
+    plain = lexical_scores([Document("a", "Premium", "amount"), Document("b", "Amount", "premium"),
+                            *(Document(f"d{i}", "x", "y") for i in range(8))], "premium")
+    assert plain["a"] > plain["b"] > 0
 
 
-def test_the_index_scores_words_as_scoring_every_document_did():
+def test_the_index_ranks_what_a_scope_may_see_with_the_corpus_own_weights():
     import random
     rng = random.Random(5)
     words = ["policy", "policies", "license", "status", "agency", "party", "id", "code", "date", "the", "of",
@@ -235,25 +241,40 @@ def test_the_index_scores_words_as_scoring_every_document_did():
                      " ".join(rng.choices(words, k=rng.randint(0, 40)))) for i in range(300)]
     corpus = Corpus(docs)
     for query in ["policy", "license status", "claim number of the party", "ID", "état line business", "nothing"]:
-        assert lexical_scores(corpus, query) == lexical_scores(docs, query)
-        assert same(lexical_scores(corpus, query), linear_scores(docs, query))
-    # A scope scores what it may see as if nothing else existed, across the corpora it is made of.
+        found = lexical_scores(corpus, query)
+        assert found == lexical_scores(docs, query)  # a list is indexed as a corpus is
+        assert found.keys() == {d.id for d in docs if terms(query) & (terms(d.label) | terms(d.text))}
+        assert all(score > 0 for score in found.values())
+    # Marks decide which documents a search returns. A document's score is the one its corpus gives it.
     first, second = Corpus(docs[:120]), Corpus(docs[120:])
     marks = [bytes(rng.random() < .6 for _ in part.ids) for part in (first, second)]
-    seen = [d for part, mark in ((docs[:120], marks[0]), (docs[120:], marks[1])) for d, m in zip(part, mark) if m]
+    seen = {d.id for part, mark in ((docs[:120], marks[0]), (docs[120:], marks[1])) for d, m in zip(part, mark) if m}
     scope = Scope((first, marks[0]), (second, marks[1]))
     assert scope.size == len(seen)
     for query in ["policy status", "agency contract date", "premium"]:
+        whole = {**lexical_scores(first, query), **lexical_scores(second, query)}
         expected = lexical_scores(scope, query)
-        assert same(expected, linear_scores(seen, query)) and len(expected) > 20
+        assert expected == {key: score for key, score in whole.items() if key in seen} and len(expected) > 20
         ranked = sorted(expected, key=lambda k: (-expected[k], k))[:10]
         hits = search(scope, query, limit=10).hits
         assert [h.id for h in hits] == ranked and [h.lexical_score for h in hits] == [expected[k] for k in ranked]
-    assert terms("Policies of the party_id") == {"policie", "party", "id"}
+        assert list(_best(scope, match(query), 10)) == ranked
     with pytest.raises(ValueError):
         Corpus(docs[:2] + docs[:1])
     with pytest.raises(ValueError):
         Scope((first, b"\x01"))
+
+
+def test_searches_of_one_corpus_run_side_by_side_on_a_few_connections():
+    from concurrent.futures import ThreadPoolExecutor
+    import ihub_retrieval
+    docs = [Document(f"d{i:03d}", "Doc", f"policy {'status ' * (i % 7)} number {i}") for i in range(400)]
+    corpus = Corpus(docs)
+    expected = [h.id for h in search(corpus, "policy status", limit=20).hits]
+    with ThreadPoolExecutor(16) as pool:
+        found = list(pool.map(lambda _: [h.id for h in search(corpus, "policy status", limit=20).hits], range(200)))
+    assert all(ids == expected for ids in found)
+    assert 1 <= len(corpus._connections) <= ihub_retrieval.READERS
 
 
 def test_a_search_asks_the_store_for_the_nearest_texts_not_for_every_vector():

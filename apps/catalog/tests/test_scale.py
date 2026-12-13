@@ -348,13 +348,13 @@ def main():
         @check("D-3 search work", limit=0)
         def _():
             # A search reads the postings of its own words and asks the vector store for the nearest texts: no
-            # document is tokenised again, the collection is never listed, and what the store is asked to return
+            # document is indexed again, the collection is never listed, and what the store is asked to return
             # is a few rank windows, not a share of the collection.
             import ihub_retrieval
             from ihub_core.testing import FakeEmbedder
             from ihub_semantic import indexing
             from ihub_vectorstore import InMemoryVectorStore
-            asked, tokenised = [], []
+            asked, indexed = [], []
 
             class Counting(InMemoryVectorStore):
                 def ids(self, name):
@@ -375,7 +375,11 @@ def main():
 
             schema, now = db.source_schema(), store.published_model()
             documents = len(retrieval.documents(now, schema))
-            real = ihub_retrieval._counts
+            real = ihub_retrieval.Corpus.__init__
+
+            def counted(corpus, documents):
+                real(corpus, documents)
+                indexed.append(len(corpus))
             embedder = FakeEmbedder(lambda text: (1.0, 1.0 + len(text) % 7, 1.0 + len(text) % 5), max_batch_size=2048)
             with ai.use(ai.Services(embedder=embedder, store=Counting())):
                 indexing.sync(schema)
@@ -383,17 +387,17 @@ def main():
                 for domain in (None, sf.DOMAIN):
                     retrieval.search(now, "party", domain=domain)  # the first search of a scope asks about its texts
                     asked.clear()
-                    ihub_retrieval._counts = lambda key, text: tokenised.append(key) or real(key, text)
+                    ihub_retrieval.Corpus.__init__ = counted
                     try:
                         result = retrieval.search(store.published_model(), "party identifier", domain=domain, limit=30)
                     finally:
-                        ihub_retrieval._counts = real
+                        ihub_retrieval.Corpus.__init__ = real
                     found[domain or "all"] = {"mode": result["mode"], "hits": len(result["hits"]), "asked": list(asked)}
             worst = max(call[1] for f in found.values() for call in f["asked"])
             ok = all(f["mode"] == "hybrid" and f["hits"] == 30 and not any(call[0] == "ids" for call in f["asked"])
                      for f in found.values())
-            return ok and not tokenised and worst <= 16 * ihub_retrieval.RANK_WINDOW < documents, {
-                "documents": documents, "tokenised": len(tokenised), "worst": worst, **found}
+            return ok and not indexed and worst <= 16 * ihub_retrieval.RANK_WINDOW < documents, {
+                "documents": documents, "indexed": sum(indexed), "worst": worst, **found}
 
         @check("D-12 snapshot memory", limit=None)
         def _():
