@@ -3,6 +3,7 @@ import json
 
 from fastapi.testclient import TestClient
 import pytest
+import sqlalchemy as sa
 
 from catalog_api.app import app
 from catalog_api.settings import Settings
@@ -10,6 +11,7 @@ from ihub_core import AuthenticationError, ChatResponse, Message, TextPart, Tool
 from ihub_core.testing import FakeChatModel
 from ihub_semantic import accounting, ai, assistant, run_store, runlog, seed, store
 from ihub_semantic.budgets import BudgetStop
+from ihub_semantic.storage.tables import model_calls
 
 DEV = {"name": "j.doe", "role": "developer"}
 DOMAIN = "producer_licensing"
@@ -77,7 +79,8 @@ def test_an_assistant_turn_is_stored_with_its_prompt_calls_tools_and_usage():
     # The assistant's own run row and the usage ledger share the ID.
     assert out["run_id"] == run["id"] == meta["calls"][0]["usage"].get("run_id", run["id"])
     with store.catalog_conn() as conn:
-        assert conn.execute("SELECT count(*) FROM model_calls WHERE run_id=?", (run["id"],)).fetchone()[0] == 2
+        assert conn.scalar(sa.select(sa.func.count()).select_from(model_calls)
+                           .where(model_calls.c.run_id == run["id"])) == 2
 
 
 def test_with_capture_off_a_run_keeps_its_shape_and_none_of_its_text():

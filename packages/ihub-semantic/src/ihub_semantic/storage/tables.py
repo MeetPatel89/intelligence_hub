@@ -61,6 +61,11 @@ def _sqlite_has_rowid(element, compiler, **kw):
     return compiler.visit_create_column(element, **kw)
 
 
+def columns(table: sa.Table) -> list[sa.Column]:
+    """A table's columns as a row of it is read: without `rowid`, which only says where the row comes."""
+    return [column for column in table.c if column.name != "rowid"]
+
+
 def _table(metadata: sa.MetaData, name: str, *items, key: tuple[str, ...] = ()) -> sa.Table:
     """A table whose primary key is not the clustered index on SQL Server, where a clustered key is limited
     to 900 bytes and these keys are text."""
@@ -80,7 +85,7 @@ CATALOG = sa.MetaData()
 meta = _table(CATALOG, "meta", _col("key", Key), _col("value"), key=("key",))
 elements = _table(
     CATALOG, "elements", _col("kind", Label), _col("id", Key), _col("body"), _col("revision", sa.Integer),
-    _col("version", sa.Integer), _col("updated_at", Time), _col("updated_by", Key), key=("kind", "id"))
+    _col("version", sa.Integer), _col("updated_at", Time), _col("updated_by", Key), Rowid(), key=("kind", "id"))
 element_history = _table(
     CATALOG, "element_history", _col("kind", Label), _col("id", Key), _col("revision", sa.Integer),
     _col("version", sa.Integer), _col("body"), _col("change_set_id", Key), _col("changed_at", Time),
@@ -148,7 +153,7 @@ for _name, _owner, _column in [
         ("corrections_by_reporter", corrections, "reported_by"), ("decisions_by_element", decisions, "element")]:
     sa.Index(_name, _owner.c[_column], _owner.c.rowid, info={"sqlite_columns": (_column,)})
 # Tables with a rowid are stored in its order on the servers, as SQLite stores them.
-for _owner in (element_history, change_sets, questions, corrections, decisions, renames):
+for _owner in (elements, element_history, change_sets, questions, corrections, decisions, renames):
     sa.Index(f"{_owner.name}_rowid", _owner.c.rowid, unique=True, mssql_clustered=True, info={"sqlite_columns": ()})
 
 studio_sessions = _table(

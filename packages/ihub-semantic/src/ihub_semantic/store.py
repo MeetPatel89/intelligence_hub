@@ -1,4 +1,7 @@
-"""Catalog persistence: published elements, change sets and proposals, certifications, and memory records."""
+"""Catalog persistence: published elements, change sets and proposals, certifications, and memory records.
+
+Statements are SQLAlchemy Core over `storage.tables`, so the catalog is kept in `catalog.db` or in the
+deployment's PostgreSQL or Azure SQL database (`storage`) by the same code."""
 
 from __future__ import annotations
 
@@ -8,89 +11,28 @@ import copy
 import json
 import marshal
 import re
+import secrets
 import threading
 import uuid
 from datetime import datetime, timezone
 
-from . import refs, rename, usage_ledger
-from .db import catalog_conn, catalog_transaction, changed, transaction_cache
+import sqlalchemy as sa
+
+from . import refs, rename
+from .db import catalog_conn, catalog_database, catalog_transaction, changed, transaction_cache
+from .storage import tables as T
 from .studio import persistence as studio_store
 from .describe import describe_change, where
 from .diff import apply, diff, get_at, parse_dotted, set_at
 from .model import Model
 from .models import KIND_MODELS, normalize
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS elements (
-  kind TEXT, id TEXT, body TEXT, revision INTEGER, version INTEGER, updated_at TEXT, updated_by TEXT,
-  PRIMARY KEY (kind, id));
-CREATE TABLE IF NOT EXISTS element_history (
-  kind TEXT, id TEXT, revision INTEGER, version INTEGER, body TEXT, change_set_id TEXT, changed_at TEXT, changed_by TEXT);
-CREATE TABLE IF NOT EXISTS versions (
-  version INTEGER PRIMARY KEY, change_set_id TEXT, title TEXT, published_at TEXT, published_by TEXT);
-CREATE TABLE IF NOT EXISTS change_sets (
-  id TEXT PRIMARY KEY, title TEXT, description TEXT, status TEXT, created_by TEXT, created_at TEXT,
-  base_version INTEGER, published_version INTEGER, waiver TEXT, reviews TEXT);
-CREATE TABLE IF NOT EXISTS proposals (
-  id TEXT PRIMARY KEY, change_set_id TEXT, seq INTEGER, kind TEXT, element_id TEXT,
-  before TEXT, after TEXT, changes TEXT, summary TEXT, channel TEXT, author TEXT, evidence TEXT,
-  needs_confirmation_by TEXT, status TEXT, reason TEXT, decided_by TEXT, created_at TEXT, conflict TEXT);
-CREATE TABLE IF NOT EXISTS certifications (
-  kind TEXT, element_id TEXT, aspect TEXT, revision INTEGER, by TEXT, at TEXT, deps TEXT,
-  PRIMARY KEY (kind, element_id, aspect));
-CREATE TABLE IF NOT EXISTS questions (
-  id TEXT PRIMARY KEY, about TEXT, asked_by TEXT, ask_role TEXT, text TEXT, options TEXT, evidence TEXT,
-  blocking INTEGER, status TEXT, answer TEXT, answered_by TEXT, change_set_id TEXT, created_at TEXT,
-  action TEXT);
-CREATE TABLE IF NOT EXISTS corrections (
-  id TEXT PRIMARY KEY, reported_by TEXT, question TEXT, trace TEXT, step_index INTEGER, element TEXT,
-  category TEXT, observed TEXT, expected TEXT, triage TEXT, change_set_id TEXT, tests_added TEXT,
-  status TEXT, created_at TEXT, resolved_version INTEGER, acknowledged INTEGER);
-CREATE TABLE IF NOT EXISTS decisions (
-  id TEXT PRIMARY KEY, element TEXT, type TEXT, text TEXT, ref TEXT, author TEXT, created_at TEXT,
-  snapshot TEXT);
-CREATE TABLE IF NOT EXISTS renames (
-  change_set_id TEXT, old_ref TEXT, new_ref TEXT,
-  PRIMARY KEY (change_set_id, old_ref));
-CREATE TABLE IF NOT EXISTS assistant_runs (
-  id TEXT PRIMARY KEY, change_set_id TEXT, author TEXT, domain TEXT, mode TEXT,
-  selection TEXT, model TEXT, prompt_digest TEXT, proposals TEXT, questions TEXT, budget TEXT, created_at TEXT);
-CREATE TABLE IF NOT EXISTS proposal_outcomes (
-  proposal_id TEXT PRIMARY KEY, decision TEXT, edited INTEGER, reason TEXT, decided_at TEXT);
-CREATE TABLE IF NOT EXISTS layouts (
-  domain TEXT PRIMARY KEY, positions TEXT NOT NULL, updated_by TEXT, updated_at TEXT);
-
--- Every lookup by something other than a primary key has an index, so none scans a table that grows with use.
--- Lists are read newest first by rowid, the order rows were added in, which an index on the filtered column
--- keeps within each value. So a page costs its own rows, with or without a filter.
-CREATE INDEX IF NOT EXISTS element_history_element ON element_history(kind, id, revision DESC);
-CREATE INDEX IF NOT EXISTS element_history_version ON element_history(version, kind, id);
-CREATE INDEX IF NOT EXISTS element_history_deleted ON element_history(kind, id, revision) WHERE body IS NULL;
-CREATE INDEX IF NOT EXISTS change_sets_by_status ON change_sets(status);
-CREATE INDEX IF NOT EXISTS proposals_change_set ON proposals(change_set_id, seq);
-CREATE INDEX IF NOT EXISTS questions_by_status ON questions(status);
-CREATE INDEX IF NOT EXISTS questions_change_set ON questions(change_set_id);
-CREATE INDEX IF NOT EXISTS questions_about ON questions(about);
-CREATE INDEX IF NOT EXISTS corrections_by_status ON corrections(status);
-CREATE INDEX IF NOT EXISTS corrections_by_reporter ON corrections(reported_by);
-CREATE INDEX IF NOT EXISTS corrections_change_set ON corrections(change_set_id, status);
-CREATE INDEX IF NOT EXISTS decisions_by_element ON decisions(element);
-CREATE INDEX IF NOT EXISTS assistant_runs_domain ON assistant_runs(domain, created_at);
--- Indexes of an earlier layout that sorted by creation time.
-DROP INDEX IF EXISTS change_sets_status; DROP INDEX IF EXISTS change_sets_created;
-DROP INDEX IF EXISTS questions_status; DROP INDEX IF EXISTS questions_created;
-DROP INDEX IF EXISTS corrections_created; DROP INDEX IF EXISTS decisions_element;
-DROP INDEX IF EXISTS decisions_created;
-"""
-
 # Revision counters in `meta`, raised by triggers on every write to the tables a model is built from, by any
 # connection or process. A model read is cached under the counters it was read at (see `published_model`).
-COUNTERS = {"elements_revision": ("elements", "versions"), "proposals_revision": ("proposals",)}
-SCHEMA += "".join(
-    f"CREATE TRIGGER IF NOT EXISTS {table}_{event.lower()}_revision AFTER {event} ON {table} BEGIN "
-    f"UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = '{counter}'; END;\n"
-    for counter, tables in COUNTERS.items() for table in tables for event in ("INSERT", "UPDATE", "DELETE"))
+COUNTERS = T.COUNTERS
+# Indexes of an earlier SQLite layout that sorted lists by creation time.
+LEGACY_INDEXES = ("change_sets_status", "change_sets_created", "questions_status", "questions_created",
+                  "corrections_created", "decisions_element", "decisions_created")
 
 ROLES = ("business_owner", "developer", "reviewer")
 SCHEMA_VERSION = 4  # format of the element bodies stored in this database; migrate.py upgrades older ones
@@ -142,28 +84,60 @@ def new_id(prefix: str) -> str:
 
 
 def init() -> None:
+    """Create what the catalog's store lacks: its tables and indexes, the revision counters and their triggers."""
+    database = catalog_database()
+    database.create(T.CATALOG)
+    database.create_counters(COUNTERS, T.meta)
     with catalog_conn() as c:
-        c.executescript(SCHEMA + studio_store.SCHEMA + usage_ledger.SCHEMA)
-        if c.execute("SELECT 1 FROM meta WHERE key = 'schema_version'").fetchone() is None:
+        if database.dialect == "sqlite":
+            for index in LEGACY_INDEXES:
+                c.driver(f"DROP INDEX IF EXISTS {index}")
+        if c.scalar(sa.select(T.meta.c.value).where(T.meta.c.key == "schema_version")) is None:
             # A database from before versioning holds format 1 bodies; an empty one starts current.
-            existing = c.execute("SELECT 1 FROM element_history LIMIT 1").fetchone() is not None
-            c.execute("INSERT INTO meta (key, value) VALUES ('schema_version', ?)",
-                      ("1" if existing else str(SCHEMA_VERSION),))
+            existing = c.one(sa.select(T.element_history.c.kind).limit(1)) is not None
+            c.insert_new(T.meta, {"key": "schema_version", "value": "1" if existing else str(SCHEMA_VERSION)})
         # The counters the triggers raise, and an identity that tells this database from one that replaces it.
-        c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('catalog_id', lower(hex(randomblob(8))))")
-        c.executemany("INSERT OR IGNORE INTO meta (key, value) VALUES (?, '0')", [(k,) for k in COUNTERS])
+        c.insert_new(T.meta, {"key": "catalog_id", "value": secrets.token_hex(8)})
+        for counter in COUNTERS:
+            c.insert_new(T.meta, {"key": counter, "value": "0"})
+
+
+def clear() -> None:
+    """Replace the catalog with an empty one of a new identity. A SQLite catalog is a file, which goes; on a
+    server its tables are emptied, in one transaction."""
+    database = catalog_database()
+    if database.path is not None:
+        database.path.unlink(missing_ok=True)
+    else:
+        database.create(T.CATALOG)
+        with catalog_transaction(), catalog_conn() as c:
+            for table in reversed(T.CATALOG.sorted_tables):
+                c.execute(table.delete())
+    init()
+
+
+def exists() -> bool:
+    """Whether the configured store holds a catalog: its file on SQLite, an identity in its tables on a server."""
+    database = catalog_database()
+    if database.path is not None:
+        return database.path.exists()
+    if not database.has(T.meta):
+        return False
+    with catalog_conn() as c:
+        return c.scalar(sa.select(T.meta.c.value).where(T.meta.c.key == "catalog_id")) is not None
 
 
 def schema_version() -> int:
     with catalog_conn() as c:
-        row = c.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-    return int(row[0]) if row else SCHEMA_VERSION
+        found = c.scalar(sa.select(T.meta.c.value).where(T.meta.c.key == "schema_version"))
+    return int(found) if found else SCHEMA_VERSION
 
 
 def get_layout(domain: str) -> dict:
     """Diagram positions for a domain's model view. Presentation only: not part of the semantic objects."""
+    kept = T.layouts
     with catalog_conn() as c:
-        row = c.execute("SELECT positions, updated_by, updated_at FROM layouts WHERE domain = ?", (domain,)).fetchone()
+        row = c.one(sa.select(kept.c.positions, kept.c.updated_by, kept.c.updated_at).where(kept.c.domain == domain))
     if not row:
         return {"domain": domain, "positions": {}, "updated_by": None, "updated_at": None}
     return {"domain": domain, "positions": json.loads(row[0]), "updated_by": row[1], "updated_at": row[2]}
@@ -171,10 +145,8 @@ def get_layout(domain: str) -> dict:
 
 def put_layout(domain: str, positions: dict, author: str) -> dict:
     with catalog_conn() as c:
-        c.execute("""INSERT INTO layouts (domain, positions, updated_by, updated_at) VALUES (?, ?, ?, ?)
-                     ON CONFLICT(domain) DO UPDATE SET positions = excluded.positions,
-                     updated_by = excluded.updated_by, updated_at = excluded.updated_at""",
-                  (domain, json.dumps(positions, sort_keys=True), author, now()))
+        c.upsert(T.layouts, {"domain": domain, "positions": json.dumps(positions, sort_keys=True),
+                             "updated_by": author, "updated_at": now()})
     return get_layout(domain)
 
 
@@ -202,8 +174,7 @@ def _uj(v):
 
 def published_version() -> int:
     with catalog_conn() as c:
-        row = c.execute("SELECT MAX(version) FROM versions").fetchone()
-    return row[0] or 0
+        return c.scalar(sa.select(sa.func.max(T.versions.c.version))) or 0
 
 
 # Models as last read, by the revision counters they were read at. Reading one costs a query and a parse of every
@@ -218,8 +189,8 @@ _models_lock = threading.Lock()
 def _revisions(c) -> tuple[str, int, int] | None:
     """(catalog identity, elements revision, proposals revision) as this connection sees them, or None for a
     database `init` has not prepared."""
-    found = dict(c.execute("SELECT key, value FROM meta WHERE key IN ('catalog_id', 'elements_revision', "
-                           "'proposals_revision')").fetchall())
+    found = dict(c.execute(sa.select(T.meta.c.key, T.meta.c.value).where(
+        T.meta.c.key.in_(("catalog_id", "elements_revision", "proposals_revision")))).fetchall())
     if len(found) < 3:
         return None
     return found["catalog_id"], int(found["elements_revision"]), int(found["proposals_revision"])
@@ -272,29 +243,26 @@ def _own(entry: dict) -> dict:
     return marshal.loads(entry["bytes"])
 
 
-def _one_snapshot(c) -> None:
-    """Make the statements that follow on this connection read one committed state, so the counters a model is
-    kept under are the ones its rows were read at. Inside `catalog_transaction` that already holds."""
-    if not c.in_transaction:
-        c.execute("BEGIN")
-
-
 def _published(c, found: tuple | None) -> dict:
-    """The entry of the published model as `c` sees it. Its value is shared: read it, never change it."""
+    """The entry of the published model as `c` sees it. Its value is shared: read it, never change it.
+
+    Callers read on a snapshot (`catalog_conn(snapshot=True)`), so the counters a model is kept under are the
+    ones its rows were read at."""
     key = ("published", found[0], found[1]) if found else None
     entry = _cached(key)
     if entry is None:
         elements: dict[str, dict[str, dict]] = {}
-        for r in c.execute("SELECT kind, id, body FROM elements"):
-            elements.setdefault(r["kind"], {})[r["id"]] = json.loads(r["body"])
-        version = c.execute("SELECT MAX(version) FROM versions").fetchone()[0] or 0
+        # A model lists its objects in the order they were last written, on every database.
+        for kind, eid, body in c.execute(sa.select(T.elements.c.kind, T.elements.c.id, T.elements.c.body)
+                                         .order_by(T.elements.c.rowid)):
+            elements.setdefault(kind, {})[eid] = json.loads(body)
+        version = c.scalar(sa.select(sa.func.max(T.versions.c.version))) or 0
         entry = _keep(key, {"elements": elements, "version": version})
     return entry
 
 
 def published_model() -> Model:
-    with catalog_conn() as c:
-        _one_snapshot(c)
+    with catalog_conn(snapshot=True) as c:
         entry = _published(c, _revisions(c))
     kept = _own(entry)
     return Model(kept["elements"], kept["version"])
@@ -303,25 +271,25 @@ def published_model() -> Model:
 def _published_view() -> Model:
     """The published model over shared bodies, for this module's own reads. Nothing reached through it may be
     changed or returned to a caller."""
-    with catalog_conn() as c:
-        _one_snapshot(c)
+    with catalog_conn(snapshot=True) as c:
         kept = _published(c, _revisions(c))["value"]
     return Model(kept["elements"], kept["version"])
 
 
 def element_revisions() -> dict[tuple[str, str], int]:
     with catalog_conn() as c:
-        return {(r["kind"], r["id"]): r["revision"] for r in c.execute("SELECT kind, id, revision FROM elements")}
+        return {(kind, eid): revision for kind, eid, revision in c.execute(
+            sa.select(T.elements.c.kind, T.elements.c.id, T.elements.c.revision))}
 
 
 def model_at_version(version: int) -> Model:
+    h = T.element_history
+    latest = (sa.select(h.c.kind, h.c.id, sa.func.max(h.c.version).label("v")).where(h.c.version <= version)
+              .group_by(h.c.kind, h.c.id).subquery())
     with catalog_conn() as c:
-        rows = c.execute(
-            """SELECT h.kind, h.id, h.body FROM element_history h
-               JOIN (SELECT kind, id, MAX(version) v FROM element_history WHERE version <= ? GROUP BY kind, id) x
-               ON h.kind = x.kind AND h.id = x.id AND h.version = x.v""",
-            (version,),
-        ).fetchall()
+        rows = c.all(sa.select(h.c.kind, h.c.id, h.c.body).join(
+            latest, (h.c.kind == latest.c.kind) & (h.c.id == latest.c.id) & (h.c.version == latest.c.v))
+            .order_by(h.c.kind, h.c.id))
     m = Model(version=version)
     for r in rows:
         if r["body"] is not None:
@@ -348,35 +316,36 @@ def _position(cursor: str | None) -> int | None:
         raise ValueError("Unknown page cursor") from None
 
 
-def _page(c, table: str, where: list[str], args: list, limit: int | None, cursor: str | None, *,
-          key: str = "rowid", columns: str = "*") -> tuple[list, str | None, int]:
-    """One page of a table's rows that match `where`, newest first: (rows, cursor of the next page or None, how
-    many match in all). Rows are read by position after the cursor, not by offset, so a page costs its own rows
-    however deep it is, and rows added while someone pages never shift or repeat one. `key` rises with every
-    row added: rowid, or an element's revision."""
+def _page(c, table: sa.Table, where: list, limit: int | None, cursor: str | None, *, key: str = "rowid",
+          columns: list | None = None) -> tuple[list, str | None, int]:
+    """One page of a table's rows that match every clause of `where`, newest first: (rows, cursor of the next
+    page or None, how many match in all). Rows are read by position after the cursor, not by offset, so a page
+    costs its own rows however deep it is, and rows added while someone pages never shift or repeat one. `key`
+    rises with every row added: rowid, or an element's revision."""
     limit = max(1, min(int(limit or PAGE_SIZE), PAGE_MAX))
-    matching = " AND ".join(f"({w})" for w in where) or "1=1"
-    total = c.execute(f"SELECT COUNT(*) FROM {table} WHERE {matching}", args).fetchone()[0]
-    position = _position(cursor)
+    total = c.scalar(sa.select(sa.func.count()).select_from(table).where(*where))
+    position, at = _position(cursor), table.c[key]
     if position is not None:
-        matching, args = f"{matching} AND {key} < ?", [*args, position]
-    rows = c.execute(f"SELECT {key} AS _position, {columns} FROM {table} WHERE {matching} "
-                     f"ORDER BY {key} DESC LIMIT ?", [*args, limit + 1]).fetchall()
+        where = [*where, at < position]
+    rows = c.all(sa.select(at.label("_position"), *(columns or T.columns(table))).where(*where)
+                 .order_by(at.desc()).limit(limit + 1))
     more, rows = len(rows) > limit, rows[:limit]
     return rows, _cursor(rows[-1]["_position"]) if more else None, total
 
 
-def _under(column: str, ref: str) -> tuple[str, list]:
-    """SQL and binds for rows about `ref` or anything nested under it ("ref/..."), as a range an index serves."""
-    return f"{column} = ? OR ({column} >= ? AND {column} < ?)", [ref, ref + "/", ref + "0"]
+def _under(column, ref: str):
+    """The rows about `ref` or anything nested under it ("ref/..."), as a range an index serves. Keys compare
+    by code point on every database, so "0", the character after "/", ends the range."""
+    return sa.or_(column == ref, sa.and_(column >= ref + "/", column < ref + "0"))
 
 
 def page_history(kind: str, eid: str, limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of an element's published revisions, newest first, without their bodies: {items, next, total}."""
+    h = T.element_history
     with catalog_conn() as c:
         rows, following, total = _page(
-            c, "element_history", ["kind = ? AND id = ?"], [kind, eid], limit, cursor, key="revision",
-            columns="kind, id, revision, version, change_set_id, changed_at, changed_by")
+            c, h, [h.c.kind == kind, h.c.id == eid], limit, cursor, key="revision",
+            columns=[h.c.kind, h.c.id, h.c.revision, h.c.version, h.c.change_set_id, h.c.changed_at, h.c.changed_by])
     items = [{k: r[k] for k in r.keys() if k != "_position"} | {"body": None} for r in rows]
     return {"items": items, "next": following, "total": total}
 
@@ -389,7 +358,7 @@ def element_history(kind: str, eid: str, limit: int = PAGE_SIZE) -> list[dict]:
 def page_versions(limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of published versions, newest first: {items, next, total}."""
     with catalog_conn() as c:
-        rows, following, total = _page(c, "versions", [], [], limit, cursor, key="version")
+        rows, following, total = _page(c, T.versions, [], limit, cursor, key="version")
     return {"items": [{k: r[k] for k in r.keys() if k != "_position"} for r in rows], "next": following,
             "total": total}
 
@@ -422,12 +391,7 @@ def create_change_set(title: str, user: str, description: str = "") -> dict:
     with catalog_conn() as c:
         for chars in CHANGE_SET_ID_CHARS:
             cs["id"] = f"CS-{uuid.uuid4().hex[:chars].upper()}"
-            taken = c.execute(
-                "INSERT INTO change_sets VALUES (:id,:title,:description,:status,:created_by,:created_at,"
-                ":base_version,:published_version,:waiver,:reviews) ON CONFLICT (id) DO NOTHING",
-                cs,
-            ).rowcount == 0
-            if not taken:
+            if c.insert_new(T.change_sets, cs):
                 break
         else:
             raise RuntimeError("No free change set id")
@@ -435,16 +399,13 @@ def create_change_set(title: str, user: str, description: str = "") -> dict:
 
 
 def get_change_set(cs_id: str) -> dict | None:
+    p = T.proposals
     with catalog_conn() as c:
-        r = c.execute("SELECT * FROM change_sets WHERE id = ?", (cs_id,)).fetchone()
+        r = c.one(sa.select(*T.columns(T.change_sets)).where(T.change_sets.c.id == cs_id))
         if not r:
             return None
-        counts = {
-            row["status"]: row["n"]
-            for row in c.execute(
-                "SELECT status, COUNT(*) n FROM proposals WHERE change_set_id = ? GROUP BY status", (cs_id,)
-            )
-        }
+        counts = dict(c.execute(sa.select(p.c.status, sa.func.count()).where(p.c.change_set_id == cs_id)
+                                .group_by(p.c.status)).fetchall())
     d = dict(r)
     d["reviews"] = _uj(d["reviews"]) or []
     return {**d, "counts": counts}
@@ -454,21 +415,19 @@ def page_change_sets(status: str | tuple[str, ...] | None = None, exclude: tuple
                      limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of change sets, newest first, each with its proposal counts by status: {items, next, total}.
     `status` keeps one status or several and `exclude` leaves statuses out."""
-    where, args = [], []
+    where, p = [], T.proposals
     if status:
-        keep = (status,) if isinstance(status, str) else tuple(status)
-        where.append(f"status IN ({','.join('?' * len(keep))})")
-        args.extend(keep)
+        where.append(T.change_sets.c.status.in_((status,) if isinstance(status, str) else tuple(status)))
     if exclude:
-        where.append(f"status NOT IN ({','.join('?' * len(exclude))})")
-        args.extend(exclude)
+        where.append(T.change_sets.c.status.not_in(tuple(exclude)))
     with catalog_conn() as c:
-        rows, following, total = _page(c, "change_sets", where, args, limit, cursor)
+        rows, following, total = _page(c, T.change_sets, where, limit, cursor)
         counts: dict[str, dict] = {r["id"]: {} for r in rows}
-        if rows:
-            for r in c.execute(f"SELECT change_set_id, status, COUNT(*) n FROM proposals WHERE change_set_id IN "
-                               f"({','.join('?' * len(rows))}) GROUP BY change_set_id, status", list(counts)):
-                counts[r["change_set_id"]][r["status"]] = r["n"]
+        if rows:  # at most a page of ids
+            for cs_id, state, n in c.execute(sa.select(p.c.change_set_id, p.c.status, sa.func.count())
+                                             .where(p.c.change_set_id.in_(list(counts)))
+                                             .group_by(p.c.change_set_id, p.c.status)):
+                counts[cs_id][state] = n
     items = []
     for r in rows:
         d = dict(r)
@@ -485,9 +444,9 @@ def list_change_sets(status: str | None = None, limit: int = PAGE_MAX) -> list[d
 
 def update_change_set(cs_id: str, **fields) -> None:
     studio_store.guard(cs_id)
-    with catalog_conn() as c:
-        for k, v in fields.items():
-            c.execute(f"UPDATE change_sets SET {k} = ? WHERE id = ?", (v, cs_id))
+    if fields:
+        with catalog_conn() as c:
+            c.execute(T.change_sets.update().where(T.change_sets.c.id == cs_id).values(**fields))
     if fields.keys() - {"reviews", "title", "description"}:
         changed(change_set=cs_id)
 
@@ -510,13 +469,13 @@ def review_change_set(cs_id: str, user: str, role: str, decision: str, note: str
 def _move_change_set(cs_id: str, user: str, role: str, frm: str, to: str, decision: str, note: str) -> dict:
     studio_store.guard(cs_id)
     with catalog_transaction(), catalog_conn() as c:
-        row = c.execute("SELECT status, reviews FROM change_sets WHERE id = ?", (cs_id,)).fetchone()
+        row = c.one(sa.select(T.change_sets.c.status, T.change_sets.c.reviews).where(T.change_sets.c.id == cs_id))
         if not row:
             raise KeyError(f"Change set {cs_id} not found")
         if row["status"] != frm:
             raise ValueError(f"Change set {cs_id} is {row['status']}, not {frm}")
         log = (_uj(row["reviews"]) or []) + [{"by": user, "role": role, "decision": decision, "note": note, "at": now()}]
-        c.execute("UPDATE change_sets SET status = ?, reviews = ? WHERE id = ?", (to, json.dumps(log), cs_id))
+        c.execute(T.change_sets.update().where(T.change_sets.c.id == cs_id).values(status=to, reviews=json.dumps(log)))
         changed(change_set=cs_id)
     return get_change_set(cs_id)
 
@@ -539,7 +498,7 @@ def _load_proposal(row) -> dict:
 
 def _proposal_rows(cs_id: str) -> list[dict]:
     with catalog_conn() as c:
-        rows = c.execute("SELECT * FROM proposals WHERE change_set_id = ? ORDER BY seq", (cs_id,)).fetchall()
+        rows = c.all(sa.select(T.proposals).where(T.proposals.c.change_set_id == cs_id).order_by(T.proposals.c.seq))
     return [_load_proposal(r) for r in rows]
 
 
@@ -555,8 +514,7 @@ def draft_model(cs_id: str | None, until: str | None = None) -> tuple[Model, lis
 def _draft(cs_id: str, until: str | None = None) -> tuple[dict, tuple | None]:
     """The entry of a change set's draft (its elements and replay conflicts) and the key it was read at. Its
     value is shared: read it, never change it."""
-    with catalog_conn() as c:
-        _one_snapshot(c)
+    with catalog_conn(snapshot=True) as c:
         found = _revisions(c)
         key = ("draft", *found, cs_id, until) if found else None
         entry = _cached(key)
@@ -564,8 +522,9 @@ def _draft(cs_id: str, until: str | None = None) -> tuple[dict, tuple | None]:
             m = Model(_published(c, found)["value"]["elements"])  # its own index over the shared bodies
             conflicts = []
             # Only what replaying needs: a proposal's before and after bodies stay in the database.
-            for p in c.execute("SELECT id, status, kind, element_id, changes FROM proposals "
-                               "WHERE change_set_id = ? ORDER BY seq", (cs_id,)):
+            asked = T.proposals
+            for p in c.all(sa.select(asked.c.id, asked.c.status, asked.c.kind, asked.c.element_id, asked.c.changes)
+                           .where(asked.c.change_set_id == cs_id).order_by(asked.c.seq)):
                 if p["id"] == until:
                     break
                 if p["status"] in ("rejected", "conflict"):
@@ -620,7 +579,7 @@ def _insert_proposal(cs_id: str, kind: str, element_id: str, current: dict | Non
         descs = [describe_change(kind, current, new_after, ch) for ch in changes]
         summary = "; ".join(descs[:3]) + (f" (+{len(descs) - 3} more)" if len(descs) > 3 else "")
     with catalog_conn() as c:
-        seq = (c.execute("SELECT MAX(seq) FROM proposals WHERE change_set_id = ?", (cs_id,)).fetchone()[0] or 0) + 1
+        seq = (c.scalar(sa.select(sa.func.max(T.proposals.c.seq)).where(T.proposals.c.change_set_id == cs_id)) or 0) + 1
         p = {
             "id": new_id("P"),
             "change_set_id": cs_id,
@@ -641,12 +600,7 @@ def _insert_proposal(cs_id: str, kind: str, element_id: str, current: dict | Non
             "created_at": now(),
             "conflict": _j(conflict),
         }
-        c.execute(
-            "INSERT INTO proposals VALUES (:id,:change_set_id,:seq,:kind,:element_id,:before,:after,:changes,"
-            ":summary,:channel,:author,:evidence,:needs_confirmation_by,:status,:reason,:decided_by,:created_at,"
-            ":conflict)",
-            p,
-        )
+        c.execute(T.proposals.insert().values(p))
     changed(change_set=cs_id)
     return get_proposal(p["id"])
 
@@ -724,8 +678,8 @@ def _who_changed(cs_id: str, kind: str, element_id: str, path: list) -> dict:
                 and any(touches(ch["path"]) for ch in p["changes"]):
             return {"changed_by": p["author"], "changed_at": p["created_at"]}
     with catalog_conn() as c:
-        row = c.execute("SELECT updated_by, updated_at FROM elements WHERE kind = ? AND id = ?",
-                        (kind, element_id)).fetchone()
+        row = c.one(sa.select(T.elements.c.updated_by, T.elements.c.updated_at).where(
+            T.elements.c.kind == kind, T.elements.c.id == element_id))
     return {"changed_by": row["updated_by"], "changed_at": row["updated_at"]} if row else {
         "changed_by": None, "changed_at": None}
 
@@ -749,8 +703,8 @@ def resolve_conflict(pid: str, choice: str, user: str) -> dict:
             raise ValueError("The element this change applies to no longer exists; keep the current state")
         status, reason = ("pending", None) if choice == "theirs" else ("rejected", "Conflict: kept the current value")
         with catalog_conn() as c:
-            c.execute("UPDATE proposals SET status = ?, reason = ?, decided_by = ? WHERE id = ?",
-                      (status, reason, user if choice == "current" else None, pid))
+            c.execute(T.proposals.update().where(T.proposals.c.id == pid).values(
+                status=status, reason=reason, decided_by=user if choice == "current" else None))
     else:
         # a live proposal whose base moved underneath it (e.g. another change set was published meanwhile)
         before_model, _ = draft_model(p["change_set_id"], until=pid)
@@ -770,11 +724,11 @@ def resolve_conflict(pid: str, choice: str, user: str) -> dict:
         changes = diff(current, new_after)
         with catalog_conn() as c:
             if changes:
-                c.execute("UPDATE proposals SET before = ?, after = ?, changes = ? WHERE id = ?",
-                          (_j(current), _j(new_after), _j(changes), pid))
+                c.execute(T.proposals.update().where(T.proposals.c.id == pid).values(
+                    before=_j(current), after=_j(new_after), changes=_j(changes)))
             else:
-                c.execute("UPDATE proposals SET status = 'rejected', reason = ?, decided_by = ? WHERE id = ?",
-                          ("Conflict: kept the current value", user, pid))
+                c.execute(T.proposals.update().where(T.proposals.c.id == pid).values(
+                    status="rejected", reason="Conflict: kept the current value", decided_by=user))
     changed(change_set=p["change_set_id"])
     for ref in p["refs"]:
         add_decision(ref, "conflict", f"Conflict resolved by {user}: "
@@ -785,7 +739,7 @@ def resolve_conflict(pid: str, choice: str, user: str) -> dict:
 
 def get_proposal(pid: str) -> dict | None:
     with catalog_conn() as c:
-        r = c.execute("SELECT * FROM proposals WHERE id = ?", (pid,)).fetchone()
+        r = c.one(sa.select(T.proposals).where(T.proposals.c.id == pid))
     if not r:
         return None
     return _describe_proposal(_load_proposal(r))
@@ -820,12 +774,10 @@ def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str =
     draft = get_model(p["change_set_id"]).get(p["kind"], p["element_id"])
     edited = decision == "accept" and any(get_at(draft, ch["path"]) != ch["after"] for ch in p["changes"])
     with catalog_conn() as c:
-        c.execute(
-            "UPDATE proposals SET status = ?, reason = ?, decided_by = ? WHERE id = ?",
-            (status, reason or None, user, pid),
-        )
-        c.execute("INSERT OR REPLACE INTO proposal_outcomes VALUES (?,?,?,?,?)",
-                  (pid, decision, int(edited), reason or None, now()))
+        c.execute(T.proposals.update().where(T.proposals.c.id == pid).values(
+            status=status, reason=reason or None, decided_by=user))
+        c.upsert(T.proposal_outcomes, {"proposal_id": pid, "decision": decision, "edited": int(edited),
+                                       "reason": reason or None, "decided_at": now()})
     changed(change_set=p["change_set_id"])
     if decision == "reject":
         for ref in p["refs"]:
@@ -839,20 +791,22 @@ def record_assistant_run(*, cs_id: str | None, author: str, domain: str | None, 
                          run_id: str | None = None) -> str:
     run_id = run_id or new_id("RUN")
     with catalog_conn() as c:
-        c.execute("INSERT INTO assistant_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                  (run_id, cs_id, author, domain, mode, _j(selection), model, prompt_digest,
-                   _j(proposals), _j(questions), _j(budget), now()))
+        c.execute(T.assistant_runs.insert().values(
+            id=run_id, change_set_id=cs_id, author=author, domain=domain, mode=mode, selection=_j(selection),
+            model=model, prompt_digest=prompt_digest, proposals=_j(proposals), questions=_j(questions),
+            budget=_j(budget), created_at=now()))
     return run_id
 
 
 def assistant_metrics(domain: str | None = None) -> dict:
     """Current review outcomes, grouped by assistant mode and proposal kind; pending is not rejection."""
     with catalog_conn() as c:
-        runs = c.execute("SELECT * FROM assistant_runs" + (" WHERE domain = ?" if domain else ""),
-                         (domain,) if domain else ()).fetchall()
-        outcomes = {r["proposal_id"]: dict(r) for r in c.execute("SELECT * FROM proposal_outcomes")}
-        proposals = {r["id"]: dict(r) for r in c.execute("SELECT id, status, kind, reason FROM proposals")}
-        questions = {r["id"]: r["status"] for r in c.execute("SELECT id, status FROM questions")}
+        recorded = sa.select(T.assistant_runs).order_by(T.assistant_runs.c.created_at, T.assistant_runs.c.id)
+        p = T.proposals
+        runs = c.all(recorded.where(T.assistant_runs.c.domain == domain) if domain else recorded)
+        outcomes = {r["proposal_id"]: dict(r) for r in c.all(sa.select(T.proposal_outcomes))}
+        proposals = {r["id"]: dict(r) for r in c.all(sa.select(p.c.id, p.c.status, p.c.kind, p.c.reason))}
+        questions = dict(c.execute(sa.select(T.questions.c.id, T.questions.c.status)).fetchall())
     groups = {}
     question_counts = {"open": 0, "answered": 0, "abandoned": 0}
     seen_proposals, seen_questions = set(), set()
@@ -913,46 +867,42 @@ def _publish_change_set(cs_id: str, user: str, waiver: str | None) -> int:
     renamed, mappings = _published_renames(cs_id, before, m)
     version = published_version() + 1
     ts = now()
+    kept, certified = T.elements, T.certifications
     with catalog_conn() as c:
         moved_certifications = _move_rename_records(c, before, renamed, mappings) if mappings else set()
         for (kind, eid), changes in touched.items():
             body = m.get(kind, eid)
-            row = c.execute("SELECT revision FROM elements WHERE kind = ? AND id = ?", (kind, eid)).fetchone()
-            rev = (row["revision"] if row else 0) + 1
-            if body is None:
-                c.execute("DELETE FROM elements WHERE kind = ? AND id = ?", (kind, eid))
-            else:
-                c.execute(
-                    "INSERT OR REPLACE INTO elements VALUES (?,?,?,?,?,?,?)",
-                    (kind, eid, json.dumps(body), rev, version, ts, user),
-                )
-            c.execute(
-                "INSERT INTO element_history VALUES (?,?,?,?,?,?,?,?)",
-                (kind, eid, rev, version, _j(body), cs_id, ts, user),
-            )
+            rev = (c.scalar(sa.select(kept.c.revision).where(kept.c.kind == kind, kept.c.id == eid)) or 0) + 1
+            # A rewritten object is a new row: it comes after those written before it when a model is read.
+            c.execute(kept.delete().where(kept.c.kind == kind, kept.c.id == eid))
+            if body is not None:
+                c.execute(kept.insert().values(kind=kind, id=eid, body=json.dumps(body), revision=rev,
+                                               version=version, updated_at=ts, updated_by=user))
+            c.execute(T.element_history.insert().values(
+                kind=kind, id=eid, revision=rev, version=version, body=_j(body), change_set_id=cs_id,
+                changed_at=ts, changed_by=user))
             # Compare against the same model with only the confirmed ID changes applied.
             # A rename does not revoke approval; edits made alongside it still do.
             for ch in diff(renamed.get(kind, eid), body):
                 ref, aspects, cascade = refs.change_targets(kind, eid, ch["path"])
                 target = ref.split(":", 1)[1]
-                for aspect in aspects:
-                    c.execute("DELETE FROM certifications WHERE kind = ? AND element_id = ? AND aspect = ?",
-                              (kind, target, aspect))
-                if cascade:
-                    c.execute("DELETE FROM certifications WHERE kind = ? AND element_id LIKE ?",
-                              (kind, target + "/%"))
+                if aspects:
+                    c.execute(certified.delete().where(certified.c.kind == kind, certified.c.element_id == target,
+                                                       certified.c.aspect.in_(list(aspects))))
+                if cascade:  # everything nested under the target, as a range of the primary key
+                    c.execute(certified.delete().where(certified.c.kind == kind, certified.c.element_id >= target + "/",
+                                                       certified.c.element_id < target + "0"))
         for ref in moved_certifications:
             kind, _, element_id = ref.partition(":")
-            row = c.execute("SELECT revision FROM elements WHERE kind = ? AND id = ?",
-                            (kind, element_id.split("/")[0])).fetchone()
-            if row:
-                c.execute("UPDATE certifications SET revision = ? WHERE kind = ? AND element_id = ?",
-                          (row["revision"], kind, element_id))
-        c.execute("INSERT INTO versions VALUES (?,?,?,?,?)", (version, cs_id, cs["title"], ts, user))
-        c.execute(
-            "UPDATE change_sets SET status = 'published', published_version = ?, waiver = ? WHERE id = ?",
-            (version, waiver, cs_id),
-        )
+            revision = c.scalar(sa.select(kept.c.revision).where(kept.c.kind == kind,
+                                                                 kept.c.id == element_id.split("/")[0]))
+            if revision is not None:
+                c.execute(certified.update().where(certified.c.kind == kind, certified.c.element_id == element_id)
+                          .values(revision=revision))
+        c.execute(T.versions.insert().values(version=version, change_set_id=cs_id, title=cs["title"],
+                                             published_at=ts, published_by=user))
+        c.execute(T.change_sets.update().where(T.change_sets.c.id == cs_id).values(
+            status="published", published_version=version, waiver=waiver))
     changed(published=version)
     for p in accepted:
         for ref in p["refs"]:
@@ -968,8 +918,11 @@ def record_rename(cs_id: str, old_ref: str, new_ref: str) -> None:
     cs = get_change_set(cs_id)
     if not cs or cs["status"] != "open":
         raise ValueError(f"Change set {cs_id} is not open")
+    moved = T.renames
     with catalog_conn() as c:
-        c.execute("INSERT OR REPLACE INTO renames VALUES (?,?,?)", (cs_id, old_ref, new_ref))
+        # Recorded again, a rename goes to the end: renames are replayed in the order they were last recorded.
+        c.execute(moved.delete().where(moved.c.change_set_id == cs_id, moved.c.old_ref == old_ref))
+        c.execute(moved.insert().values(change_set_id=cs_id, old_ref=old_ref, new_ref=new_ref))
 
 
 def _map_ref(ref: str, mappings: list[tuple[str, str]]) -> str:
@@ -981,8 +934,8 @@ def _map_ref(ref: str, mappings: list[tuple[str, str]]) -> str:
 def _published_renames(cs_id: str, before: Model, after: Model) -> tuple[Model, list[tuple[str, str]]]:
     """Only confirmed renames whose final destination survived review may move governance records."""
     with catalog_conn() as c:
-        rows = c.execute("SELECT old_ref, new_ref FROM renames WHERE change_set_id = ? ORDER BY rowid",
-                         (cs_id,)).fetchall()
+        rows = c.all(sa.select(T.renames.c.old_ref, T.renames.c.new_ref).where(T.renames.c.change_set_id == cs_id)
+                     .order_by(T.renames.c.rowid))
     candidates = [(r["old_ref"], r["new_ref"]) for r in rows]
     expected = before.copy()
     applied = []
@@ -1003,7 +956,8 @@ def _move_rename_records(c, before: Model, expected: Model, mappings: list[tuple
     Fingerprints are translated only when they matched before the rename, so already stale
     certifications and decisions cannot silently become current again.
     """
-    certs = c.execute("SELECT * FROM certifications").fetchall()
+    certified, decided_on = T.certifications, T.decisions
+    certs = c.all(sa.select(certified))
     moved = set()
     for row in certs:
         old_ref = refs.make(row["kind"], row["element_id"])
@@ -1014,22 +968,22 @@ def _move_rename_records(c, before: Model, expected: Model, mappings: list[tuple
         if not refs.stale_reasons(deps, refs.deps(before, old_ref, row["aspect"])):
             deps = refs.deps(expected, new_ref, row["aspect"])
         kind, _, element_id = new_ref.partition(":")
-        c.execute("DELETE FROM certifications WHERE kind = ? AND element_id = ? AND aspect = ?",
-                  (row["kind"], row["element_id"], row["aspect"]))
-        c.execute("INSERT OR REPLACE INTO certifications VALUES (?,?,?,?,?,?,?)",
-                  (kind, element_id, row["aspect"], row["revision"], row["by"], row["at"], _j(deps)))
-    for row in c.execute("SELECT id, element, snapshot FROM decisions").fetchall():
+        c.execute(certified.delete().where(certified.c.kind == row["kind"], certified.c.element_id == row["element_id"],
+                                           certified.c.aspect == row["aspect"]))
+        c.upsert(certified, {"kind": kind, "element_id": element_id, "aspect": row["aspect"],
+                             "revision": row["revision"], "by": row["by"], "at": row["at"], "deps": _j(deps)})
+    for row in c.all(sa.select(decided_on.c.id, decided_on.c.element, decided_on.c.snapshot)):
         new_ref = _map_ref(row["element"], mappings)
         snapshot = row["snapshot"]
         if snapshot is not None and snapshot == _snapshot(before, row["element"]):
             snapshot = _snapshot(expected, new_ref)
-        c.execute("UPDATE decisions SET element = ?, snapshot = ? WHERE id = ?",
-                  (new_ref, snapshot, row["id"]))
-    for table, column in (("questions", "about"), ("corrections", "element")):
-        for row in c.execute(f"SELECT id, {column} FROM {table} WHERE {column} IS NOT NULL").fetchall():
-            new_ref = _map_ref(row[column], mappings)
-            if new_ref != row[column]:
-                c.execute(f"UPDATE {table} SET {column} = ? WHERE id = ?", (new_ref, row["id"]))
+        c.execute(decided_on.update().where(decided_on.c.id == row["id"]).values(element=new_ref, snapshot=snapshot))
+    for table, column in ((T.questions, "about"), (T.corrections, "element")):
+        about = table.c[column]
+        for row_id, old_ref in c.all(sa.select(table.c.id, about).where(about.is_not(None))):
+            new_ref = _map_ref(old_ref, mappings)
+            if new_ref != old_ref:
+                c.execute(table.update().where(table.c.id == row_id).values({column: new_ref}))
     return moved
 
 
@@ -1050,20 +1004,20 @@ def certify(kind: str, element_id: str, aspect: str, user: str, role: str) -> No
         raise ValueError("Only published elements can be certified")
     rev = element_revisions().get((kind, element_id.split("/")[0]))
     with catalog_conn() as c:
-        c.execute("INSERT OR REPLACE INTO certifications VALUES (?,?,?,?,?,?,?)",
-                  (kind, element_id, aspect, rev, user, now(), _j(refs.deps(model, ref, aspect))))
+        c.upsert(T.certifications, {"kind": kind, "element_id": element_id, "aspect": aspect, "revision": rev,
+                                    "by": user, "at": now(), "deps": _j(refs.deps(model, ref, aspect))})
     add_decision(ref, "certified", f"{aspect.title()} certified by {user}", author=user)
 
 
 def certifications(kind: str | None = None, eid: str | None = None) -> dict[str, dict]:
     """{ref: {aspect: {by, at, deps}}}, of everything or of one element and what is nested in it (a range of
     the primary key)."""
-    where, args = "", []
+    certified = T.certifications
+    asked = sa.select(certified)
     if kind:
-        within, args = _under("element_id", eid)
-        where, args = f" WHERE kind = ? AND ({within})", [kind, *args]
+        asked = asked.where(certified.c.kind == kind, _under(certified.c.element_id, eid))
     with catalog_conn() as c:
-        rows = c.execute("SELECT * FROM certifications" + where, args).fetchall()
+        rows = c.all(asked.order_by(certified.c.kind, certified.c.element_id, certified.c.aspect))
     out: dict[str, dict] = {}
     for r in rows:
         out.setdefault(f"{r['kind']}:{r['element_id']}", {})[r["aspect"]] = {
@@ -1126,8 +1080,7 @@ def create_question(about: str, asked_by: str, ask_role: str, text: str, options
         "action": _j(action),
     }
     with catalog_conn() as c:
-        c.execute("INSERT INTO questions VALUES (:id,:about,:asked_by,:ask_role,:text,:options,:evidence,"
-                  ":blocking,:status,:answer,:answered_by,:change_set_id,:created_at,:action)", q)
+        c.execute(T.questions.insert().values(q))
     return get_question(q["id"])
 
 
@@ -1140,7 +1093,7 @@ def _question(row) -> dict:
 
 def get_question(qid: str) -> dict | None:
     with catalog_conn() as c:
-        r = c.execute("SELECT * FROM questions WHERE id = ?", (qid,)).fetchone()
+        r = c.one(sa.select(*T.columns(T.questions)).where(T.questions.c.id == qid))
     return _question(r) if r else None
 
 
@@ -1148,19 +1101,15 @@ def page_questions(status: str | None = None, role: str | None = None, about: st
                    limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of questions, newest first: {items, next, total}. `about` keeps the questions about that element
     and about what is nested under it."""
-    where, args = [], []
+    where, asked = [], T.questions
     if status:
-        where.append("status = ?")
-        args.append(status)
+        where.append(asked.c.status == status)
     if role:
-        where.append("ask_role = ?")
-        args.append(role)
+        where.append(asked.c.ask_role == role)
     if about:
-        sql, binds = _under("about", about)
-        where.append(sql)
-        args.extend(binds)
+        where.append(_under(asked.c.about, about))
     with catalog_conn() as c:
-        rows, following, total = _page(c, "questions", where, args, limit, cursor)
+        rows, following, total = _page(c, asked, where, limit, cursor)
     return {"items": [_question(r) for r in rows], "next": following, "total": total}
 
 
@@ -1189,8 +1138,8 @@ def answer_question(qid: str, answer: str, user: str, apply_as: str | None = Non
     if q["status"] != "open":
         raise ValueError("This question is already closed")
     with catalog_conn() as c:
-        c.execute("UPDATE questions SET status = 'answered', answer = ?, answered_by = ? WHERE id = ?",
-                  (answer, user, qid))
+        c.execute(T.questions.update().where(T.questions.c.id == qid).values(
+            status="answered", answer=answer, answered_by=user))
     add_decision(q["about"], "answer", f"Q: {q['text']} — A ({user}): {answer}", ref=qid, author=user)
     action = q["action"] or ({"path": apply_as} if apply_as else None)
     out = {**get_question(qid), "proposals": [], "change_set_id": None}
@@ -1235,8 +1184,8 @@ def abandon_question(qid: str, reason: str, user: str) -> dict:
     if question["blocking"]:
         raise ValueError("Answer blocking questions or resolve the underlying definition before closing them")
     with catalog_conn() as c:
-        c.execute("UPDATE questions SET status = 'abandoned', answer = ?, answered_by = ? WHERE id = ?",
-                  (reason, user, qid))
+        c.execute(T.questions.update().where(T.questions.c.id == qid).values(
+            status="abandoned", answer=reason, answered_by=user))
     add_decision(question["about"], "question_closed", f"Closed without an answer: {question['text']} — {reason}",
                  ref=qid, author=user)
     return get_question(qid)
@@ -1253,15 +1202,13 @@ def create_correction(reported_by: str, question: str, trace: dict, step_index: 
         "tests_added": _j([]), "status": "new", "created_at": now(), "resolved_version": None, "acknowledged": 0,
     }
     with catalog_conn() as c:
-        c.execute("INSERT INTO corrections VALUES (:id,:reported_by,:question,:trace,:step_index,:element,"
-                  ":category,:observed,:expected,:triage,:change_set_id,:tests_added,:status,:created_at,"
-                  ":resolved_version,:acknowledged)", rec)
+        c.execute(T.corrections.insert().values(rec))
     return get_correction(rec["id"])
 
 
 def get_correction(cid: str) -> dict | None:
     with catalog_conn() as c:
-        r = c.execute("SELECT * FROM corrections WHERE id = ?", (cid,)).fetchone()
+        r = c.one(sa.select(*T.columns(T.corrections)).where(T.corrections.c.id == cid))
     if not r:
         return None
     d = dict(r)
@@ -1272,10 +1219,12 @@ def get_correction(cid: str) -> dict | None:
 
 def corrections_for_run(run_id: str) -> list[dict]:
     """Problem reports filed against the answer a recorded run gave."""
+    filed = T.corrections
     with catalog_conn() as c:
-        rows = c.execute("SELECT id, reported_by, category, observed, expected, status, created_at FROM corrections "
-                         "WHERE json_valid(trace) AND json_extract(trace, '$.run_id') = ? ORDER BY created_at", (run_id,))
-        return [dict(r) for r in rows]
+        rows = c.all(sa.select(filed.c.id, filed.c.reported_by, filed.c.category, filed.c.observed, filed.c.expected,
+                               filed.c.status, filed.c.created_at)
+                     .where(c.database.json_text(filed.c.trace, "run_id") == run_id).order_by(filed.c.created_at))
+    return [dict(r) for r in rows]
 
 
 CLOSED_CORRECTIONS = ("resolved", "wont_fix")
@@ -1298,21 +1247,17 @@ def page_corrections(status: str | None = None, open: bool | None = None, report
                      acknowledged: bool | None = None, limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of problem reports, newest first: {items, next, total}. `open` keeps those still to be dealt with
     (True) or those closed (False)."""
-    where, args = [], []
+    where, filed = [], T.corrections
     if status:
-        where.append("status = ?")
-        args.append(status)
+        where.append(filed.c.status == status)
     if open is not None:
-        where.append(f"status {'NOT IN' if open else 'IN'} ({','.join('?' * len(CLOSED_CORRECTIONS))})")
-        args.extend(CLOSED_CORRECTIONS)
+        where.append(filed.c.status.not_in(CLOSED_CORRECTIONS) if open else filed.c.status.in_(CLOSED_CORRECTIONS))
     if reported_by:
-        where.append("reported_by = ?")
-        args.append(reported_by)
+        where.append(filed.c.reported_by == reported_by)
     if acknowledged is not None:
-        where.append("COALESCE(acknowledged, 0) = ?")
-        args.append(int(acknowledged))
+        where.append(sa.func.coalesce(filed.c.acknowledged, 0) == int(acknowledged))
     with catalog_conn() as c:
-        rows, following, total = _page(c, "corrections", where, args, limit, cursor)
+        rows, following, total = _page(c, filed, where, limit, cursor)
     return {"items": [_listed_correction(r) for r in rows], "next": following, "total": total}
 
 
@@ -1322,19 +1267,19 @@ def list_corrections(limit: int = PAGE_MAX) -> list[dict]:
 
 
 def update_correction(cid: str, **fields) -> dict:
-    with catalog_conn() as c:
-        for k, v in fields.items():
-            c.execute(f"UPDATE corrections SET {k} = ? WHERE id = ?",
-                      (_j(v) if isinstance(v, (list, dict)) else v, cid))
+    if fields:
+        with catalog_conn() as c:
+            c.execute(T.corrections.update().where(T.corrections.c.id == cid).values(
+                {k: _j(v) if isinstance(v, (list, dict)) else v for k, v in fields.items()}))
     return get_correction(cid)
 
 
 def sync_corrections_on_publish(cs_id: str) -> None:
+    filed = T.corrections
+    unresolved = [filed.c.change_set_id == cs_id, filed.c.status != "resolved"]
     with catalog_conn() as c:
-        rows = c.execute("SELECT id, element FROM corrections WHERE change_set_id = ? AND status != 'resolved'",
-                         (cs_id,)).fetchall()
-        c.execute("UPDATE corrections SET status = 'resolved', resolved_version = ? WHERE change_set_id = ? "
-                  "AND status != 'resolved'", (published_version(), cs_id))
+        rows = c.all(sa.select(filed.c.id, filed.c.element).where(*unresolved).order_by(filed.c.rowid))
+        c.execute(filed.update().where(*unresolved).values(status="resolved", resolved_version=published_version()))
     for r in rows:
         if r["element"]:
             add_decision(r["element"], "correction", f"Resolved {r['id']} via {cs_id}", ref=r["id"])
@@ -1353,29 +1298,27 @@ def add_decision(element: str, type: str, text: str, ref: str | None = None, aut
     """Decisions remember what the element looked like, so readers can tell when one may be out of date."""
     snap = _snapshot(_published_view(), element)
     with catalog_conn() as c:
-        c.execute("INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?)",
-                  (new_id("D"), element, type, text, ref, author, now(), snap))
+        c.execute(T.decisions.insert().values(id=new_id("D"), element=element, type=type, text=text, ref=ref,
+                                              author=author, created_at=now(), snapshot=snap))
 
 
 def decided(element: str, type: str, ref: str) -> bool:
     """Whether a decision of `type` was recorded through `ref` (a change set, a question) for the element or for
     what is nested under it."""
-    sql, binds = _under("element", element)
+    made = T.decisions
+    if ref is None:
+        return False
     with catalog_conn() as c:
-        return c.execute(f"SELECT 1 FROM decisions WHERE ({sql}) AND type = ? AND ref = ? LIMIT 1",
-                         [*binds, type, ref]).fetchone() is not None
+        return c.one(sa.select(made.c.id).where(_under(made.c.element, element), made.c.type == type,
+                                                made.c.ref == ref).limit(1)) is not None
 
 
 def page_decisions(element: str | None = None, limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of the decision log, newest first: {items, next, total}. `element` keeps the decisions about that
     element and about what is nested under it. Each says whether its element has changed since."""
-    where, args = [], []
-    if element:
-        sql, binds = _under("element", element)
-        where.append(sql)
-        args.extend(binds)
+    where = [_under(T.decisions.c.element, element)] if element else []
     with catalog_conn() as c:
-        rows, following, total = _page(c, "decisions", where, args, limit, cursor)
+        rows, following, total = _page(c, T.decisions, where, limit, cursor)
     model = _published_view()
     items = []
     for r in rows:

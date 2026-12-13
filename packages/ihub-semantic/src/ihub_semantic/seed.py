@@ -12,7 +12,7 @@ import sqlite3
 
 from . import config, conversation_store, refs, run_store, store
 from .sources import active_source
-from .db import CATALOG_DB, DATA_DIR, SOURCE_DB, changed
+from .db import DATA_DIR, SOURCE_DB, changed
 
 STATES = ["OH", "PA", "NY", "CA", "TX"]
 # LOA code -> [(producer type, product line)]
@@ -328,9 +328,7 @@ def seed_elements() -> list[tuple[str, dict]]:
 
 
 def seed_catalog() -> None:
-    if CATALOG_DB.exists():
-        CATALOG_DB.unlink()
-    store.init()
+    store.clear()
     run_store.clear()  # Recorded runs refer to the catalog that was just replaced.
     conversation_store.current().clear()  # So do the plans that conversations would be continued from.
     changed(reset=True)
@@ -390,7 +388,7 @@ def reset() -> None:
 
 def ensure_seeded() -> None:
     _prepare_source()
-    if not CATALOG_DB.exists():
+    if not store.exists():
         seed_catalog()
     else:
         store.init()

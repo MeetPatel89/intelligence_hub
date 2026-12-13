@@ -24,6 +24,9 @@ STORES = ("catalog", "runs", "conversations", "snapshot")
 # within a second is dropped by its caller. The catalog and the snapshot wait as long as a page would.
 LOCK_TIMEOUT_S = {"catalog": 5.0, "runs": 1.0, "conversations": 1.0, "snapshot": 5.0}
 _WAL = {"runs", "conversations", "snapshot"}  # the catalog file keeps the journal mode it always had
+# The catalog's writers each wait for the one before, on every database: an authoring action reads the draft
+# and writes what follows from it. Runs and the snapshot write whole rows that do not depend on a read.
+_SERIAL = {"catalog", "conversations"}
 
 _lock = Lock()
 _settings: StoreSettings | None = None
@@ -77,7 +80,8 @@ def database(store: str, path: Path | None = None) -> Database:
         if key not in _databases:
             if _server is None:
                 _server = server_engine(chosen)
-            _databases[key] = Database(_server, schema=chosen.schema, name=store, lock_timeout_s=LOCK_TIMEOUT_S[store])
+            _databases[key] = Database(_server, schema=chosen.schema, name=store, lock_timeout_s=LOCK_TIMEOUT_S[store],
+                                       serial=store in _SERIAL)
         return _databases[key]
 
 

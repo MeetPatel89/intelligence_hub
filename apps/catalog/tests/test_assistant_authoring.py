@@ -3,6 +3,7 @@
 import json
 
 import httpx
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from ihub_core import ChatCapabilities, ChatResponse, Message, ToolCall, UnavailableError, Usage
@@ -14,6 +15,7 @@ from catalog_api.settings import Settings
 from catalog_api.wiring import open_services
 from ihub_semantic.evaluate import run_evaluation
 from catalog_api.app import app
+from ihub_semantic.storage.tables import assistant_runs
 
 DEV = {"name": "j.doe", "role": "developer"}
 STATUS = {"kind": "dataset", "id": "licenses", "sub": "fields/status"}
@@ -174,8 +176,8 @@ def test_large_opaque_continuations_keep_receipts_without_restarting():
     assert history[-1]["content"] in final_context and wb["sql"] in final_context
     assert history[-2]["content"] in final_context
     with store.catalog_conn() as conn:
-        recorded = conn.execute("SELECT budget FROM assistant_runs WHERE id = ?", (out["run_id"],)).fetchone()
-    assert json.loads(recorded["budget"]) == out["context_budget"]
+        recorded = conn.scalar(sa.select(assistant_runs.c.budget).where(assistant_runs.c.id == out["run_id"]))
+    assert json.loads(recorded) == out["context_budget"]
 
 
 def test_repeated_context_refresh_is_bounded_and_records_the_exhausted_size(monkeypatch):

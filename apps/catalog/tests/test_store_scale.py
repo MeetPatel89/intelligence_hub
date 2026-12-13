@@ -1,12 +1,14 @@
 """The catalog store reads by index and parses a model once per change (docs/scale.md, D-7 and D-8)."""
 import json
-import sqlite3
 
 import pytest
 
-from ihub_semantic import refs, store
-from ihub_semantic.config import CATALOG_DB
-from ihub_semantic.db import catalog_conn, catalog_transaction
+from ihub_semantic import refs, storage, store
+from ihub_semantic.db import catalog_conn, catalog_database, catalog_transaction
+from ihub_semantic.storage.tables import elements
+
+# The plans read below are SQLite's. On PostgreSQL and SQL Server the same indexes exist (`storage.tables`).
+sqlite_plans = pytest.mark.skipif(storage.settings().kind != "sqlite", reason="reads SQLite query plans")
 
 UNDER = "element = ? OR (element >= ? AND element < ?)"
 LOOKUPS = {
@@ -39,6 +41,7 @@ def plan_of(sql, binds):
         return [str(r[-1]) for r in c.execute(f"EXPLAIN QUERY PLAN {sql}", ("x",) * binds)]
 
 
+@sqlite_plans
 @pytest.mark.parametrize("what", LOOKUPS)
 def test_a_lookup_uses_an_index(what):
     plan = plan_of(*LOOKUPS[what])
@@ -49,6 +52,7 @@ def test_a_lookup_uses_an_index(what):
     assert not (scans and any("TEMP B-TREE" in step for step in plan)), plan
 
 
+@sqlite_plans
 @pytest.mark.parametrize("what", NEWEST_FIRST)
 def test_an_unfiltered_page_reads_only_its_rows(what):
     plan = plan_of(NEWEST_FIRST[what], 1)
@@ -142,8 +146,9 @@ def test_a_model_is_parsed_once_until_the_catalog_changes(monkeypatch):
 def test_a_write_from_another_process_is_seen_at_once():
     before = store.published_model().dataset("licenses")
     body = json.dumps({**before, "label": "Written elsewhere"})
-    with sqlite3.connect(CATALOG_DB) as other:  # another connection, as the CLI beside a running server
-        other.execute("UPDATE elements SET body = ? WHERE kind = 'dataset' AND id = 'licenses'", (body,))
+    # Written past the store module, as the CLI or another server beside this one writes.
+    with catalog_database().connect() as other:
+        other.execute(elements.update().where(elements.c.kind == "dataset", elements.c.id == "licenses").values(body=body))
     assert store.published_model().dataset("licenses")["label"] == "Written elsewhere"
 
 

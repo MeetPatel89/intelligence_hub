@@ -545,6 +545,8 @@ def main():
             queries = {"decisions": "SELECT * FROM decisions WHERE element = ?",
                        "proposals": "SELECT * FROM proposals WHERE change_set_id = ?",
                        "history": "SELECT * FROM element_history WHERE kind = ? AND id = ?"}
+            if db.catalog_database().dialect != "sqlite":
+                return True, {"skipped": "reads SQLite query plans"}
             with db.catalog_conn() as c:
                 plans = {k: " ".join(str(r[-1]) for r in c.execute(f"EXPLAIN QUERY PLAN {q}", ("x",) * q.count("?")))
                          for k, q in queries.items()}

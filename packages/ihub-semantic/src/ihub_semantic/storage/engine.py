@@ -29,33 +29,113 @@ class LockTimeout(Exception):
     """A lock was not granted in the time allowed. The caller decides whether that loses anything."""
 
 
+class Record(tuple):
+    """A row read by position or by column name, as `sqlite3.Row` is: `row[0]`, `row["id"]`, `dict(row)`."""
+    __slots__ = ()
+    _names: tuple[str, ...] = ()
+    _places: dict[str, int] = {}
+
+    def __getitem__(self, key):
+        return tuple.__getitem__(self, self._places[key] if isinstance(key, str) else key)
+
+    def keys(self) -> tuple[str, ...]:
+        return self._names
+
+    def get(self, key: str, default=None):
+        place = self._places.get(key)
+        return default if place is None else tuple.__getitem__(self, place)
+
+
+_record_types: dict[tuple[str, ...], type[Record]] = {}
+
+
+def _record_type(names: tuple[str, ...]) -> type[Record]:
+    found = _record_types.get(names)
+    if found is None:
+        found = type("Record", (Record,), {"__slots__": (), "_names": names,
+                                           "_places": {name: place for place, name in enumerate(names)}})
+        if len(_record_types) < 512:
+            _record_types[names] = found
+    return found
+
+
+class Result:
+    """What a statement gave: rows as `Record`s, read as a `sqlite3` cursor is, and what it changed."""
+
+    def __init__(self, raw: sa.CursorResult):
+        self.raw = raw
+        self._row = _record_type(tuple(raw.keys())) if raw.returns_rows else None
+
+    @property
+    def rowcount(self) -> int:
+        return self.raw.rowcount
+
+    @property
+    def inserted_primary_key(self):
+        return self.raw.inserted_primary_key
+
+    @property
+    def lastrowid(self) -> int:
+        """SQLite's rowid of the row a statement written as SQL text inserted."""
+        return self.raw.lastrowid
+
+    def fetchone(self) -> Record | None:
+        row = self.raw.fetchone()
+        return None if row is None else self._row(row)
+
+    def fetchall(self) -> list[Record]:
+        return [self._row(row) for row in self.raw.fetchall()]
+
+    def __iter__(self) -> Iterator[Record]:
+        return (self._row(row) for row in self.raw)
+
+
 class Conn:
-    """One connection in one transaction. Rows are read as mappings: `row["column"]`, `dict(row)`."""
+    """One connection in one transaction. Rows are `Record`s: `row["column"]`, `row[0]`, `dict(row)`."""
 
-    def __init__(self, database: "Database", connection: sa.Connection):
+    def __init__(self, database: "Database", connection: sa.Connection, *, locked: bool = False):
         self.database, self.sa = database, connection
+        # Whether this transaction holds the store's one-writer lock. A store that serialises its writers takes
+        # it before the first statement that writes, as SQLite takes the file's.
+        self._locked = locked or database.dialect == "sqlite" or not database.serial
 
-    def execute(self, statement, parameters=None) -> sa.CursorResult:
-        return self.sa.execute(statement, parameters) if parameters is not None else self.sa.execute(statement)
+    def execute(self, statement, parameters=None) -> Result:
+        """Run a statement written as a SQLAlchemy Core expression. A string is the database's own SQL with
+        `?` or `:name` parameters, which only a SQLite store runs: format migration, and tests of that file."""
+        if isinstance(statement, str):
+            return self.driver(statement, () if parameters is None else parameters)
+        if not self._locked and getattr(statement, "is_dml", False):
+            self._lock()
+        return Result(self.sa.execute(statement, parameters) if parameters is not None else self.sa.execute(statement))
 
-    def all(self, statement, parameters=None) -> list[sa.RowMapping]:
-        return list(self.execute(statement, parameters).mappings())
+    def _lock(self) -> None:
+        if not self._locked:
+            self.database._write_lock(self.sa)
+            self._locked = True
 
-    def one(self, statement, parameters=None) -> sa.RowMapping | None:
+    def all(self, statement, parameters=None) -> list[Record]:
+        return self.execute(statement, parameters).fetchall()
+
+    def one(self, statement, parameters=None) -> Record | None:
         """The first row, or None."""
-        return self.execute(statement, parameters).mappings().first()
+        result = self.execute(statement, parameters)
+        row = result.raw.first()
+        return None if row is None else result._row(row)
 
     def scalar(self, statement, parameters=None):
         """The first column of the first row, or None."""
-        return self.execute(statement, parameters).scalar()
+        return self.execute(statement, parameters).raw.scalar()
 
     def column(self, statement, parameters=None) -> list:
         """The first column of every row."""
-        return list(self.execute(statement, parameters).scalars())
+        return list(self.execute(statement, parameters).raw.scalars())
 
-    def driver(self, sql: str, parameters: Sequence = ()) -> sa.CursorResult:
-        """A statement in the database's own SQL, as written. For SQLite-only work (format migration)."""
-        return self.sa.exec_driver_sql(sql, tuple(parameters))
+    def driver(self, sql: str, parameters=()) -> Result:
+        """A statement in SQLite's own SQL, as written. Only a SQLite store runs one."""
+        if self.database.dialect != "sqlite":
+            raise TypeError("A statement written as SQL text runs on a SQLite store only. Write it as a "
+                            "SQLAlchemy Core expression over storage.tables.")
+        return Result(self.sa.exec_driver_sql(sql, parameters if isinstance(parameters, dict) else tuple(parameters)))
 
     def upsert(self, table: sa.Table, values: Mapping | Sequence[Mapping], *, keys: Sequence[str] | None = None) -> None:
         """Write each row, replacing the other columns of one with the same key (the primary key unless given).
@@ -64,6 +144,7 @@ class Conn:
         rows = [dict(values)] if isinstance(values, Mapping) else [dict(v) for v in values]
         if not rows:
             return
+        self._lock()
         keys = list(keys or (c.name for c in table.primary_key.columns))
         others = [name for name in rows[0] if name not in keys]
         size = max(1, BATCH_PARAMETERS // len(rows[0]))
@@ -71,8 +152,13 @@ class Conn:
             statement = sa.text(self.database.merge_sql(table, list(rows[0]), keys, others))
             # One MERGE prepared once and sent with an array of rows, not a round trip for each row.
             for start in range(0, len(rows), 500):
-                self.sa.execute(statement, [{f"p{i}": row[name] for i, name in enumerate(rows[0])}
-                                            for row in rows[start:start + 500]])
+                batch = [{f"p{i}": row[name] for i, name in enumerate(rows[0])} for row in rows[start:start + 500]]
+                try:
+                    self.sa.execute(statement, batch)
+                except sa.exc.IntegrityError:
+                    # Another writer added one of these rows between this statement's read and its write.
+                    # The row is there now, so the same statement replaces it.
+                    self.sa.execute(statement, batch)
             return
         insert = (sqlite if self.database.dialect == "sqlite" else postgresql).insert
         for start in range(0, len(rows), size):
@@ -84,11 +170,15 @@ class Conn:
     def insert_new(self, table: sa.Table, values: Mapping, *, keys: Sequence[str] | None = None) -> bool:
         """Write the row unless one with its key exists. Returns whether it was written."""
         keys = list(keys or (c.name for c in table.primary_key.columns))
+        self._lock()
         if self.database.dialect == "mssql":
             match = sa.and_(*(table.c[k] == values[k] for k in keys))
             select = sa.select(*(sa.literal(values[name], table.c[name].type) for name in values)).where(
-                ~sa.exists().where(match).with_hint(table, "WITH (UPDLOCK, HOLDLOCK)").select_from(table))
-            return self.sa.execute(table.insert().from_select(list(values), select)).rowcount == 1
+                ~sa.exists().where(match))
+            try:
+                return self.sa.execute(table.insert().from_select(list(values), select)).rowcount == 1
+            except sa.exc.IntegrityError:
+                return False  # another writer added it between this statement's read and its write
         insert = (sqlite if self.database.dialect == "sqlite" else postgresql).insert
         return self.sa.execute(insert(table).values(dict(values)).on_conflict_do_nothing(index_elements=keys)).rowcount == 1
 
@@ -132,8 +222,11 @@ class Database:
     """One place the app keeps state. `name` tells the stores of one server apart when they take a lock."""
 
     def __init__(self, engine: sa.Engine, *, schema: str | None = None, name: str = "catalog",
-                 lock_timeout_s: float = 5.0, path: Path | None = None):
+                 lock_timeout_s: float = 5.0, path: Path | None = None, serial: bool = False):
         self.dialect = engine.dialect.name  # sqlite, postgresql or mssql
+        # Whether every writer waits for the store's lock, as writers of one SQLite file do. Without it only
+        # `connect(write=True)` does, and other writes rely on each statement being whole.
+        self.serial = serial
         self.schema = schema
         self.name = name
         self.lock_timeout_s = lock_timeout_s
@@ -158,7 +251,7 @@ class Database:
             options["isolation_level"] = "REPEATABLE READ" if self.dialect == "postgresql" else "SNAPSHOT"
         with self.engine.connect() as raw:
             connection = raw.execution_options(**options) if options else raw
-            conn = Conn(self, connection)
+            conn = Conn(self, connection, locked=write)
             try:
                 self._bound_waits(connection)
                 if write:
@@ -246,6 +339,11 @@ class Database:
                     connection.execute(CreateIndex(index, if_not_exists=True))
                 elif index.name not in indexes.get(table.name, ()):
                     connection.execute(CreateIndex(index))
+
+    def has(self, table: sa.Table) -> bool:
+        """Whether the table has been created."""
+        with self.engine.connect() as connection:
+            return sa.inspect(connection).has_table(table.name, schema=self.schema)
 
     def drop(self, tables: Sequence[sa.Table]) -> None:
         with self.engine.connect() as connection:
@@ -356,14 +454,19 @@ class Database:
     # ------------------------------------------------------------ what differs by database
 
     def merge_sql(self, table: sa.Table, columns: list[str], keys: list[str], others: list[str]) -> str:
-        """A T-SQL MERGE that writes one row by key, the values bound as :p0, :p1 … in `columns` order."""
+        """A T-SQL MERGE that writes one row by key, the values bound as :p0, :p1 … in `columns` order.
+
+        It takes no serializable lock (`HOLDLOCK`), which is what makes a MERGE safe against a second writer of
+        the same new key: with it, writers of different rows deadlocked on the key ranges of these tables, and
+        of 100 run records written by four threads 66 were lost. The caller repeats the statement when it
+        fails on a key that has just appeared (`Conn.upsert`)."""
         quote = self.engine.dialect.identifier_preparer.quote
         target = f"{quote(self.schema)}.{quote(table.name)}" if self.schema else quote(table.name)
         source = ", ".join(f":p{i}" for i in range(len(columns)))
         named = ", ".join(quote(c) for c in columns)
         on = " AND ".join(f"t.{quote(k)} = s.{quote(k)}" for k in keys)
         update = (" WHEN MATCHED THEN UPDATE SET " + ", ".join(f"{quote(c)} = s.{quote(c)}" for c in others)) if others else ""
-        return (f"MERGE {target} WITH (HOLDLOCK) AS t USING (VALUES ({source})) AS s ({named}) ON {on}{update} "
+        return (f"MERGE {target} AS t USING (VALUES ({source})) AS s ({named}) ON {on}{update} "
                 f"WHEN NOT MATCHED THEN INSERT ({named}) VALUES ({', '.join('s.' + quote(c) for c in columns)});")
 
     def json_text(self, column, key: str):

@@ -4,12 +4,12 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
-import sqlite3
 
-from .config import CATALOG_DB, DATA_DIR, SOURCE_DB as SOURCE_DB
+from . import storage
+from .config import CATALOG_DB, DATA_DIR as DATA_DIR, SOURCE_DB as SOURCE_DB
 from .sources import DEFAULT_MAX_ROWS, DEFAULT_TIMEOUT_S, QueryRejected as QueryRejected, active_source
 
-_transaction = ContextVar[sqlite3.Connection | None]("catalog_transaction", default=None)
+_transaction = ContextVar[storage.Conn | None]("catalog_transaction", default=None)
 _queued = ContextVar[list | None]("catalog_changes", default=None)
 _scratch = ContextVar[dict | None]("catalog_transaction_cache", default=None)
 _listeners: list[Callable[[dict], None]] = []
@@ -45,24 +45,27 @@ def transaction_cache() -> dict | None:
     return _scratch.get()
 
 
+def catalog_database() -> storage.Database:
+    """Where the catalog is kept: `catalog.db`, or the deployment's PostgreSQL or Azure SQL database."""
+    return storage.database("catalog", CATALOG_DB)
+
+
 @contextmanager
-def catalog_conn():
+def catalog_conn(*, snapshot: bool = False):
+    """A connection to the catalog (`storage.Conn`): the open transaction's, or one of its own whose work
+    commits when the block ends and is undone when it raises. `snapshot` makes every read of the block see one
+    committed state."""
     if (conn := _transaction.get()) is not None:
         yield conn
         return
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(CATALOG_DB)
-    conn.row_factory = sqlite3.Row
-    try:
+    with catalog_database().connect(snapshot=snapshot) as conn:
         yield conn
-        conn.commit()
-    finally:
-        conn.close()
 
 
 @contextmanager
 def catalog_transaction():
-    """Keep a compound authoring action and its draft reads in one SQLite write transaction."""
+    """Keep a compound authoring action and its draft reads in one write transaction, holding the catalog's
+    one-writer lock from the start, so what it reads is still true when it writes."""
     if _transaction.get() is not None:
         yield
         return
@@ -70,8 +73,7 @@ def catalog_transaction():
     pending = _queued.set(queued)
     scratch = _scratch.set({})
     try:
-        with catalog_conn() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with catalog_database().connect(write=True) as conn:
             token = _transaction.set(conn)
             try:
                 yield

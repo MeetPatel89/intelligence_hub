@@ -13,6 +13,7 @@ from ihub_semantic import ai, config, store
 from ihub_semantic.db import catalog_conn
 from ihub_semantic.models import normalize
 from ihub_semantic.sources import active_source
+from ihub_semantic.storage.tables import studio_releases
 from ihub_semantic.studio.provenance import schema_signature, signature
 
 http = TestClient(app)
@@ -36,8 +37,9 @@ def approved():
     model = store.published_model()
     meta = active_source().metadata({"PRODUCER_LICENSES"})
     with catalog_conn() as c:
-        c.execute("INSERT INTO studio_releases VALUES(?,?,?,?,?)",
-                  (version, ACTIVE["name"], signature(model, ACTIVE), schema_signature(meta), "S-test"))
+        c.execute(studio_releases.insert().values(
+            version=version, query_id=ACTIVE["name"], signature=signature(model, ACTIVE),
+            schema_hash=schema_signature(meta), session_id="S-test"))
     return model
 
 

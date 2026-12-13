@@ -130,7 +130,7 @@ def test_a_row_that_may_exist_is_written_in_place(db):
     catalog(db)
     with db.connect() as c:
         c.execute(T.change_sets.insert(), [change_set("a"), change_set("b"), change_set("c")])
-        before = dict(c.execute(sa.select(T.change_sets.c.id, T.change_sets.c.rowid)).all())
+        before = dict(c.execute(sa.select(T.change_sets.c.id, T.change_sets.c.rowid)).fetchall())
     with db.connect() as c:
         c.upsert(T.change_sets, {**change_set("b", "published"), "title": "Changed"})
         c.upsert(T.change_sets, change_set("d"))
@@ -152,6 +152,44 @@ def test_a_row_that_may_exist_is_written_in_place(db):
     with db.connect() as c:
         assert c.scalar(sa.select(sa.func.count()).select_from(T.elements)) == 700
         assert c.scalar(sa.select(sa.func.count()).select_from(T.elements).where(T.elements.c.body == "again")) == 350
+
+
+def test_writers_at_once_neither_undo_nor_outwait_one_another(db):
+    """Several requests record their runs at the same moment: every row lands, on every database."""
+    db.create(T.RUNS)
+    failed, first = [], []
+
+    def run(run_id):
+        return {"id": run_id, "agent": "studio", "status": "running", "started_at": "2026-01-01T00:00:00Z",
+                "title": run_id, "content_state": "kept"}
+
+    def record(worker):
+        try:
+            for n in range(15):
+                run_id = f"RUN-{worker}-{n}"
+                with db.connect() as c:
+                    c.upsert(T.agent_runs, run(run_id))
+                with db.connect() as c:
+                    c.execute(T.agent_runs.update().where(T.agent_runs.c.id == run_id).values(status="ok"))
+                    c.upsert(T.run_content, {"run_id": run_id, "body": b"kept"})
+                with db.connect() as c:  # and one row that every writer wants to be the first to add
+                    first.append(c.insert_new(T.agent_runs, run(f"RUN-shared-{n}")))
+                with db.connect() as c:
+                    c.upsert(T.agent_runs, {**run(f"RUN-shared-{n}"), "title": f"by {worker}"})
+        except Exception as exc:
+            failed.append(type(exc).__name__)
+
+    workers = [threading.Thread(target=record, args=(worker,)) for worker in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert not failed
+    with db.connect() as c:
+        assert c.scalar(sa.select(sa.func.count()).select_from(T.agent_runs).where(T.agent_runs.c.status == "ok")) == 60
+        assert c.scalar(sa.select(sa.func.count()).select_from(T.run_content)) == 60
+        assert c.scalar(sa.select(sa.func.count()).select_from(T.agent_runs)) == 75
+    assert first.count(True) == 15 and len(first) == 60
 
 
 def test_counters_rise_by_one_for_every_row_written_and_not_for_work_rolled_back(db):
@@ -233,7 +271,7 @@ def test_a_json_document_kept_as_text_is_read_by_key(db):
     with db.connect() as c:
         run = db.json_text(T.corrections.c.trace, "run_id")
         assert c.column(sa.select(T.corrections.c.id).where(run == "run-1")) == ["c1"]
-        assert dict(c.execute(sa.select(T.corrections.c.id, run)).all()) == {
+        assert dict(c.execute(sa.select(T.corrections.c.id, run)).fetchall()) == {
             "c1": "run-1", "c2": None, "c3": None, "c4": None, "c5": "run-2"}
 
 

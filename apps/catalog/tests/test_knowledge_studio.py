@@ -2,6 +2,7 @@
 import json
 from copy import deepcopy
 
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from catalog_api.app import app
@@ -9,6 +10,7 @@ from ihub_core import ChatResponse, Message
 from ihub_core.testing import FakeChatModel
 from ihub_semantic import ai, store
 from ihub_semantic.db import catalog_conn
+from ihub_semantic.storage.tables import studio_releases
 from ihub_semantic.studio import persistence, provenance, workflow
 
 http = TestClient(app)
@@ -460,10 +462,11 @@ def test_receipts_signed_with_guidance_are_accepted_once_and_re_signed():
     legacy, current = provenance.signature(model, q, legacy=True), provenance.signature(model, q)
     assert legacy != current
     with catalog_conn() as c:
-        c.execute("UPDATE studio_releases SET signature=? WHERE query_id=?", (legacy, q["name"]))
+        c.execute(studio_releases.update().where(studio_releases.c.query_id == q["name"]).values(signature=legacy))
     assert georgia()["planner"] == "published_recipe"
     with catalog_conn() as c:
-        assert {r[0] for r in c.execute("SELECT signature FROM studio_releases WHERE query_id=?", (q["name"],))} == {current}
+        signed = sa.select(studio_releases.c.signature).where(studio_releases.c.query_id == q["name"])
+        assert set(c.column(signed)) == {current}
 
 
 def test_close_wordings_are_suggested_and_run_after_confirmation():

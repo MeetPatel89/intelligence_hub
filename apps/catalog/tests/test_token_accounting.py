@@ -5,11 +5,13 @@ import json
 from threading import Event
 
 import pytest
+import sqlalchemy as sa
 
 from ihub_core import ChatRequest, ChatResponse, InvalidRequestError, Message, ModelProfile, TokenCount, TokenPrices, Usage
 from ihub_core.testing import FakeChatModel, FakeEmbedder
 from ihub_semantic import accounting, ai, store, tracing, usage_ledger
 from ihub_semantic.budgets import BudgetStop, RunBudget
+from ihub_semantic.storage.tables import model_calls
 from catalog_api.settings import Settings
 
 
@@ -43,7 +45,7 @@ def test_calibration_survives_reopening_and_opaque_anchors_reset():
         unknown = ChatRequest((Message("assistant", provider_data={"state": "private"}),))
         assert second.estimate(unknown).opaque_tokens == 8  # historical p95
     with store.catalog_conn() as conn:
-        rows = conn.execute("SELECT * FROM model_calls").fetchall()
+        rows = conn.all(sa.select(model_calls))
         assert len(rows) == 22 and "private" not in str([dict(row) for row in rows])
 
 
@@ -65,7 +67,7 @@ def test_a_recorded_run_keeps_each_call_with_its_request_while_the_ledger_stays_
     assert (embedding["row"]["operation"], embedding["request"]) == ("embedding", None)
     assert first["row"] == account.calls[0] and first["row"] is not account.calls[0]
     with store.catalog_conn() as conn:
-        assert "private" not in str([dict(row) for row in conn.execute("SELECT * FROM model_calls")])
+        assert "private" not in str([dict(row) for row in conn.all(sa.select(model_calls))])
     assert "private" not in str(account.summary())
 
 

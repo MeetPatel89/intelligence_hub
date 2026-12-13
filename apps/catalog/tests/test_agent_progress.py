@@ -2,6 +2,7 @@
 import json
 import threading
 
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from catalog_api import streaming
@@ -9,6 +10,7 @@ from catalog_api.app import app
 from ihub_core import AuthenticationError, ChatCapabilities, ChatResponse, Message, TextPart, ToolCall
 from ihub_core.testing import FakeChatModel
 from ihub_semantic import ai, assistant, progress, store
+from ihub_semantic.storage.tables import assistant_runs
 
 DEV = {"name": "j.doe", "role": "developer"}
 STATUS = {"kind": "dataset", "id": "licenses", "sub": "fields/status"}
@@ -103,7 +105,7 @@ def test_stopping_ends_the_run_before_its_next_model_call_and_keeps_saved_work()
     assert out["reply"].startswith("Stopped at your request.") and "saved for review" in out["reply"]
     assert out["context_budget"]["stop_reason"] == "stopped"
     with store.catalog_conn() as conn:
-        recorded = json.loads(conn.execute("SELECT budget FROM assistant_runs WHERE id = ?", (out["run_id"],)).fetchone()["budget"])
+        recorded = json.loads(conn.scalar(sa.select(assistant_runs.c.budget).where(assistant_runs.c.id == out["run_id"])))
     assert recorded["stop_reason"] == "stopped"
 
 

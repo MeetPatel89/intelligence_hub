@@ -1,70 +1,78 @@
-"""Numeric model call records in the catalog database. No prompt or response bodies."""
+"""Numeric model call records in the catalog's store. No prompt or response bodies."""
+from datetime import datetime, timezone
+
 from ihub_core import Calibration, ModelProfile
 from ihub_core.tokens import percentile
+import sqlalchemy as sa
 
 from .db import catalog_conn
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS model_calls (
- id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, feature TEXT NOT NULL, operation TEXT NOT NULL,
- model TEXT NOT NULL, author TEXT, domain TEXT, raw_estimate INTEGER NOT NULL, estimated_input INTEGER NOT NULL,
- method TEXT NOT NULL, factor REAL NOT NULL, opaque_messages INTEGER NOT NULL, opaque_tokens INTEGER NOT NULL,
- anchored INTEGER NOT NULL, retention_sample REAL, usage_source TEXT NOT NULL,
- input_tokens INTEGER, output_tokens INTEGER, cached_input_tokens INTEGER, cache_write_tokens INTEGER,
- reasoning_tokens INTEGER, unattributed_tokens INTEGER, execution_tokens INTEGER NOT NULL,
- input_error INTEGER, cost_micro_usd INTEGER, cost_estimated INTEGER NOT NULL, request_bytes INTEGER NOT NULL,
- response_bytes INTEGER NOT NULL, attempts INTEGER NOT NULL, duration_ms REAL NOT NULL, error TEXT,
- created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-);
-CREATE INDEX IF NOT EXISTS model_calls_calibration ON model_calls(model, operation, method, id DESC);
-CREATE INDEX IF NOT EXISTS model_calls_run ON model_calls(run_id, id);
-CREATE INDEX IF NOT EXISTS model_calls_domain ON model_calls(domain, id);
-"""
+from .storage.tables import model_calls as calls
 
 
 def record(row):
+    """Add one call and return its number. The time is the application's, in UTC to the millisecond."""
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     with catalog_conn() as c:
-        columns = ", ".join(row)
-        values = ", ".join("?" for _ in row)
-        cur = c.execute(f"INSERT INTO model_calls ({columns}) VALUES ({values})", tuple(row.values()))
-        return cur.lastrowid
+        return c.execute(calls.insert().values({"created_at": stamp, **row})).inserted_primary_key[0]
 
 
 def recent(model, operation, method, domain=None):
-    where = "model=? AND operation=? AND method=? AND error IS NULL AND usage_source='reported'"
-    args = [model, operation, method]
+    where = [calls.c.model == model, calls.c.operation == operation, calls.c.method == method,
+             calls.c.error.is_(None), calls.c.usage_source == "reported"]
     if domain is not None:
-        where += " AND domain=?"
-        args.append(domain)
+        where.append(calls.c.domain == domain)
+
     # Each distribution has its own bounded window. Opaque continuation calls do
     # not evict otherwise eligible cold-start calibration samples.
-    def series(conn, expr, condition):
-        rows = conn.execute(f"SELECT {expr} FROM model_calls WHERE {where} AND {condition} ORDER BY id DESC LIMIT 200", args)
-        return [r[0] for r in rows][::-1]
+    def series(conn, value, *condition):
+        return conn.column(sa.select(value).where(*where, *condition).order_by(calls.c.id.desc()).limit(200))[::-1]
+
+    def ratio(scale, upper, lower):
+        return scale * sa.cast(upper, sa.Float) / lower
+
     with catalog_conn() as c:
-        ratios = series(c, "1.0*input_tokens/raw_estimate", "opaque_messages=0 AND raw_estimate>0 AND method!='provider'")
-        outputs = series(c, "output_tokens", "output_tokens>0")
-        retained = series(c, "retention_sample", "retention_sample IS NOT NULL")
-        errors = series(c, "100.0*abs(input_error)/input_tokens", "input_tokens>0")
+        ratios = series(c, ratio(1.0, calls.c.input_tokens, calls.c.raw_estimate), calls.c.opaque_messages == 0,
+                        calls.c.raw_estimate > 0, calls.c.method != "provider")
+        outputs = series(c, calls.c.output_tokens, calls.c.output_tokens > 0)
+        retained = series(c, calls.c.retention_sample, calls.c.retention_sample.is_not(None))
+        errors = series(c, ratio(100.0, sa.func.abs(calls.c.input_error), calls.c.input_tokens), calls.c.input_tokens > 0)
     return ratios, outputs, retained, errors
 
 
 def summary(group_by="feature", domain=None, profiles=None):
-    groups = {"feature": "feature", "model": "model", "author": "author", "day": "substr(created_at,1,10)"}
+    groups = {"feature": calls.c.feature, "model": calls.c.model, "author": calls.c.author,
+              # Written out, not bound: SQL Server must see the grouped and the selected expression as one.
+              "day": sa.func.substring(calls.c.created_at, sa.literal_column("1"), sa.literal_column("10"))}
     if group_by not in groups:
         raise ValueError("Choose feature, model, author or day for usage grouping")
-    clause, args = (" WHERE domain=?", (domain,)) if domain is not None else ("", ())
-    sums = """count(*) AS calls, sum(attempts) AS attempts, sum(execution_tokens) AS execution_tokens,
-        sum(coalesce(input_tokens,0)) AS input_tokens, sum(coalesce(output_tokens,0)) AS output_tokens,
-        sum(coalesce(cached_input_tokens,0)) AS cached_input_tokens, sum(coalesce(reasoning_tokens,0)) AS reasoning_tokens,
-        sum(coalesce(cache_write_tokens,0)) AS cache_write_tokens, sum(coalesce(unattributed_tokens,0)) AS unattributed_tokens,
-        sum(cost_micro_usd) AS priced_micro_usd, sum(cost_micro_usd IS NULL) AS unpriced_calls,
-        sum(cost_estimated) AS estimated_cost_calls, sum(usage_source='estimated') AS estimated_usage_calls,
-        sum(request_bytes) AS request_bytes, sum(response_bytes) AS response_bytes, sum(error IS NOT NULL) AS errors"""
+    where = [calls.c.domain == domain] if domain is not None else []
+
+    def total(column):
+        return sa.func.sum(sa.func.coalesce(column, 0))
+
+    def count(condition):
+        return sa.func.sum(sa.case((condition, 1), else_=0))
+
+    name = groups[group_by].label("name")
+    sums = [sa.func.count().label("calls"), sa.func.sum(calls.c.attempts).label("attempts"),
+            sa.func.sum(calls.c.execution_tokens).label("execution_tokens"),
+            total(calls.c.input_tokens).label("input_tokens"), total(calls.c.output_tokens).label("output_tokens"),
+            total(calls.c.cached_input_tokens).label("cached_input_tokens"),
+            total(calls.c.reasoning_tokens).label("reasoning_tokens"),
+            total(calls.c.cache_write_tokens).label("cache_write_tokens"),
+            total(calls.c.unattributed_tokens).label("unattributed_tokens"),
+            sa.func.sum(calls.c.cost_micro_usd).label("priced_micro_usd"),
+            count(calls.c.cost_micro_usd.is_(None)).label("unpriced_calls"),
+            sa.func.sum(calls.c.cost_estimated).label("estimated_cost_calls"),
+            count(calls.c.usage_source == "estimated").label("estimated_usage_calls"),
+            sa.func.sum(calls.c.request_bytes).label("request_bytes"),
+            sa.func.sum(calls.c.response_bytes).label("response_bytes"),
+            count(calls.c.error.is_not(None)).label("errors")]
     with catalog_conn() as c:
-        rows = c.execute(f"SELECT {groups[group_by]} AS name, {sums} FROM model_calls {clause} GROUP BY name ORDER BY name", args)
-        totals = [dict(r) for r in rows]
-        models = c.execute(f"SELECT DISTINCT model, operation, method FROM model_calls {clause} ORDER BY model, operation, method", args).fetchall()
+        totals = [dict(r) for r in c.all(sa.select(name, *sums).where(*where).group_by(groups[group_by])
+                                         .order_by(groups[group_by]))]
+        models = c.all(sa.select(calls.c.model, calls.c.operation, calls.c.method).where(*where).distinct()
+                       .order_by(calls.c.model, calls.c.operation, calls.c.method))
     stats = []
     for model, operation, method in models:
         ratios, _, _, errors = recent(model, operation, method, domain)

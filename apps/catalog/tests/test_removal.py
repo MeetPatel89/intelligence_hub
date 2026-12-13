@@ -2,11 +2,13 @@
 
 import json
 
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from ihub_semantic import store
 from ihub_semantic.cards import planner_context
 from ihub_semantic.db import catalog_conn
+from ihub_semantic.storage import tables as T
 from catalog_api.app import app
 
 DEV = {"X-User": "j.doe", "X-Role": "developer"}
@@ -66,8 +68,9 @@ def test_a_domain_goes_with_everything_in_it_and_comes_back_from_history():
     assert "licenses" not in planner_context(after, "contracting", [], "2026-01-01")[0].lower()
     assert "producer_licensing" not in c.get("/api/export.zip").content.decode("latin-1")
     with catalog_conn() as conn:
-        assert conn.execute("SELECT COUNT(*) FROM element_history WHERE version = ? AND body IS NULL",
-                            (version,)).fetchone()[0] == len(owned)
+        deleted = sa.select(sa.func.count()).select_from(T.element_history).where(
+            T.element_history.c.version == version, T.element_history.c.body.is_(None))
+        assert conn.scalar(deleted) == len(owned)
 
     gone = c.get("/api/deleted").json()
     assert [(d["kind"], d["id"]) for d in gone] == [("domain", "producer_licensing")]
@@ -97,9 +100,9 @@ def test_restoring_a_dataset_brings_back_its_relationships():
 def test_a_domain_with_an_unfinished_studio_session_cannot_be_deleted():
     c = client()
     with catalog_conn() as conn:
-        conn.execute("INSERT INTO studio_sessions (id, domain, title, owner, request_key, request_hash, context, state,"
-                     " revision, base_version, created_at, updated_at) VALUES ('S-1', 'contracting', 't', 'j.doe', 'k',"
-                     " 'h', '{}', 'draft', 1, 1, 'now', 'now')")
+        conn.execute(T.studio_sessions.insert().values(
+            id="S-1", domain="contracting", title="t", owner="j.doe", request_key="k", request_hash="h", context="{}",
+            state="draft", revision=1, base_version=1, created_at="now", updated_at="now"))
     assert c.get("/api/removal", params={"kind": "domain", "id": "contracting"}).json()["blocked_by_sessions"] == ["S-1"]
     r = c.post("/api/remove", headers=DEV, json={"kind": "domain", "element_id": "contracting"})
     assert r.status_code == 400 and "S-1" in r.json()["detail"]
@@ -150,5 +153,5 @@ def test_a_studio_managed_change_set_is_abandoned_from_its_session():
     c = client()
     cs = store.create_change_set("Managed", "j.doe")["id"]
     with catalog_conn() as conn:
-        conn.execute("INSERT INTO studio_changesets (cs_id, session_id) VALUES (?, 'S-9')", (cs,))
+        conn.execute(T.studio_changesets.insert().values(cs_id=cs, session_id="S-9"))
     assert c.post(f"/api/changesets/{cs}/abandon", headers=DEV, json={}).status_code == 403
