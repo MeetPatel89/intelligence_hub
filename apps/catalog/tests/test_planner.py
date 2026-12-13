@@ -259,7 +259,10 @@ def test_the_answering_evaluation_passes_offline_without_touching_the_catalog():
     report = evaluate_answers.run_evaluation()
     assert report["passed"] and report["model"] == "rules", report
     ran = [case for case in report["cases"] if not case.get("skipped")]
-    assert len(ran) == 5 and len(report["cases"]) == 10 and all(case["planner"] == "rules" for case in ran)
+    assert len(ran) == 7 and len(report["cases"]) == 10 and all(case["planner"] == "rules" for case in ran)
+    # Asked as a full sentence, a question goes where its two-word form does: the words it is asked with
+    # ("how many", "are there", "which", "have") are left out of the search.
+    assert {"value-synonym-asked", "value-across-relationship-asked"} <= {case["id"] for case in ran}
     assert store.published_model().to_json() == before
 
     # A plan is scored on what it reads: the dataset, each filter's stored codes and which way it cuts.

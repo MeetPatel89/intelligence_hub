@@ -168,7 +168,7 @@
     {
       "id": "value-synonym-asked",
       "names": "a value by a synonym, in a full sentence",
-      "rules": false,
+      "rules": true,
       "question": "How many dormant licenses are there?",
       "expects": {
         "dataset": "licenses",
@@ -185,7 +185,7 @@
     {
       "id": "value-across-relationship-asked",
       "names": "a related dataset's value by a synonym, in a full sentence",
-      "rules": false,
+      "rules": true,
       "question": "Which licenses have casualty cover?",
       "expects": [
         {

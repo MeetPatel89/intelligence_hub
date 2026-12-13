@@ -581,7 +581,8 @@ dataset only by a synonym or a concept, written into the licensing fixture for
 the run. A plan is scored on what it reads: the dataset, the stored codes each
 filter holds and which way it cuts, the grouping or the metric, and that no
 filter on a field with listed values holds a code the catalog does not list.
-Offline, the rule planner answers the cases it can and the others are skipped.
+Offline, the rule planner answers the cases it can, some asked in a word or two
+and some as a full sentence, and the others are skipped.
 With `--llm` the configured chat model plans every case, which calls the
 provider.
 
