@@ -8,7 +8,7 @@ import { ApiError, api, qs } from "./api";
 import { useApp, useWhole } from "./state";
 import { Alert, Badge, Button, Card, DataTable, Link, SaveBar, Tabs } from "./ui";
 import { CodeEditor, type Problem } from "./ui/CodeEditor";
-import { VocabEditor } from "./VocabEditor";
+import { MappingUse, VocabEditor } from "./VocabEditor";
 import { expressionText, fieldCount, synonymsOf, valueCount } from "./model";
 import { pretty, useAnalyzeQuery } from "./studio/shared";
 import { DefinitionForm } from "./studio/DefinitionForm";
@@ -126,8 +126,11 @@ function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
     <CodeEditor label={`SQL of ${id}`} language="sql" value={b.sql} readOnly minLines={4} />
   </div>;
   if (kind === "concept") return <Facts rows={[["Category", b.category], ["Implemented by", (b.bindings || []).join(", ")], ...common]} />;
-  if (kind === "value_mapping") return <Facts rows={[["Codes", whole ? whole.values.map((v: any) => `${v.value} = ${v.label}`).join("; ")
-    : `${valueCount(model, b)} values`], ...common]} />;
+  if (kind === "value_mapping") return <div className="stack">
+    <Facts rows={[["Codes", whole ? whole.values.map((v: any) => `${v.value} = ${v.label}`
+      + (v.synonyms?.length ? ` (also: ${v.synonyms.join(", ")})` : "")).join("; ") : `${valueCount(model, b)} values`], ...common]} />
+    <MappingUse vocabId={id} />
+  </div>;
   return <Facts rows={[["Label", b.label], ...common]} />;
 }
 

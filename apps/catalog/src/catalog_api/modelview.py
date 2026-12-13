@@ -3,13 +3,13 @@
 A response that carried the whole model grew with every field (docs/scale.md, D-9). `index` lists each element
 with what lists, links and labels need, and leaves out the two parts that have no bound per element: a dataset's
 fields and a value mapping's values. `element` returns one element whole, with what is certified and drafted
-inside it, and `certified` the state of the references named. `cards` gives the Model view the few fields each card shows, and `search` finds elements, fields and
+inside it and, for a value mapping, the fields that use it, and `certified` the state of the references named. `cards` gives the Model view the few fields each card shows, and `search` finds elements, fields and
 values by what people call them, so no page holds every field to look through.
 """
 
 from __future__ import annotations
 
-from ihub_semantic import refs, store
+from ihub_semantic import refs, store, values
 from ihub_semantic.model import Model, field_column, value_groups
 
 # The part of each kind the index leaves to `element`, and the count the index gives in its place.
@@ -19,6 +19,8 @@ CARD_FIELDS, CARD_FIRST, CARD_TEXT, CARDS_MAX = 12, 5, 200, 200
 REFS_MAX = 200
 SEARCH_LIMIT, SEARCH_MAX = 10, 50
 SEARCH_KINDS = ("dataset", "field", "relationship", "value")
+# Fields a value mapping's element names as using it, before it counts the rest.
+USED_BY = 20
 
 
 def _summary(kind: str, body: dict, digest: str) -> dict:
@@ -84,8 +86,23 @@ def element_of(model: Model, published: Model, kind: str, eid: str, *, drafts: b
         return None
     certified = store.certification_status(published, kind, eid)
     drafted = _drafted(published, kind, eid, body) if drafts else []
-    return {"kind": kind, "id": eid, "body": body, "digest": _digest(body, certified, drafted),
-            "certifications": certified, "drafted": drafted}
+    found = {"kind": kind, "id": eid, "body": body, "digest": _digest(body, certified, drafted),
+             "certifications": certified, "drafted": drafted}
+    if kind == "value_mapping":
+        found["used_by"] = used_by(model, eid)
+    return found
+
+
+def used_by(model: Model, mapping: str) -> dict:
+    """The fields that use a value mapping: the first `USED_BY` of them and how many there are. A mapping no
+    field uses takes no part in answering."""
+    fields = values.lexicon(model).fields.get(mapping, [])
+    shown = []
+    for ds_name, field_name in fields[:USED_BY]:
+        ds, field = model.dataset(ds_name) or {}, model.field(ds_name, field_name) or {}
+        shown.append({"ref": model.field_ref(ds_name, field_name), "dataset": ds_name, "field": field_name,
+                      "label": f"{ds.get('label', ds_name)} › {field.get('label', field_name)}"})
+    return {"fields": shown, "total": len(fields)}
 
 
 def index(cs_id: str | None) -> dict:

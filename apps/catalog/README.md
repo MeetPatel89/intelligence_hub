@@ -183,7 +183,12 @@ datasets the diagram does not show are kept.
 Selecting a node or edge, or a row on a list page, opens `ObjectPanel` with
 **Properties**, **YAML** and **JSON** views. **Properties** is the object's editor:
 metrics, verified queries and concepts use the definition form, relationships the
-relationship form and value mappings their code table. Changed SQL, question or
+relationship form and value mappings their code table. Under the code table a
+value mapping lists the fields that use it (**Used by**), and **Attach to a
+field** sets it as the value mapping of a field that has none; a mapping takes
+part in answering only through the fields that use it, and validation warns
+about one that no field uses and about a word that names two of its labels.
+Changed SQL, question or
 dialect on a verified query still goes through Knowledge Studio analysis. Viewers
 see a read-only summary. **+ Metric**, **+ Value mapping** and **+ Relationship**
 on the list pages create the object in place, and `#/values?new=1` opens the value
@@ -270,7 +275,7 @@ cover elements; a field's state comes with its dataset.
 
 | Request | Returns |
 | --- | --- |
-| `GET /api/model/{kind}/{id}?cs=` | One element whole: `body`, `digest`, and the `certifications` and `drafted` references of the element and what is nested in it. 404 when the model has none |
+| `GET /api/model/{kind}/{id}?cs=` | One element whole: `body`, `digest`, and the `certifications` and `drafted` references of the element and what is nested in it. A value mapping also has `used_by`: the first 20 `fields` that use it (`ref`, `dataset`, `field`, `label`) and their `total`. 404 when the model has none |
 | `POST /api/model/cards` with `cs_id` and up to 200 `datasets` | What the Model view draws on each card: every field of a dataset of up to 12, else its key fields, the fields relationships match, its answer columns and its first five |
 | `GET /api/model/search?q=&cs=&domain=&kinds=&limit=` | Up to `limit` (10, at most 50) matches as `{ref, kind, label}`, and `more` when the limit cut the list. `kinds` is a comma-separated subset of `dataset`, `field`, `relationship`, `metric`, `value_mapping` and `value`; `related=true` adds the datasets a domain's relationships reach; `dataset=` keeps to one dataset's fields; `prefer=` lists a domain's first. With no `q` it returns the first of each kind, for a picker |
 | `POST /api/model/certifications` with up to 200 `refs` | The certification state of those references, fields included |

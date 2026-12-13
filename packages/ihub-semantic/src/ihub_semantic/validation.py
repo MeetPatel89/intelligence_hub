@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import re
 
 from pydantic import ValidationError
 
-from . import checks, config, refs
+from . import checks, config, refs, values
 from . import expressions as ex
 from .compiler import PlanError, compile_semantic, metric_home
 from .db import QueryRejected, source_tables
 from .model import Model
 from .models import normalize
 from .sources import read_tree
+
+
+# Phrases that name two labels of one value mapping, reported for each mapping before the rest go unsaid.
+AMBIGUOUS_SHOWN = 5
 
 
 def _issue(level: str, element: str, message: str, check: str) -> dict:
@@ -179,13 +184,20 @@ def validate_structure(model: Model, physical_schema: list[dict] | None = None, 
         if rel["from"] == rel["to"]:
             issues.append(_issue("error", rref, "A relationship needs two different datasets", "references"))
 
+    lexicon = values.lexicon(model)
     for vm in model.all("value_mapping"):
         vref = f"value_mapping:{vm['name']}"
         if not model.get("domain", vm["domain"]):
             issues.append(_issue("error", vref, f"Unknown domain '{vm['domain']}'", "references"))
-        codes = [str(v["value"]) for v in vm["values"]]
-        for dup in sorted({c for c in codes if codes.count(c) > 1}):
+        codes = Counter(str(v["value"]) for v in vm["values"])
+        for dup in sorted(code for code, times in codes.items() if times > 1):
             issues.append(_issue("error", vref, f"Code {dup} is listed twice", "values"))
+        if vm["name"] not in lexicon.fields:
+            issues.append(_issue("warning", vref, f"No field uses value mapping “{vm['label']}”, so no question can "
+                                                  "use it. Attach it to a field.", "values"))
+        for phrase, labels in lexicon.ambiguous.get(vm["name"], [])[:AMBIGUOUS_SHOWN]:
+            issues.append(_issue("warning", vref, f"“{phrase}” names {' and '.join(labels)}. A question that says it "
+                                                  f"is answered with {labels[0]}.", "values"))
 
     for dom in model.all("domain"):
         ident = dom.get("identifier_default")

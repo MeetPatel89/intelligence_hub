@@ -170,3 +170,23 @@ def test_search_finds_datasets_fields_relationships_and_values(client):
     assert listed[0] == "dataset:aaa_first" and sorted(listed) == sorted(preferred)
     assert mine == sorted(mine, reverse=True) and mine[0] and not mine[preferred.index("dataset:aaa_first")]
     assert client.get("/api/model/search", params={"limit": 500}).status_code == 422
+
+
+def test_a_value_mapping_names_the_fields_that_use_it(client, monkeypatch):
+    found = whole(client, "value_mapping", "us_states")
+    model = store.published_model()
+    using = [(d["name"], f["name"]) for d in model.all("dataset") for f in d["fields"] if f.get("value_mapping") == "us_states"]
+    assert found["used_by"]["total"] == len(using) > 0
+    first = found["used_by"]["fields"][0]
+    dataset, field = using[0]
+    assert first == {"ref": f"dataset:{dataset}/fields/{field}", "dataset": dataset, "field": field,
+                     "label": f"{model.dataset(dataset)['label']} › {model.field(dataset, field)['label']}"}
+    assert "used_by" not in whole(client, "dataset", "licenses")
+    # The first fields are named and the rest are counted; a mapping no field uses says so.
+    monkeypatch.setattr(modelview, "USED_BY", 1)
+    wide = model.copy()
+    wide.dataset("licenses")["fields"].append({**model.field(dataset, field), "name": "second_state"})
+    wide.put("value_mapping", "spare", {**model.value_mapping("us_states"), "name": "spare"})
+    assert len(modelview.used_by(wide, "us_states")["fields"]) == 1
+    assert modelview.used_by(wide, "us_states")["total"] == len(using) + 1
+    assert modelview.used_by(wide, "spare") == {"fields": [], "total": 0}

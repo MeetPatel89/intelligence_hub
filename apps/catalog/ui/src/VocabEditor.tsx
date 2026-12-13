@@ -1,11 +1,59 @@
-import { Button, DataTable, Field, IconButton, LoadState, SaveBar, Toolbar } from "./ui";
+import { Alert, Button, DataTable, Field, IconButton, LoadState, SaveBar, Toolbar } from "./ui";
 import { X } from "./ui/icons";
 import { Tokens } from "./ui/Tokens";
 import { useEffect, useState } from "react";
-import { useApp, useWhole } from "./state";
-import { CertBadges } from "./components";
+import { api, qs } from "./api";
+import { useApp, useLoad, useWhole } from "./state";
+import { CertBadges, RefLink } from "./components";
+import { ModelPicker } from "./ModelPicker";
 
 type Seen = { value: any; count: number };
+type UsedBy = { fields: { ref: string; dataset: string; field: string; label: string }[]; total: number };
+
+/** The fields that use a value mapping, and a way to attach it to another. A mapping takes part in answering
+ *  only through the fields that use it: its labels and synonyms are looked up for those fields. The server
+ *  names the first fields and counts the rest. */
+export function MappingUse({ vocabId, attach = false }: { vocabId: string; attach?: boolean }) {
+  const { model, csId, edit, loadWhole, toast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [found] = useLoad<{ used_by: UsedBy }>(() => api.get(`/api/model/value_mapping/${encodeURIComponent(vocabId)}` + qs({ cs: csId })),
+    [vocabId, csId, model?.draft_revision]);
+  const use = found?.used_by;
+  const mapping = model?.elements?.value_mapping?.[vocabId];
+  if (!use || !mapping) return null;
+  const attachTo = async (ref: string) => {
+    if (!ref) return;
+    const [dataset, name] = ref.slice("dataset:".length).split("/fields/");
+    setBusy(true);
+    try {
+      const whole = (await loadWhole("dataset", dataset)).body;
+      const field = whole.fields.find((f: any) => f.name === name);
+      if (!field) return;
+      if (field.value_mapping && field.value_mapping !== vocabId) {
+        const other = model.elements.value_mapping?.[field.value_mapping]?.label || field.value_mapping;
+        toast(`${field.label} already uses ${other}. Change it on the dataset's page.`, "err");
+        return;
+      }
+      await edit("dataset", dataset, { ...whole, fields: whole.fields.map((f: any) => (f.name === name ? { ...f, value_mapping: vocabId } : f)) },
+        `Use ${mapping.label} for the values of ${field.label}`);
+    } catch (e: any) {
+      toast(e.message, "err");
+    } finally { setBusy(false); }
+  };
+  const more = use.total - use.fields.length;
+  return <div className="stack" aria-label="Fields that use this mapping">
+    <h4>Used by</h4>
+    {use.total ? <div className="small">
+      {use.fields.map((f, i) => <span key={f.ref}>{i > 0 && "; "}<RefLink targetRef={f.ref}>{f.label}</RefLink></span>)}
+      {more > 0 && <span className="muted">; and {more.toLocaleString()} more fields</span>}
+    </div> : <Alert>No field uses this mapping, so a question cannot use its labels or synonyms.{attach && " Attach it to the field that stores these codes."}</Alert>}
+    {attach && <div className="field narrow">
+      <span className="field-label">Attach to a field</span>
+      <ModelPicker label="Attach to a field" kinds="field" prefer={mapping.domain} empty="Choose a field…" value="" disabled={busy}
+        exclude={use.fields.map((f) => f.ref)} onChange={attachTo} />
+    </div>}
+  </div>;
+}
 
 /** A value mapping: one row per stored code, with its business label and the words people use for it.
  *  Codes that share a label are answered together when a question names the label.
@@ -87,6 +135,7 @@ export function VocabEditor({ vocabId, unmapped = [], counts, standalone = false
         {seen.length > 1 && <Button variant="text" onClick={() => add(...seen.map(u => u.value))}>Map all {seen.length}</Button>}
       </div>
       {duplicate && <div className="small err-text">Code {duplicate} is listed twice.</div>}
+      {standalone && <MappingUse vocabId={vocabId} attach />}
       {embedded ? (dirty && <Toolbar className="inline-save">
         <span className="grow small">Unsaved changes to {mapping.label}</span>
         <Button size="small" onClick={() => setDraft(mapping)}>Discard</Button>

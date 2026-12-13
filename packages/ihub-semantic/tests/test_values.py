@@ -26,7 +26,7 @@ LINES = mapping("lines", [("AH", "Accident & Health", "accident and health", "a&
 def catalog():
     licenses = dataset("licenses", {"status": "status", "state": "states", "home_state": "states"})
     products = dataset("products", {"line": "lines"})
-    covers = {"name": "covers", "label": "Covers", "from": "products", "to": "licenses", "from_columns": ["id"],
+    covers = {"name": "covers", "domain": "d", "label": "Covers", "from": "products", "to": "licenses", "from_columns": ["id"],
               "to_columns": ["id"], "cardinality": "many_to_one"}
     return Model({"domain": {"d": {"name": "d", "label": "D"}}, "relationship": {"covers": covers},
                   "dataset": {"licenses": licenses, "products": products},
@@ -121,3 +121,21 @@ def test_finding_values_reads_the_index_by_the_words_of_the_question():
     assert Counted.reads <= 2 * len(question.split()) * 3
     assert sorted(bound(question, model))[:4] == [(None, "product", ["C00003"], False), (None, "product", ["C00017"], False),
                                                   (None, "product", ["C04321"], False), (None, "state", ["NY"], False)]
+
+
+def test_validation_says_when_a_mapping_is_unused_or_a_phrase_names_two_labels():
+    from ihub_semantic.models import normalize
+    from ihub_semantic.validation import validate_structure
+
+    model = catalog()
+    model.put("value_mapping", "spare", mapping("spare", [("X", "Extra")]))
+    model.put("value_mapping", "tiers", mapping("tiers", [("G", "Gold", "top"), ("P", "Platinum", "top", "best")]))
+    model.dataset("products")["fields"].append({"name": "tier", "label": "Tier", "expression": {"sql": "TIER"},
+                                                "value_mapping": "tiers"})
+    model = Model({kind: {name: normalize(kind, body) for name, body in items.items()}
+                   for kind, items in model.elements.items()}, 1)
+    said = [(i["level"], i["element"], i["message"]) for i in validate_structure(model, physical=False) if i["check"] == "values"]
+    assert said == [
+        ("warning", "value_mapping:spare", "No field uses value mapping “Spare”, so no question can use it. Attach it to a field."),
+        ("warning", "value_mapping:tiers", "“top” names Gold and Platinum. A question that says it is answered with Gold.")]
+    assert bound("top products", model, "products") == [(None, "tier", ["G"], False)]
