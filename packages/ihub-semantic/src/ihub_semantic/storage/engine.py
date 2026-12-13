@@ -93,6 +93,41 @@ class Conn:
         return self.sa.execute(insert(table).values(dict(values)).on_conflict_do_nothing(index_elements=keys)).rowcount == 1
 
 
+class Held:
+    """A store written in many small steps by one owner, such as the schema snapshot during discovery.
+
+    On SQLite it keeps one connection open between uses, since closing the last connection of a file in WAL
+    mode checkpoints the log, and lets one thread use it at a time. On a server each use takes a pooled
+    connection, as any other does."""
+
+    def __init__(self, database: "Database"):
+        self.database = database
+        self._lock = threading.Lock()
+        self._raw: sa.Connection | None = None
+
+    @contextmanager
+    def connect(self) -> Iterator[Conn]:
+        if self.database.dialect != "sqlite":
+            with self.database.connect() as conn:
+                yield conn
+            return
+        with self._lock:
+            if self._raw is None:
+                self._raw = self.database.engine.connect()
+            try:
+                yield Conn(self.database, self._raw)
+                self._raw.commit()
+            except BaseException:
+                self._raw.rollback()
+                raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._raw is not None:
+                self._raw.close()
+                self._raw = None
+
+
 class Database:
     """One place the app keeps state. `name` tells the stores of one server apart when they take a lock."""
 

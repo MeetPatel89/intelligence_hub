@@ -89,7 +89,9 @@ class _Discovery:
 
     def __init__(self, source: "SqlSource"):
         path = source.cache_dir / schema_store.FILE if source.cache_dir else None
-        self.snapshot = schema_store.Snapshot(path, source.snapshot_key())
+        # The deployment's source is saved where the deployment keeps its state. A source given a directory of
+        # its own keeps its snapshot in a file there, whatever that store is.
+        self.snapshot = schema_store.Snapshot(path, source.snapshot_key(), file=source.cache_dir != config.DATA_DIR)
         self.refreshing = threading.Lock()  # one discovery at a time
         self.lock = threading.Lock()  # starting the background job
         self.job: threading.Thread | None = None

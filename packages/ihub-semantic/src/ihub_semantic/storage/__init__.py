@@ -16,7 +16,7 @@ from threading import Lock
 import sqlalchemy as sa
 
 from . import tables as tables
-from .engine import Conn as Conn, Database as Database, LockTimeout as LockTimeout, server_engine, sqlite_engine
+from .engine import Conn as Conn, Database as Database, Held as Held, LockTimeout as LockTimeout, server_engine, sqlite_engine
 from .settings import StoreSettings as StoreSettings
 
 STORES = ("catalog", "runs", "conversations", "snapshot")

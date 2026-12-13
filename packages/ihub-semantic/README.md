@@ -571,6 +571,12 @@ an error.
 | A value of a JSON text column | `database.json_text` | `json_extract` | `jsonb ->>` | `JSON_VALUE` |
 | A layout version | `database.layout`, `set_layout` | `PRAGMA user_version` | `store_versions` table | `store_versions` table |
 
+`storage.Held` keeps one SQLite connection open for a store written in many
+small steps, since closing the last connection of a WAL file checkpoints it.
+The schema snapshot uses it. The snapshot of the deployment's source (the one
+whose `cache_dir` is the data directory) is saved in the deployment's store. A
+source given a directory of its own keeps its snapshot in a file there.
+
 Rules that keep one statement right on all three:
 
 - A name, id or ref is a `Key` column. It compares by code point everywhere,

@@ -1,48 +1,42 @@
-"""The saved schema of a source: what discovery read, kept in memory once, in its saved form, and in a SQLite
-file beside the catalog.
+"""The saved schema of a source: what discovery read, kept in memory once, in its saved form, and in the
+deployment's store (`storage`): a SQLite file beside the catalog, or tables of its PostgreSQL or Azure SQL
+database.
 
 A snapshot holds one entry per table or view of one source schema: its public description (the shape
 `SqlSource.discover` returns), the constraint-level foreign keys and unique keys `SqlSource.foreign_keys` needs,
 and a fingerprint of its definition. Discovery compares fingerprints read from the source with the saved ones and
 reflects only what changed. Each reflected batch is written at once, so a discovery that stops part way resumes
-where it was and a restarted server reads the file instead of reflecting the source again.
+where it was and a restarted server reads what was saved instead of reflecting the source again.
 
 An entry is held as the JSON it is saved as and parsed for whoever asks, so the schema is in memory once, in
 its most compact form, however many readers there are. `tables` is a sequence over the entries, not a parsed
 list; each table it yields, like `get`, is the caller's own.
 
-The file also keeps the results of data checks and tests (`ihub_semantic.checks`), keyed by a digest of what each
-one read, since they describe this source's data. Results older than `RESULT_DAYS` are dropped.
+The store also keeps the results of data checks and tests (`ihub_semantic.checks`), keyed by a digest of what
+each one read, since they describe this source's data. Results older than `RESULT_DAYS` are dropped.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 import itertools
 import json
 from pathlib import Path
-import sqlite3
 import threading
 import time
 
+import sqlalchemy as sa
+
+from . import storage
+from .storage.tables import SNAPSHOT, objects, results as kept_results, state as states
+
+# The layout of `objects` and `state`. A snapshot saved at another version is dropped and read from the source
+# again. `results` was added beside them without changing it, so an existing snapshot is kept.
 VERSION = 1
 FILE = "source_schema.db"
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS objects (
- source TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, fingerprint TEXT NOT NULL,
- body TEXT NOT NULL, extra TEXT NOT NULL, PRIMARY KEY (source, key));
-CREATE TABLE IF NOT EXISTS state (source TEXT PRIMARY KEY, body TEXT NOT NULL);
-"""
-# Added beside the layout above without changing VERSION, so an existing snapshot is kept.
-RESULTS = """
-CREATE TABLE IF NOT EXISTS results (
- source TEXT NOT NULL, key TEXT NOT NULL, ref TEXT NOT NULL, body TEXT NOT NULL, checked_at TEXT NOT NULL,
- PRIMARY KEY (source, key));
-"""
 RESULT_DAYS = 30
-RESULT_BATCH = 400  # keys looked up in one statement, under the 500-parameter rule
+RESULT_BATCH = 400  # keys named in one statement, under the 500-parameter rule
 
 
 @dataclass
@@ -124,10 +118,12 @@ _serial = itertools.count(1)
 
 
 class Snapshot:
-    """The saved schema of one source. `path` None keeps it in memory only. `source` identifies the database and
-    schema, so sources sharing a file keep separate snapshots."""
+    """The saved schema of one source. `path` None keeps it in memory only. Otherwise it is saved in the
+    deployment's store, where `path` is the file of a deployment that keeps its state in SQLite; `file` saves
+    it in the SQLite file at `path` whatever that store is. `source` identifies the database and schema, so
+    sources sharing a store keep separate snapshots."""
 
-    def __init__(self, path: Path | None, source: str):
+    def __init__(self, path: Path | None, source: str, *, file: bool = False):
         self.path, self.source = path, source
         self.entries: dict[str, Entry] = {}
         self.state: dict = {"state": "empty", "done": 0, "total": 0, "skipped": [], "error": None,
@@ -136,48 +132,34 @@ class Snapshot:
         self.revision = 0  # raised when the saved objects change, not when only the state does
         self._serial = next(_serial)
         self._lock = threading.Lock()
-        self._write = threading.Lock()  # the connection
-        self._db: sqlite3.Connection | None = None
+        self._results: dict[str, dict] = {}  # when kept in memory only
         self._tables: tuple[int, Tables] | None = None
         self._counts: tuple[int, dict] | None = None
-        self._results: dict[str, dict] = {}  # when kept in memory only
-        if path is not None and path.exists():
-            with self._conn() as c:
-                if c.execute("PRAGMA user_version").fetchone()[0] != VERSION:
-                    return  # Another layout: start empty and read the source again.
-                for row in c.execute("SELECT key, name, kind, fingerprint, body, extra FROM objects WHERE source = ?",
-                                     (source,)):
-                    self.entries[row[0]] = Entry(*row[1:])
-                found = c.execute("SELECT body FROM state WHERE source = ?", (source,)).fetchone()
-            if found:
-                self.state.update(json.loads(found[0]))
-                if self.state["state"] in ("reading", "checking"):
-                    self.state["state"] = "partial"  # The server stopped while reading.
+        self._held: storage.Held | None = None
+        if path is None:
+            return
+        database = storage.sqlite_database(path, "snapshot") if file else storage.database("snapshot", path)
+        self._held = storage.Held(database)
+        if database.path is not None and not database.path.exists():
+            return  # Nothing saved yet: the file is made by the first write.
+        with self._conn() as c:
+            for row in c.execute(sa.select(objects.c.key, objects.c.name, objects.c.kind, objects.c.fingerprint,
+                                           objects.c.body, objects.c.extra).where(objects.c.source == source)):
+                self.entries[row[0]] = Entry(*row[1:])
+            found = c.scalar(sa.select(states.c.body).where(states.c.source == source))
+        if found:
+            self.state.update(json.loads(found))
+            if self.state["state"] in ("reading", "checking"):
+                self.state["state"] = "partial"  # The server stopped while reading.
 
-    @contextmanager
     def _conn(self):
-        """The snapshot's one connection, kept open (closing the last connection checkpoints the log), in a
-        transaction that commits on success."""
-        with self._write:
-            if self._db is None:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                conn = sqlite3.connect(self.path, timeout=5, check_same_thread=False)
-                conn.execute("PRAGMA synchronous=NORMAL")  # A cache: losing the last batch to a power cut is harmless.
-                version = conn.execute("PRAGMA user_version").fetchone()[0]
-                if version != VERSION:
-                    conn.execute("PRAGMA journal_mode=WAL")
-                    conn.executescript("DROP TABLE IF EXISTS objects; DROP TABLE IF EXISTS state;" if version else "")
-                    conn.executescript(SCHEMA + f"PRAGMA user_version={VERSION};")
-                conn.executescript(RESULTS)
-                self._db = conn
-            with self._db:
-                yield self._db
+        """The snapshot's connection, in a transaction that commits on success."""
+        self._held.database.ready(SNAPSHOT, "snapshot", VERSION, replace=[objects, states])
+        return self._held.connect()
 
     def close(self) -> None:
-        with self._write:
-            if self._db is not None:
-                self._db.close()
-                self._db = None
+        if self._held is not None:
+            self._held.close()
 
     # ------------------------------------------------------------ reads
 
@@ -246,11 +228,11 @@ class Snapshot:
             body = json.dumps(self.state)
         if self.path is not None and (entries or state):
             with self._conn() as c:
-                c.executemany("INSERT OR REPLACE INTO objects VALUES (?,?,?,?,?,?,?)",
-                              [(self.source, k, e.name, e.kind, e.fingerprint, e.body, e.extra)
-                               for k, e in entries.items()])
+                c.upsert(objects, [{"source": self.source, "key": k, "name": e.name, "kind": e.kind,
+                                    "fingerprint": e.fingerprint, "body": e.body, "extra": e.extra}
+                                   for k, e in entries.items()])
                 if state:
-                    c.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (self.source, body))
+                    c.upsert(states, {"source": self.source, "body": body})
 
     def remove(self, keys: list[str]) -> None:
         if not keys:
@@ -262,7 +244,9 @@ class Snapshot:
             self.revision += 1
         if self.path is not None:
             with self._conn() as c:
-                c.executemany("DELETE FROM objects WHERE source = ? AND key = ?", [(self.source, k) for k in keys])
+                for i in range(0, len(keys), RESULT_BATCH):
+                    c.execute(objects.delete().where(objects.c.source == self.source,
+                                                     objects.c.key.in_(keys[i:i + RESULT_BATCH])))
 
     def update_state(self, **changes) -> None:
         with self._lock:
@@ -270,8 +254,7 @@ class Snapshot:
             body = json.dumps(self.state)
         if self.path is not None:
             with self._conn() as c:
-                c.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (self.source, body))
-
+                c.upsert(states, {"source": self.source, "body": body})
 
     # ------------------------------------------------------------ check results
 
@@ -284,11 +267,9 @@ class Snapshot:
         found = {}
         with self._conn() as c:
             for i in range(0, len(wanted), RESULT_BATCH):
-                chunk = wanted[i:i + RESULT_BATCH]
-                marks = ", ".join("?" for _ in chunk)
-                for key, body, checked_at in c.execute(
-                        f"SELECT key, body, checked_at FROM results WHERE source = ? AND key IN ({marks})",
-                        (self.source, *chunk)):
+                rows = c.execute(sa.select(kept_results.c.key, kept_results.c.body, kept_results.c.checked_at).where(
+                    kept_results.c.source == self.source, kept_results.c.key.in_(wanted[i:i + RESULT_BATCH])))
+                for key, body, checked_at in rows:
                     found[key] = {**json.loads(body), "checked_at": checked_at}
         return found
 
@@ -301,9 +282,10 @@ class Snapshot:
             return self._results[key]
         cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - RESULT_DAYS * 86_400))
         with self._conn() as c:
-            c.execute("INSERT OR REPLACE INTO results VALUES (?, ?, ?, ?, ?)",
-                      (self.source, key, ref, json.dumps(body, default=str), checked_at))
-            c.execute("DELETE FROM results WHERE source = ? AND checked_at < ?", (self.source, cutoff))
+            c.upsert(kept_results, {"source": self.source, "key": key, "ref": ref,
+                                    "body": json.dumps(body, default=str), "checked_at": checked_at})
+            c.execute(kept_results.delete().where(kept_results.c.source == self.source,
+                                                  kept_results.c.checked_at < cutoff))
         return {**body, "checked_at": checked_at}
 
     def clear_results(self) -> None:
@@ -312,7 +294,7 @@ class Snapshot:
             self._results.clear()
         if self.path is not None:
             with self._conn() as c:
-                c.execute("DELETE FROM results WHERE source = ?", (self.source,))
+                c.execute(kept_results.delete().where(kept_results.c.source == self.source))
 
 
 def now() -> str:
