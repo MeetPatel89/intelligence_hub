@@ -539,6 +539,54 @@ current selection as its anchor. Without a message, the selection's label is
 the query. Candidates leave out what the prompt already holds: the selection,
 its own fields and its required dependencies.
 
+## Where state is kept
+
+`ihub_semantic.storage` is the one place that knows which database holds the
+library's own state: SQLite files, or a schema of one PostgreSQL or Azure SQL
+database. This is never the source a catalog describes.
+
+| Module | Holds |
+| --- | --- |
+| `storage.settings` | `StoreSettings.from_env()` reads `CATALOG_STORE` (`sqlite`, `postgresql`, `azure-sql`), `CATALOG_STORE_DSN`, `CATALOG_STORE_SCHEMA` (default `ihub`) and `CATALOG_STORE_AZURE_AUTH` / `_SERVER` / `_DATABASE`. `describe()` gives the kind, schema, host and database, never a credential |
+| `storage.tables` | Every table and index, defined once as SQLAlchemy Core tables in four `MetaData` groups: `CATALOG`, `RUNS`, `CONVERSATIONS`, `SNAPSHOT` |
+| `storage.engine` | `Database` and `Conn`: connections, the one-writer lock, snapshot reads, upserts, counters and layout versions. Everything the three databases do differently is here |
+
+`storage.database(store, path)` returns the `Database` of one store. On SQLite
+it opens `path`; on a server every store shares one pooled engine. Write a
+statement as a Core expression over `storage.tables` and run it in
+`with database.connect() as conn:`, which commits on leaving and rolls back on
+an error.
+
+| Need | Use | SQLite | PostgreSQL | Azure SQL |
+| --- | --- | --- | --- | --- |
+| One writer at a time | `connect(write=True)` | `BEGIN IMMEDIATE` | `pg_advisory_xact_lock` | `sp_getapplock` |
+| Several reads of one state | `connect(snapshot=True)` | `BEGIN` | `REPEATABLE READ` | `SNAPSHOT` isolation |
+| A bounded wait | `LockTimeout` after the store's limit | busy timeout | `lock_timeout` | `SET LOCK_TIMEOUT` |
+| Write a row that may exist | `conn.upsert`, `conn.insert_new` | `ON CONFLICT` | `ON CONFLICT` | `MERGE WITH (HOLDLOCK)` |
+| The order rows were added in | the `rowid` column | SQLite's rowid | identity column | identity column |
+| A value of a JSON text column | `database.json_text` | `json_extract` | `jsonb ->>` | `JSON_VALUE` |
+| A layout version | `database.layout`, `set_layout` | `PRAGMA user_version` | `store_versions` table | `store_versions` table |
+
+Rules that keep one statement right on all three:
+
+- A name, id or ref is a `Key` column. It compares by code point everywhere,
+  so ids differ by case and a prefix is one index range. Ask for a prefix as a
+  range (`>= "a/"` and `< "a0"`), never with `LIKE`, which ignores ASCII case
+  on SQLite. SQL Server cannot index unbounded text, so a key holds at most
+  400 characters there.
+- `conn.upsert` replaces a row where it is, so it keeps its `rowid` and its
+  place in a list. SQLite's `INSERT OR REPLACE` gave it a new one.
+- A multi-row write is split to stay within 500 bind parameters.
+- Times are ISO-8601 text written by the application, never by the database.
+
+`packages/ihub-semantic/tests/test_storage.py` holds each row of the table to
+a test. It runs on SQLite always, and on a server when
+`CATALOG_TEST_STORE_POSTGRES_DSN` (a `postgresql://` URI) or
+`CATALOG_TEST_STORE_MSSQL_DSN` (an ODBC connection string) names a database
+kept for tests. Each test makes a schema of its own there and drops it.
+PostgreSQL needs the `postgres` extra (`psycopg` 3); Azure SQL the `azure-sql`
+extra.
+
 ## Embedding the catalog in another application
 
 The domain imports model and vector contracts from `ihub_core` and ranking

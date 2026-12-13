@@ -1,0 +1,385 @@
+"""Connections to where the app keeps its own state.
+
+A `Database` is one SQLite file, or one schema of a PostgreSQL or Azure SQL database. Statements are SQLAlchemy
+Core expressions over the tables of `storage.tables`, so one statement runs on all three. What the three do
+differently is here and nowhere else: taking the one-writer lock, reading from one snapshot, writing a row that
+may already exist, and waiting a bounded time for a lock.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+import sqlite3
+import threading
+import zlib
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
+from sqlalchemy.pool import NullPool
+from sqlalchemy.schema import CreateIndex, CreateTable, DropTable
+
+from .settings import StoreSettings, _postgres_url
+
+# Rows written by one statement: under the 500-parameter rule for the widest table written in bulk (8 columns).
+BATCH_PARAMETERS = 480
+
+
+class LockTimeout(Exception):
+    """A lock was not granted in the time allowed. The caller decides whether that loses anything."""
+
+
+class Conn:
+    """One connection in one transaction. Rows are read as mappings: `row["column"]`, `dict(row)`."""
+
+    def __init__(self, database: "Database", connection: sa.Connection):
+        self.database, self.sa = database, connection
+
+    def execute(self, statement, parameters=None) -> sa.CursorResult:
+        return self.sa.execute(statement, parameters) if parameters is not None else self.sa.execute(statement)
+
+    def all(self, statement, parameters=None) -> list[sa.RowMapping]:
+        return list(self.execute(statement, parameters).mappings())
+
+    def one(self, statement, parameters=None) -> sa.RowMapping | None:
+        """The first row, or None."""
+        return self.execute(statement, parameters).mappings().first()
+
+    def scalar(self, statement, parameters=None):
+        """The first column of the first row, or None."""
+        return self.execute(statement, parameters).scalar()
+
+    def column(self, statement, parameters=None) -> list:
+        """The first column of every row."""
+        return list(self.execute(statement, parameters).scalars())
+
+    def driver(self, sql: str, parameters: Sequence = ()) -> sa.CursorResult:
+        """A statement in the database's own SQL, as written. For SQLite-only work (format migration)."""
+        return self.sa.exec_driver_sql(sql, tuple(parameters))
+
+    def upsert(self, table: sa.Table, values: Mapping | Sequence[Mapping], *, keys: Sequence[str] | None = None) -> None:
+        """Write each row, replacing the other columns of one with the same key (the primary key unless given).
+
+        A replaced row keeps its place: where it comes in a list read newest first does not change."""
+        rows = [dict(values)] if isinstance(values, Mapping) else [dict(v) for v in values]
+        if not rows:
+            return
+        keys = list(keys or (c.name for c in table.primary_key.columns))
+        others = [name for name in rows[0] if name not in keys]
+        size = max(1, BATCH_PARAMETERS // len(rows[0]))
+        if self.database.dialect == "mssql":
+            statement = sa.text(self.database.merge_sql(table, list(rows[0]), keys, others))
+            # One MERGE prepared once and sent with an array of rows, not a round trip for each row.
+            for start in range(0, len(rows), 500):
+                self.sa.execute(statement, [{f"p{i}": row[name] for i, name in enumerate(rows[0])}
+                                            for row in rows[start:start + 500]])
+            return
+        insert = (sqlite if self.database.dialect == "sqlite" else postgresql).insert
+        for start in range(0, len(rows), size):
+            statement = insert(table).values(rows[start:start + size])
+            statement = (statement.on_conflict_do_update(index_elements=keys, set_={n: statement.excluded[n] for n in others})
+                         if others else statement.on_conflict_do_nothing(index_elements=keys))
+            self.sa.execute(statement)
+
+    def insert_new(self, table: sa.Table, values: Mapping, *, keys: Sequence[str] | None = None) -> bool:
+        """Write the row unless one with its key exists. Returns whether it was written."""
+        keys = list(keys or (c.name for c in table.primary_key.columns))
+        if self.database.dialect == "mssql":
+            match = sa.and_(*(table.c[k] == values[k] for k in keys))
+            select = sa.select(*(sa.literal(values[name], table.c[name].type) for name in values)).where(
+                ~sa.exists().where(match).with_hint(table, "WITH (UPDLOCK, HOLDLOCK)").select_from(table))
+            return self.sa.execute(table.insert().from_select(list(values), select)).rowcount == 1
+        insert = (sqlite if self.database.dialect == "sqlite" else postgresql).insert
+        return self.sa.execute(insert(table).values(dict(values)).on_conflict_do_nothing(index_elements=keys)).rowcount == 1
+
+
+class Database:
+    """One place the app keeps state. `name` tells the stores of one server apart when they take a lock."""
+
+    def __init__(self, engine: sa.Engine, *, schema: str | None = None, name: str = "catalog",
+                 lock_timeout_s: float = 5.0, path: Path | None = None):
+        self.dialect = engine.dialect.name  # sqlite, postgresql or mssql
+        self.schema = schema
+        self.name = name
+        self.lock_timeout_s = lock_timeout_s
+        self.path = path  # the file, on SQLite
+        # `rowcount` is kept for every statement: without this an INSERT that also returns its row's defaults
+        # reports -1 on PostgreSQL.
+        options = {"preserve_rowcount": True, **({"schema_translate_map": {None: schema}} if schema else {})}
+        self.engine = engine.execution_options(**options)
+        self._ready: set[tuple[str, int]] = set()
+        self._ready_lock = threading.Lock()
+
+    # ------------------------------------------------------------ connections
+
+    @contextmanager
+    def connect(self, *, write: bool = False, snapshot: bool = False) -> Iterator[Conn]:
+        """A connection whose work commits when the block ends and rolls back when it raises.
+
+        `write` waits for the store's one-writer lock first, so what the block reads is still true when it
+        writes. `snapshot` makes every read of the block see the same committed state."""
+        options = {}
+        if snapshot and self.dialect != "sqlite":
+            options["isolation_level"] = "REPEATABLE READ" if self.dialect == "postgresql" else "SNAPSHOT"
+        with self.engine.connect() as raw:
+            connection = raw.execution_options(**options) if options else raw
+            conn = Conn(self, connection)
+            try:
+                self._bound_waits(connection)
+                if write:
+                    self._write_lock(connection)
+                elif snapshot and self.dialect == "sqlite":
+                    connection.exec_driver_sql("BEGIN")
+                yield conn
+                connection.commit()
+            except sa.exc.DBAPIError as exc:
+                connection.rollback()
+                if self.timed_out(exc):
+                    raise LockTimeout(str(exc.orig)) from exc
+                raise
+            except BaseException:
+                connection.rollback()
+                raise
+
+    def _bound_waits(self, connection: sa.Connection) -> None:
+        """No statement of this connection waits longer than `lock_timeout_s` for a lock."""
+        milliseconds = int(self.lock_timeout_s * 1000)
+        if self.dialect == "postgresql":
+            connection.exec_driver_sql(f"SET LOCAL lock_timeout = {milliseconds}")
+        elif self.dialect == "mssql":
+            connection.exec_driver_sql(f"SET LOCK_TIMEOUT {milliseconds}")
+
+    def _write_lock(self, connection: sa.Connection, name: str | None = None) -> None:
+        """Wait for the store's one-writer lock, held until the transaction ends."""
+        resource = f"ihub:{self.schema}:{name or self.name}"
+        if self.dialect == "sqlite":
+            # sqlite3 begins a transaction before the first write only; this takes the file's write lock now.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        elif self.dialect == "postgresql":
+            connection.execute(sa.text("SELECT pg_advisory_xact_lock(:key)"), {"key": zlib.crc32(resource.encode())})
+        else:
+            granted = connection.execute(sa.text(
+                "SET NOCOUNT ON; DECLARE @granted INT; EXEC @granted = sp_getapplock @Resource = :name, "
+                "@LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = :wait; SELECT @granted"),
+                {"name": resource, "wait": int(self.lock_timeout_s * 1000)}).scalar()
+            if granted is None or granted < 0:
+                raise LockTimeout(f"The {self.name} store is being written by another request.")
+
+    def timed_out(self, exc: sa.exc.DBAPIError) -> bool:
+        """Whether a statement failed because a lock was not granted in time."""
+        text = str(exc.orig).lower()
+        if self.dialect == "sqlite":
+            return "database is locked" in text or "database table is locked" in text
+        if self.dialect == "postgresql":
+            return getattr(exc.orig, "sqlstate", None) in ("55P03", "57014") or "lock timeout" in text
+        return "lock request time out" in text or "(1222)" in text
+
+    # ------------------------------------------------------------ layout
+
+    def create(self, metadata: sa.MetaData) -> None:
+        """Create the schema, tables and indexes that are missing. What exists is left as it is."""
+        with self.engine.connect() as connection:
+            if self.dialect != "sqlite":
+                self._bound_waits(connection)
+                self._write_lock(connection, "layout")  # two servers starting at once create each thing once
+            self._create(connection, metadata)
+            connection.commit()
+
+    def _create(self, connection: sa.Connection, metadata: sa.MetaData) -> None:
+        quote = self.engine.dialect.identifier_preparer.quote
+        tables, indexes = set(), {}
+        if self.dialect == "postgresql":
+            connection.exec_driver_sql(f"CREATE SCHEMA IF NOT EXISTS {quote(self.schema)}")
+        elif self.dialect == "mssql":
+            connection.execute(sa.text("IF SCHEMA_ID(:name) IS NULL EXEC(:make)"),
+                               {"name": self.schema, "make": f"CREATE SCHEMA {quote(self.schema)}"})
+            inspector = sa.inspect(connection)
+            tables = set(inspector.get_table_names(schema=self.schema))
+            indexes = {name: {i["name"] for i in inspector.get_indexes(name, schema=self.schema)} for name in tables}
+        for table in metadata.sorted_tables:
+            if self.dialect != "mssql":
+                connection.execute(CreateTable(table, if_not_exists=True))
+            elif table.name not in tables:
+                connection.execute(CreateTable(table))
+            for index in sorted(table.indexes, key=lambda i: i.name):
+                if self.dialect == "sqlite" and "sqlite_columns" in index.info:
+                    columns = ", ".join(quote(c) for c in index.info["sqlite_columns"])
+                    if columns:
+                        connection.exec_driver_sql(
+                            f"CREATE INDEX IF NOT EXISTS {quote(index.name)} ON {quote(table.name)} ({columns})")
+                elif self.dialect != "mssql":
+                    connection.execute(CreateIndex(index, if_not_exists=True))
+                elif index.name not in indexes.get(table.name, ()):
+                    connection.execute(CreateIndex(index))
+
+    def drop(self, tables: Sequence[sa.Table]) -> None:
+        with self.engine.connect() as connection:
+            for table in tables:
+                connection.execute(DropTable(table, if_exists=True))
+            connection.commit()
+
+    def create_counters(self, counters: Mapping[str, Sequence[str]], meta: sa.Table) -> None:
+        """Triggers that raise a counter row of `meta` by one for every row written to the tables it watches,
+        whichever connection or process writes."""
+        with self.engine.connect() as connection:
+            if self.dialect != "sqlite":
+                self._bound_waits(connection)
+                self._write_lock(connection, "layout")
+            for counter, tables in counters.items():
+                for table in tables:
+                    self._create_counter(connection, counter, table, meta.name)
+            connection.commit()
+
+    def _create_counter(self, connection: sa.Connection, counter: str, table: str, meta: str) -> None:
+        if not counter.replace("_", "").isalnum():
+            raise ValueError(f"{counter!r} is not a counter name")
+        target, kept = self.qualified(table), self.qualified(meta)
+        if self.dialect == "sqlite":
+            for event in ("INSERT", "UPDATE", "DELETE"):
+                connection.exec_driver_sql(
+                    f"CREATE TRIGGER IF NOT EXISTS {table}_{event.lower()}_revision AFTER {event} ON {table} BEGIN "
+                    f"UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = '{counter}'; END")
+        elif self.dialect == "postgresql":
+            function = self.qualified("raise_revision")
+            connection.exec_driver_sql(
+                f"CREATE OR REPLACE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                f"DECLARE written BIGINT; BEGIN SELECT count(*) INTO written FROM changed; "
+                f"IF written > 0 THEN UPDATE {kept} SET value = (CAST(value AS BIGINT) + written)::text "
+                f"WHERE key = TG_ARGV[0]; END IF; RETURN NULL; END $$")
+            for event, rows in (("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")):
+                name = f"{table}_{event.lower()}_revision"
+                exists = connection.execute(sa.text(
+                    "SELECT 1 FROM pg_trigger WHERE tgname = :name AND tgrelid = to_regclass(:target)"),
+                    {"name": name, "target": target}).first()
+                if not exists:
+                    connection.exec_driver_sql(
+                        f"CREATE TRIGGER {name} AFTER {event} ON {target} REFERENCING {rows} TABLE AS changed "
+                        f"FOR EACH STATEMENT EXECUTE FUNCTION {function}('{counter}')")
+        else:
+            name = self.qualified(f"{table}_revision")
+            if connection.execute(sa.text("SELECT OBJECT_ID(:name, 'TR')"), {"name": name}).scalar() is None:
+                connection.exec_driver_sql(
+                    f"CREATE TRIGGER {name} ON {target} AFTER INSERT, UPDATE, DELETE AS BEGIN SET NOCOUNT ON; "
+                    f"DECLARE @written BIGINT = (SELECT COUNT_BIG(*) FROM inserted); "
+                    f"IF @written = 0 SET @written = (SELECT COUNT_BIG(*) FROM deleted); "
+                    f"IF @written > 0 UPDATE {kept} SET value = CAST(CAST(value AS BIGINT) + @written AS NVARCHAR(40)) "
+                    f"WHERE [key] = N'{counter}'; END")
+
+    def layout(self, store: str) -> int:
+        """The layout version a store was created at; 0 when it has none yet."""
+        from . import tables
+        if self.dialect == "sqlite":
+            with self.engine.connect() as connection:
+                return connection.exec_driver_sql("PRAGMA user_version").scalar() or 0
+        self.create(tables.VERSIONS)
+        with self.engine.connect() as connection:
+            found = connection.execute(sa.select(tables.store_versions.c.version).where(
+                tables.store_versions.c.store == store)).scalar()
+        return found or 0
+
+    def set_layout(self, store: str, version: int) -> None:
+        from . import tables
+        with self.connect() as conn:
+            if self.dialect == "sqlite":
+                conn.driver(f"PRAGMA user_version={int(version)}")
+            else:
+                conn.upsert(tables.store_versions, {"store": store, "version": version})
+
+    def ready(self, metadata: sa.MetaData, store: str, version: int, *, replace: Sequence[sa.Table] = ()) -> None:
+        """Make sure a store that creates itself on first use is there, at this layout. Checked once for a
+        database, and again when a SQLite file has gone. `replace` is the tables of a cache: at another
+        layout version they are dropped and made again, where other stores keep what they hold."""
+        key = (store, version)
+        with self._ready_lock:
+            if key in self._ready and (self.path is None or self.path.exists()):
+                return
+            found = self.layout(store)
+            if found and found != version and replace:
+                self.drop(replace)
+            self.create(metadata)
+            if found != version:
+                self.set_layout(store, version)
+            self._ready.add(key)
+
+    # ------------------------------------------------------------ what differs by database
+
+    def merge_sql(self, table: sa.Table, columns: list[str], keys: list[str], others: list[str]) -> str:
+        """A T-SQL MERGE that writes one row by key, the values bound as :p0, :p1 … in `columns` order."""
+        quote = self.engine.dialect.identifier_preparer.quote
+        target = f"{quote(self.schema)}.{quote(table.name)}" if self.schema else quote(table.name)
+        source = ", ".join(f":p{i}" for i in range(len(columns)))
+        named = ", ".join(quote(c) for c in columns)
+        on = " AND ".join(f"t.{quote(k)} = s.{quote(k)}" for k in keys)
+        update = (" WHEN MATCHED THEN UPDATE SET " + ", ".join(f"{quote(c)} = s.{quote(c)}" for c in others)) if others else ""
+        return (f"MERGE {target} WITH (HOLDLOCK) AS t USING (VALUES ({source})) AS s ({named}) ON {on}{update} "
+                f"WHEN NOT MATCHED THEN INSERT ({named}) VALUES ({', '.join('s.' + quote(c) for c in columns)});")
+
+    def json_text(self, column, key: str):
+        """The text at a top-level key of a JSON document kept as text, or NULL when the text is not JSON."""
+        if self.dialect == "sqlite":
+            return sa.case((sa.func.json_valid(column) == 1, sa.func.json_extract(column, f"$.{key}")), else_=None)
+        if self.dialect == "postgresql":
+            return sa.case((column.op("~")(r"^\s*\{"), sa.cast(column, postgresql.JSONB).op("->>")(key)), else_=None)
+        return sa.case((sa.func.isjson(column) == 1, sa.func.json_value(column, f"$.{key}")), else_=None)
+
+    def qualified(self, name: str) -> str:
+        """A table or trigger name as raw SQL of this database writes it, in the store's schema."""
+        quote = self.engine.dialect.identifier_preparer.quote
+        return f"{quote(self.schema)}.{quote(name)}" if self.schema else quote(name)
+
+
+# ---------------------------------------------------------------- engines
+
+def sqlite_engine(path: Path | str, *, timeout_s: float = 5.0, wal: bool = False) -> sa.Engine:
+    """An engine on one SQLite file, a new connection each time as the stores always opened one.
+
+    The driver keeps its own transaction handling: a transaction begins before the first write, so a block of
+    reads holds no lock between its statements. `wal` keeps readers and the writer out of each other's way."""
+    path = Path(path)
+
+    def connect():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path, timeout=timeout_s, check_same_thread=False)
+        if wal:
+            if conn.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        return conn
+
+    return sa.create_engine("sqlite://", creator=connect, poolclass=NullPool)
+
+
+def server_engine(settings: StoreSettings) -> sa.Engine:
+    """A pooled engine on the PostgreSQL or Azure SQL database the settings name. Parameters are never logged."""
+    if settings.kind == "postgresql":
+        try:
+            import psycopg  # noqa: F401
+        except ImportError as exc:
+            raise ValueError("Install the PostgreSQL driver with uv sync --package catalog-app --extra postgres.") from exc
+        return sa.create_engine(_postgres_url(settings.dsn), hide_parameters=True, pool_pre_ping=True,
+                                pool_recycle=1800, connect_args={"connect_timeout": 10})
+    if settings.kind != "azure-sql":
+        raise ValueError(f"{settings.kind} is not a server store")
+    try:
+        import pyodbc
+    except ImportError as exc:
+        raise ValueError("Install the Azure SQL driver with uv sync --package catalog-app --extra azure-sql.") from exc
+    credential = None
+    if settings.azure_auth == "dsn":
+        dsn = settings.dsn
+    else:
+        from ..azure_auth import browser_credential, cli_credential, connection_string
+        dsn = connection_string(settings.azure_server, settings.azure_database)
+        credential = browser_credential() if settings.azure_auth == "browser" else cli_credential()
+        pyodbc.pooling = False  # SQLAlchemy pools: driver pooling can reuse a connection across identities.
+    url = sa.URL.create("mssql+pyodbc", query={"odbc_connect": dsn})
+    engine = sa.create_engine(url, hide_parameters=True, connect_args={"timeout": 10}, pool_pre_ping=True,
+                              pool_recycle=3000, fast_executemany=True)
+    if credential is not None:
+        from ..azure_auth import token_attributes
+
+        @sa.event.listens_for(engine, "do_connect")
+        def add_token(dialect, connection_record, connection_args, connection_params):
+            # A current token for every new physical connection, also after the first one expires.
+            connection_params["attrs_before"] = token_attributes(credential, auth=settings.azure_auth)
+    return engine

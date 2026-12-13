@@ -132,7 +132,13 @@ def token_attributes(credential, *, auth="cli"):
 
 
 def cli_connection_string():
-    """Build an encrypted connection string with ODBC-escaped settings."""
+    """Build an encrypted connection string to the source database, with ODBC-escaped settings."""
+    return connection_string()
+
+
+def connection_string(server: str | None = None, database: str | None = None) -> str:
+    """An encrypted connection string to one database, for token sign-in. Values are ODBC-escaped. Left out,
+    the server and database are the source's (`CATALOG_AZURE_SERVER`, `CATALOG_AZURE_DATABASE`)."""
     try:
         import pyodbc
     except ImportError as exc:
@@ -143,15 +149,15 @@ def cli_connection_string():
     if driver is None:
         raise ValueError("Install Microsoft ODBC Driver 17 or 18 for SQL Server on the backend host.")
 
-    def setting(name):
-        value = os.environ.get(name, "").strip()
+    def setting(value, name):
+        value = (os.environ.get(name, "") if value is None else value).strip()
         if not value:
             raise ValueError(f"Set {name} in .env or the environment.")
         return "{" + value.replace("}", "}}") + "}"
 
     return (
         f"Driver={{{driver}}};"
-        f"Server={setting('CATALOG_AZURE_SERVER')};"
-        f"Database={setting('CATALOG_AZURE_DATABASE')};"
+        f"Server={setting(server, 'CATALOG_AZURE_SERVER')};"
+        f"Database={setting(database, 'CATALOG_AZURE_DATABASE')};"
         "Encrypt=yes;TrustServerCertificate=no;"
     )
