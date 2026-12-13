@@ -367,8 +367,8 @@ serialized the model and every table as JSON: 1.27 s at 10,000 tables, paid by
 each search and by each pass of the indexer.
 
 The limit: an edit to a draft changes its digest, so the cards of that model's
-elements are built and indexed again at its next search (0.19 s for 8,500
-cards; unchanged texts are not tokenised again).
+elements are built and indexed again at its next search (about 0.2 s for 8,500
+cards, of which the index is 0.05 s).
 
 A table's card lists every column. One longer than the embedding input (8,000
 characters, about 200 columns) is told in parts within it, each naming the
@@ -383,12 +383,32 @@ embedding input is told in parts the same way (`cards.mapping_cards`): one of
 
 ### Searching
 
-Each part is indexed once (`ihub_retrieval.Corpus`): every term maps to the
-documents that hold it. A search reads the postings of its own terms, so it
-scores the documents that hold one of them and no others, and what a domain
-and kinds may see is a mark per document kept with the model's cards. Scores
-are those of the earlier linear scan, checked against it in
-`test_retrieval.py`.
+Each part is indexed once (`ihub_retrieval.Corpus`) as two SQLite FTS5 tables
+in memory, one of names and one of card text: 9 MB and 0.11 to 0.15 s for the
+18,518 documents of the reference scale. FTS5 reads the words, stems them and
+ranks with BM25, so this project keeps no tokenizer, stemmer or scoring
+formula. A search reads the postings of its own words.
+
+Names are matched in their table and not scored by it: each question word
+found in a name adds a fixed amount. BM25 scales a match down by how long its
+text is next to the others of the table, with a strength FTS5 fixes. With the
+name beside the card, a table of 1,000 columns, whose card is 8,000
+characters, came after short cards for a question that gave its exact name
+(`test_scale.py` D-5). BM25 over names alone weighs a word by how few names
+hold it, which sent a question to the dataset whose name was the rarer word,
+not the one it asked about. What a domain and kinds may see is a mark per document, kept with the
+model's cards and tested inside the statement that ranks, so a narrow scope
+costs less, not more.
+
+A question's stop words are left out before it is searched: the Snowball
+English list that PostgreSQL ships, and a few words people ask with. Without
+that, "how", "many", "are" and "there" matched example questions and
+descriptions, and because few cards hold them they outweighed the words the
+question was about.
+
+A word's rarity is counted over a whole part (every card of the model, or
+every source table), not over the domain and kinds searched. Catalog cards and
+table cards are ranked each with their own counts and merged by score.
 
 Each ranking gives the fusion its best 200 documents, or four times the limit.
 The vector store is asked for that many nearest texts, among the scope's own
@@ -403,14 +423,24 @@ through an index kept with the value lexicon, so a mapping used by hundreds of
 fields costs one card and a loop over those fields, and the number of cards
 read does not grow with the kinds searched.
 
-Measured at the reference scale (18,515 documents): the first search builds
-the cards and the index in 0.57 s; after that a search by words takes 6 to
-9 ms, of which 6 ms is the model's digest, and a search with vectors 15 ms.
-Before these changes each took 1.4 s.
+Searches run side by side. A part opens up to four connections to its table,
+and a search is one statement that filters, ranks, cuts to the window and
+answers in one row. Read row by row, four threads took three times as long as
+one, handing the interpreter lock back and forth. As one row, 200 searches
+take 1.7 s on one thread and 1.2 s on eight.
 
-The limits: a query term that most documents hold (`id`) still reads a posting
-per document, and the index, the card texts and the vectors are all in the
-server's memory.
+Measured at the reference scale (18,518 documents): the first search builds
+the cards and both indexes in 0.4 s; after that a search by words takes 8 ms,
+of which 6 ms is the model's digest and 1 to 2 ms the index, and a question's
+dataset ranking 12 ms. The earlier index of this project's own took 0.57 s and
+6 to 9 ms.
+
+The limits: a query word that most documents hold (`id`, in 11,400 of them)
+is scored for each, 8 to 9 ms in the index; a fifth search of one part waits for a
+connection; a word that more than half of a part holds counts for almost
+nothing, which makes a catalog of a few dozen cards rank mostly by its names
+and rarer words; and the index, the card texts and the vectors are all in the server's
+memory.
 
 ### Vector files
 
@@ -538,7 +568,7 @@ stated at the end of each section above.
 | B-11 | Verified query answers | Each answer listed the whole schema twice; a named lookup now reads only the named objects | `test_scale_source.py` | enforced |
 | D-1 | `routing.py` | Asked the search for every dataset and field card in scope, and kept every dataset as a candidate in the answer and the trace. A question now ranks the best 200 cards and keeps the best 50 datasets, the chosen one among them, with the number in scope; the "nothing matches" message names eight datasets and counts the rest | `test_scale.py` D-1, `test_routing.py` | enforced |
 | D-2 | `retrieval.documents` | Serialized and hashed the model and every table on each search, 1.27 s at the reference scale. The model is now named by a digest of its binary form (6 ms) and the tables by the snapshot's revision; table cards are built once per revision and shared by every model | `test_scale.py` D-2 | enforced |
-| D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once by term and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them | `test_scale.py` D-3, `test_retrieval.py` | enforced |
+| D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once, as an SQLite FTS5 table in memory, and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them | `test_scale.py` D-3, `test_retrieval.py` | enforced |
 | D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
 | D-5 | `cards.table_cards` | Cards of wide tables were cut at 8,000 characters for embedding, so their later columns could be found by word but never by meaning. A card longer than the embedding input is now told in parts within it, each a search document, and a search answers with the table once | `test_scale.py` D-5, `test_cards.py` | enforced |
 | D-6 | `cards.planner_context` | Was cut at a character count, mid-line, without saying what was dropped. It is now fitted to its budget in whole lines: fewer datasets in full, then a wide dataset's fields told more briefly with the key and the fields the question names kept whole, and each list ending with how many it omitted | `test_scale.py` D-6, `test_cards.py` | enforced |
@@ -555,3 +585,4 @@ stated at the end of each section above.
 | D-16 | `planner` value matching | Compiled one regular expression per label, synonym and code of the chosen dataset and its direct relationships for every question, and once more for a repaired plan. Value words are now found by lookup in an index built once per catalog content (`values.Lexicon`), by the words of the question | `test_values.py` | enforced |
 | D-18 | `cards.planner_context` field lines | Wrote every value of a field's mapping on its line, so a field mapped to thousands of codes lost its whole line to the budget, and wrote no synonym at all. A line now lists 30 values with their synonyms, the ones the question names first, and counts the rest | `test_cards.py` | enforced |
 | D-17 | `cards.card` for a value mapping | Listed the first 40 labels and every synonym on one line, so the labels after them were not searchable and a long card was cut at 8,000 characters for embedding. The card now tells every label with its codes, synonyms and description, in parts within the embedding input when it is long | `test_cards.py` | enforced |
+| D-19 | Word search (`ihub_retrieval`) | Kept a tokenizer, a 13-word stop list and a scoring formula of its own. The words a question is asked with ("how many … are there") are rare in the cards, so they outweighed the words the question was about and sent it to the wrong dataset, and a second stop list in `studio/consumption.py` disagreed with the first. Words are now read, stemmed and ranked by SQLite FTS5 in memory, with the Snowball English stop list left out of the question. A word in a name counts a fixed amount, so a long card does not hide its name. A search is one statement answering in one row, so searches of one index run side by side on four connections | `test_retrieval.py`, the full-sentence cases of `evaluate_answers`, `test_scale.py` D-3 and D-5 | enforced |
