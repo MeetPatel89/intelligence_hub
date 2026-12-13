@@ -310,6 +310,31 @@ what the planner is told or to how values are resolved, run
 `evaluate_answers --llm` before and after, since unit tests show what is sent
 and not whether a model stops guessing.
 
+Run the tests as `uv run pytest` with no path, or name `apps/catalog/tests` or
+a file in it. Every app test empties and reseeds the catalog it is configured
+with, and the suite points itself at a temporary directory only when its
+settings are read first. `pytest packages apps` reads them too late: the suite
+then stops before any test instead of resetting the catalog `.env` names.
+
+A change to what the app stores must hold on all three databases. The store
+checks in `packages/ihub-semantic/tests/test_storage.py` run on SQLite always,
+and on PostgreSQL and SQL Server when `CATALOG_TEST_STORE_POSTGRES_DSN` (a
+`postgresql://` URI) and `CATALOG_TEST_STORE_MSSQL_DSN` (an ODBC connection
+string) name a database kept for tests. With one of those set,
+`CATALOG_TEST_STORE=postgresql` or `azure-sql` runs the whole app suite with
+its state in that database, in a schema of its own that is dropped at the end:
+
+```bash
+docker run -d --name store-pg -e POSTGRES_PASSWORD=... -e POSTGRES_DB=ihub_test -p 127.0.0.1:55432:5432 postgres:17
+export CATALOG_TEST_STORE_POSTGRES_DSN=postgresql://postgres:...@127.0.0.1:55432/ihub_test
+uv run pytest packages/ihub-semantic/tests/test_storage.py
+CATALOG_TEST_STORE=postgresql uv run pytest apps/catalog/tests
+```
+
+A SQL Server test database needs `ALTER DATABASE ihub_test SET
+ALLOW_SNAPSHOT_ISOLATION ON` once. The tests that read SQLite query plans, or
+old SQLite catalog formats, are skipped on a server.
+
 A change must also hold at the reference scale in
 [Designing for production scale](scale.md): 10,000 source tables, 150,000
 columns and a 500-dataset catalog. That guide lists the rules, the scale checks

@@ -35,9 +35,18 @@ if STORE != "sqlite":
 
     atexit.register(drop_schema)
 
+from pathlib import Path  # noqa: E402
+
 import pytest  # noqa: E402
 
-from ihub_semantic import seed  # noqa: E402
+from ihub_semantic import config, seed  # noqa: E402
+
+# Every test here empties and reseeds the catalog it is configured with. The settings above apply only when this
+# file is read before anything imports `ihub_semantic`: `pytest packages apps` reads it too late, and the suite
+# would then reset the catalog `.env` names. Stop before any test when that happened.
+if config.PROFILE != "licensing" or config.BASE_DIR.resolve() != Path(os.environ["CATALOG_DATA_DIR"]).resolve():
+    pytest.exit(f"These tests would reset the catalog in {config.DATA_DIR}: ihub_semantic was configured before "
+                "the suite's own settings applied. Run pytest with no path, or name apps/catalog/tests.", returncode=4)
 
 
 @pytest.fixture(autouse=True)
