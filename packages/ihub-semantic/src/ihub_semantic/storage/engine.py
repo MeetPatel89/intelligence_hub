@@ -167,6 +167,16 @@ class Conn:
                          if others else statement.on_conflict_do_nothing(index_elements=keys))
             self.sa.execute(statement)
 
+    def insert(self, table: sa.Table, rows: Sequence[Mapping]) -> None:
+        """Add rows, in statements of a bounded number of parameters."""
+        rows = [dict(row) for row in rows]
+        if not rows:
+            return
+        self._lock()
+        size = max(1, BATCH_PARAMETERS // len(rows[0]))
+        for start in range(0, len(rows), size):
+            self.sa.execute(table.insert().values(rows[start:start + size]))
+
     def insert_new(self, table: sa.Table, values: Mapping, *, keys: Sequence[str] | None = None) -> bool:
         """Write the row unless one with its key exists. Returns whether it was written."""
         keys = list(keys or (c.name for c in table.primary_key.columns))
@@ -476,6 +486,22 @@ class Database:
         if self.dialect == "postgresql":
             return sa.case((column.op("~")(r"^\s*\{"), sa.cast(column, postgresql.JSONB).op("->>")(key)), else_=None)
         return sa.case((sa.func.isjson(column) == 1, sa.func.json_value(column, f"$.{key}")), else_=None)
+
+    def json_items(self, table: sa.Table, column: str) -> dict[str, str]:
+        """SQL text for reading each item of a JSON array that a text column holds, since the three databases
+        share no syntax for it. `source` is a FROM clause with the table as `t` and an item as `item`, `place`
+        the item's position, `value` its JSON text, and `text` a template for a top-level text value of the
+        item, to format with the key."""
+        name = self.qualified(table.name)
+        if self.dialect == "sqlite":
+            return {"source": f"{name} AS t, json_each(t.{column}) AS item", "place": "item.key",
+                    "value": "item.value", "text": "json_extract(item.value, '$.{}')"}
+        if self.dialect == "postgresql":
+            return {"source": f"{name} AS t CROSS JOIN LATERAL jsonb_array_elements(CAST(t.{column} AS jsonb)) "
+                              "WITH ORDINALITY AS item(value, place)",
+                    "place": "item.place", "value": "CAST(item.value AS text)", "text": "item.value ->> '{}'"}
+        return {"source": f"{name} AS t CROSS APPLY OPENJSON(t.{column}) AS item",
+                "place": "CAST(item.[key] AS INT)", "value": "item.value", "text": "JSON_VALUE(item.value, '$.{}')"}
 
     def qualified(self, name: str) -> str:
         """A table or trigger name as raw SQL of this database writes it, in the store's schema."""

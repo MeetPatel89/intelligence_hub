@@ -8,6 +8,7 @@ from dataclasses import replace
 import json
 import uuid
 
+import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 from sqlglot.errors import SqlglotError
 
@@ -15,6 +16,7 @@ from .. import accounting, ai, checks, config, refs, runlog, store, tracing
 from ..budgets import BudgetStop, RunBudget
 from ..db import catalog_conn, catalog_transaction
 from ..models import normalize
+from ..storage import tables as T
 from ..retrieval import documents, search
 from ..sources import active_source
 from ..validation import validate_structure
@@ -52,54 +54,59 @@ GUIDANCE = ("label", "description", "ai_context")
 
 def register(sid, queries):
     changed = False
+    item, held_out, expected, note = T.studio_items, T.studio_holdouts, T.studio_expectations, T.studio_annotations
+
+    def of(table):
+        return (table.c.session_id == sid) & (table.c.artifact == aid)
+
     with catalog_conn() as c:
         for q in queries:
             aid = fingerprint([q.connection, q.dialect, q.sql])
-            c.execute("INSERT OR IGNORE INTO studio_artifacts VALUES(?,?,?,?)", (aid, q.connection, q.dialect, q.sql))
-            row = c.execute("SELECT questions FROM studio_items WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
+            c.insert_new(T.studio_artifacts, {"id": aid, "connection": q.connection, "dialect": q.dialect, "sql": q.sql})
+            row = c.one(sa.select(item.c.questions).where(of(item)))
             questions = json.loads(row[0]) if row else []
             if q.holdouts:
                 cases = json.dumps([case.model_dump() for case in q.holdouts], sort_keys=True)
-                previous = c.execute("SELECT cases FROM studio_holdouts WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
+                previous = c.one(sa.select(held_out.c.cases).where(of(held_out)))
                 if previous and cases != previous[0]:
                     raise ValueError("Registered holdout cases are immutable within this session")
                 if not previous:
-                    c.execute("INSERT INTO studio_holdouts VALUES(?,?,?)", (sid, aid, cases))
+                    c.execute(held_out.insert().values(session_id=sid, artifact=aid, cases=cases))
                     changed = True
             if q.expected is not None:
                 spec = q.expected.model_dump_json()
-                previous = c.execute("SELECT spec FROM studio_expectations WHERE session_id=? AND artifact=?", (sid, aid)).fetchone()
+                previous = c.one(sa.select(expected.c.spec).where(of(expected)))
                 if previous and spec != previous[0]:
                     raise ValueError("The registered expected result is immutable. Import a separately reviewed case.")
                 if not previous:
-                    c.execute("INSERT INTO studio_expectations VALUES(?,?,?)", (sid, aid, spec))
+                    c.execute(expected.insert().values(session_id=sid, artifact=aid, spec=spec))
                     changed = True
             guidance = {k: getattr(q, k).strip() for k in GUIDANCE}
             if any(guidance.values()):
                 # The last filled value wins; an empty one keeps what an earlier import gave.
-                c.execute("INSERT OR IGNORE INTO studio_annotations(session_id,artifact) VALUES(?,?)", (sid, aid))
+                c.insert_new(note, {"session_id": sid, "artifact": aid})
                 for k, v in guidance.items():
                     if v:
-                        c.execute(f"UPDATE studio_annotations SET {k}=? WHERE session_id=? AND artifact=? AND {k}<>?",
-                                  (v, sid, aid, v))
-                        changed = changed or c.execute("SELECT changes()").fetchone()[0] > 0
+                        rewritten = c.execute(note.update().where(of(note), note.c[k] != v).values({k: v})).rowcount
+                        changed = changed or rewritten > 0
             if q.question.strip() in questions:
                 continue
             questions.append(q.question.strip())
             if len(questions) > 24:
                 raise ValueError("One query supports up to 24 question formulations")
-            c.execute("""INSERT INTO studio_items(session_id,artifact,questions) VALUES(?,?,?)
-                         ON CONFLICT(session_id,artifact) DO UPDATE SET questions=excluded.questions,
-                         analysis=NULL, metadata=NULL, inference=NULL""", (sid, aid, json.dumps(questions)))
+            # A query asked in a new way is analysed again. It keeps its place among the session's queries.
+            c.upsert(item, {"session_id": sid, "artifact": aid, "questions": json.dumps(questions),
+                            "analysis": None, "metadata": None, "inference": None})
             changed = True
-        authored, held_out = set(), set()
-        for r in c.execute("""SELECT i.questions,h.cases FROM studio_items i LEFT JOIN studio_holdouts h
-                           ON h.session_id=i.session_id AND h.artifact=i.artifact WHERE i.session_id=?""", (sid,)):
-            authored.update(normalized(v) for v in json.loads(r[0]))
-            held_out.update(normalized(case["question"]) for case in json.loads(r[1] or "[]"))
-        if authored & held_out:
+        authored, held = set(), set()
+        for asked, cases in c.all(sa.select(item.c.questions, held_out.c.cases).select_from(item.outerjoin(
+                held_out, (held_out.c.session_id == item.c.session_id) & (held_out.c.artifact == item.c.artifact)))
+                .where(item.c.session_id == sid)):
+            authored.update(normalized(v) for v in json.loads(asked))
+            held.update(normalized(case["question"]) for case in json.loads(cases or "[]"))
+        if authored & held:
             raise ValueError("Holdout questions must be separate from the imported authoring questions")
-        if c.execute("SELECT COUNT(*) FROM studio_items WHERE session_id=?", (sid,)).fetchone()[0] > 64:
+        if c.scalar(sa.select(sa.func.count()).select_from(item).where(item.c.session_id == sid)) > 64:
             raise ValueError("A session supports up to 64 distinct artifacts")
     return changed
 
@@ -117,8 +124,9 @@ def start(body: db.Start, actor):
         del payload["cs_id"], payload["staging"]
     sig = fingerprint(payload)
     with catalog_transaction(), catalog_conn() as c:
-        row = c.execute("SELECT id,request_hash FROM studio_sessions WHERE owner=? AND request_key=?",
-                        (actor["name"], body.request_key)).fetchone()
+        held = T.studio_sessions
+        row = c.one(sa.select(held.c.id, held.c.request_hash).where(held.c.owner == actor["name"],
+                                                                    held.c.request_key == body.request_key))
         if row:
             if row["request_hash"] != sig:
                 raise Stale("This import key is already associated with different input")
@@ -132,10 +140,10 @@ def start(body: db.Start, actor):
         context = body.model_dump(include={"scope", "documentation", "tags", "infer", "domain_label"})
         if body.cs_id or body.staging == "selective":
             context["staging"] = "selective"
-        c.execute("""INSERT INTO studio_sessions(id,domain,title,owner,request_key,request_hash,context,state,
-                     revision,base_version,created_at,updated_at,cs_id) VALUES(?,?,?,?,?,?,?,'draft',0,?,?,?,?)""",
-                  (sid, body.domain, body.title, actor["name"], body.request_key, sig, json.dumps(context),
-                   store.published_version(), stamp, stamp, body.cs_id))
+        c.execute(held.insert().values(
+            id=sid, domain=body.domain, title=body.title, owner=actor["name"], request_key=body.request_key,
+            request_hash=sig, context=json.dumps(context), state="draft", revision=0,
+            base_version=store.published_version(), created_at=stamp, updated_at=stamp, cs_id=body.cs_id))
         register(sid, body.queries)
         db.update(sid, "imported", actor["name"], {"questions": len(body.queries)})
         return summary(db.session(sid))
@@ -155,7 +163,10 @@ def append(sid, body, actor):
 
 def summary(s):
     with catalog_conn() as c:
-        n, done = c.execute("SELECT count(*),count(analysis) FROM studio_items WHERE session_id=?", (s["id"],)).fetchone()
+        item = T.studio_items
+        n, done = c.one(sa.select(sa.func.count(), sa.func.sum(sa.case((item.c.analysis.is_not(None), 1), else_=0)))
+                        .where(item.c.session_id == s["id"]))
+        done = done or 0
     decisions = required_decisions(s)
     return {k: s[k] for k in ("id", "title", "domain", "state", "revision", "owner", "base_version", "cs_id",
                               "created_at", "updated_at", "error")} | {
@@ -182,8 +193,9 @@ def _counted(model, domain):
 def overview(domain=None, cs_id=None):
     """Sessions plus published counts. With `cs_id`, `pending` counts objects the change set adds before merge."""
     with catalog_conn() as c:
-        rows = c.execute("SELECT * FROM studio_sessions WHERE (? IS NULL OR domain=?) ORDER BY updated_at DESC,rowid DESC",
-                         (domain, domain)).fetchall()
+        held = T.studio_sessions
+        asked = sa.select(*T.columns(held)).order_by(held.c.updated_at.desc(), held.c.rowid.desc())
+        rows = c.all(asked.where(held.c.domain == domain) if domain is not None else asked)
     model = store.published_model()
     published = _counted(model, domain)
     out = {"sessions": [summary(db.record(r)) for r in rows], "connection": config.CONNECTION,
@@ -234,7 +246,8 @@ def reserve(sid, revision, task, actor):
                     changes["decisions"] = []
             with catalog_conn() as c:
                 if s["base_version"] != version or s["state"] == "repair_required":
-                    c.execute("UPDATE studio_items SET analysis=NULL, inference=NULL, metadata=NULL WHERE session_id=?", (sid,))
+                    c.execute(T.studio_items.update().where(T.studio_items.c.session_id == sid)
+                              .values(analysis=None, inference=None, metadata=None))
             state = "analyzing"
         else:
             changes = {}
@@ -320,7 +333,7 @@ def stage(s, model, findings, actor, baseline):
             store.update_change_set(old, status="superseded")
     cs = store.create_change_set(s["title"], actor, "Knowledge Studio session " + s["id"])["id"]
     with catalog_conn() as c:
-        c.execute("INSERT INTO studio_changesets VALUES(?,?)", (cs, s["id"]))
+        c.execute(T.studio_changesets.insert().values(cs_id=cs, session_id=s["id"]))
     evidence = {f["ref"]: f["queries"] for f in findings}
     with db.managed(cs):
         for kind, eid, doc in changes:
@@ -398,8 +411,9 @@ def analyze(sid, token, actor, role=None):
             aid, analysis, selected, inference = future.result()
             with catalog_transaction(), catalog_conn() as c:
                 check_token(sid, token)
-                c.execute("UPDATE studio_items SET analysis=?,metadata=?,inference=? WHERE session_id=? AND artifact=?",
-                          (json.dumps(analysis), json.dumps(selected), json.dumps(inference), sid, aid))
+                c.execute(T.studio_items.update().where(T.studio_items.c.session_id == sid, T.studio_items.c.artifact == aid)
+                          .values(analysis=json.dumps(analysis), metadata=json.dumps(selected),
+                                  inference=json.dumps(inference)))
                 db.update(sid, "query_analyzed", actor, {"artifact": aid, "bound": not analysis["errors"]})
     consolidate(sid, token, actor)
 
@@ -688,7 +702,8 @@ def approve(sid, revision, actor):
             raise ValueError("Validation and business review must be complete")
         with db.managed(s["cs_id"]):
             with catalog_conn() as c:
-                owned = {r[0] for r in c.execute("SELECT proposal_id FROM studio_selected_proposals WHERE session_id=?", (sid,))}
+                chosen = T.studio_selected_proposals
+                owned = set(c.column(sa.select(chosen.c.proposal_id).where(chosen.c.session_id == sid)))
             for p in store.list_proposals(s["cs_id"]):
                 if shared and (p["status"] != "pending" or p["id"] not in owned):
                     continue
@@ -767,7 +782,7 @@ def publish(sid, revision, actor):
                 q = model.get("verified_query", r["query"])
                 if "verified_query:" + q["name"] not in docs:
                     raise ValueError("Published query is missing from retrieval projection")
-                c.execute("INSERT OR REPLACE INTO studio_releases VALUES(?,?,?,?,?)",
-                          (version, q["name"], signature(model, q), r["schema_hash"], key))
+                c.upsert(T.studio_releases, {"version": version, "query_id": q["name"], "signature": signature(model, q),
+                                             "schema_hash": r["schema_hash"], "session_id": key})
             db.update(key, "published", actor["name"], {"version": version, "changeset": cs}, state="published")
     return details(sid)

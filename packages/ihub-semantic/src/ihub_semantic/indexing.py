@@ -26,8 +26,10 @@ import time
 
 from ihub_core import ProviderError
 from ihub_retrieval import Document, collection_name, index_documents, prune
+import sqlalchemy as sa
 from . import accounting, ai, db, retrieval, store
 from .sources import SourceNotReady
+from .storage import tables as T
 
 logger = logging.getLogger(__name__)
 
@@ -69,9 +71,11 @@ def sources(tables: list[dict]) -> list[tuple[str, str, Callable[[], list[Docume
     their snapshot revision (`retrieval.tables_key`), not read."""
     version = store.published_version()
     with db.catalog_conn() as c:
-        open_ids = [r[0] for r in c.execute("SELECT id FROM change_sets WHERE status = 'open' ORDER BY created_at")]
-        rows = c.execute("SELECT p.change_set_id, p.id, p.status, p.changes FROM proposals p JOIN change_sets s "
-                         "ON s.id = p.change_set_id WHERE s.status = 'open' ORDER BY p.change_set_id, p.seq").fetchall()
+        drafts, p = T.change_sets, T.proposals
+        open_ids = c.column(sa.select(drafts.c.id).where(drafts.c.status == "open").order_by(drafts.c.created_at))
+        rows = c.all(sa.select(p.c.change_set_id, p.c.id, p.c.status, p.c.changes)
+                     .join(drafts, drafts.c.id == p.c.change_set_id).where(drafts.c.status == "open")
+                     .order_by(p.c.change_set_id, p.c.seq))
     proposals: dict[str, list] = {cs: [] for cs in open_ids}
     for cs, pid, status, changes in rows:
         proposals[cs].append([pid, status, changes])

@@ -2,8 +2,11 @@
 from dataclasses import dataclass
 import json
 
+import sqlalchemy as sa
+
 from .. import refs, store
 from ..db import catalog_conn
+from ..storage import tables as T
 from ..diff import apply, diff
 from ..model import Model
 from ..deps import dependencies
@@ -28,7 +31,7 @@ def propose(session_id, cs, kind, eid, actor, **changes):
                                   evidence=[{"session": session_id}], **changes)
     if proposal:
         with catalog_conn() as c:
-            c.execute("INSERT INTO studio_selected_proposals VALUES(?,?)", (proposal["id"], session_id))
+            c.execute(T.studio_selected_proposals.insert().values(proposal_id=proposal["id"], session_id=session_id))
 
 
 @dataclass
@@ -41,14 +44,16 @@ class Selection:
     @classmethod
     def load(cls, sid):
         with catalog_conn() as c:
-            row = c.execute("SELECT draft_revision,roots,candidates,staged FROM studio_selections WHERE session_id=?",
-                            (sid,)).fetchone()
+            kept = T.studio_selections
+            row = c.one(sa.select(kept.c.draft_revision, kept.c.roots, kept.c.candidates, kept.c.staged)
+                        .where(kept.c.session_id == sid))
         return cls(row[0], *(json.loads(v) for v in row[1:])) if row else cls("", [], {}, {})
 
     def save(self, sid):
         with catalog_conn() as c:
-            c.execute("INSERT OR REPLACE INTO studio_selections VALUES (?,?,?,?,?)",
-                      (sid, self.revision, json.dumps(self.roots), json.dumps(self.candidates), json.dumps(self.staged)))
+            c.upsert(T.studio_selections, {"session_id": sid, "draft_revision": self.revision,
+                                           "roots": json.dumps(self.roots), "candidates": json.dumps(self.candidates),
+                                           "staged": json.dumps(self.staged)})
 
     def check(self, model, expected=None):
         if self.revision != refs.digest(model.elements) or (expected is not None and self.revision != expected):

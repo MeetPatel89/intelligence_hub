@@ -227,15 +227,8 @@ def library(q: str = "", domain: str | None = None, kind: str | None = None, mod
 
 @router.get("/inbox")
 def inbox(domain: str | None = None, offset: int = Query(0, ge=0), limit: int = Query(40, ge=1, le=100)):
-    from ihub_semantic.db import catalog_conn
-    with catalog_conn() as c:
-        scope = """FROM studio_sessions s, json_each(s.decisions) d
-                   WHERE s.state NOT IN ('cancelled','published') AND (? IS NULL OR s.domain=?)
-                   AND json_extract(d.value,'$.status') != 'resolved'"""
-        count = c.execute("SELECT count(*) " + scope, (domain, domain)).fetchone()[0]
-        rows = c.execute("SELECT s.id,s.title,d.value " + scope +
-                         " ORDER BY s.updated_at DESC, s.id, d.key LIMIT ? OFFSET ?", (domain, domain, limit, offset))
-        return {"total": count, "rows": [{"session": r["id"], "session_title": r["title"], **json.loads(r["value"])} for r in rows]}
+    total, rows = db.open_decisions(domain, limit, offset)
+    return {"total": total, "rows": rows}
 
 
 @router.get("/sessions/{sid}/events/stream")

@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 
+import sqlalchemy as sa
+
 from .db import catalog_conn
+from .storage.tables import element_history as history
 from .deps import dependents
 from .model import Model
 
@@ -42,23 +45,26 @@ def plan(model: Model, kind: str, eid: str) -> dict:
 
 
 DELETED_LISTED = 200
-_NEWEST = "h.revision = (SELECT MAX(revision) FROM element_history x WHERE x.kind = h.kind AND x.id = h.id)"
 
 
 def _deletions(kind: str | None = None, eid: str | None = None) -> list[dict]:
     """The history rows that are a deletion and the newest row of their object: for every object, newest
     deletion first, or for one. Read through the index of deletions, so no body is loaded."""
-    one, args = (" AND h.kind = ? AND h.id = ?", [kind, eid]) if kind else ("", [])
+    other = history.alias("x")
+    newest = history.c.revision == (sa.select(sa.func.max(other.c.revision))
+                                    .where(other.c.kind == history.c.kind, other.c.id == history.c.id).scalar_subquery())
+    where = [history.c.body.is_(None), newest, *([history.c.kind == kind, history.c.id == eid] if kind else [])]
     with catalog_conn() as c:
-        return [dict(r) for r in c.execute(
-            "SELECT h.kind, h.id, h.version, h.change_set_id, h.changed_at, h.changed_by FROM element_history h "
-            f"WHERE h.body IS NULL{one} AND {_NEWEST} ORDER BY h.changed_at DESC", args)]
+        return [dict(r) for r in c.all(
+            sa.select(history.c.kind, history.c.id, history.c.version, history.c.change_set_id, history.c.changed_at,
+                      history.c.changed_by).where(*where).order_by(history.c.changed_at.desc()))]
 
 
 def _body_before(kind: str, eid: str, version: int) -> dict | None:
     with catalog_conn() as c:
-        row = c.execute("SELECT body FROM element_history WHERE kind = ? AND id = ? AND version < ? AND body IS NOT NULL "
-                        "ORDER BY version DESC LIMIT 1", (kind, eid, version)).fetchone()
+        row = c.one(sa.select(history.c.body).where(history.c.kind == kind, history.c.id == eid,
+                                                    history.c.version < version, history.c.body.is_not(None))
+                    .order_by(history.c.version.desc()).limit(1))
     return json.loads(row["body"]) if row else None
 
 

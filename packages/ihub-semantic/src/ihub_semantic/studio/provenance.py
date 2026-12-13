@@ -4,8 +4,11 @@ An approval covers what a verified query computes, not how it is introduced. The
 description and AI context, and the AI context of the datasets and fields it reads, are left out of the
 signature, so improving guidance for people and agents keeps the approval. Its SQL, wordings, scope,
 parameters and every dependency's definition stay inside."""
+import sqlalchemy as sa
+
 from .. import refs
 from ..db import catalog_conn
+from ..storage.tables import studio_releases as releases
 from .analysis import fingerprint
 
 # Values a verified query's guidance takes in the signature; they match the model defaults.
@@ -63,16 +66,19 @@ def receipt(model, query, version=None):
     bound = model.version if version is None else version
     if bound is None:
         return None
-    sql = """SELECT * FROM studio_releases WHERE query_id=? AND signature=? AND version<=?
-             ORDER BY version DESC LIMIT 1"""
     current = signature(model, query)
     with catalog_conn() as c:
-        row = c.execute(sql, (query["name"], current, bound)).fetchone()
+        def newest(signed):
+            return c.one(sa.select(releases).where(releases.c.query_id == query["name"], releases.c.signature == signed,
+                                                   releases.c.version <= bound)
+                         .order_by(releases.c.version.desc()).limit(1))
+
+        row = newest(current)
         if row:
             return row
-        row = c.execute(sql, (query["name"], signature(model, query, legacy=True), bound)).fetchone()
+        row = newest(signature(model, query, legacy=True))
         if row:
-            c.execute("UPDATE studio_releases SET signature=? WHERE version=? AND query_id=? AND signature=?",
-                      (current, row["version"], row["query_id"], row["signature"]))
-            row = c.execute(sql, (query["name"], current, bound)).fetchone()
+            c.execute(releases.update().where(releases.c.version == row["version"], releases.c.query_id == row["query_id"],
+                                              releases.c.signature == row["signature"]).values(signature=current))
+            row = newest(current)
         return row

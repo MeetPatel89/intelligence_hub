@@ -267,21 +267,23 @@ def publish(elements: list[tuple[str, dict]], user: str = "system") -> int:
     from . import store
     from .db import catalog_conn, changed
     from .models import normalize
+    from .storage import tables as T
 
     version = store.published_version() + 1
     ts = store.now()
     cs_id = store.new_id("cs")
+    bodies = [(kind, body["name"], json.dumps(normalize(kind, body))) for kind, body in elements]
     with catalog_conn() as c:
-        for kind, body in elements:
-            text = json.dumps(normalize(kind, body))
-            c.execute("INSERT OR REPLACE INTO elements VALUES (?,?,?,?,?,?,?)",
-                      (kind, body["name"], text, 1, version, ts, user))
-            c.execute("INSERT INTO element_history VALUES (?,?,?,?,?,?,?,?)",
-                      (kind, body["name"], 1, version, text, cs_id, ts, user))
-        c.execute("INSERT INTO change_sets (id, title, description, status, created_by, created_at, base_version, "
-                  "published_version, reviews) VALUES (?,?,?,?,?,?,?,?,?)",
-                  (cs_id, "Scale catalog", "Generated for the scale checks", "published", user, ts, version - 1,
-                   version, "[]"))
-        c.execute("INSERT INTO versions VALUES (?,?,?,?,?)", (version, cs_id, "Scale catalog", ts, user))
+        # Whole batches, not a statement for each element: a reference catalog is tens of thousands of rows.
+        c.upsert(T.elements, [{"kind": kind, "id": name, "body": text, "revision": 1, "version": version,
+                               "updated_at": ts, "updated_by": user} for kind, name, text in bodies])
+        c.insert(T.element_history, [{"kind": kind, "id": name, "revision": 1, "version": version, "body": text,
+                                      "change_set_id": cs_id, "changed_at": ts, "changed_by": user}
+                                     for kind, name, text in bodies])
+        c.execute(T.change_sets.insert().values(
+            id=cs_id, title="Scale catalog", description="Generated for the scale checks", status="published",
+            created_by=user, created_at=ts, base_version=version - 1, published_version=version, reviews="[]"))
+        c.execute(T.versions.insert().values(version=version, change_set_id=cs_id, title="Scale catalog",
+                                             published_at=ts, published_by=user))
     changed(published=version)
     return version
