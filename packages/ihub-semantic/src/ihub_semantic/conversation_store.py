@@ -5,8 +5,9 @@ question and what came of it: the reply of the modeling assistant, or the plan a
 reserved when its run starts, so turns keep the order they were asked in, and completed when the run ends.
 Asking a turn again (a retry, a refinement) keeps its place and its stored answer until the new one is in.
 
-`ConversationStore` is the contract another database implements: `begin` is atomic and `finish` only writes
-for the newest attempt. The SQLite store here keeps its own file beside the catalog and the runs.
+`ConversationStore` is the contract: `begin` is atomic and `finish` only writes for the newest attempt.
+`SqlConversationStore` keeps conversations where the deployment keeps its state (`storage`): its own SQLite
+file beside the catalog and the runs, or tables of the configured PostgreSQL or Azure SQL database.
 
 Every read is bounded whatever the conversation's length, and a conversation keeps its latest `TURNS_KEPT`
 turns. Writes never wait long for a lock: the caller treats a failed write as a turn that was not stored.
@@ -17,30 +18,20 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
-import sqlite3
 from typing import Protocol
 
-from . import ai, config
+import sqlalchemy as sa
+
+from . import ai, config, storage
+from .storage.tables import CONVERSATIONS, conversation_turns as turns, conversations
 
 VERSION = 1
 # The most text one turn keeps of its question and of its answer, in characters, and the turns one conversation keeps.
 TEXT_LIMIT = 32_000
 TURNS_KEPT = 200
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS conversations (
- pk INTEGER PRIMARY KEY, author TEXT NOT NULL, agent TEXT NOT NULL, id TEXT NOT NULL,
- started_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(author, agent, id)
-);
-CREATE INDEX IF NOT EXISTS conversations_updated ON conversations(updated_at);
-CREATE TABLE IF NOT EXISTS conversation_turns (
- conversation INTEGER NOT NULL, seq INTEGER NOT NULL, key TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 1,
- run_id TEXT, status TEXT NOT NULL, domain TEXT, asked_at TEXT NOT NULL, question TEXT NOT NULL,
- answer TEXT, plan TEXT, outcome TEXT, row_count INTEGER, continued INTEGER NOT NULL DEFAULT 0,
- PRIMARY KEY(conversation, seq), UNIQUE(conversation, key)
-);
-"""
 PENDING = "pending"  # reserved, and no attempt has finished yet
-COLUMNS = "seq, key, status, question, answer, plan, outcome, row_count, domain, continued"
+COLUMNS = [turns.c[name] for name in ("seq", "key", "status", "question", "answer", "plan", "outcome", "row_count",
+                                      "domain", "continued")]
 
 
 @dataclass(frozen=True)
@@ -98,55 +89,54 @@ def timestamp(moment: datetime | None = None) -> str:
     return (moment or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-class SqliteConversationStore:
-    """Conversations in one SQLite file: the deployment's `conversations.db` unless a path is given."""
+class SqlConversationStore:
+    """Conversations in the deployment's store, or in the SQLite file at `path` when one is given."""
 
     def __init__(self, path=None):
         self.path = path
 
+    def _db(self) -> storage.Database:
+        if self.path is not None:
+            return storage.sqlite_database(self.path, "conversations")
+        return storage.database("conversations", config.CONVERSATIONS_DB)
+
+    def _unmade(self) -> bool:
+        """Whether nothing has been kept yet, so a read need not make the SQLite file."""
+        db = self._db()
+        return db.path is not None and not db.path.exists()
+
     @contextmanager
     def _conn(self, *, write: bool = False):
-        path = self.path or config.CONVERSATIONS_DB
-        path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(path, timeout=1)
-        conn.row_factory = sqlite3.Row
-        try:
-            if conn.execute("PRAGMA user_version").fetchone()[0] < VERSION:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.executescript(SCHEMA + f"PRAGMA user_version={VERSION};")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            if write:
-                # Take the write lock before reading, so the place a turn is given is still free when it is written.
-                conn.execute("BEGIN IMMEDIATE")
+        db = self._db()
+        db.ready(CONVERSATIONS, "conversations", VERSION)
+        # A writer takes the store's lock before reading, so the place a turn is given is still free when it
+        # is written.
+        with db.connect(write=write) as conn:
             yield conn
-            conn.commit()
-        finally:
-            conn.close()
 
     @staticmethod
     def _pk(c, author: str, agent: str, conversation: str) -> int | None:
-        row = c.execute("SELECT pk FROM conversations WHERE author=? AND agent=? AND id=?",
-                        (author, agent, conversation)).fetchone()
-        return row["pk"] if row else None
+        return c.scalar(sa.select(conversations.c.pk).where(
+            conversations.c.author == author, conversations.c.agent == agent, conversations.c.id == conversation))
 
     def begin(self, author, agent, conversation, key, *, question, domain=None, run_id=None) -> Reserved:
         now = timestamp()
         with self._conn(write=True) as c:
             pk = self._pk(c, author, agent, conversation)
             if pk is None:
-                pk = c.execute("INSERT INTO conversations (author, agent, id, started_at, updated_at) VALUES (?,?,?,?,?)",
-                               (author, agent, conversation, now, now)).lastrowid
+                pk = c.execute(conversations.insert().values(
+                    author=author, agent=agent, id=conversation, started_at=now, updated_at=now)).inserted_primary_key[0]
             else:
-                c.execute("UPDATE conversations SET updated_at=? WHERE pk=?", (now, pk))
-            turn = c.execute("SELECT seq, attempt FROM conversation_turns WHERE conversation=? AND key=?", (pk, key)).fetchone()
+                c.execute(conversations.update().where(conversations.c.pk == pk).values(updated_at=now))
+            turn = c.one(sa.select(turns.c.seq, turns.c.attempt).where(turns.c.conversation == pk, turns.c.key == key))
             if turn:
-                c.execute("UPDATE conversation_turns SET attempt=attempt+1, run_id=? WHERE conversation=? AND seq=?",
-                          (run_id, pk, turn["seq"]))
+                c.execute(turns.update().where(turns.c.conversation == pk, turns.c.seq == turn["seq"])
+                          .values(attempt=turns.c.attempt + 1, run_id=run_id))
                 return Reserved(turn["seq"], turn["attempt"] + 1)
-            seq = c.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM conversation_turns WHERE conversation=?", (pk,)).fetchone()[0]
-            c.execute("INSERT INTO conversation_turns (conversation, seq, key, attempt, run_id, status, domain, asked_at, question) "
-                      "VALUES (?,?,?,1,?,?,?,?,?)", (pk, seq, key, run_id, PENDING, domain, now, question[:TEXT_LIMIT]))
-            c.execute("DELETE FROM conversation_turns WHERE conversation=? AND seq<=?", (pk, seq - TURNS_KEPT))
+            seq = (c.scalar(sa.select(sa.func.max(turns.c.seq)).where(turns.c.conversation == pk)) or 0) + 1
+            c.execute(turns.insert().values(conversation=pk, seq=seq, key=key, attempt=1, run_id=run_id, status=PENDING,
+                                            domain=domain, asked_at=now, question=question[:TEXT_LIMIT]))
+            c.execute(turns.delete().where(turns.c.conversation == pk, turns.c.seq <= seq - TURNS_KEPT))
             return Reserved(seq, 1)
 
     def finish(self, author, agent, conversation, key, attempt, *, status, answer=None, plan=None, outcome=None,
@@ -154,17 +144,18 @@ class SqliteConversationStore:
         encoded = json.dumps(plan, ensure_ascii=False, separators=(",", ":")) if plan is not None else None
         if encoded is not None and len(encoded) > TEXT_LIMIT:
             encoded = None  # A plan is kept whole or not at all: part of one would not parse.
+        values = {"status": status, "answer": answer[:TEXT_LIMIT] if isinstance(answer, str) else None, "plan": encoded,
+                  "outcome": outcome, "row_count": row_count}
+        if continued is not None:
+            values["continued"] = int(continued)
         with self._conn(write=True) as c:
             pk = self._pk(c, author, agent, conversation)
             if pk is None:
                 return False
-            kept = c.execute(
-                "UPDATE conversation_turns SET status=?, answer=?, plan=?, outcome=?, row_count=?, "
-                "continued=COALESCE(?, continued) WHERE conversation=? AND key=? AND attempt=?",
-                (status, answer[:TEXT_LIMIT] if isinstance(answer, str) else None, encoded, outcome, row_count,
-                 None if continued is None else int(continued), pk, key, attempt)).rowcount == 1
+            kept = c.execute(turns.update().where(turns.c.conversation == pk, turns.c.key == key,
+                                                  turns.c.attempt == attempt).values(**values)).rowcount == 1
             if kept:
-                c.execute("UPDATE conversations SET updated_at=? WHERE pk=?", (timestamp(), pk))
+                c.execute(conversations.update().where(conversations.c.pk == pk).values(updated_at=timestamp()))
             return kept
 
     @staticmethod
@@ -174,12 +165,11 @@ class SqliteConversationStore:
                     bool(r["continued"]))
 
     def get(self, author, agent, conversation, key) -> Turn | None:
-        if not (self.path or config.CONVERSATIONS_DB).exists():
+        if self._unmade():
             return None
         with self._conn() as c:
             pk = self._pk(c, author, agent, conversation)
-            row = pk is not None and c.execute(
-                f"SELECT {COLUMNS} FROM conversation_turns WHERE conversation=? AND key=?", (pk, key)).fetchone()
+            row = pk is not None and c.one(sa.select(*COLUMNS).where(turns.c.conversation == pk, turns.c.key == key))
         return self._turn(row) if row else None
 
     def earlier(self, author, agent, conversation, key=None, *, limit, domain=None) -> tuple[list[Turn], int]:
@@ -187,38 +177,35 @@ class SqliteConversationStore:
             pk = self._pk(c, author, agent, conversation)
             if pk is None:
                 return [], 0
-            where, args = "conversation=?", [pk]
+            where = [turns.c.conversation == pk]
             if key is not None:
-                at = c.execute("SELECT seq FROM conversation_turns WHERE conversation=? AND key=?", (pk, key)).fetchone()
-                if at:
-                    where += " AND seq<?"
-                    args.append(at["seq"])
+                at = c.scalar(sa.select(turns.c.seq).where(turns.c.conversation == pk, turns.c.key == key))
+                if at is not None:
+                    where.append(turns.c.seq < at)
             if domain is not None:
-                where += " AND domain=?"
-                args.append(domain)
-            total = c.execute(f"SELECT count(*) FROM conversation_turns WHERE {where}", args).fetchone()[0]
-            rows = c.execute(f"SELECT {COLUMNS} FROM conversation_turns WHERE {where} ORDER BY seq DESC LIMIT ?",
-                             (*args, max(0, limit))).fetchall()
+                where.append(turns.c.domain == domain)
+            total = c.scalar(sa.select(sa.func.count()).select_from(turns).where(*where))
+            rows = c.all(sa.select(*COLUMNS).where(*where).order_by(turns.c.seq.desc()).limit(max(0, limit)))
         return [self._turn(r) for r in reversed(rows)], total
 
     def prune(self, days: int) -> int:
         cutoff = timestamp(datetime.now(timezone.utc) - timedelta(days=days))
+        idle = sa.select(conversations.c.pk).where(conversations.c.updated_at < cutoff)
         with self._conn(write=True) as c:
-            c.execute("DELETE FROM conversation_turns WHERE conversation IN (SELECT pk FROM conversations WHERE updated_at<?)",
-                      (cutoff,))
-            return c.execute("DELETE FROM conversations WHERE updated_at<?", (cutoff,)).rowcount
+            c.execute(turns.delete().where(turns.c.conversation.in_(idle)))
+            return c.execute(conversations.delete().where(conversations.c.updated_at < cutoff)).rowcount
 
     def clear(self) -> None:
-        if not (self.path or config.CONVERSATIONS_DB).exists():
+        if self._unmade():
             return
         with self._conn(write=True) as c:
-            c.execute("DELETE FROM conversation_turns")
-            c.execute("DELETE FROM conversations")
+            c.execute(turns.delete())
+            c.execute(conversations.delete())
 
 
-_default = SqliteConversationStore()
+_default = SqlConversationStore()
 
 
 def current() -> ConversationStore:
-    """The store conversations are kept in: the one the deployment chose, or this deployment's SQLite file."""
+    """The store conversations are kept in: the one the wiring injected, or the deployment's own store."""
     return ai.current().conversations or _default

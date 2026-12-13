@@ -359,8 +359,11 @@ reserves a turn atomically in the order asked, `finish` keeps its outcome only
 for the newest attempt, `earlier` reads a bounded number of turns, `get` reads
 one, and `prune` and `clear` remove them. A turn's `continued` says its plan
 depended on the turns before it; `conversation.stored_turn` reads a person's
-turn for code that must know, such as saving a test. The default is a SQLite file, `conversations.db`.
-Supply another implementation as `Services.conversations`.
+turn for code that must know, such as saving a test. The default,
+`SqlConversationStore`, keeps them where the deployment keeps its state (see
+[Where state is kept](#where-state-is-kept)): the file `conversations.db` on
+SQLite. Every write takes the store's one-writer lock and waits at most a
+second for it. Supply another implementation as `Services.conversations`.
 
 ## Typed contract
 

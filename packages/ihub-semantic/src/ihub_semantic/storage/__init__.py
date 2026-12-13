@@ -79,3 +79,16 @@ def database(store: str, path: Path | None = None) -> Database:
                 _server = server_engine(chosen)
             _databases[key] = Database(_server, schema=chosen.schema, name=store, lock_timeout_s=LOCK_TIMEOUT_S[store])
         return _databases[key]
+
+
+def drop_schema() -> None:
+    """Drop the schema the deployment's store is in, with everything it holds. For a test database only:
+    nothing in the app calls this."""
+    chosen = settings()
+    if chosen.kind == "sqlite":
+        raise ValueError("A SQLite store is files: delete them.")
+    engine = server_engine(chosen)
+    try:
+        Database(engine, schema=chosen.schema).drop_schema()
+    finally:
+        engine.dispose()

@@ -11,6 +11,30 @@ for key in ("IHUB_CHAT_MODEL", "IHUB_EMBEDDING_MODEL", "LLM_MODEL", "EMBEDDING_M
             *(f"{agent}_HISTORY_{key}" for agent in ("ASSISTANT", "ANSWERING") for key in ("TURNS", "TURN_TOKENS", "TOKENS"))):
     os.environ[key] = ""
 
+# Where the suite keeps the app's own state: SQLite files in the temporary directory, or with
+# CATALOG_TEST_STORE=postgresql|azure-sql a schema of its own in the database CATALOG_TEST_STORE_POSTGRES_DSN or
+# CATALOG_TEST_STORE_MSSQL_DSN names, dropped when the run ends. Use a database kept for tests.
+STORE = os.environ.get("CATALOG_TEST_STORE") or "sqlite"
+for key in ("CATALOG_STORE_DSN", "CATALOG_STORE_SCHEMA", "CATALOG_STORE_AZURE_AUTH", "CATALOG_STORE_AZURE_SERVER",
+            "CATALOG_STORE_AZURE_DATABASE"):
+    os.environ[key] = ""
+os.environ["CATALOG_STORE"] = STORE
+if STORE != "sqlite":
+    import atexit
+    import secrets
+
+    source = {"postgresql": "CATALOG_TEST_STORE_POSTGRES_DSN", "azure-sql": "CATALOG_TEST_STORE_MSSQL_DSN"}[STORE]
+    if not os.environ.get(source):
+        raise SystemExit(f"CATALOG_TEST_STORE={STORE} needs {source}, the test database to make a schema in.")
+    os.environ["CATALOG_STORE_DSN"] = os.environ[source]
+    os.environ["CATALOG_STORE_SCHEMA"] = "ihub_t_" + secrets.token_hex(5)
+
+    def drop_schema():
+        from ihub_semantic import storage
+        storage.drop_schema()
+
+    atexit.register(drop_schema)
+
 import pytest  # noqa: E402
 
 from ihub_semantic import seed  # noqa: E402

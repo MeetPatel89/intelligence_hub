@@ -12,7 +12,7 @@ from ihub_core.testing import FakeChatModel
 from ihub_semantic import ai, assistant, config, conversation, progress, run_store, seed, store
 from ihub_semantic.budgets import HistoryBudget
 from ihub_semantic.conversation import Unit
-from ihub_semantic.conversation_store import SqliteConversationStore, Turn, current
+from ihub_semantic.conversation_store import SqlConversationStore, Turn, current
 from ihub_semantic.planner import CONTINUES, READ_ALONE, plan_question
 
 DEV = {"name": "j.doe", "role": "developer"}
@@ -118,16 +118,17 @@ def test_reads_are_bounded_and_a_conversation_keeps_its_latest_turns(monkeypatch
     asked(kept, "other", "variants", domain="clinvar")
     assert "other" not in [t.key for t in kept.earlier("j.doe", "answering", "c1", limit=50, domain=DOMAIN)[0]]
     with kept._conn() as c:
-        plan = " ".join(row[3] for row in c.execute(
-            "EXPLAIN QUERY PLAN SELECT seq FROM conversation_turns WHERE conversation=? AND seq<? ORDER BY seq DESC LIMIT ?", (1, 9, 4)))
-    assert "SCAN" not in plan
+        if c.database.dialect == "sqlite":  # the other databases read the same primary key, and plan it themselves
+            plan = " ".join(row[3] for row in c.driver(
+                "EXPLAIN QUERY PLAN SELECT seq FROM conversation_turns WHERE conversation=? AND seq<? ORDER BY seq DESC LIMIT ?", (1, 9, 4)))
+            assert "SCAN" not in plan
 
 
 def test_idle_conversations_are_pruned_and_a_reset_clears_them(tmp_path):
-    kept = SqliteConversationStore(tmp_path / "conversations.db")
+    kept = SqlConversationStore(tmp_path / "conversations.db")
     asked(kept, "1", "old")
     with kept._conn(write=True) as c:
-        c.execute("UPDATE conversations SET updated_at='2020-01-01T00:00:00.000Z'")
+        c.driver("UPDATE conversations SET updated_at='2020-01-01T00:00:00.000Z'")
     asked(kept, "1", "new", session="c2")
     assert kept.prune(30) == 1
     assert kept.earlier("j.doe", "answering", "c1", limit=5) == ([], 0) and kept.earlier("j.doe", "answering", "c2", limit=5)[1] == 1

@@ -218,6 +218,23 @@ class Database:
                 connection.execute(DropTable(table, if_exists=True))
             connection.commit()
 
+    def drop_schema(self) -> None:
+        """Drop the schema and everything in it. For a test database."""
+        quote = self.engine.dialect.identifier_preparer.quote
+        with self.engine.connect() as connection:
+            if self.dialect == "postgresql":
+                connection.exec_driver_sql(f"DROP SCHEMA IF EXISTS {quote(self.schema)} CASCADE")
+            elif self.dialect == "mssql":
+                names = connection.execute(sa.text(
+                    "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(:schema)"), {"schema": self.schema}).scalars().all()
+                for name in names:  # their triggers go with them
+                    connection.exec_driver_sql(f"DROP TABLE {quote(self.schema)}.{quote(name)}")
+                connection.execute(sa.text("IF SCHEMA_ID(:name) IS NOT NULL EXEC(:drop)"),
+                                   {"name": self.schema, "drop": f"DROP SCHEMA {quote(self.schema)}"})
+            else:
+                raise ValueError("A SQLite store has no schema to drop")
+            connection.commit()
+
     def create_counters(self, counters: Mapping[str, Sequence[str]], meta: sa.Table) -> None:
         """Triggers that raise a counter row of `meta` by one for every row written to the tables it watches,
         whichever connection or process writes."""

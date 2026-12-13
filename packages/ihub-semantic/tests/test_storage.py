@@ -38,14 +38,7 @@ def db(request, tmp_path):
     try:
         yield database
     finally:
-        with engine.connect() as c:
-            if kind == "postgresql":
-                c.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
-            else:
-                for (name,) in c.execute(sa.text("SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(:s)"), {"s": schema}).all():
-                    c.exec_driver_sql(f"DROP TABLE [{schema}].[{name}]")
-                c.exec_driver_sql(f"IF SCHEMA_ID('{schema}') IS NOT NULL DROP SCHEMA [{schema}]")
-            c.commit()
+        database.drop_schema()
         engine.dispose()
 
 
