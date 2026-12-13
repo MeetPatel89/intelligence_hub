@@ -234,7 +234,7 @@ them.
    datasets and counts the rest.
 3. **Planning.** `planner.plan_question` uses the LLM planner when asked and a
    chat model with JSON output is configured; otherwise the rule-based planner.
-   The rules apply identifiers, value labels and explicit dates (`dates.py`:
+   The rules apply identifiers, the values the question names and explicit dates (`dates.py`:
    "between 1st September 2025 and 31st December 2025", "after 2025-03-01",
    "in March 2024") to the one date field the question names or the dataset has,
    and say in the notes what they could not apply. The LLM planner sees the top
@@ -248,6 +248,15 @@ them.
    rules, and the rules when no catalog text matched, no dataset is named and
    no condition was found. Both raise `planner.Unanswerable`, which `ask`
    returns as an error with `unanswerable: true` and the domain's `examples`.
+
+`values.py` finds the values a question names. `values.lexicon(model)` indexes
+every label, synonym and stored code of every value mapping once for a catalog's
+content, with the fields that use each mapping. `values.bind(question, model,
+base, consumed)` yields the ones `base` or a dataset one relationship away can
+filter on, longest phrase first, each part of the question read once. Labels and
+synonyms match in any case, a code as written and only from two characters, and
+a phrase only as whole words. Both planners read it, so a word means the same
+to each.
 
 `tracing.py` records a run while a `collect()` block is active and does
 nothing otherwise. A record holds timed steps, each with a kind (`step`,

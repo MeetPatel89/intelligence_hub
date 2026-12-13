@@ -1,7 +1,7 @@
 """Turn a business question into a typed semantic query (see semantic_query.py).
 
 The rule-based planner is deliberately simple and deterministic: it resolves dataset names, identifier
-tokens (via the domain's identifier default), and value-mapping labels and synonyms. An optional LLM
+tokens (via the domain's identifier default), and value-mapping labels and synonyms (`values`). An optional LLM
 planner proposes the same typed query; both go through the same compiler validation, and neither
 writes SQL.
 """
@@ -13,10 +13,10 @@ import re
 
 from ihub_core import ChatRequest, InvalidRequestError, Message, ProviderError
 
-from . import accounting, ai, conversation, progress, refs, tracing
+from . import accounting, ai, conversation, progress, refs, tracing, values
 from .budgets import BudgetStop
 from .compiler import PlanError, compile_semantic, metric_home
-from .model import Model, value_groups
+from .model import Model
 from .dates import find_dates
 from .routing import rank_datasets
 from .semantic_query import (Filter, MetricQuery, Related, RowCount, RowsQuery, parse_query, rejection_reason,
@@ -25,45 +25,7 @@ from .semantic_query import (Filter, MetricQuery, Related, RowCount, RowsQuery, 
 COMPARISON = re.compile(r"\b(?:more than|less than|greater than|fewer than|over|under|at least|at most|above|below|"
                         r"exceeding)\s+\$?\d[\d,.]*", re.I)
 DATE_TYPES = ("Date", "DateTime", "DateTimeTz")
-NEGATION = re.compile(r"\b(without|no|not|excluding|except)\b[\w\s]{0,20}$", re.I)
 COUNT = re.compile(r"\b(how many|count|number of)\b", re.I)
-
-
-def _vocabulary_matches(question, model, base, consumed):
-    """Resolve the longest terms first. A label covers every code that carries it; a code covers itself.
-
-    Yields (relationship name or None for the base, field, matched codes, all codes of the label,
-    negated, explanation)."""
-    cands = []
-    scopes = [(None, base)] + [(r["name"], model.dataset(other)) for r, other in model.relationships_of(base["name"])]
-    for scope, ds in scopes:
-        if not ds:
-            continue
-        for f in ds["fields"]:
-            mapping = model.value_mapping(f.get("value_mapping"))
-            if not mapping:
-                continue
-            groups = value_groups(mapping)
-            synonyms: dict[str, set[str]] = {}
-            for v in mapping["values"]:
-                synonyms.setdefault(v["label"], set()).update(v.get("synonyms", []))
-            for label, codes in groups.items():
-                codes = [str(c) for c in codes]
-                for phrase in [label, *sorted(synonyms[label])]:
-                    cands.append((phrase, False, scope, f["name"], codes, codes, label))
-                for code in codes:
-                    if len(code) >= 2:
-                        cands.append((code, True, scope, f["name"], [code], codes, label))
-    cands.sort(key=lambda c: (-len(c[0]), c[2] is not None))
-    for phrase, case_sensitive, scope, field_name, literals, group, label in cands:
-        flags = 0 if case_sensitive else re.I
-        for m in re.finditer(rf"(?<![\w&]){re.escape(phrase)}(?![\w&])", question, flags):
-            if any(m.start() < end and m.end() > start for start, end in consumed):
-                continue
-            consumed.append((m.start(), m.end()))
-            negated = bool(NEGATION.search(question[: m.start()]))
-            how = f'"{m.group(0)}" → {label} ({", ".join(literals)})'
-            yield scope, field_name, literals, group, negated, how
 
 
 def routing_of(ranking: dict, chosen: str | None = None, reason: str | None = None) -> dict:
@@ -160,7 +122,7 @@ def plan_rule_based(question: str, model: Model, domain_id: str | None = None, *
                          f'identifiers and dates. Use the LLM planner for comparisons.')
 
     # 3. vocabulary values and aliases
-    for scope, field_id, literals, _, negated, how in _vocabulary_matches(question, model, base, consumed):
+    for scope, field_id, literals, _, negated, how in values.bind(question, model, base, consumed):
         for literal in literals:
             add_filter(scope, field_id, literal, negated, how)
 
@@ -304,7 +266,7 @@ def _validated(question: str, model: Model, plan):
     if base:
         # The catalog decides which raw codes a named value covers, including
         # case-sensitive raw literals. Keep other LLM-inferred constraints.
-        matches = list(_vocabulary_matches(question, model, base, []))
+        matches = list(values.bind(question, model, base, []))
         scopes = [(None, False, query.filters)] + [(r.relationship, not r.exists, r.where) for r in query.related] + [
             (i.relationship, False, i.where) for i in getattr(query, "include", [])]
         for scope, excluded, filters in scopes:
@@ -312,14 +274,14 @@ def _validated(question: str, model: Model, plan):
                 if f.op not in ("in", "not_in"):
                     continue
                 negated_filter = not excluded if f.op == "not_in" else excluded
-                values = [str(v) for v in f.values]
+                given = [str(v) for v in f.values]
                 replacements = [(literals, group) for owner, field, literals, group, negated, _ in matches
                                 if (owner, field, negated) == (scope, f.field, negated_filter)
-                                and set(values).intersection(group)]
+                                and set(given).intersection(group)]
                 if replacements:
                     covered = {v for _, group in replacements for v in group}
                     codes = [v for literals, _ in replacements for v in literals]
-                    f.values = list(dict.fromkeys(codes + [v for v in values if v not in covered]))
+                    f.values = list(dict.fromkeys(codes + [v for v in given if v not in covered]))
     compile_semantic(query, model)
     return query
 

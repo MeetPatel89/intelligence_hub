@@ -427,6 +427,21 @@ the manifest lists dead rows one by one, up to half of each segment. A
 collection past a few hundred thousand vectors belongs in a vector database
 behind the same `VectorStore` protocol.
 
+## Value words
+
+A question names a stored value by its code, its business label or a synonym. The
+words are found by lookup (`ihub_semantic.values`): every phrase of every value
+mapping is indexed once for a catalog's content, and a question is read by its
+own words, two lookups for each word and each phrase length that starts with
+it. The earlier matcher compiled one regular expression for every label, synonym
+and code of the chosen dataset and its neighbours on each question, and again
+when the model's plan was repaired: 15,000 scans of the question for a field
+mapped to 5,000 codes with two phrases each.
+
+The limits: the index holds every phrase of the catalog in memory and is built
+again when the catalog's content changes (one pass over the mappings and the
+fields), and finding the content's key costs the model digest of a search.
+
 ## Prompts
 
 A prompt section that grows with the catalog is rendered to a budget in whole
@@ -512,3 +527,4 @@ stated at the end of each section above.
 | D-13 | `technical.profile`, `technical.key_check`, `technical.sample_values` | Read whole tables within `CATALOG_QUERY_TIMEOUT_S`, so on a very large table they timed out instead of answering. Now each reads the first `CATALOG_CHECK_MAX_ROWS` rows and reports `truncated` | `test_scale.py` D-13, `test_checks.py` | enforced |
 | D-14 | Knowledge Studio inference | Candidate contracts went into the prompt as whole definitions, so a 400-field dataset among them was sent with every field (82 KB at the reference catalog). `inference.prompt_contracts` now sends a dataset by its key, the fields that are contracts themselves and the fields the query reads, with the others by name or by count, within `CONTRACT_BYTES` (16 KB); every key is kept | `test_scale.py` D-14, `test_studio_modeling.py` | enforced |
 | D-15 | Follow-up questions | New with server-kept conversations: a follow-up could have carried every earlier turn, and each plan of a wide dataset names every column. The store is read for a fixed number of turns, the shown conversation stays within its token budgets and the request's remaining room, and no plan is cut part way | `test_scale.py` D-15, `test_conversations.py` | enforced |
+| D-16 | `planner` value matching | Compiled one regular expression per label, synonym and code of the chosen dataset and its direct relationships for every question, and once more for a repaired plan. Value words are now found by lookup in an index built once per catalog content (`values.Lexicon`), by the words of the question | `test_values.py` | enforced |
