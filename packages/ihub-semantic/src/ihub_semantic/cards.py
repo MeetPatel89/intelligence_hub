@@ -3,7 +3,8 @@
 Retrieval indexes these cards instead of raw JSON, and the planner and assistant read the same text, so
 what an agent finds is what it is shown. A card leads with the label and description, then adds what an
 agent needs to use the object: synonyms and examples from `ai_context`, field labels, value-mapping
-labels with their stored codes, and how relationships connect datasets. Physical SQL is left out.
+labels with their stored codes, and how relationships connect datasets. A value mapping's own card holds
+every label with its codes, synonyms and description, and the fields that use it. Physical SQL is left out.
 """
 
 from __future__ import annotations
@@ -85,14 +86,7 @@ def card(model: Model, kind: str, body: dict) -> str:
             lines.append(body["description"])
         return "\n".join(lines + _ai(body))
     if kind == "value_mapping":
-        lines = [f"Value mapping {body['label']} ({body['name']})"]
-        if body.get("description"):
-            lines.append(body["description"])
-        lines.append("Values: " + _values(model, body["name"], 40))
-        synonyms = sorted({s for v in body["values"] for s in v.get("synonyms", [])})
-        if synonyms:
-            lines.append("Synonyms: " + ", ".join(synonyms))
-        return "\n".join(lines)
+        return mapping_cards(model, body)[0]
     if kind == "domain":
         lines = [f"Domain {body['label']} ({body['name']})"]
         if body.get("description"):
@@ -110,8 +104,11 @@ def card(model: Model, kind: str, body: dict) -> str:
         if body.get("scope"):
             lines.append(f"Scope: {body['scope']}")
         if body.get("parameters"):
-            lines.append("Inputs: " + ", ".join(p["name"] + (f" ({p['field']})" if p.get("field") else "")
-                                                for p in body["parameters"]))
+            lines.append("Inputs: " + ", ".join(
+                p["name"] + (f" ({p['field']})" if p.get("field") else "")
+                + (f": {p['description']}" if p.get("description") else "") for p in body["parameters"]))
+        if body.get("dimensions"):
+            lines.append("Can be grouped by: " + ", ".join(body["dimensions"]))
         if body.get("tags"):
             lines.append("Tags: " + ", ".join(body["tags"]))
         from .deps import dependencies
@@ -133,6 +130,55 @@ def card(model: Model, kind: str, body: dict) -> str:
     if body.get("bindings"):
         lines.append("Implemented by: " + ", ".join(body["bindings"]))
     return "\n".join(lines + _ai(body))
+
+
+# Fields a value mapping's card names as using it, before it counts the rest.
+MAPPING_USED_BY = 10
+
+
+def mapping_cards(model: Model, mapping: dict, used_by: list[tuple[str, str]] | None = None,
+                  limit: int = TABLE_CARD_CHARS) -> list[str]:
+    """A value mapping as readable text: each business label with its stored codes, the synonyms people use for
+    it and what it means, then the fields that use the mapping.
+
+    One card when it fits `limit` characters. A longer mapping is told in parts, as a wide table is
+    (`table_cards`): each within the limit, each naming the mapping, its place among the parts and the fields
+    that use it, so every label and synonym is in a text the embedding provider reads whole.
+
+    `used_by` is the (dataset, field) names that use the mapping (`values.Lexicon.fields`); left out, the
+    model's fields are read for it."""
+    if used_by is None:
+        used_by = [(ds["name"], f["name"]) for ds in model.datasets() for f in ds["fields"]
+                   if f.get("value_mapping") == mapping["name"]]
+    synonyms: dict[str, list[str]] = {}
+    meanings: dict[str, list[str]] = {}
+    for v in mapping["values"]:
+        synonyms.setdefault(v["label"], []).extend(s for s in v.get("synonyms") or [] if s not in synonyms[v["label"]])
+        if v.get("description") and v["description"] not in meanings.setdefault(v["label"], []):
+            meanings[v["label"]].append(v["description"])
+    items = []
+    for label, codes in value_groups(mapping).items():
+        inside = ", ".join(map(str, codes)) + (f"; also: {', '.join(sorted(synonyms[label]))}" if synonyms[label] else "")
+        items.append(f"{label} ({inside})" + (f": {' / '.join(meanings[label])}" if meanings.get(label) else ""))
+    fields = []
+    for ds_name, field_name in used_by[:MAPPING_USED_BY]:
+        ds = model.dataset(ds_name) or {}
+        f = model.field(ds_name, field_name) or {}
+        fields.append(f"{ds.get('label', ds_name)} › {f.get('label', field_name)} ({ds_name}.{field_name})")
+    users = ("Used by: " + "; ".join(fields) + (f"; and {len(used_by) - len(fields)} more fields"
+                                                if len(used_by) > len(fields) else "")) if fields else ""
+    title = f"Value mapping {mapping['label']} ({mapping['name']})"
+    whole = "\n".join(filter(None, [title, mapping.get("description"), "Values: " + "; ".join(items) if items else "",
+                                    users]))
+    if len(whole) <= limit:
+        return [whole]
+    about = _within(mapping.get("description") or "", limit // 4)
+    users = _within(users, limit // 4)
+    head = len(f"{title} (part 9999 of 9999)\n{about}\n{users}\n")
+    room = max(limit - head, 200)
+    bodies = _filled("Values: ", "; ", [_within(item, room - len("Values: ")) for item in items], room)
+    return ["\n".join(filter(None, [f"{title} (part {n} of {len(bodies)})", about, body, users]))[:limit]
+            for n, body in enumerate(bodies, 1)]
 
 
 def table_cards(table: dict, limit: int = TABLE_CARD_CHARS) -> list[str]:

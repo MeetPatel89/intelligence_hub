@@ -138,3 +138,70 @@ def test_long_lists_end_with_how_many_they_left_out():
                                                  "spoke_000_to_spoke_001"}
     kept = [line for line in lines if line.startswith("METRIC ")]
     assert kept and len(kept) + int(lines[-1][1:].split()[0]) == 300 and lines[-1].endswith("more metrics omitted)")
+
+
+# ---------------------------------------------------------------- a value mapping's card
+
+from ihub_semantic import retrieval  # noqa: E402
+
+
+def mapping(rows, description="What a license's status code means."):
+    return {"name": "status", "domain": "d", "label": "Status", "description": description,
+            "values": [{"value": code, "label": label, "description": meaning, "synonyms": list(synonyms)}
+                       for code, label, meaning, *synonyms in rows]}
+
+
+def mapped(rows, fields=("status",)):
+    orders = dataset("orders", {"id": "", **{f: "" for f in fields}})
+    for f in orders["fields"][1:]:
+        f["value_mapping"] = "status"
+    model = catalog([orders])
+    model.put("value_mapping", "status", mapping(rows))
+    return model
+
+
+def test_a_value_mapping_card_tells_each_label_with_its_codes_synonyms_and_meaning_and_who_uses_it():
+    model = mapped([("A", "Active", ""), ("T", "Terminated", "Ended by the carrier", "termed", "cancelled"),
+                    ("TX", "Terminated", "Ended by the carrier"), ("X", "Expired", "Ran out", "lapsed")])
+    assert cards.mapping_cards(model, model.value_mapping("status")) == [
+        "Value mapping Status (status)\nWhat a license's status code means.\n"
+        "Values: Active (A); Terminated (T, TX; also: cancelled, termed): Ended by the carrier; "
+        "Expired (X; also: lapsed): Ran out\nUsed by: Orders › Status (orders.status)"]
+    assert cards.card(model, "value_mapping", model.value_mapping("status")).endswith("(orders.status)")
+    # A mapping no field uses says nothing about use; many fields are counted after the first ten.
+    alone = cards.mapping_cards(model, model.value_mapping("status"), used_by=[])
+    assert "Used by" not in alone[0]
+    wide = mapped([("A", "Active", "")], fields=[f"status_{i:02d}" for i in range(14)])
+    assert cards.mapping_cards(wide, wide.value_mapping("status"))[0].endswith(
+        "Orders › Status 09 (orders.status_09); and 4 more fields")
+
+
+def test_a_long_value_mapping_is_told_in_parts_and_found_once_by_any_of_them():
+    rows = [(f"C{i:04d}", f"Product line {i:04d}", f"Sold through channel {i % 7}", f"plan{i:04d}") for i in range(2000)]
+    model = mapped(rows)
+    parts = cards.mapping_cards(model, model.value_mapping("status"))
+    assert len(parts) > 5 and all(len(part) <= MAX_EMBED_CHARS for part in parts)
+    for number, part in enumerate(parts, 1):
+        head, about, body, users = part.split("\n")
+        assert head == f"Value mapping Status (status) (part {number} of {len(parts)})"
+        assert about == "What a license's status code means." and users == "Used by: Orders › Status (orders.status)"
+        assert body.startswith("Values: Product line ") and not body.endswith((";", " "))
+    told = "\n".join(parts)
+    assert told.count("; also: plan") == 2000 and told.count("Product line 1999 (C1999; also: plan1999)") == 1
+    documents = [d for d in retrieval.documents(model, []) if d["kind"] == "value_mapping"]
+    assert len(documents) == len(parts) and len({d["ref"] for d in documents}) == 1
+    assert len({d.get("id", d["ref"]) for d in documents}) == len(parts)
+    # A synonym told in a late part finds the mapping, once.
+    hits = retrieval.search(model, "plan1987", tables=[], dense=False, kinds=["value_mapping"])["hits"]
+    part = next(n for n, text in enumerate(parts, 1) if "plan1987" in text)
+    assert [hit["ref"] for hit in hits] == ["value_mapping:status"] and part > 10
+    assert hits[0]["summary"].startswith(f"Value mapping Status (status) (part {part} of {len(parts)})")
+
+
+def test_a_verified_query_card_tells_its_inputs_and_groupings():
+    query = {"name": "q", "domain": "d", "question": "Licenses by state", "questions": [], "label": "", "description": "",
+             "scope": "", "tags": [], "status": "verified", "sql": "SELECT 1", "source_assets": [],
+             "parameters": [{"name": "state", "field": "orders.id", "description": "Two-letter state code"}],
+             "dimensions": ["placed_on"], "semantic_query": None}
+    text = cards.card(catalog([dataset("orders", {"id": ""})]), "verified_query", query)
+    assert "Inputs: state (orders.id): Two-letter state code" in text and "Can be grouped by: placed_on" in text

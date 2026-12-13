@@ -1,7 +1,8 @@
 """Catalog search documents, visibility scope and API presentation.
 
 Every search document is an object's card (`cards.py`). A source table too wide for one card has several, each
-a document of its own, and a search answers with the table once, by its best part. Which documents a search may see (domain, kinds,
+a document of its own, and a search answers with the table once, by its best part. A value mapping too long for
+one card is told the same way. Which documents a search may see (domain, kinds,
 draft or published) is decided here, on the document list. The vector index behind it is content-addressed
 (`ihub_retrieval`): one collection per embedding endpoint and model serves every domain, draft and published
 version, and a card's vector is found by the SHA-256 of its text.
@@ -56,7 +57,7 @@ class _Cards:
 
     def __init__(self, docs: list[dict]):
         self.docs = docs
-        self.parts = sum(1 for d in docs if "id" in d)  # cards after the first of a table told in parts
+        self.parts = sum(1 for d in docs if "id" in d)  # cards after the first of an object told in parts
         self._corpus: Corpus | None = None
         self._views: OrderedDict[tuple, _View] = OrderedDict()
         self._lock = Lock()
@@ -101,13 +102,14 @@ class _View:
                 marks = bytes((not domain or not d["domains"] or domain in d["domains"])
                               and (not kinds or d["kind"] in kinds) for d in own.docs)
             parts.append((own.corpus, marks))
+            self.parts = own.parts if not kinds or "value_mapping" in kinds else 0
         if technical.docs and (not kinds or "technical" in kinds):
             marks = None
             hidden = {name for name, domains in self.bound.items() if domain not in domains} if domain else set()
             if hidden:  # every table but those bound only in other domains
                 marks = bytes(doc["label"] not in hidden for doc in technical.docs)
             parts.append((technical.corpus, marks))
-            self.parts = technical.parts
+            self.parts += technical.parts
         self.scope = Scope(*parts)
 
     def document(self, ref: str) -> dict:
@@ -192,11 +194,25 @@ def _document(ref, kind, text, domains, label) -> dict:
 
 
 def _model_cards(model: Model) -> list[dict]:
+    """A document per element and per field. A value mapping too long for one card has several, as a wide table
+    has: they share its ref, and those after the first carry an `id` of their own."""
     docs = []
+    used_by: dict[str, list[tuple[str, str]]] = {}
+    for ds in model.datasets():
+        for f in ds["fields"]:
+            if f.get("value_mapping"):
+                used_by.setdefault(f["value_mapping"], []).append((ds["name"], f["name"]))
     for kind, items in model.elements.items():
         for eid, body in sorted(items.items()):
             domains = {body["domain"]} if body.get("domain") else {eid} if kind == "domain" else set()
             label = body.get("label") or body.get("question") or eid
+            if kind == "value_mapping":
+                for part, text in enumerate(cards.mapping_cards(model, body, used_by.get(eid, [])), 1):
+                    doc = _document(refs.make(kind, eid), kind, text, domains, label)
+                    if part > 1:
+                        doc["id"] = f"{doc['ref']}\x00{part}"
+                    docs.append(doc)
+                continue
             docs.append(_document(refs.make(kind, eid), kind, cards.card(model, kind, body), domains, label))
             if kind == "dataset":
                 for f in body["fields"]:

@@ -376,6 +376,11 @@ table, its place among the parts and the key: the 1,000-column table of the
 generated schema has three. Each part is a document, so each is embedded
 whole, and a search that matches several parts answers with the table once.
 
+A value mapping's card lists every label with its codes, synonyms and
+description, and the first ten fields that use it. A mapping longer than the
+embedding input is told in parts the same way (`cards.mapping_cards`): one of
+2,000 values with a synonym and a description each has 18.
+
 ### Searching
 
 Each part is indexed once (`ihub_retrieval.Corpus`): every term maps to the
@@ -528,3 +533,4 @@ stated at the end of each section above.
 | D-14 | Knowledge Studio inference | Candidate contracts went into the prompt as whole definitions, so a 400-field dataset among them was sent with every field (82 KB at the reference catalog). `inference.prompt_contracts` now sends a dataset by its key, the fields that are contracts themselves and the fields the query reads, with the others by name or by count, within `CONTRACT_BYTES` (16 KB); every key is kept | `test_scale.py` D-14, `test_studio_modeling.py` | enforced |
 | D-15 | Follow-up questions | New with server-kept conversations: a follow-up could have carried every earlier turn, and each plan of a wide dataset names every column. The store is read for a fixed number of turns, the shown conversation stays within its token budgets and the request's remaining room, and no plan is cut part way | `test_scale.py` D-15, `test_conversations.py` | enforced |
 | D-16 | `planner` value matching | Compiled one regular expression per label, synonym and code of the chosen dataset and its direct relationships for every question, and once more for a repaired plan. Value words are now found by lookup in an index built once per catalog content (`values.Lexicon`), by the words of the question | `test_values.py` | enforced |
+| D-17 | `cards.card` for a value mapping | Listed the first 40 labels and every synonym on one line, so the labels after them were not searchable and a long card was cut at 8,000 characters for embedding. The card now tells every label with its codes, synonyms and description, in parts within the embedding input when it is long | `test_cards.py` | enforced |

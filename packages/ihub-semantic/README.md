@@ -146,7 +146,10 @@ relationship with the same signature as an error.
 
 `ai_context` holds `synonyms`, `instructions` and `examples`. Label and
 description stay the primary display and agent text, and `cards.py` builds the
-text retrieval sees from both; `cards.planner_context` builds what the LLM planner
+text retrieval sees from both. A value mapping's card (`cards.mapping_cards`)
+tells each label with its stored codes, the synonyms people use and its
+description, then the fields that use the mapping; one too long for the
+embedding input is told in parts, as a wide source table is. `cards.planner_context` builds what the LLM planner
 sees, in whole lines within `PLANNER_CONTEXT_TOKENS`: it takes the `question` to
 keep the fields it names whole when a dataset is too wide to describe in full,
 and ends each shortened list with how many it omitted. A release receipt does not cover a verified query's label, description or
