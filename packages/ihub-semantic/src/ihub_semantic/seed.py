@@ -10,7 +10,7 @@ from __future__ import annotations
 import random
 import sqlite3
 
-from . import config, conversation_store, refs, run_store, store
+from . import config, conversation_store, refs, run_store, storage, store
 from .sources import active_source
 from .db import DATA_DIR, SOURCE_DB, changed
 
@@ -379,7 +379,28 @@ def _prepare_source(reset_local=False):
         build_source()
 
 
-def reset() -> None:
+def reset(*, operator: bool = False, schema: str | None = None) -> None:
+    """Replace the catalog with the profile's first one, and forget the runs and conversations about it.
+
+    A store made to be thrown away (`scratch`: a test's, an evaluation's) is reset as asked. A real one is
+    reset only for an operator, who typed the command or pressed the button: its SQLite files are copied
+    aside first (`storage.keep_copies`), and a server schema must be named, since others may share it."""
+    target = store.catalog_database()
+    if target.disposable:
+        return _reset()
+    if not operator:
+        storage.require_emptying(target, "the workspace")
+    if target.path is not None:
+        storage.keep_copies([config.CATALOG_DB, config.RUNS_DB, config.CONVERSATIONS_DB])
+    elif schema != target.schema:
+        raise storage.NotDisposable(
+            f"Schema {target.schema!r} may be shared, so a reset must name it: "
+            f"catalog serve --reset --reset-store {target.schema}")
+    with storage.emptying():
+        _reset()
+
+
+def _reset() -> None:
     _prepare_source(reset_local=True)
     if config.PROFILE not in ("blank", "local"):
         active_source().saved().clear_results()  # They describe the data just loaded again.
@@ -389,7 +410,13 @@ def reset() -> None:
 def ensure_seeded() -> None:
     _prepare_source()
     if not store.exists():
-        seed_catalog()
+        # There is no catalog to lose. Runs and conversations left by one that is gone are about nothing now:
+        # a real workspace's are copied aside before they are cleared.
+        target = store.catalog_database()
+        if not target.disposable and target.path is not None:
+            storage.keep_copies([config.RUNS_DB, config.CONVERSATIONS_DB])
+        with storage.emptying():
+            seed_catalog()
     else:
         store.init()
         store.require_current()

@@ -687,7 +687,7 @@ requires-dist = [{ name = "catalog-app", editable = "apps/catalog" }]
 dev = [
     { name = "ihub-metiq", editable = "packages/ihub-metiq" },
     { name = "import-linter", specifier = ">=2.5,<3" },
-    { name = "pytest", specifier = ">=8" },
+    { name = "pytest", specifier = ">=8.2" },
     { name = "ruff", specifier = ">=0.14" },
 ]
 

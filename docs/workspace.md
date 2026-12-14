@@ -321,11 +321,33 @@ what the planner is told or to how values are resolved, run
 `evaluate_answers --llm` before and after, since unit tests show what is sent
 and not whether a model stops guessing.
 
-Run the tests as `uv run pytest` with no path, or name `apps/catalog/tests` or
-a file in it. Every app test empties and reseeds the catalog it is configured
-with, and the suite points itself at a temporary directory only when its
-settings are read first. `pytest packages apps` reads them too late: the suite
-then stops before any test instead of resetting the catalog `.env` names.
+Run the tests with any path: `uv run pytest`, `uv run pytest packages apps` or
+one file. Every app test empties and reseeds the catalog it runs on, so a test
+run is kept off real work by rule (`ihub_semantic.scratch`), not by which file
+pytest happens to load first:
+
+- A process running tests never reads the checkout's `.env`. pytest sets
+  `PYTEST_VERSION` before it loads anything, the processes a test starts
+  inherit it, and `CATALOG_TESTING=1` says the same for another runner. Without
+  `CATALOG_DATA_DIR` such a process gets a new temporary data directory.
+- A test process cannot open a store that was not made for tests: a SQLite file
+  outside the system's temporary directory and outside a directory holding a
+  `.ihub-disposable` marker, or a server schema not named `ihub_t_…`. It stops
+  with `NotDisposable` instead.
+- The repository's `conftest.py` sets the suite's settings (the licensing
+  sample on SQLite files in a temporary directory, no models). pytest loads it
+  before collecting, for every path.
+- Whatever empties a store (`seed.reset`, `store.clear`, the run and
+  conversation stores' `clear`) refuses a real one, in any process.
+  `catalog serve --reset` and **Home → Reset** are an operator asking: they
+  copy a real workspace's SQLite files to `<name>.before-reset-<UTC time>.bak`
+  first and keep the newest three. A PostgreSQL or Azure SQL store is reset
+  only from the command line, with `--reset-store <schema>` naming it.
+
+`apps/catalog/tests/test_isolation.py` holds these, including the run that
+once erased a catalog. For a script or a command of your own, set
+`CATALOG_DATA_DIR` to a scratch directory: outside tests the app reads `.env`
+and works on the workspace it names.
 
 A change to what the app stores must hold on all three databases. The store
 checks in `packages/ihub-semantic/tests/test_storage.py` run on SQLite always,

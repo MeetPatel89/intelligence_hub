@@ -273,7 +273,7 @@ The fixture supplies 17 SQL reference questions with expected results. You can r
 
 Restart with `uv run --package catalog-app --extra azure-sql catalog serve` to resume the local catalog. If Entra requests renewed authentication, run `login` again from the backend machine and retry the query. Stop and restart the backend after switching the Azure CLI account so pooled connections use the selected identity.
 
-**Home → Reset local catalog** asks for confirmation and clears this blank workspace's local authoring history. The command-line equivalent is `uv run --package catalog-app --extra azure-sql catalog serve --reset`. It returns the catalog to version 0.
+**Home → Reset local catalog** asks for confirmation and clears this blank workspace's local authoring history. The command-line equivalent is `uv run --package catalog-app --extra azure-sql catalog serve --reset`. It returns the catalog to version 0. The catalog, run and conversation files are copied beside themselves as `<name>.before-reset-<UTC time>.bak` first; the newest three are kept. With the app's state in PostgreSQL or Azure SQL (`CATALOG_STORE`), the button is refused and the command must name the schema: `catalog serve --reset --reset-store ihub`.
 
 | Symptom | What to check |
 | --- | --- |

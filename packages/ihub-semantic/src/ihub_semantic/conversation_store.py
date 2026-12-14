@@ -198,6 +198,7 @@ class SqlConversationStore:
     def clear(self) -> None:
         if self._unmade():
             return
+        storage.require_emptying(self._db(), "conversations")
         with self._conn(write=True) as c:
             c.execute(turns.delete())
             c.execute(conversations.delete())

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 import sqlalchemy as sa
 
-from . import refs, rename
+from . import refs, rename, storage
 from .db import catalog_conn, catalog_database, catalog_transaction, changed, transaction_cache
 from .storage import tables as T
 from .studio import persistence as studio_store
@@ -106,6 +106,7 @@ def clear() -> None:
     """Replace the catalog with an empty one of a new identity. A SQLite catalog is a file, which goes; on a
     server its tables are emptied, in one transaction."""
     database = catalog_database()
+    storage.require_emptying(database, "the catalog")
     if database.path is not None:
         database.path.unlink(missing_ok=True)
     else:

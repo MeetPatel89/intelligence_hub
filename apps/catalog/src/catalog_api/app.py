@@ -187,7 +187,12 @@ def status(request: Request):
 
 @app.post("/api/admin/reset")
 def reset():
-    seed.reset()
+    # Pressed by an operator: a real SQLite workspace is copied aside first. One on a server is reset from the
+    # command line only, where its schema is named.
+    try:
+        seed.reset(operator=True)
+    except storage.NotDisposable as exc:
+        raise HTTPException(409, str(exc)) from None
     return {"ok": True, "version": store.published_version()}
 
 

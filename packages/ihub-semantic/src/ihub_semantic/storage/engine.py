@@ -19,6 +19,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateIndex, CreateTable, DropTable
 
+from .. import scratch
 from .settings import StoreSettings, _postgres_url
 
 # Rows written by one statement: under the 500-parameter rule for the widest table written in bulk (8 columns).
@@ -402,8 +403,17 @@ class Database:
                 connection.execute(DropTable(table, if_exists=True))
             connection.commit()
 
+    @property
+    def disposable(self) -> bool:
+        """Whether this store was made to be thrown away (`scratch`): only such a store is emptied unasked."""
+        if self.path is not None:
+            return scratch.disposable_path(self.path)
+        return scratch.disposable_schema(self.schema)
+
     def drop_schema(self) -> None:
-        """Drop the schema and everything in it. For a test database."""
+        """Drop the schema and everything in it. Only a schema made for tests goes."""
+        if not scratch.disposable_schema(self.schema):
+            raise scratch.NotDisposable(f"Schema {self.schema!r} was not made for tests and is not dropped.")
         quote = self.engine.dialect.identifier_preparer.quote
         with self.engine.connect() as connection:
             if self.dialect == "postgresql":
@@ -558,6 +568,7 @@ def sqlite_engine(path: Path | str, *, timeout_s: float = 5.0, wal: bool = False
     The driver keeps its own transaction handling: a transaction begins before the first write, so a block of
     reads holds no lock between its statements. `wal` keeps readers and the writer out of each other's way."""
     path = Path(path)
+    scratch.require_test_path(path, "the store file")
 
     def connect():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -573,6 +584,7 @@ def sqlite_engine(path: Path | str, *, timeout_s: float = 5.0, wal: bool = False
 
 def server_engine(settings: StoreSettings) -> sa.Engine:
     """A pooled engine on the PostgreSQL or Azure SQL database the settings name. Parameters are never logged."""
+    scratch.require_test_schema(settings.schema)
     if settings.kind == "postgresql":
         try:
             import psycopg  # noqa: F401

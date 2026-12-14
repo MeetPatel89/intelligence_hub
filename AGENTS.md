@@ -60,6 +60,16 @@ stored, the app suite with `CATALOG_TEST_STORE` on each server. See
 [Where state is kept](packages/ihub-semantic/README.md#where-state-is-kept)
 and [Check a change](docs/workspace.md#check-a-change).
 
+A test never reaches real work. A process running tests does not read `.env`
+and cannot open a store that was not made for tests, and nothing empties a real
+store unless an operator asked (`ihub_semantic.scratch`,
+`apps/catalog/tests/test_isolation.py`). Keep both true: open a store only
+through `ihub_semantic.storage`, make a throwaway data directory with
+`scratch.directory()`, call `storage.require_emptying` before deleting what a
+store holds, and never make a test's safety depend on what is imported first.
+For a script or command of your own, set `CATALOG_DATA_DIR` to a scratch
+directory. See [Check a change](docs/workspace.md#check-a-change).
+
 The app serves production databases: plan for 10,000 tables, 150,000 columns,
 tables of 100M+ rows and a 500-dataset catalog. No request reflects the whole
 schema or sends more than 500 bind parameters in one statement. Every source

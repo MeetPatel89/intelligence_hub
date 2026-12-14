@@ -137,6 +137,7 @@ def interrupt() -> int:
 
 
 def clear() -> None:
+    storage.require_emptying(storage.database("runs", config.RUNS_DB), "recorded runs")
     with _conn() as c:
         c.execute(run_content.delete())
         c.execute(runs.delete())

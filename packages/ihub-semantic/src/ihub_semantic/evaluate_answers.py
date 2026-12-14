@@ -111,7 +111,9 @@ def _worker(use_llm: bool):
     with ExitStack() as stack:
         directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="catalog-evaluation-"))
         os.environ["CATALOG_DATA_DIR"] = directory
-        # Import only after selecting the disposable database. The live catalog is never opened.
+        from . import scratch
+        scratch.mark(directory)  # `seed.reset` empties only a store made to be thrown away
+        # Import the rest only after selecting the disposable database. The live catalog is never opened.
         from . import ai, refs, seed, store
         from .runtime import ask
 

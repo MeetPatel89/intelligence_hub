@@ -54,11 +54,15 @@ def check_source(source, *, discover: bool = False) -> dict:
 def _parser():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--reset", action="store_true", help="Reseed the catalog before serving")
+    parser.add_argument("--reset-store", metavar="SCHEMA", default=None,
+                        help="With --reset on PostgreSQL or Azure SQL: the schema to empty, named to confirm")
     parser.add_argument("--reload", action="store_true", help="Reload the server when code changes")
     sub = parser.add_subparsers(dest="command", metavar="command")
 
     serve = sub.add_parser("serve", help="Run the API and UI (the default)")
     serve.add_argument("--reset", action="store_true", default=argparse.SUPPRESS, help="Reseed the catalog first")
+    serve.add_argument("--reset-store", metavar="SCHEMA", default=argparse.SUPPRESS,
+                       help="With --reset on PostgreSQL or Azure SQL: the schema to empty, named to confirm")
     serve.add_argument("--reload", action="store_true", default=argparse.SUPPRESS, help="Reload on code changes")
     sub.add_parser("load-sample", help="Load the ClinVar sample into the configured source")
     login = sub.add_parser("login", help="Sign in to Azure SQL")
@@ -287,7 +291,7 @@ def main():
         return _index_command(args, parser)
     if command == "store":
         return _store_command(args, parser)
-    from ihub_semantic import config, seed
+    from ihub_semantic import config, seed, storage
 
     if command == "migrate":
         from ihub_semantic.migrate import NotSqlite, migrate
@@ -335,7 +339,11 @@ def main():
         return
     import uvicorn
     if args.reset:
-        seed.reset()
+        # Typed by an operator: a real workspace is reset too, after its SQLite files are copied aside.
+        try:
+            seed.reset(operator=True, schema=args.reset_store)
+        except storage.NotDisposable as exc:
+            parser.exit(1, f"{exc}\n")
     uvicorn.run("catalog_api.app:app", host="127.0.0.1", port=8000, reload=args.reload)
 
 

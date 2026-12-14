@@ -251,7 +251,10 @@ without a result as `checks.required_pending`; an impact row whose result is not
 kept is `pending`. Publishing runs the affected checks first within the same
 budget. Errors, failing tests, or checks left unfinished (`pending_checks`)
 return 400 unless the reviewer gives a waiver. `POST /api/admin/reset` forgets
-kept results along with the demo data.
+kept results along with the demo data. On a workspace of your own it copies the
+catalog, run and conversation files aside first, and it answers 409 when the
+app's state is in PostgreSQL or Azure SQL, where a reset is typed with the
+schema's name (`catalog serve --reset --reset-store <schema>`).
 
 The lists that grow with use come a page at a time: `GET /api/changesets`,
 `/api/questions`, `/api/corrections`, `/api/decisions`, `/api/history/{kind}/{id}`

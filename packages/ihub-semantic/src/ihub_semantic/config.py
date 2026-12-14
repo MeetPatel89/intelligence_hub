@@ -6,6 +6,9 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
+from . import scratch
+
+
 @dataclass(frozen=True)
 class CatalogPaths:
     home: Path
@@ -16,9 +19,22 @@ class CatalogPaths:
         # An installed wheel can run in any deployment directory.
         checkout = next((p for p in Path(__file__).resolve().parents
                          if (p / "apps/catalog/pyproject.toml").is_file()), Path.cwd())
-        home = Path(os.environ.get("CATALOG_HOME", checkout)).resolve()
-        load_dotenv(home / ".env", override=False)
-        return cls(home, Path(os.environ.get("CATALOG_DATA_DIR", home / "data")))
+        given = os.environ.get("CATALOG_HOME")
+        home = Path(given or checkout).resolve()
+        # These values are fixed when this module is first imported, so a test's own settings count only if
+        # they were in the environment by then. A test process therefore never depends on that: it does not
+        # read the developer's `.env` (only that of a home a test names), it gets a new temporary data
+        # directory when none was given, and it stops here if the one given is real. See `scratch`.
+        testing = scratch.testing()
+        if given or not testing:
+            load_dotenv(home / ".env", override=False)
+        data = os.environ.get("CATALOG_DATA_DIR")
+        if data:
+            data = Path(data)
+        else:
+            data = scratch.directory() if testing and not given else home / "data"
+        scratch.require_test_path(data, "the data directory")
+        return cls(home, data)
 
 
 PATHS = CatalogPaths.from_env()

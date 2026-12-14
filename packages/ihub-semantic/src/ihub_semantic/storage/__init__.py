@@ -7,10 +7,18 @@ engine. `CATALOG_STORE` chooses (`settings.StoreSettings`). This is never the so
 
 Write statements as SQLAlchemy Core expressions over `storage.tables`, and run them through
 `Database.connect()`. What SQLite, PostgreSQL and SQL Server do differently lives in `engine` alone.
+
+A store is real unless it was made to be thrown away (`scratch`). A process running tests cannot open a real
+one, and whatever empties a store asks `require_emptying` first.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime, timezone
 from pathlib import Path
+import sqlite3
 from threading import Lock
 
 import sqlalchemy as sa
@@ -19,6 +27,7 @@ from . import tables as tables
 from .engine import Conn as Conn, Database as Database, Held as Held, LockTimeout as LockTimeout, TooLong as TooLong
 from .engine import server_engine, sqlite_engine
 from .settings import StoreSettings as StoreSettings
+from ..scratch import NotDisposable as NotDisposable
 
 STORES = ("catalog", "runs", "conversations", "snapshot")
 # Runs and conversations are written beside a request and must not hold it up: a write that cannot have its lock
@@ -86,9 +95,55 @@ def database(store: str, path: Path | None = None) -> Database:
         return _databases[key]
 
 
+_emptying: ContextVar[bool] = ContextVar("ihub_emptying", default=False)
+# Copies of a real SQLite store that a reset set aside: this many of each file are kept.
+COPIES_KEPT = 3
+
+
+@contextmanager
+def emptying() -> Iterator[None]:
+    """Within the block, a real store may be emptied. Entered only where an operator asked for that
+    (`seed.reset`), after what it held was kept."""
+    token = _emptying.set(True)
+    try:
+        yield
+    finally:
+        _emptying.reset(token)
+
+
+def require_emptying(target: Database, what: str) -> None:
+    """Raise unless this store may be emptied: it was made to be thrown away, or an operator asked."""
+    if target.disposable or _emptying.get():
+        return
+    where = target.path if target.path is not None else f"schema {target.schema!r}"
+    raise NotDisposable(f"Refusing to empty {what} in {where}: it was not made for tests. To reset a real "
+                        "workspace use catalog serve --reset, which keeps a copy first.")
+
+
+def keep_copies(paths: Iterable[Path]) -> list[Path]:
+    """Copy each SQLite file that exists to `<name>.before-reset-<UTC time>.bak` beside it, whole and
+    consistent, and keep the newest `COPIES_KEPT` of each. Returns the copies made."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    made = []
+    for path in map(Path, paths):
+        if not path.is_file():
+            continue
+        copy = path.with_name(f"{path.name}.before-reset-{stamp}.bak")
+        source, target = sqlite3.connect(path), sqlite3.connect(copy)
+        try:
+            source.backup(target)
+        finally:
+            source.close()
+            target.close()
+        made.append(copy)
+        for old in sorted(path.parent.glob(f"{path.name}.before-reset-*.bak"), reverse=True)[COPIES_KEPT:]:
+            old.unlink()
+    return made
+
+
 def drop_schema() -> None:
     """Drop the schema the deployment's store is in, with everything it holds. For a test database only:
-    nothing in the app calls this."""
+    nothing in the app calls this, and a schema not named for tests is refused."""
     chosen = settings()
     if chosen.kind == "sqlite":
         raise ValueError("A SQLite store is files: delete them.")

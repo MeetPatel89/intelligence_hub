@@ -555,6 +555,20 @@ database. This is never the source a catalog describes.
 | `storage.tables` | Every table and index, defined once as SQLAlchemy Core tables in four `MetaData` groups: `CATALOG`, `RUNS`, `CONVERSATIONS`, `SNAPSHOT` |
 | `storage.engine` | `Database` and `Conn`: connections, the one-writer lock, snapshot reads, upserts, counters and layout versions. Everything the three databases do differently is here |
 
+A store is real unless it was made to be thrown away (`ihub_semantic.scratch`):
+a SQLite file under the system's temporary directory or under a directory that
+`scratch.directory()` or `scratch.mark()` marked, or a server schema named
+`ihub_t_…`. Two rules hold on that, whatever was imported first:
+
+- A process running tests (`scratch.testing()`: pytest's `PYTEST_VERSION`, or
+  `CATALOG_TESTING`) does not read the checkout's `.env`, gets a temporary data
+  directory when none is given, and raises `storage.NotDisposable` when it
+  would open a real store.
+- Code that deletes what a store holds calls `storage.require_emptying(database,
+  what)` first, which raises for a real store. `seed.reset(operator=True)` is
+  the one way through: it copies a real workspace's SQLite files aside
+  (`storage.keep_copies`) and needs `schema=` to name a server store.
+
 `storage.database(store, path)` returns the `Database` of one store. On SQLite
 it opens `path`; on a server every store shares one pooled engine. Write a
 statement as a Core expression over `storage.tables` and run it in
