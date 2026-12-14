@@ -1,0 +1,371 @@
+{
+ "about": "Questions with the cards that answer them, for `ihub_semantic.evaluate_search`. A case passes when one of `expect` is among the first five hits of a search by words. `evaluate_search.families` derives the hazard families (typo, plural, British spelling, filler, word order, case, identifier forms) from these.",
+ "licensing": [
+  {
+   "question": "When was the license terminated?",
+   "expect": [
+    "dataset:licenses/fields/termination_date"
+   ]
+  },
+  {
+   "question": "terminating licenses by date",
+   "expect": [
+    "dataset:licenses/fields/termination_date"
+   ]
+  },
+  {
+   "question": "What is the status of each contract?",
+   "expect": [
+    "dataset:contracts/fields/status",
+    "value_mapping:contract_status"
+   ]
+  },
+  {
+   "question": "types of contract",
+   "expect": [
+    "dataset:contracts/fields/contract_type"
+   ]
+  },
+  {
+   "question": "Which product lines does a license cover?",
+   "expect": [
+    "dataset:license_product_lines",
+    "relationship:covers_product_line",
+    "dataset:license_product_lines/fields/product_line"
+   ]
+  },
+  {
+   "question": "property and casualty",
+   "expect": [
+    "value_mapping:product_line",
+    "dataset:license_product_lines/fields/product_line"
+   ]
+  },
+  {
+   "question": "home states of producers",
+   "expect": [
+    "dataset:producers/fields/home_state"
+   ]
+  },
+  {
+   "question": "name of the producer",
+   "expect": [
+    "dataset:producers/fields/name"
+   ]
+  },
+  {
+   "question": "licenses in force",
+   "expect": [
+    "metric:active_licenses"
+   ]
+  },
+  {
+   "question": "count of active licenses",
+   "expect": [
+    "metric:active_licenses"
+   ]
+  },
+  {
+   "question": "license numbers issued by the state",
+   "expect": [
+    "dataset:licenses/fields/license_number"
+   ]
+  },
+  {
+   "question": "jurisdiction of a license",
+   "expect": [
+    "dataset:licenses/fields/state"
+   ]
+  },
+  {
+   "question": "Is the license holder an individual or an agency?",
+   "expect": [
+    "dataset:licenses/fields/holder_type"
+   ]
+  },
+  {
+   "question": "termed contracts",
+   "expect": [
+    "value_mapping:contract_status",
+    "dataset:contracts/fields/status"
+   ]
+  },
+  {
+   "question": "pending licenses",
+   "expect": [
+    "value_mapping:license_status",
+    "dataset:licenses/fields/status"
+   ]
+  },
+  {
+   "question": "product category of contracts",
+   "expect": [
+    "dataset:contracts/fields/product_category"
+   ]
+  },
+  {
+   "question": "contracts held by producers",
+   "expect": [
+    "relationship:contracts_held_by"
+   ]
+  },
+  {
+   "question": "accident and health coverage",
+   "expect": [
+    "value_mapping:product_line",
+    "dataset:license_product_lines/fields/product_line",
+    "dataset:licenses"
+   ]
+  },
+  {
+   "question": "profile key of the license holder",
+   "expect": [
+    "dataset:licenses/fields/holder_key"
+   ]
+  },
+  {
+   "question": "agent contracting",
+   "expect": [
+    "domain:contracting"
+   ]
+  },
+  {
+   "question": "Pennsylvania licenses",
+   "expect": [
+    "test:ex_pa_licenses",
+    "dataset:licenses/fields/state",
+    "value_mapping:us_states"
+   ]
+  },
+  {
+   "question": "list of US states",
+   "expect": [
+    "value_mapping:us_states"
+   ]
+  },
+  {
+   "question": "meaning of the license status codes",
+   "expect": [
+    "value_mapping:license_status"
+   ]
+  },
+  {
+   "question": "license identifiers",
+   "expect": [
+    "dataset:licenses/fields/license_id",
+    "dataset:license_product_lines/fields/license_id"
+   ]
+  },
+  {
+   "question": "contract identifier",
+   "expect": [
+    "dataset:contracts/fields/contract_id"
+   ]
+  },
+  {
+   "question": "Who holds each license?",
+   "expect": [
+    "relationship:licenses_held_by",
+    "dataset:licenses/fields/holder_key"
+   ]
+  },
+  {
+   "question": "How many licenses does each producer hold?",
+   "expect": [
+    "dataset:licenses",
+    "relationship:licenses_held_by",
+    "dataset:licenses/fields/holder_key"
+   ]
+  },
+  {
+   "question": "Which contracts were terminated?",
+   "expect": [
+    "dataset:contracts",
+    "dataset:contracts/fields/status",
+    "value_mapping:contract_status",
+    "domain:contracting"
+   ]
+  }
+ ],
+ "clinvar": [
+  {
+   "question": "Which gene is the variant in?",
+   "expect": [
+    "dataset:variants/fields/gene",
+    "value_mapping:gene_symbols"
+   ]
+  },
+  {
+   "question": "type of variant",
+   "expect": [
+    "dataset:variants/fields/variant_type"
+   ]
+  },
+  {
+   "question": "Who submitted the assertion?",
+   "expect": [
+    "dataset:submissions/fields/submitter",
+    "dataset:submissions"
+   ]
+  },
+  {
+   "question": "pathogenic variants in CFTR",
+   "expect": [
+    "dataset:variants"
+   ]
+  },
+  {
+   "question": "review status of submissions",
+   "expect": [
+    "dataset:submissions/fields/review_status",
+    "value_mapping:scv_review"
+   ]
+  },
+  {
+   "question": "interpretations reviewed by an expert panel",
+   "expect": [
+    "dataset:interpretations/fields/review_status",
+    "dataset:interpretation_members/fields/review_status",
+    "value_mapping:rcv_review"
+   ]
+  },
+  {
+   "question": "conditions reported for cystic fibrosis",
+   "expect": [
+    "value_mapping:clinvar_conditions",
+    "dataset:conditions",
+    "dataset:conditions/fields/condition_id"
+   ]
+  },
+  {
+   "question": "preferred name of a condition",
+   "expect": [
+    "dataset:conditions/fields/preferred_name"
+   ]
+  },
+  {
+   "question": "VCV accession number",
+   "expect": [
+    "dataset:variants/fields/vcv_accession"
+   ]
+  },
+  {
+   "question": "SCV accessions",
+   "expect": [
+    "dataset:submissions/fields/scv_accession"
+   ]
+  },
+  {
+   "question": "classifications of uncertain significance",
+   "expect": [
+    "dataset:interpretations/fields/classification",
+    "dataset:interpretation_members/fields/classification",
+    "dataset:submissions/fields/classification",
+    "value_mapping:rcv_class",
+    "value_mapping:scv_class"
+   ]
+  },
+  {
+   "question": "germline submissions linked to an interpretation",
+   "expect": [
+    "relationship:submissions"
+   ]
+  },
+  {
+   "question": "PKU",
+   "expect": [
+    "value_mapping:clinvar_conditions"
+   ]
+  },
+  {
+   "question": "VUS",
+   "expect": [
+    "value_mapping:rcv_class",
+    "value_mapping:scv_class"
+   ]
+  },
+  {
+   "question": "three star review",
+   "expect": [
+    "value_mapping:rcv_review",
+    "value_mapping:scv_review"
+   ]
+  },
+  {
+   "question": "selected genes",
+   "expect": [
+    "value_mapping:gene_symbols"
+   ]
+  },
+  {
+   "question": "interpretations by condition",
+   "expect": [
+    "dataset:interpretation_members"
+   ]
+  },
+  {
+   "question": "aggregate condition records",
+   "expect": [
+    "dataset:interpretations"
+   ]
+  },
+  {
+   "question": "phenylketonuria",
+   "expect": [
+    "value_mapping:clinvar_conditions",
+    "dataset:conditions",
+    "dataset:conditions/fields/condition_id",
+    "dataset:interpretation_members/fields/condition_id",
+    "dataset:interpretation_members"
+   ]
+  },
+  {
+   "question": "classified variant of an interpretation",
+   "expect": [
+    "relationship:variant"
+   ]
+  },
+  {
+   "question": "submitted classifications",
+   "expect": [
+    "value_mapping:scv_class",
+    "dataset:submissions/fields/classification"
+   ]
+  },
+  {
+   "question": "conflicting classifications for a condition",
+   "expect": [
+    "dataset:variants",
+    "test:ex_cf_conflict"
+   ]
+  },
+  {
+   "question": "version of the RCV record",
+   "expect": [
+    "dataset:interpretations/fields/rcv_version"
+   ]
+  },
+  {
+   "question": "condition identifiers",
+   "expect": [
+    "dataset:conditions/fields/condition_id",
+    "dataset:interpretation_members/fields/condition_id"
+   ]
+  },
+  {
+   "question": "Which submitter gave a benign classification?",
+   "expect": [
+    "dataset:submissions/fields/submitter",
+    "dataset:submissions/fields/classification",
+    "dataset:submissions",
+    "value_mapping:scv_class"
+   ]
+  },
+  {
+   "question": "name of the condition for an interpretation",
+   "expect": [
+    "dataset:interpretation_members/fields/condition_name"
+   ]
+  }
+ ]
+}

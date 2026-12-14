@@ -313,9 +313,16 @@ uv run tools/check.py
 npm --prefix apps/catalog/ui run build
 uv run python -m ihub_semantic.evaluate
 uv run python -m ihub_semantic.evaluate_answers
+uv run python -m ihub_semantic.evaluate_search --failures
 ```
 
-Both evaluations run offline on synthetic fixtures in a disposable database.
+The first two evaluations run offline on synthetic fixtures in a disposable
+database. `evaluate_search` asks labelled questions of the sample catalogs by
+words alone and prints recall at five and mean reciprocal rank for each way a
+question can be written (a typo, a plural, British spelling, filler, another
+word order, capitals, an identifier as code writes it). Run it before and after
+a change to word search: `test_search_relevance.py` holds each family to the
+numbers last reached.
 Add `--llm` to run either with the configured chat model: after a change to
 what the planner is told or to how values are resolved, run
 `evaluate_answers --llm` before and after, since unit tests show what is sent
