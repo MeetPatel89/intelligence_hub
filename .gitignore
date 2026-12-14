@@ -20,6 +20,9 @@ node_modules/
 .env.*
 !.env.example
 
+# What JupyterLab keeps beside a notebook it opens (docs/notebooks)
+.ipynb_checkpoints/
+
 # Local checks
 .pytest_cache/
 .ruff_cache/
