@@ -236,6 +236,41 @@ def test_counters_rise_by_one_for_every_row_written_and_not_for_work_rolled_back
         assert c.column(sa.select(T.elements.c.id)) == ["d"]
 
 
+def test_a_connection_is_told_its_wait_once_and_a_read_sends_only_its_own_statements(db):
+    """On a server every statement is a round trip. The lock wait is the session's, so it is sent when a
+    pooled connection first serves a store and when a store with another wait used it since, not before every
+    transaction; and it still holds after a transaction that rolled back."""
+    catalog(db)
+    sent = []
+    sa.event.listen(db.engine, "before_cursor_execute", lambda conn, cursor, text, *rest: sent.append(text))
+
+    def read(database=db):
+        del sent[:]
+        with database.connect() as c:
+            c.column(sa.select(T.elements.c.id))
+        return len(sent)
+
+    def wait(database=db):
+        with database.connect() as c:
+            if db.dialect == "postgresql":
+                return c.sa.execute(sa.text("SHOW lock_timeout")).scalar()
+            return str(c.sa.execute(sa.text("SELECT @@LOCK_TIMEOUT")).scalar())
+    read()
+    assert read() == 1 and read() == 1
+    if db.dialect == "sqlite":
+        return
+    told = {"postgresql": ("1s", "2s"), "mssql": ("1000", "2000")}[db.dialect]
+    assert wait() == told[0]
+    with pytest.raises(RuntimeError):
+        with db.connect() as c:
+            c.execute(T.elements.insert(), element("undone"))
+            raise RuntimeError("rolled back")
+    assert wait() == told[0] and read() == 1
+    other = Database(db.engine, schema=db.schema, name="runs", lock_timeout_s=2.0)
+    assert read(other) == 2 and wait(other) == told[1] and read(other) == 1
+    assert read() == 2 and wait() == told[0] and read() == 1
+
+
 def test_one_writer_at_a_time_and_a_wait_is_bounded(db):
     catalog(db)
     holding, release, outcome = threading.Event(), threading.Event(), {}

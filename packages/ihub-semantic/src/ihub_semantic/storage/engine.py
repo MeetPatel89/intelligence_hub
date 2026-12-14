@@ -233,6 +233,10 @@ class Held:
                 self._raw = None
 
 
+# Where a pooled connection keeps the lock wait its session was last told (`Database._bound_waits`).
+_WAIT = "ihub_lock_wait_ms"
+
+
 class Database:
     """One place the app keeps state. `name` tells the stores of one server apart when they take a lock."""
 
@@ -285,12 +289,24 @@ class Database:
                 raise
 
     def _bound_waits(self, connection: sa.Connection) -> None:
-        """No statement of this connection waits longer than `lock_timeout_s` for a lock."""
+        """No statement of this connection waits longer than `lock_timeout_s` for a lock.
+
+        The wait is a setting of the database session, so a pooled connection is told once, and again only
+        when a store with another wait used it since: a read is then its own statements and no more. On
+        PostgreSQL a setting made in a transaction is undone when the transaction rolls back, so it is
+        committed on its own before the caller's work begins."""
+        if self.dialect == "sqlite":
+            return
         milliseconds = int(self.lock_timeout_s * 1000)
+        if connection.info.get(_WAIT) == milliseconds:
+            return
+        connection.info.pop(_WAIT, None)
         if self.dialect == "postgresql":
-            connection.exec_driver_sql(f"SET LOCAL lock_timeout = {milliseconds}")
-        elif self.dialect == "mssql":
+            connection.exec_driver_sql(f"SET lock_timeout = {milliseconds}")
+            connection.commit()
+        else:
             connection.exec_driver_sql(f"SET LOCK_TIMEOUT {milliseconds}")
+        connection.info[_WAIT] = milliseconds
 
     def _write_lock(self, connection: sa.Connection, name: str | None = None) -> None:
         """Wait for the store's one-writer lock, held until the transaction ends."""

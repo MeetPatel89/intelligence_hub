@@ -279,19 +279,30 @@ files, or tables of one schema in PostgreSQL or Azure SQL (`CATALOG_STORE`).
 The tables, indexes and statements are one definition for all three, so what
 this section says of lookups and pages holds on each. On a server every
 statement is also a network round trip, so the count per request matters
-more than it did on a local file. Measured on the 500-dataset catalog
-(1,201 objects), statements sent to the store:
+more than it did on a local file. The wait for a lock is a setting of the
+database session, so a pooled connection is told it once and a read sends
+only its own statements (`Database._bound_waits`); before, each transaction
+began with that setting, which doubled the round trips of a read. Each
+checkout of a pooled connection still pings it first (`pool_pre_ping`), so a
+server that dropped an idle connection does not fail a request. Measured on
+the 500-dataset catalog (1,201 objects), statements sent to the store:
 
 | Request | SQLite | PostgreSQL | Azure SQL |
 | --- | ---: | ---: | ---: |
-| `GET /api/model`, the model index | 3 | 4 | 4 |
-| `GET /api/model/dataset/<id>` | 3 | 4 | 4 |
-| `GET /api/model/search` | 2 | 2 | 2 |
-| `POST /api/ask` | 2 | 2 | 2 |
+| `GET /api/model`, the model index | 3 | 2 | 2 |
+| `GET /api/model/dataset/<id>` | 3 | 2 | 2 |
+| `GET /api/model/search` | 2 | 1 | 1 |
+| `POST /api/ask` | 2 | 1 | 1 |
 | `GET /api/changesets` | 3 | 4 | 4 |
-| `POST /api/edit`, one dataset | 10 | 11 | 11 |
-| `POST /api/proposals/<id>/decide` | 10 | 16 | 16 |
+| `POST /api/edit`, one dataset | 10 | 10 | 10 |
+| `POST /api/proposals/<id>/decide` | 10 | 10 | 10 |
 | `POST /api/changesets/<id>/publish`, 8 changed objects | 79 | 84 | 84 |
+
+The first seven rows are what `test_scale.py` D-20 counts, run with the store
+on each database. SQLite's counts include the statement that opens a read in
+one committed state. The publish row was counted when each transaction on a
+server still began by setting its lock wait, so a server sends somewhat fewer
+now.
 
 A read is the two counters and, only after a write, the rows; no request sends
 a statement per dataset. Publishing sends about ten statements for each object
@@ -501,17 +512,18 @@ also running tests:
 | A search for a name, median and 95th percentile | 17 and 20 ms | 24 and 28 ms | 26 and 42 ms |
 | A search for a word 11,400 texts hold (`id`) | 38 and 38 ms | 28 and 30 ms | 25 and 251 ms |
 | A search with a misspelt word | 54 and 69 ms | 40 and 47 ms | 31 and 48 ms |
-| Statements a search sends, with a misspelt word | none leave the process | 6, 9 | 8, 11 |
+| Statements a search sends, with a misspelt word | none leave the process | 3, 5 | 4, 6 |
 
 Every search time includes 7 ms for the model's digest. The index kept in
 memory before this took 8 ms a search and 9 ms for `id`: word search now
 costs two to three times that, for an index that every instance shares, that
 outlives the process and that ranks alike on each database.
 
-The limits: on a server half of a search's statements set the lock timeout of
-the transaction that follows, as every read of the store does, so a search is
-three or four round trips of work and as many of settings, and a database far
-from the app adds its latency to each; SQL Server's first search of a common
+The limits: on a server a search is three to six round trips, and a database
+far from the app adds its latency to each (the times above were taken when
+each statement was preceded by one setting the lock wait, which a pooled
+connection is now told once: with the database on the same machine they did
+not change); SQL Server's first search of a common
 word after a build took 250 ms; a word that more than half of the texts hold
 counts for almost nothing, which makes a catalog of a few dozen cards rank
 mostly by its names and rarer words; the first indexing pass of a process

@@ -568,7 +568,7 @@ def main():
         @check("D-20 store statements", limit=None)
         def _():
             # On PostgreSQL or Azure SQL each statement to the catalog's store is a round trip. A request sends
-            # a fixed few, whatever the catalog holds: a server store adds its lock and limits to these counts.
+            # a fixed few, whatever the catalog holds, and a server store sends no more than SQLite does here.
             sent = []
 
             def count(*_):
@@ -591,11 +591,15 @@ def main():
                     "edit": statements(lambda: client.post("/api/edit", headers=editor, json={
                         "cs_id": draft, "kind": "dataset", "element_id": plain["name"],
                         "after": {**plain, "description": "Counted"}})),
+                    "changesets": statements(lambda: client.get("/api/changesets")),
                 }
+                proposal = store.list_proposals(draft)[0]["id"]
+                found["decide"] = statements(lambda: client.post(f"/api/proposals/{proposal}/decide", headers=reviewer,
+                                                                 json={"decision": "accept"}))
                 store.abandon_change_set(draft, "j.doe", "developer")
             finally:
                 sa.event.remove(engine, "before_cursor_execute", count)
-            limits = {"index": 4, "dataset": 4, "search": 4, "ask": 4, "edit": 12}
+            limits = {"index": 4, "dataset": 4, "search": 4, "ask": 4, "edit": 12, "changesets": 4, "decide": 12}
             return all(found[name] <= limit for name, limit in limits.items()), found
 
         @check("D-21 word index", limit=0)
