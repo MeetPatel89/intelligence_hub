@@ -29,7 +29,7 @@ import weakref
 from ihub_core import (Embedder, InvalidRequestError, ProviderError, ResponseFormatError, TextIndex, TextRecord,
                        TextStatistics, VectorRecord, VectorStore)
 
-from . import ranking
+from . import ranking, spelling
 from .analysis import STOP_WORDS as STOP_WORDS, asked as asked, indexed, spelled as spelled, terms as terms
 from .fts5 import BATCH, Fts5Index as Fts5Index
 
@@ -62,6 +62,10 @@ WORD_BATCH = 256
 READ_LIMIT = 2000
 # Read texts kept for scoring, by their total length in characters.
 _READ_CHARS = 48_000_000
+# For a word of the question that no text holds, the index offers this many words spelt like it.
+NEAR_WORDS = 16
+# What a word counts for when it stands in for a misspelt word of the question.
+CORRECTED = 0.7
 # Part of every word key: change it when `analysis` reads a text differently, and every text is indexed anew.
 ANALYSIS = "1"
 
@@ -115,6 +119,8 @@ class SearchResult:
     warnings: tuple[str, ...] = ()
     # Texts in scope that the word index did not hold when the search began. The search wrote or read them.
     unindexed: int = 0
+    # (a word as the question wrote it, the term of the index searched in its place) for each misspelt word.
+    corrections: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -434,9 +440,13 @@ class _Words:
     finished indexing are read here, so what was just written is found at once. Without one, every text in
     scope is read. Either way BM25F (`ranking`) scores what was found."""
 
-    def __init__(self, scope: Scope, words: Sequence[str], index: TextIndex | None, inline: int | None = None):
+    def __init__(self, scope: Scope, words: "Sequence[str] | Mapping[str, str]", index: TextIndex | None,
+                 inline: int | None = None):
+        """`words` is the question's terms, or each term with the word it was written as (`spelled`): a term
+        the index does not know is then checked for a misspelling."""
         self.scope, self.words, self.pending, self.unindexed = scope, tuple(dict.fromkeys(words)), False, 0
         self.weights: dict[str, float] = dict.fromkeys(self.words, 1.0)
+        self.corrections: dict[str, str] = {}
         self.by_key: dict[str, float] = {}
         self.known = TextStatistics()
         if not self.words or not scope.size:
@@ -456,11 +466,40 @@ class _Words:
         if len(apart) > READ_LIMIT:
             self.pending, apart = True, set()
         self.known = index.statistics(self.words)
-        keys = self._offered(index, self.words) | apart
-        records = list(scope.records(keys))
+        read = list(scope.records(apart))
+        if isinstance(words, Mapping):
+            self._correct(index, words, read)
+        asked = list(self.weights)
+        records = read + list(scope.records(self._offered(index, asked) - apart))
         if not self.known.documents:  # nothing is indexed yet: count what was read
-            self.known = ranking.statistics(records, self.words)
+            self.known = ranking.statistics(records, asked)
         self.by_key = ranking.score(self.weights, records, self.known)
+
+    def _correct(self, index: TextIndex, written: Mapping[str, str], read: Sequence[TextRecord]) -> None:
+        """Search a word the index holds in place of each term it does not know, when one is spelt nearly the
+        same (`spelling`). A term that a text read here holds is known: the index has only not caught up."""
+        unknown = [word for word in self.words if not self.known.holders.get(word) and spelling.checked(word)]
+        if unknown and read:
+            held = ranking.statistics(read, unknown).holders
+            unknown = [word for word in unknown if not held[word]]
+        if not unknown:
+            return
+        near = index.near(unknown, NEAR_WORDS)
+        likely = {word: spelling.alike(word, written.get(word, word), near.get(word, ())) for word in unknown}
+        offered = sorted({term for found in likely.values() for term, _ in found})
+        if not offered:
+            return
+        more = index.statistics(offered)
+        holders = {**self.known.holders, **more.holders}
+        for word, found in likely.items():
+            # The nearest spelling; of several as near, the word more texts hold.
+            best = min(((distance, -holders.get(term, 0), term) for term, distance in found if holders.get(term)),
+                       default=None)
+            if best is not None:
+                self.corrections[word] = best[2]
+                del self.weights[word]
+                self.weights[best[2]] = max(self.weights.get(best[2], 0.0), CORRECTED)
+        self.known = TextStatistics(self.known.documents, self.known.lengths, holders)
 
     def _offered(self, index: TextIndex, words: Sequence[str]) -> set[str]:
         """Word keys in scope that the index offers for these words. The index also holds texts of other
@@ -544,7 +583,7 @@ def lexical_scores(documents: "Sequence[Document] | Corpus | Scope", query: str,
                    words: TextIndex | None = None) -> dict[str, float]:
     """Word score of the documents that hold a word of the query: every one of them without a word index,
     and with one those it offers."""
-    return _Words(_scope(documents), asked(query), words).best(None)
+    return _Words(_scope(documents), spelled(query), words).best(None)
 
 
 def reciprocal_rank_fusion(*rankings: Mapping[str, float], weights: Sequence[float] | None = None) -> dict[str, float]:
@@ -746,7 +785,7 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
     `words` is the word index the documents' texts are kept in. Without one every text in scope is read for
     each search, which suits a few thousand documents. With `inline` set, a search writes at most
     `INLINE_WORDS` missing texts to the word index itself, as it embeds at most `inline`."""
-    question = asked(query)
+    question = spelled(query)
     if not question:
         return SearchResult()
     scope = _scope(documents)
@@ -796,7 +835,8 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
         except (KeyError, ValueError, OSError):
             log.warning("Vector scores of the hits could not be read", exc_info=True)
     hits = tuple(Hit(key, fused[key], worded.get(key, 0), vectors.get(key, 0)) for key in best)
-    return SearchResult(hits, "hybrid" if semantic else "lexical", warnings, matched.unindexed)
+    return SearchResult(hits, "hybrid" if semantic else "lexical", warnings, matched.unindexed,
+                        tuple((question[word], term) for word, term in matched.corrections.items()))
 
 
 def _part(scope: Scope, corpus: Corpus) -> int:

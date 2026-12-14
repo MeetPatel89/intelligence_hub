@@ -58,6 +58,9 @@ class TextIndex(Protocol):
         the background. The caller matches those itself."""
         ...
 
-    def near(self, words: Sequence[str], limit: int = 8) -> dict[str, list[str]]:
-        """For each word, words the index holds that are spelt like it, the most alike first."""
+    def near(self, words: Sequence[str], limit: int = 16) -> dict[str, list[str]]:
+        """For each word, words the index holds that are spelt like it: those that share the most of the word's
+        distinct three-letter runs, then in code point order. Only words of four letters or more that are not
+        numbers are offered, and never the word itself. Every index answers alike, so a misspelt word is
+        corrected the same way wherever the index is kept."""
         ...

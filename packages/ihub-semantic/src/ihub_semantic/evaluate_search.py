@@ -190,20 +190,33 @@ def cases() -> tuple[Case, ...]:
 # ------------------------------------------------------------ measuring
 
 
-_indexes: dict[int, tuple[Model, object]] = {}
-
-
-def by_words(model: Model, tables: list[dict], question: str) -> list[str]:
-    """Refs of the first hits of the app's search by words alone. Each catalog has a word index of its own, in
-    memory: a deployment's index holds one catalog, and an evaluation writes to no store."""
+def searching(make: Callable[[], object] | None = None) -> Callable[[Model, list[dict], str], list[str]]:
+    """A search by words alone that keeps each catalog's words in an index of its own from `make`: a
+    deployment's index holds one catalog. Without `make` the indexes are SQLite in memory, so an evaluation
+    writes to no store. A catalog's cards are indexed whole before its first question, as an indexer would
+    have, and an index that is filled in the background is waited for."""
     import dataclasses
 
     from ihub_retrieval import Fts5Index
 
-    from . import ai, retrieval
-    index = _indexes.setdefault(id(model), (model, Fts5Index()))[1]
-    with ai.use(dataclasses.replace(ai.current(), words=index)):
-        return [hit["ref"] for hit in retrieval.search(model, question, tables=tables, dense=False, limit=TOP)["hits"]]
+    from . import ai, indexing, retrieval
+    indexes: dict[int, tuple[Model, object]] = {}
+
+    def search(model: Model, tables: list[dict], question: str) -> list[str]:
+        if id(model) not in indexes:
+            index = (make or Fts5Index)()
+            indexing.write_words([doc for corpus in retrieval.corpora(model, tables) for doc in corpus.documents()], index)
+            settle = getattr(index, "settle", None)
+            if settle is not None and not settle():
+                raise RuntimeError("The word index did not finish indexing in time")
+            indexes[id(model)] = (model, index)
+        with ai.use(dataclasses.replace(ai.current(), words=indexes[id(model)][1])):
+            return [hit["ref"] for hit in retrieval.search(model, question, tables=tables, dense=False, limit=TOP)["hits"]]
+
+    return search
+
+
+by_words = searching()
 
 
 def run(search: Callable[[Model, list[dict], str], list[str]] = by_words) -> dict:

@@ -226,18 +226,19 @@ class Fts5Index:
     def unsettled(self) -> set[str]:
         return set()  # FTS5 is written with the record
 
-    def near(self, words: Sequence[str], limit: int = 8) -> dict[str, list[str]]:
+    def near(self, words: Sequence[str], limit: int = 16) -> dict[str, list[str]]:
         found: dict[str, list[str]] = {}
         with self._conn() as conn:
             for word in dict.fromkeys(words):
-                grams = trigrams(word)
+                grams = list(dict.fromkeys(trigrams(word)))
                 if not grams:
                     continue
-                query = " OR ".join(f'"{gram}"' for gram in dict.fromkeys(grams))
-                # Most shared trigrams first; of those, the words still held by a record.
+                # The trigram index finds the words that share a run; how many of the runs each holds is counted
+                # here, since FTS5's own rank is not that count. Of those, the words a record still holds.
+                shared = " + ".join("(instr(term, ?) > 0)" for _ in grams)
                 rows = conn.execute(
-                    "SELECT s.term FROM (SELECT term, rank FROM spellings WHERE spellings MATCH ? ORDER BY rank LIMIT ?) s "
-                    "JOIN vocabulary v ON v.term = s.term WHERE s.term <> ? ORDER BY s.rank, s.term LIMIT ?",
-                    (query, 8 * limit, word, limit)).fetchall()
+                    f"SELECT s.term FROM (SELECT term, {shared} AS shared FROM spellings WHERE spellings MATCH ?) s "
+                    "JOIN vocabulary v ON v.term = s.term WHERE s.term <> ? ORDER BY s.shared DESC, s.term LIMIT ?",
+                    (*grams, " OR ".join(f'"{gram}"' for gram in grams), word, limit)).fetchall()
                 found[word] = [term for term, in rows]
         return found

@@ -312,7 +312,7 @@ class _ServerIndex:
         """Wait until what was written can be found. True at once where the index is written with the record."""
         return True
 
-    def near(self, asked: Sequence[str], limit: int = 8) -> dict[str, list[str]]:
+    def near(self, asked: Sequence[str], limit: int = 16) -> dict[str, list[str]]:
         found: dict[str, list[str]] = {}
         with self._conn() as c:
             for word in dict.fromkeys(asked):
@@ -432,11 +432,17 @@ class PostgresIndex(_ServerIndex):
     def _near(self, c: Conn, word: str, parts: list[str], limit: int) -> list[str]:
         if self._extension is None:
             return super()._near(c, word, parts, limit)
-        schema = self.db.engine.dialect.identifier_preparer.quote(self._extension)
+        # pg_trgm's index finds the words that hold one of the runs (`LIKE '%run%'`). They are ordered by how
+        # many of the runs each holds, as the trigram table orders them: its own similarity is another measure.
+        params = {"word": word, "limit": limit}
+        params.update({f"g{n}": part for n, part in enumerate(parts)})
+        params.update({f"p{n}": f"%{part}%" for n, part in enumerate(parts)})
+        shared = " + ".join(f"CAST(strpos(term, :g{n}) > 0 AS integer)" for n in range(len(parts)))
+        holds = " OR ".join(f"term LIKE :p{n}" for n in range(len(parts)))
         return list(c.sa.execute(sa.text(
-            f"SELECT term FROM {self.db.qualified('search_words')} WHERE term OPERATOR({schema}.%) :word "
-            f"AND holders > 0 AND term <> :word AND char_length(term) >= {_SPELT} AND term !~ '^[0-9]+$' "
-            f"ORDER BY {schema}.similarity(term, :word) DESC, term LIMIT :limit"), {"word": word, "limit": limit}).scalars())
+            f"SELECT term FROM (SELECT term, {shared} AS shared FROM {self.db.qualified('search_words')} "
+            f"WHERE ({holds}) AND holders > 0 AND term <> :word AND char_length(term) >= {_SPELT} "
+            "AND term !~ '^[0-9]+$') s ORDER BY shared DESC, term LIMIT :limit"), params).scalars())
 
     def _insert(self, c: Conn, rows: list[dict]) -> None:
         source = self._SOURCE.format(columns="key text, names text, body text, examples text, written text")

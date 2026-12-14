@@ -36,6 +36,22 @@ matches it word for word.
   documents, not over names, where a word in few names says nothing of what
   a question is about. A part's average length is taken over the documents
   that have the part, since few have example questions.
+- **Misspelt words.** A word of the question that no text holds is looked up
+  for a misspelling (`ihub_retrieval.spelling`). The index offers the words it
+  holds that share three-letter runs with it, and each is confirmed by edit
+  distance with `rapidfuzz`: one edit for a word of up to seven letters, two
+  for a longer one, the first letter the same. Since the index holds stems and
+  a misspelt word stems badly, a candidate also passes when it is that near
+  the beginning of the word as written and the rest is an ending it takes, or
+  when one edit to the written word gives a word that stems to it. The nearest
+  wins, then the one more texts hold. The word found is searched in place of
+  the misspelt one and counts for `CORRECTED` (0.7) of a word that was asked.
+  `SearchResult.corrections` says what was replaced. A word some text holds
+  is never replaced, so `licence` finds `license` only where no card says
+  `licence`. Spelling cannot tell a slip from a rare word: a word no text
+  holds that is one edit from another (`contact`, `contract`) is searched as
+  the other. Only with a word index: a search without one reads every text
+  and corrects nothing.
 - **Stop words.** `stopwords/english.stop` is the Snowball English list as
   PostgreSQL ships it. `stopwords/requests.stop` adds the few words people
   ask with ("show", "list", "many", "ones"), and is the only word list kept

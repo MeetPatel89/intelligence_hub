@@ -21,6 +21,13 @@ RECORDS = [
 ]
 
 
+def alike(word: str, vocabulary, limit: int) -> list[str]:
+    """What `TextIndex.near` answers for one word: the words that share the most of its three-letter runs."""
+    runs = {word[i:i + 3] for i in range(len(word) - 2)}
+    shared = {term: sum(run in term for run in runs) for term in vocabulary if term != word}
+    return sorted((term for term, count in shared.items() if count), key=lambda term: (-shared[term], term))[:limit]
+
+
 class TextIndexChecks:
     """Subclass in a test module, with an `index` fixture that gives an empty index."""
 
@@ -84,12 +91,17 @@ class TextIndexChecks:
         assert index.count() == 0 and known.documents == 0 and known.holders == {"licens": 0}
         assert known.lengths == (0.0, 0.0, 0.0) and index.candidates(["licens"], 5) == [[]]
 
-    def test_words_spelt_alike_are_found(self, index):
+    def test_words_spelt_alike_are_found_the_same_way_by_every_index(self, index):
         index.add(RECORDS)
         self.settle(index)
-        near = index.near(["termniat", "licenc", "zzzzqqq"])
-        assert "termin" in near["termniat"] and "licens" in near["licenc"]
-        assert near.get("zzzzqqq", []) == []
+        vocabulary = {word for record in RECORDS for field in (record.names, record.body, record.examples)
+                      for word in field.split() if len(word) >= 4 and not word.isdigit()}
+        asked = ["termniat", "licenc", "zzzzqqq", "contracting", "record", "abc"]
+        near = index.near(asked, limit=5)
+        for word in asked:
+            assert near.get(word, []) == alike(word, vocabulary, 5), word
+        assert "termin" in near["termniat"] and "licens" in near["licenc"] and near.get("zzzzqqq", []) == []
+        assert "record" not in near["record"]  # never the word itself
         index.delete(["termination", "status"])
         self.settle(index)
         assert "termin" not in index.near(["termniat"]).get("termniat", [])  # no record holds it any more

@@ -4,16 +4,24 @@
 derives from them. `BAR` is what word search reaches: a change to word search has to stay at or above it,
 family by family, and raises it when it does better. When the set was written (the in-memory FTS5 index with its
 own Porter stemmer) it reached 0.882 and 0.795 over all cases, 0.622 and 0.432 on identifiers. British
-spellings were then all first; one ("licence identifiers") is second until misspelt words are corrected."""
+spellings were then all first; one ("licence identifiers") is second, as "license identifiers" is: the card of a
+test named for identifiers comes before the field."""
+import os
+import secrets
+
 import pytest
 
 from ihub_semantic import evaluate_search
+from ihub_semantic.storage import Database, StoreSettings, fulltext
+from ihub_semantic.storage.engine import server_engine
+
+SERVERS = {"postgresql": "CATALOG_TEST_STORE_POSTGRES_DSN", "azure-sql": "CATALOG_TEST_STORE_MSSQL_DSN"}
 
 # family: (recall at five, mean reciprocal rank)
 BAR = {
-    "base": (1.0, 0.941), "typo": (0.904, 0.797), "plural": (1.0, 0.939), "british": (1.0, 0.967),
+    "base": (1.0, 0.941), "typo": (1.0, 0.938), "plural": (1.0, 0.939), "british": (1.0, 0.967),
     "filler": (1.0, 0.941), "order": (1.0, 0.938), "capitals": (1.0, 0.939), "identifier": (0.963, 0.713),
-    "column": (1.0, 0.85), "all": (0.981, 0.877),
+    "column": (1.0, 0.85), "all": (0.993, 0.894),
 }
 
 
@@ -47,3 +55,32 @@ def test_the_families_change_the_question_they_are_given():
     assert evaluate_search.british("license identifiers") == "licence identifiers"
     assert evaluate_search.british("name of the producer") is None
     assert evaluate_search.order("home states of producers") == "producers of states home"
+
+
+@pytest.mark.parametrize("kind", sorted(SERVERS))
+def test_every_question_finds_the_same_cards_in_the_same_order_on_a_server(kind, measured):
+    """The ranking is the app's, so the word index of PostgreSQL or SQL Server answers every labelled question
+    as SQLite's does: the same five cards in the same order."""
+    dsn = os.environ.get(SERVERS[kind])
+    if not dsn:
+        pytest.skip(f"Set {SERVERS[kind]} to a test database to compare word search on {kind}")
+    made = []
+
+    def make():
+        schema = "ihub_t_" + secrets.token_hex(5)
+        engine = server_engine(StoreSettings(kind, dsn, schema))
+        database = Database(engine, schema=schema, name="search", lock_timeout_s=5.0)
+        made.append((database, engine))
+        return (fulltext.PostgresIndex if kind == "postgresql" else fulltext.SqlServerIndex)(database)
+
+    try:
+        found = evaluate_search.run(evaluate_search.searching(make))
+    finally:
+        for database, engine in made:
+            database.drop_schema()
+            engine.dispose()
+    different = {key: (measured["ranked"][key], hits) for key, hits in found["ranked"].items()
+                 if hits != measured["ranked"][key]}
+    assert not different, f"{len(different)} of {len(found['ranked'])} questions differ: {sorted(different.items())[:3]}"
+    assert found["families"] == measured["families"]
+

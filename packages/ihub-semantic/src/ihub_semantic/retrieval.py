@@ -287,6 +287,8 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
                 found.append((hit, doc))
         found = found[:wanted]
         step.update(mode=result.mode, hits=len(result.hits))
+        if result.corrections:  # a misspelt word, and the word of the index that was searched in its place
+            tracing.attach(corrections=[{"asked": asked, "searched": term} for asked, term in result.corrections])
         tracing.attach(query=query, warnings=warnings + list(result.warnings), hits=[
             {"ref": hit.id, "label": doc["label"], "score": round(hit.score, 6),
              "lexical": _rounded(hit.lexical_score), "vector": round(hit.vector_score, 4)} for hit, doc in found])
