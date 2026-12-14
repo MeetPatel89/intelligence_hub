@@ -79,6 +79,9 @@ def _setting(name: str, default, low, high, cast=float):
     return value
 
 
+# What one server process may keep of the word index in its memory, in megabytes, to answer searches without
+# asking the store (`storage.fulltext.Mirror`). 0 keeps none. The reference catalog takes about 22.
+SEARCH_MEMORY_MB = _setting("CATALOG_SEARCH_MEMORY_MB", 256.0, 0, 65536)
 # Time limit of one source query, unless a caller asks for less.
 QUERY_TIMEOUT_S = _setting("CATALOG_QUERY_TIMEOUT_S", 5.0, 0.5, 60)
 # Discovery reflects the schema in batches of this many tables, each statement with its own time limit, on this

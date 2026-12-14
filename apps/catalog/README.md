@@ -444,6 +444,7 @@ value outside its range stops the server at startup.
 | `CATALOG_CHECK_MAX_ROWS` | 1,000,000 | Rows of a dataset one data check reads, 1,000 to 100,000,000 |
 | `CATALOG_CHECK_BUDGET_S` | 120 | One run of checks, publish's affected checks and a Studio comparison, 5 s to an hour |
 | `CATALOG_IMPLICIT_CHECKS` | 8 | Source statements a page about one element spends on its checks, 0 to 50 |
+| `CATALOG_SEARCH_MEMORY_MB` | 256 | Memory one server process may use to answer word searches without asking the store, 0 (none) to 65,536 MB |
 
 ### Where the app keeps its state
 
@@ -456,7 +457,12 @@ several app instances can share. The word index that search finds cards by is
 kept in the same place, with the database's own full-text features: an FTS5
 file (`search.db`), a `tsvector` with a GIN index, or a full-text index. It is
 made from the catalog and the source schema, so it is never copied and is
-written again whenever it is emptied. This is the app's own state, never the source
+written again whenever it is emptied. A running server reads that index into
+its own memory when it starts and answers searches from there, so a search
+sends the store nothing; the store's index is what lasts and what the
+instances share ([Additional providers and
+retrieval](#additional-providers-and-retrieval) says what that costs and how
+to turn it off). This is the app's own state, never the source
 the catalog describes, and it may be a different server from the source.
 
 | Setting | Meaning |
@@ -853,6 +859,20 @@ word index and embeds at most 16 itself, such as a field just edited.
 `error`; `documents`, `indexed`, `pending` and `skipped` for the vectors, which
 stay 0 without an embedding model; and `words` with its own `documents` and
 `indexed`.
+
+A server answers word searches from a copy of the word index in its own
+memory. It reads the store's index when it starts, 2,000 texts a statement in
+the background, and the store answers until that is done. What this instance
+writes goes to the store and to its copy. What another instance writes is
+read from the store when a search needs it, and otherwise within about five
+seconds while searches arrive. The copy takes about 1.2 kB a text (22 MB for
+a catalog of 500 datasets over 1,200 source tables) and at most
+`CATALOG_SEARCH_MEMORY_MB`: past that the server drops it and searches the
+store's index, as it does with the setting at 0. `words.memory` in
+`GET /api/status` says which: `served_from` (`memory` or `store`), `state`
+(`loading`, `serving`, `refused`, `failed` or `off`), the copy's `texts` and
+`megabytes`, and a `note` when it is not used. Commands such as `catalog ask`
+search the store's index directly.
 
 The `catalog index` commands manage both indexes from the command line. They
 also work while a server runs, which notices what was removed and writes it

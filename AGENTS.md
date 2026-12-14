@@ -54,7 +54,9 @@ in SQLite files, or in the PostgreSQL or Azure SQL database `CATALOG_STORE`
 names. Define a table once in `ihub_semantic.storage.tables` and write every
 statement against these stores as a SQLAlchemy Core expression, never as SQL
 text, so it runs on all three. What the databases do differently belongs in
-`storage.engine`, and full-text statements in `storage.fulltext` alone. Give a read whose order shows an `ORDER BY`. Run
+`storage.engine`, and full-text statements in `storage.fulltext` alone. A server answers word searches from a
+copy of the word index in its memory (`fulltext.Mirror`, bounded by `CATALOG_SEARCH_MEMORY_MB`): read and write
+the index through `fulltext.current()` so the copy stays what the store holds. Give a read whose order shows an `ORDER BY`. Run
 `packages/ihub-semantic/tests/test_storage.py` and `test_fulltext.py` and, for
 a change to what is stored, the app suite with `CATALOG_TEST_STORE` on each server. See
 [Where state is kept](packages/ihub-semantic/README.md#where-state-is-kept)

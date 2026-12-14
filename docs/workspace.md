@@ -263,6 +263,8 @@ thread from startup. Changing the endpoint or model selects another collection.
 The word index is derived the same way and kept by the same thread, with or
 without an embedding model: `search.db` in the data directory, or the
 full-text index of the store's database (`ihub_semantic.storage.fulltext`).
+A server reads it into memory at startup and answers word searches from
+there, within `CATALOG_SEARCH_MEMORY_MB` (256; 0 searches the store).
 `catalog index rebuild` completes both and `catalog index reset` empties and
 rebuilds them, also beside a running server. Keep the authoring database when
 replacing a derived index. [Configuration variables and precedence](../apps/catalog/README.md)

@@ -301,11 +301,13 @@ search_words = _table(SEARCH, "search_words", _col("term", Key), _col("holders",
                       key=("term",))
 # The three-letter runs of each word, to find the words spelt like a misspelt one.
 search_grams = _table(SEARCH, "search_grams", _col("gram", Label), _col("term", Key), key=("gram", "term"))
-# One row: the texts held, the words of each field over all of them, and the texts that have each field.
+# One row: the texts held, the words of each field over all of them, the texts that have each field, and
+# `revision`, which every write raises: an app instance that keeps the index in memory reads it to learn that
+# another instance wrote, and then reads the rows after the last `rowid` it has seen.
 search_totals = _table(
     SEARCH, "search_totals", _col("one", sa.Integer, autoincrement=False),
     *(_col(name, sa.BigInteger, nullable=False) for name in ("documents", "names", "body", "examples", "named",
-                                                             "bodied", "exampled")), key=("one",))
+                                                             "bodied", "exampled", "revision")), key=("one",))
 
 # ---------------------------------------------------------------- layout versions
 

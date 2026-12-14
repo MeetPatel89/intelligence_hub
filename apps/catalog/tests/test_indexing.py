@@ -288,8 +288,12 @@ def test_the_indexer_keeps_the_word_index_without_an_embedding_model():
     indexer.start()
     try:
         wait(lambda: indexer.status()["state"] == "ready")
+        wait(lambda: indexer.status()["words"]["memory"]["served_from"] == "memory")
         ready = indexer.status()
         keys = word_keys(store.published_model(), TABLES)
+        # The server answers word searches from its copy of the index, which holds what the store holds.
+        memory = ready["words"].pop("memory")
+        assert memory["state"] == "serving" and memory["texts"] == len(keys) and memory["megabytes"] <= memory["limit_mb"]
         assert ready["words"] == {"documents": len(keys), "indexed": len(keys)} and set(index.ids()) == keys
         assert ready["documents"] == ready["indexed"] == 0  # no vectors without an embedding model
         cs = draft_status_description("Dormant wording for license status")

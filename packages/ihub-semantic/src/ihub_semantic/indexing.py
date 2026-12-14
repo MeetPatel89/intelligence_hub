@@ -200,6 +200,8 @@ class Indexer:
     # ------------------------------------------------------------ public
 
     def start(self) -> "Indexer":
+        with ai.use(self.services):
+            fulltext.serve()  # searches are answered from memory once the word index is read into it
         self._unsubscribe = db.on_change(self._on_change)
         self._thread = threading.Thread(target=self._run, name="catalog-indexer", daemon=True)
         self._thread.start()
@@ -213,6 +215,10 @@ class Indexer:
             self._unsubscribe()
         if self._thread:
             self._thread.join(timeout)
+        with ai.use(self.services):
+            stop = getattr(fulltext.current(), "stop", None)
+        if stop is not None:
+            stop(timeout)
 
     def nudge(self, *, prune: bool = False) -> None:
         """Ask for a pass soon. Unchanged sources cost a signature check."""
@@ -248,8 +254,13 @@ class Indexer:
         return {"state": s.state, "documents": s.documents, "indexed": s.indexed,
                 "pending": max(0, s.documents - s.indexed - s.skipped), "skipped": s.skipped,
                 "last_synced": s.last_synced, "error": s.error,
-                # The word index, which is kept with or without an embedding model.
-                "words": {"documents": s.texts, "indexed": s.words}}
+                # The word index, which is kept with or without an embedding model, and whether searches are
+                # answered from this process's memory or by the store.
+                "words": {"documents": s.texts, "indexed": s.words, "memory": self._served()}}
+
+    def _served(self) -> dict:
+        with ai.use(self.services):
+            return fulltext.status()
 
     # ------------------------------------------------------------ worker
 

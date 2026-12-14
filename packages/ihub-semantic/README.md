@@ -620,6 +620,33 @@ one word there: `SqlServerIndex` keeps a number as letters, and reads it back.
 The same checks hold all three (`ihub_retrieval.testing.TextIndexChecks`,
 `tests/test_fulltext.py`). Supply another index as `Services.words`.
 
+`current()` gives the store's index with a copy of it in this process's memory
+(`storage.fulltext.Mirror` over `ihub_retrieval.MemoryIndex`). The indexer
+starts it (`fulltext.serve()`), and from then on a search asks the store
+nothing:
+
+- The copy is filled from `search_texts` in pages of `LOAD_ROWS` (2,000) by
+  `rowid`, in a background thread. Until it is filled every call goes to the
+  store, and a command that never calls `serve()` always searches the store.
+- A write goes to the store, then to the copy.
+- A search asks which texts of its scope the index holds. Those the copy
+  lacks are read from the store by key, so a text another instance wrote is
+  found by the search that needs it.
+- `search_totals.revision` goes up with every write. While searches arrive
+  the copy reads it at most every `FOLLOW_S` (5 s); when it moved it reads
+  the keys after the last `rowid` it saw and the texts it lacks, and compares
+  all keys when the counts still differ (a prune elsewhere). So how rare a
+  word counts may trail another instance by a few seconds.
+- `CATALOG_SEARCH_MEMORY_MB` (256) bounds the copy. Past it the copy is
+  dropped and the store answers; 0 gives no copy at all. NumPy is needed
+  (`ihub-retrieval[numpy]`, which the app installs); without it the store
+  answers.
+
+An index that a copy follows offers `state()`, `after(place, limit)`,
+`rows(place, limit)` and `read(ids)` besides `TextIndex`: all three stores'
+indexes do. A shared cache such as Redis would be one more `TextIndex` held
+to the same checks, fed the same way.
+
 `storage.Held` keeps one SQLite connection open for a store written in many
 small steps, since closing the last connection of a WAL file checkpoints it.
 The schema snapshot uses it. The snapshot of the deployment's source (the one

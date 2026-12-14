@@ -13,6 +13,11 @@ to index it word for word: no stemmer and no stop list of its own. The database 
 and orders them when a word has more than were asked for. The score is computed by the app
 (`ihub_retrieval.ranking`), the same on all three.
 
+A server process answers searches from a copy of the index in its own memory (`Mirror`): the store's index is
+what lasts and what several instances share, and a search then sends it nothing. The copy is filled when the
+server starts, written with the store, and follows what other instances write. Until it is filled, and where
+it would take more than `CATALOG_SEARCH_MEMORY_MB`, the store's index answers as described above.
+
 This is the one module where full-text statements are written for one database each: what an index is made of
 (`fts5`, `tsvector`, a full-text catalog) and how it is asked (`MATCH`, `@@`, `CONTAINSTABLE`) have no common
 form. The tables are in `tables.SEARCH`, and everything else about the stores stays in `tables` and `engine`.
@@ -23,16 +28,17 @@ from collections.abc import Collection as Ids, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 from pathlib import Path
 import re
-from threading import Lock
+from threading import Event, Lock, Thread
 import time
 
 import sqlalchemy as sa
 
-from ihub_core import TextIndex, TextRecord, TextStatistics
-from ihub_retrieval import Fts5Index, forget_words
-from ihub_retrieval.fts5 import trigrams
+from ihub_core import MissingDependencyError, TextIndex, TextRecord, TextStatistics
+from ihub_retrieval import Fts5Index, MemoryIndex, forget_words
+from ihub_retrieval.fts5 import first_revision, trigrams
 from ihub_retrieval.ranking import averages, length
 
 from .. import scratch
@@ -41,22 +47,33 @@ from .engine import Conn, Database
 from .tables import search_grams as grams, search_texts as texts, search_totals as totals, search_words as words
 
 FILE = "search.db"
-VERSION = 1
+# 2: the totals count the writes (`revision`). The tables of another layout are dropped and made again.
+VERSION = 2
 # Keys of one statement, within the 500 bind parameters a statement may carry.
 BATCH_KEYS = 400
 _lock = Lock()
 _indexes: dict[tuple, TextIndex] = {}
+_mirrors: dict[tuple, "Mirror"] = {}
+log = logging.getLogger(__name__)
 
 
 def timestamp(when: datetime | None = None) -> str:
     return (when or datetime.now(timezone.utc)).isoformat(timespec="milliseconds")
 
 
+def _sqlite_key(path: Path) -> tuple:
+    return ("sqlite", str(path))
+
+
+def _server_key(database: Database) -> tuple:
+    return (database.dialect, database.schema, id(database.engine))
+
+
 def sqlite_index(path: Path) -> TextIndex:
     """The index kept in one SQLite file."""
     path = Path(path)
     with _lock:
-        key = ("sqlite", str(path))
+        key = _sqlite_key(path)
         if key not in _indexes:
             scratch.require_test_path(path, "the search index")
             _indexes[key] = Fts5Index(path)
@@ -66,21 +83,46 @@ def sqlite_index(path: Path) -> TextIndex:
 def server_index(database: Database) -> TextIndex:
     """The index kept in a server's schema."""
     with _lock:
-        key = (database.dialect, database.schema, id(database.engine))
+        key = _server_key(database)
         if key not in _indexes:
             _indexes[key] = (PostgresIndex if database.dialect == "postgresql" else SqlServerIndex)(database)
         return _indexes[key]
 
 
 def current() -> TextIndex:
-    """The word index of this deployment: the one the wiring injected, or the store's own."""
+    """The word index of this deployment: the one the wiring injected, or the store's own. The store's own is
+    given with its copy in memory (`Mirror`), which answers once a server has filled it (`serve`)."""
     from .. import ai, config, storage
     given = ai.current().words
     if given is not None:
         return given
     if storage.settings().kind == "sqlite":
-        return sqlite_index(config.DATA_DIR / FILE)
-    return server_index(storage.database("search"))
+        path = Path(config.DATA_DIR / FILE)
+        key, kept = _sqlite_key(path), sqlite_index(path)
+    else:
+        database = storage.database("search")
+        key, kept = _server_key(database), server_index(database)
+    megabytes = config.SEARCH_MEMORY_MB
+    if megabytes <= 0:
+        return kept
+    with _lock:
+        if key not in _mirrors:
+            _mirrors[key] = Mirror(kept, megabytes)
+        return _mirrors[key]
+
+
+def serve() -> None:
+    """Fill the copy in memory of this deployment's word index, in the background, and keep it following the
+    store. A server calls this when it starts; a command that searches once has no use for it."""
+    start = getattr(current(), "start", None)
+    if start is not None:
+        start()
+
+
+def status() -> dict:
+    """Where searches by words are answered from, for `GET /api/status`."""
+    said = getattr(current(), "status", None)
+    return said() if said is not None else {"served_from": "store", "state": "off"}
 
 
 def clear() -> None:
@@ -94,25 +136,319 @@ def report(*, create: bool = False) -> dict:
     """What `catalog store check` says of the word index: whether it is made, how many texts it holds, and what
     the database lacks for it. With `create` (`catalog store init`) it is made first when nothing is lacking."""
     from .. import config, storage
+    # What a server may keep of the index in its memory; 0 is none, and every search then asks the store.
+    memory = {"memory_mb": config.SEARCH_MEMORY_MB}
     if storage.settings().kind == "sqlite":
         path = config.DATA_DIR / FILE
         if not create and not path.exists():
-            return {"created": False, "file": FILE, "problems": []}
-        return {"created": True, "file": FILE, "texts": sqlite_index(path).count(), "problems": []}
+            return {"created": False, "file": FILE, "problems": [], **memory}
+        return {"created": True, "file": FILE, "texts": sqlite_index(path).count(), "problems": [], **memory}
     index = server_index(storage.database("search"))
     problems = index.problems()
     if create and not problems:
         index.ready()
-    found = {"created": index.exists(), "index": index.describe(), "problems": problems}
+    found = {"created": index.exists(), "index": index.describe(), "problems": problems, **memory}
     if found["created"]:
         found["texts"] = index.count()
     return found
 
 
 def forget() -> None:
-    """Drop the opened indexes, so the next `current()` opens the store's again. For tests and tools."""
+    """Drop the opened indexes and their copies in memory, so the next `current()` opens the store's again.
+    For tests and tools."""
     with _lock:
+        mirrors = list(_mirrors.values())
+        _mirrors.clear()
         _indexes.clear()
+    for mirror in mirrors:
+        mirror.stop()
+
+
+# ---------------------------------------------------------------- the copy in memory
+
+# Records read from the store in one statement while the copy is filled.
+LOAD_ROWS = 2000
+# Ids read in one statement to learn what was added, or what is still there.
+FOLLOW_KEYS = 5000
+# The store is asked whether another instance wrote at most this often, and only while searches arrive.
+FOLLOW_S = 5.0
+# A load that failed (the store could not be reached) is tried again after this long.
+RETRY_S = 30.0
+
+
+class Mirror:
+    """A store's word index (`kept`) with a copy in this process's memory that answers searches.
+
+    The store's index is the one that lasts and that every app instance shares. The copy
+    (`ihub_retrieval.MemoryIndex`) holds the same records, so a search reads from it what it would have asked
+    the store: which records it holds, how many hold each word, each word's best records, their counts, and
+    the words spelt like a misspelt one. No statement is sent.
+
+    - `start` fills the copy in the background, `LOAD_ROWS` records a statement. Until it is filled every call
+      goes to the store, so nothing waits for it. `load` does the same and returns when it is done.
+    - A write goes to the store first and then to the copy.
+    - A record another instance wrote is not in the copy yet. A search asks for the records of its scope
+      (`has`); those the copy lacks are asked of the store and read into the copy, so what a search finds
+      never waits for the copy to catch up.
+    - The rest is caught up in the background. The store counts its writes (`state`). While searches arrive,
+      that number is read at most every `FOLLOW_S` seconds, and when it has moved the records added since the
+      last one seen are read. When the copy then holds another number of records than the store (records
+      were deleted elsewhere), the ids of both are compared. So how rare a word counts can trail another
+      instance's writes by a few seconds, and after a quiet spell by one search.
+    - The copy may take `megabytes` of memory. Past that it is dropped and the store answers again, which
+      `status` says.
+
+    Everything else (`settle`, `describe`, `problems`) is the kept index's own."""
+
+    def __init__(self, kept, megabytes: float):
+        self.kept, self.megabytes = kept, megabytes
+        self._memory: MemoryIndex | None = None  # the copy, while it answers
+        self._sync = Lock()  # held by a write through here and by a read of what others wrote, one at a time
+        self._place = 0  # where the last record seen is in the store
+        self._revision: int | None = None  # the store's count of writes when the copy last caught up
+        self._asked = 0.0
+        self._state, self._note = "off", ""
+        self._thread: Thread | None = None
+        self._wake, self._starting, self._loading, self._stopping = Event(), Lock(), Lock(), False
+
+    def __getattr__(self, name: str):
+        if name == "kept":
+            raise AttributeError(name)
+        return getattr(self.kept, name)
+
+    # ------------------------------------------------------------ filling and following
+
+    def start(self) -> None:
+        """Fill the copy in the background and follow the store until `stop`."""
+        with self._starting:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stopping = False
+            self._wake.clear()
+            self._thread = Thread(target=self._run, name="catalog-words", daemon=True)
+            self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """End the background thread. A copy that is filled goes on answering, and asks the store what
+        others wrote from the search that finds it due."""
+        with self._starting:
+            thread, self._thread = self._thread, None
+            self._stopping = True
+            self._wake.set()
+        if thread is not None:
+            thread.join(timeout)
+
+    def _run(self) -> None:
+        while not self._stopping:
+            try:
+                if self._memory is None and self._state != "refused":
+                    self._load(lambda: self._stopping)
+                else:
+                    self.follow()
+            except Exception as exc:  # the store could not be reached: the copy, if any, answers as it is
+                log.warning("The word index in memory could not read the store (%s): %s", type(exc).__name__, exc)
+                if self._memory is None:
+                    self._state, self._note = "failed", f"{type(exc).__name__}: the store could not be read"
+            waiting = RETRY_S if self._state == "failed" else None
+            self._wake.wait(waiting)
+            self._wake.clear()
+
+    def load(self) -> bool:
+        """Fill the copy from the store and answer from it. True when it answers."""
+        return self._load(lambda: False)
+
+    def _load(self, stopped) -> bool:
+        with self._loading:
+            if self._memory is not None:
+                return True
+            try:
+                memory = MemoryIndex()
+            except MissingDependencyError:
+                self._state = "off"
+                self._note = "NumPy is not installed (ihub-retrieval[numpy]), so words are searched in the store."
+                return False
+            self._state, self._note, place = "loading", "", 0
+            while True:
+                if stopped():
+                    self._state = "off"
+                    return False
+                page = self.kept.rows(place, LOAD_ROWS)
+                if page:
+                    memory.add([record for _, record in page])
+                    place = page[-1][0]
+                if self._over(memory):
+                    return False
+                if len(page) < LOAD_ROWS:
+                    break
+            with self._sync:  # no write through here from now until the copy answers
+                self._place = place
+                self._catch_up(memory)
+                if self._over(memory):
+                    return False
+                self._memory, self._state = memory, "serving"
+            return True
+
+    def follow(self) -> None:
+        """Read what other instances wrote since the copy last caught up."""
+        with self._sync:
+            self._follow()
+
+    def _follow(self) -> None:
+        memory = self._memory
+        if memory is None:
+            return
+        self._asked = time.monotonic()
+        if self.kept.state()[0] != self._revision:
+            self._catch_up(memory)
+            self._over(memory)
+
+    def _catch_up(self, memory: MemoryIndex) -> None:
+        """Bring the copy to what the store holds now. The caller holds `_sync`."""
+        revision = None
+        for _ in range(3):
+            revision, documents = self.kept.state()
+            place = self._place
+            while True:
+                page = self.kept.after(place, FOLLOW_KEYS)
+                if page:
+                    place = page[-1][0]
+                    held = memory.has([key for _, key in page])
+                    lacking = [key for _, key in page if key not in held]
+                    if lacking:
+                        memory.add(self.kept.read(lacking))
+                if len(page) < FOLLOW_KEYS:
+                    break
+            self._place = place
+            if memory.count() == documents:
+                break
+            if self.kept.state()[0] == revision:  # nothing was written meanwhile: records were deleted elsewhere
+                self._compare(memory)
+                break
+        # The count of writes read before the records were: a write since is found by the next look.
+        self._revision, self._asked = revision, time.monotonic()
+
+    def _compare(self, memory: MemoryIndex) -> None:
+        """Make the copy hold the store's records and no others, by their ids."""
+        keys: set[str] = set()
+        place = 0
+        while True:
+            page = self.kept.after(place, FOLLOW_KEYS)
+            if page:
+                place = page[-1][0]
+                keys.update(key for _, key in page)
+            if len(page) < FOLLOW_KEYS:
+                break
+        self._place = place
+        held = set(memory.ids())
+        memory.delete(sorted(held - keys))
+        if keys - held:
+            memory.add(self.kept.read(keys - held))
+
+    def _over(self, memory: MemoryIndex) -> bool:
+        """Whether the copy takes more than it may. It is dropped then, and the store answers."""
+        if memory.size() <= self.megabytes * 1_000_000:
+            return False
+        self._memory, self._state = None, "refused"
+        self._note = (f"The word index takes more than CATALOG_SEARCH_MEMORY_MB ({self.megabytes:g} MB) in memory "
+                      f"at {memory.count()} texts, so words are searched in the store.")
+        log.warning(self._note)
+        return True
+
+    def _answering(self) -> MemoryIndex | None:
+        """The copy when it answers. Once in `FOLLOW_S`, the search that asks has the store looked at."""
+        memory = self._memory
+        if memory is not None and time.monotonic() - self._asked >= FOLLOW_S:
+            self._asked = time.monotonic()
+            thread = self._thread
+            if thread is not None and thread.is_alive():
+                self._wake.set()
+            elif self._sync.acquire(blocking=False):  # nothing follows in the background: this search asks
+                try:
+                    self._follow()
+                except Exception as exc:
+                    log.warning("The word index in memory could not read the store (%s): %s", type(exc).__name__, exc)
+                finally:
+                    self._sync.release()
+            memory = self._memory
+        return memory
+
+    def status(self) -> dict:
+        memory = self._memory
+        found: dict = {"served_from": "store" if memory is None else "memory", "state": self._state,
+                       "limit_mb": self.megabytes}
+        if memory is not None:
+            found.update(texts=memory.count(), megabytes=round(memory.size() / 1_000_000, 1))
+        if self._note:
+            found["note"] = self._note
+        return found
+
+    # ------------------------------------------------------------ records
+
+    def has(self, ids: Ids[str]) -> set[str]:
+        memory = self._memory
+        if memory is None:
+            return self.kept.has(ids)
+        wanted = set(ids)
+        found = memory.has(wanted)
+        if len(found) < len(wanted):
+            # Another instance may have written the rest: what the store holds of them is read into the copy.
+            with self._sync:
+                if self._memory is not memory:
+                    return self.kept.has(wanted)
+                records = self.kept.read(wanted - found)
+                memory.add(records)
+                found.update(record.id for record in records)
+        return found
+
+    def add(self, records: Sequence[TextRecord]) -> None:
+        with self._sync:
+            self.kept.add(records)
+            memory = self._memory
+            if memory is not None:
+                memory.add(records)
+                self._over(memory)
+
+    def delete(self, ids: Sequence[str]) -> None:
+        with self._sync:
+            self.kept.delete(ids)
+            if self._memory is not None:
+                self._memory.delete(ids)
+
+    def ids(self) -> list[str]:
+        return self.kept.ids()  # what a prune goes by is what the store holds
+
+    def count(self) -> int:
+        memory = self._memory
+        return self.kept.count() if memory is None else memory.count()
+
+    def clear(self) -> None:
+        with self._sync:
+            self.kept.clear()
+            if self._memory is not None:
+                self._memory.clear()
+
+    # ------------------------------------------------------------ search
+
+    def statistics(self, asked: Sequence[str]) -> TextStatistics:
+        memory = self._answering()
+        return self.kept.statistics(asked) if memory is None else memory.statistics(asked)
+
+    def candidates(self, asked: Sequence[str], limit: int, ids: Ids[str] | None = None) -> list[list[str]]:
+        memory = self._memory
+        return self.kept.candidates(asked, limit, ids) if memory is None else memory.candidates(asked, limit, ids)
+
+    def counts(self, asked: Sequence[str], ids: Ids[str]) -> dict | None:
+        """What `ihub_core.TextCounts` gives, from the copy. None while the store answers: it keeps the texts,
+        not their counts, and the search reads those."""
+        memory = self._memory
+        return None if memory is None else memory.counts(asked, ids)
+
+    def unsettled(self) -> set[str]:
+        return self.kept.unsettled() if self._memory is None else set()  # the copy finds a record once it has it
+
+    def near(self, asked: Sequence[str], limit: int = 16) -> dict[str, list[str]]:
+        memory = self._memory
+        return self.kept.near(asked, limit) if memory is None else memory.near(asked, limit)
 
 
 # ---------------------------------------------------------------- PostgreSQL and SQL Server
@@ -169,7 +505,7 @@ class _ServerIndex:
             self.db.ready(T.SEARCH, "search", VERSION, replace=list(T.SEARCH.sorted_tables))
             self._make_fulltext()
             with self.db.connect() as c:
-                c.insert_new(totals, {"one": 1, "documents": 0, **dict.fromkeys(_SUMS, 0)})
+                c.insert_new(totals, {"one": 1, "documents": 0, **dict.fromkeys(_SUMS, 0), "revision": first_revision()})
             self._made = True
 
     def _make_fulltext(self) -> None:
@@ -236,8 +572,7 @@ class _ServerIndex:
                              .where(texts.c.key.in_(some)).order_by(texts.c.key))
                 if not rows:
                     continue
-                gone = [TextRecord(row["key"], *(self._read_as(row[name]) for name in ("names", "body", "examples")))
-                        for row in rows]
+                gone = [self._record(row) for row in rows]
                 holders: dict[str, int] = {}
                 for record in gone:
                     for word in _words(record):
@@ -248,7 +583,9 @@ class _ServerIndex:
         self._kept = None
 
     def _total(self, c: Conn, sums: dict) -> None:
-        c.execute(totals.update().values({totals.c[name]: totals.c[name] + value for name, value in sums.items()}))
+        """Add to the totals, and count the write."""
+        c.execute(totals.update().values({totals.c[name]: totals.c[name] + value
+                                          for name, value in {**sums, "revision": 1}.items()}))
 
     def ids(self) -> list[str]:
         with self._conn() as c:
@@ -261,8 +598,44 @@ class _ServerIndex:
         with self._conn(write=True) as c:
             for table in (texts, words, grams):
                 c.execute(table.delete())
-            c.execute(totals.update().values(documents=0, **dict.fromkeys(_SUMS, 0)))
+            c.execute(totals.update().values(documents=0, **dict.fromkeys(_SUMS, 0), revision=totals.c.revision + 1))
         self._kept = None
+
+    # ------------------------------------------------------------ for the copy in memory
+
+    def state(self) -> tuple[int, int]:
+        """(revision, records held), read now. The revision is another after every write, by any instance."""
+        with self._conn() as c:
+            row = c.one(sa.select(totals.c.revision, totals.c.documents))
+        return (row[0], row[1]) if row else (0, 0)
+
+    def after(self, place: int, limit: int) -> list[tuple[int, str]]:
+        """(place, id) of up to `limit` records added after this place, in the order they were added. Writers
+        take turns (the store's one-writer lock), so a later record has a greater place."""
+        with self._conn() as c:
+            return [(row[0], row[1]) for row in c.all(
+                sa.select(texts.c.rowid, texts.c.key).where(texts.c.rowid > place).order_by(texts.c.rowid).limit(limit))]
+
+    def rows(self, place: int, limit: int) -> list[tuple[int, TextRecord]]:
+        """As `after`, with each record."""
+        with self._conn() as c:
+            return [(row[0], self._record(row)) for row in c.all(
+                sa.select(texts.c.rowid, texts.c.key, texts.c.names, texts.c.body, texts.c.examples)
+                .where(texts.c.rowid > place).order_by(texts.c.rowid).limit(limit))]
+
+    def read(self, ids: Ids[str]) -> list[TextRecord]:
+        """The records of these ids that the index holds, in id order."""
+        found: list[TextRecord] = []
+        wanted = sorted(set(ids))
+        with self._conn() as c:
+            for start in range(0, len(wanted), BATCH_KEYS):
+                found.extend(self._record(row) for row in c.all(
+                    sa.select(texts.c.key, texts.c.names, texts.c.body, texts.c.examples)
+                    .where(texts.c.key.in_(wanted[start:start + BATCH_KEYS])).order_by(texts.c.key)))
+        return found
+
+    def _record(self, row) -> TextRecord:
+        return TextRecord(row["key"], *(self._read_as(row[name]) for name in ("names", "body", "examples")))
 
     # ------------------------------------------------------------ search
 

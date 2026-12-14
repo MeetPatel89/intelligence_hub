@@ -4,7 +4,8 @@ What SQLite gives is used as it is: an FTS5 table holds the words (`unicode61`, 
 text on spaces), its `bm25` ranks the candidates of a word with the names weighted over the examples and the
 body, `fts5vocab` says how many records hold each word, and a second FTS5 table with the `trigram` tokenizer
 finds the words spelt like a misspelt one. Only the number of records and the average field lengths are kept
-by this class, in one row, since FTS5 does not give them to SQL.
+by this class, in one row, since FTS5 does not give them to SQL. The row also counts the writes, and with
+`after`, `rows` and `read` that lets a copy of the index kept elsewhere follow it.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import itertools
 import os
 from pathlib import Path
 import queue
+import secrets
 import sqlite3
 from threading import Lock
 import weakref
@@ -28,20 +30,33 @@ BATCH = 400
 # bm25's column weights: names, body, examples. They only order the candidates of one word.
 _RANK = "bm25(words, 3.0, 1.0, 2.0)"
 _serial = itertools.count(1)
+# The layout of an index file (`PRAGMA user_version`). A file of another layout is emptied and made again: it
+# holds nothing that is not made from the catalog and the source schema.
+LAYOUT = 2
+_TABLES = ("vocabulary", "words", "spellings", "spelt", "texts", "totals")
+# `texts.id` only ever grows (AUTOINCREMENT), so a reader that has seen the rows up to an id finds what was
+# added since after it. `revision` goes up with every write.
 _SCHEMA = """
-CREATE TABLE IF NOT EXISTS texts (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS texts (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(names, body, examples, tokenize='unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS vocabulary USING fts5vocab(words, 'row');
 CREATE VIRTUAL TABLE IF NOT EXISTS spellings USING fts5(term, tokenize='trigram');
 CREATE TABLE IF NOT EXISTS spelt (term TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS totals (one INTEGER PRIMARY KEY CHECK (one = 1), documents INTEGER NOT NULL,
                                    names INTEGER NOT NULL, body INTEGER NOT NULL, examples INTEGER NOT NULL,
-                                   named INTEGER NOT NULL, bodied INTEGER NOT NULL, exampled INTEGER NOT NULL);
-INSERT OR IGNORE INTO totals VALUES (1, 0, 0, 0, 0, 0, 0, 0);
+                                   named INTEGER NOT NULL, bodied INTEGER NOT NULL, exampled INTEGER NOT NULL,
+                                   revision INTEGER NOT NULL);
 """
 # Adds to the totals: the words of each field, and the records that have the field.
 _TOTAL = ("UPDATE totals SET documents = documents + ?, names = names + ?, body = body + ?, examples = examples + ?, "
           "named = named + ?, bodied = bodied + ?, exampled = exampled + ?")
+_WRITTEN = "UPDATE totals SET revision = revision + 1"
+
+
+def first_revision() -> int:
+    """Where an index starts counting its writes: somewhere of its own, so an index that was dropped and made
+    again is not taken for the one before it by a reader that remembers a revision."""
+    return secrets.randbits(40)
 
 
 def _close(connections: list[sqlite3.Connection]) -> None:
@@ -73,12 +88,30 @@ class Fts5Index:
         try:
             if self.path is not None:
                 conn.execute("PRAGMA journal_mode=WAL")
-            conn.executescript(_SCHEMA)
+            self._make(conn)
         except sqlite3.OperationalError as exc:
             raise RuntimeError(
                 f"Word search needs SQLite's FTS5 with the trigram tokenizer (SQLite 3.34 or later); this "
                 f"Python has SQLite {sqlite3.sqlite_version}: {exc}. Use a Python from python.org or uv.") from exc
         self._idle.put(conn)
+
+    def _make(self, conn: sqlite3.Connection) -> None:
+        """Create what is missing, after emptying a file of another layout. Two processes opening one file
+        take turns here."""
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] != LAYOUT:
+                for table in _TABLES:
+                    conn.execute(f"DROP TABLE IF EXISTS {table}")
+            for statement in _SCHEMA.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
+            conn.execute("INSERT OR IGNORE INTO totals VALUES (1, 0, 0, 0, 0, 0, 0, 0, ?)", (first_revision(),))
+            conn.execute(f"PRAGMA user_version = {LAYOUT}")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
 
     # ------------------------------------------------------------ connections
 
@@ -144,7 +177,9 @@ class Fts5Index:
                     having[n] += bool(text)
                     words.update(text.split(" "))
             words.discard("")
-            conn.execute(_TOTAL, (len(new), *sums, *having))
+            if new:
+                conn.execute(_TOTAL, (len(new), *sums, *having))
+                conn.execute(_WRITTEN)
             self._spell(conn, words)
 
     def _spell(self, conn: sqlite3.Connection, words: set[str]) -> None:
@@ -173,6 +208,8 @@ class Fts5Index:
                     conn.execute("DELETE FROM words WHERE rowid = ?", (rowid,))
                     conn.execute("DELETE FROM texts WHERE id = ?", (rowid,))
                     conn.execute(_TOTAL, (-1, *(-length(text) for text in fields), *(-bool(text) for text in fields)))
+                if rows:
+                    conn.execute(_WRITTEN)
 
     def ids(self) -> list[str]:
         with self._conn() as conn:
@@ -186,7 +223,40 @@ class Fts5Index:
         with self._write() as conn:
             for table in ("words", "texts", "spellings", "spelt"):
                 conn.execute(f"DELETE FROM {table}")
-            conn.execute("UPDATE totals SET documents = 0, names = 0, body = 0, examples = 0, named = 0, bodied = 0, exampled = 0")
+            conn.execute("UPDATE totals SET documents = 0, names = 0, body = 0, examples = 0, named = 0, bodied = 0, "
+                         "exampled = 0, revision = revision + 1")
+
+    # ------------------------------------------------------------ for a copy kept elsewhere
+
+    def state(self) -> tuple[int, int]:
+        """(revision, records held). The revision is another after every write, by any process."""
+        with self._conn() as conn:
+            return conn.execute("SELECT revision, documents FROM totals").fetchone()
+
+    def after(self, place: int, limit: int) -> list[tuple[int, str]]:
+        """(place, id) of up to `limit` records added after this place, in the order they were added. A
+        record's place never changes and a later record has a greater one."""
+        with self._conn() as conn:
+            return conn.execute("SELECT id, key FROM texts WHERE id > ? ORDER BY id LIMIT ?", (place, limit)).fetchall()
+
+    def rows(self, place: int, limit: int) -> list[tuple[int, TextRecord]]:
+        """As `after`, with each record."""
+        with self._conn() as conn:
+            return [(rowid, TextRecord(key, *fields)) for rowid, key, *fields in conn.execute(
+                "SELECT t.id, t.key, w.names, w.body, w.examples FROM texts t JOIN words w ON w.rowid = t.id "
+                "WHERE t.id > ? ORDER BY t.id LIMIT ?", (place, limit))]
+
+    def read(self, ids: Ids[str]) -> list[TextRecord]:
+        """The records of these ids that the index holds, in id order."""
+        found: list[TextRecord] = []
+        wanted = sorted(set(ids))
+        with self._conn() as conn:
+            for start in range(0, len(wanted), BATCH):
+                some = wanted[start:start + BATCH]
+                found.extend(TextRecord(key, *fields) for key, *fields in conn.execute(
+                    "SELECT t.key, w.names, w.body, w.examples FROM texts t JOIN words w ON w.rowid = t.id "
+                    f"WHERE t.key IN ({','.join('?' * len(some))}) ORDER BY t.key", some))
+        return found
 
     # ------------------------------------------------------------ search
 

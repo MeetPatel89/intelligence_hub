@@ -72,13 +72,17 @@ def test_every_question_finds_the_same_cards_in_the_same_order_from_memory(measu
     assert found["families"] == measured["families"]
 
 
+@pytest.mark.parametrize("answered", ["by the store", "from memory"])
 @pytest.mark.parametrize("kind", sorted(SERVERS))
-def test_every_question_finds_the_same_cards_in_the_same_order_on_a_server(kind, measured):
+def test_every_question_finds_the_same_cards_in_the_same_order_on_a_server(kind, answered, measured):
     """The ranking is the app's, so the word index of PostgreSQL or SQL Server answers every labelled question
-    as SQLite's does: the same five cards in the same order."""
+    as SQLite's does: the same five cards in the same order. So does the copy of it a server keeps in memory
+    (`fulltext.Mirror`), which is written with the store and then asked in its place."""
     dsn = os.environ.get(SERVERS[kind])
     if not dsn:
         pytest.skip(f"Set {SERVERS[kind]} to a test database to compare word search on {kind}")
+    if answered == "from memory":
+        pytest.importorskip("numpy")
     made = []
 
     def make():
@@ -86,7 +90,12 @@ def test_every_question_finds_the_same_cards_in_the_same_order_on_a_server(kind,
         engine = server_engine(StoreSettings(kind, dsn, schema))
         database = Database(engine, schema=schema, name="search", lock_timeout_s=5.0)
         made.append((database, engine))
-        return (fulltext.PostgresIndex if kind == "postgresql" else fulltext.SqlServerIndex)(database)
+        kept = (fulltext.PostgresIndex if kind == "postgresql" else fulltext.SqlServerIndex)(database)
+        if answered == "by the store":
+            return kept
+        copy = fulltext.Mirror(kept, 256)
+        assert copy.load()
+        return copy
 
     try:
         found = evaluate_search.run(evaluate_search.searching(make))
