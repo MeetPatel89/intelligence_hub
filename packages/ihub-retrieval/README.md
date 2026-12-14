@@ -8,11 +8,18 @@ Results expose both component scores.
 
 ## Word search
 
-This package keeps no tokenizer, stemmer or scoring formula of its own.
+Words are read here, once, for documents and questions alike
+(`ihub_retrieval.analysis`). The index is given text that is already read and
+matches it word for word.
 
-- **Reading.** FTS5's `unicode61` tokenizer splits text into words and folds
-  case and diacritics, and its `porter` tokenizer stems them, so `licenses`,
-  `License` and `licensing` are one word. English only.
+- **Reading.** Unicode forms, accents and case are folded and a possessive
+  `'s` dropped. An identifier is read in its parts, so `termination_date`,
+  `terminationDate` and `TerminationDate` are all `termination`, `date`; a
+  document also holds it as one word (`terminationdate`). Letters and digits
+  part where both sides are at least two long (`Order00003`), so `A2345678`
+  and `p53` stay whole. Each word is stemmed by the Snowball English stemmer
+  (`snowballstemmer`), so `licenses`, `License` and `licensing` are one word.
+  English only.
 - **Ranking.** FTS5's BM25 for what a document says and the example
   questions it answers. A word counts for more the fewer documents hold it,
   and a long document needs more of a word than a short one.
@@ -49,8 +56,9 @@ This package keeps no tokenizer, stemmer or scoring formula of its own.
   Stop words are left out of the query. Documents are indexed whole. A query
   of stop words alone finds nothing.
 - **Outside the index.** `terms(text)` gives the stems of a text as the index
-  holds them, without stop words unless `stop=False`. Use it wherever words
-  are compared, so nothing stems differently from the index.
+  holds them, without stop words unless `stop=False`, and `spelled(text)` the
+  word each stem was written as. Use them wherever words are compared, so
+  nothing reads differently from the index.
 
 BM25 counts how rare a word is over every card text of the corpus, so two
 limits follow. A word that more than half of a corpus holds scores almost

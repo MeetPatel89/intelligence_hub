@@ -1,10 +1,10 @@
 [project]
 name = "ihub-retrieval"
 version = "0.1.0"
-description = "SQLite FTS5 word search and dense retrieval over injected model and vector contracts"
+description = "Word search and dense retrieval over injected model, text index and vector contracts"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["ihub-core==0.1.0"]
+dependencies = ["ihub-core==0.1.0", "snowballstemmer>=3"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

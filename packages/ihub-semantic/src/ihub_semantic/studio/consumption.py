@@ -29,7 +29,7 @@ def normalized(question):
 
 def content_terms(text):
     """The words of a text that say what it is about: stems as the search index reads them, without the stop
-    words a search leaves out (`ihub_retrieval.words`)."""
+    words a search leaves out (`ihub_retrieval.analysis`)."""
     return terms(text)
 
 

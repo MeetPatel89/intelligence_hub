@@ -33,7 +33,15 @@ import weakref
 from ihub_core import (Embedder, InvalidRequestError, ProviderError, ResponseFormatError, VectorRecord,
                        VectorStore)
 
-from .words import STOP_WORDS as STOP_WORDS, TOKENIZER, match, spelled as spelled, terms as terms
+from .analysis import STOP_WORDS as STOP_WORDS, asked as asked, indexed, spelled as spelled, terms as terms
+
+# The index is given text `analysis` has already read: it splits on spaces and keeps each word as it is.
+TOKENIZER = "unicode61"
+
+
+def match(text: str) -> str:
+    """The FTS5 query for a text: any of its terms (`analysis.asked`). Empty when no word is left."""
+    return " OR ".join(f'"{term}"' for term in asked(text))
 
 log = logging.getLogger(__name__)
 
@@ -183,8 +191,8 @@ class Corpus:
             self.texts.append(doc.text)
             self.fingerprints.append(doc.fingerprint)
             name, body, examples = doc.parts or (doc.label, doc.text, "")
-            names.append((number + 1, name))
-            cards.append((number + 1, body, examples))
+            names.append((number + 1, indexed(name)))
+            cards.append((number + 1, indexed(body), indexed(examples)))
         self._uri = f"file:/ihub-corpus-{os.getpid()}-{next(_serial)}?vfs=memdb" if _SHARED else ":memory:"
         self._connections: list[sqlite3.Connection] = []
         self._idle: "queue.LifoQueue[sqlite3.Connection]" = queue.LifoQueue()

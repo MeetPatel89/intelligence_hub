@@ -7,7 +7,7 @@ from ihub_core.testing import FakeEmbedder
 from ihub_retrieval import (PENDING_WARNING, Corpus, Document, Scope, collection_name, index_documents,
                             lexical_scores, missing, prune, reciprocal_rank_fusion, search, terms)
 from ihub_retrieval import STOP_WORDS, _best, spelled
-from ihub_retrieval.words import match
+from ihub_retrieval import match
 
 DOCS = [Document("b", "Field", "policy records"), Document("a", "Policy", "policy policy")]
 
