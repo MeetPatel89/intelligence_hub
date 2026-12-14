@@ -42,6 +42,28 @@ matches it word for word.
   of `ihub_semantic.evaluate_search` with scikit-learn, choosing on all
   catalogs but one and scoring on that one. Change a weight only when it
   says the change holds on questions it was not chosen by.
+  What `b` does to a name, worked through. A word's count in the names is
+  multiplied by `3 / (1 - b + b * words in these names / average words in
+  names)`. In the generated catalog of the labelled set (926 texts, 6.9 words
+  in the names on average) the question `crm account 00014` meets a dataset
+  called that and relationships named after it:
+
+  | Card | Words in its names | `crm`, `account`, `00014` there | Score, `b` 0 | Score, `b` 0.5 |
+  | --- | ---: | --- | ---: | ---: |
+  | Relationship `crm_account_00014_int_0002_to_crm_claim_00044` | 17 | 4, 2, 2 | 6.213 | 6.024 |
+  | Relationship `risk_account_00018_to_crm_account_00014` | 15 | 2, 4, 2 | 6.212 | 6.061 |
+  | Dataset `crm_account_00014` | 7 | 2, 2, 2 | 6.142 | 6.140 |
+
+  With `b` at 0 the relationship is first because its names say `crm` four
+  times. At 0.5 its counts are divided by 1 - 0.5 + 0.5 * 17 / 6.9 = 1.73 and
+  the dataset's by 1.007, so the dataset is first. The scores are close: this
+  weight settles which of several cards that all hold the words comes first.
+  It was the only weight of six that `fit_search.py` chose the same way on
+  every catalog it was held out from (0.5, 0.5 and 0.3); choosing all six
+  together picked another combination each time, and the one chosen without
+  the ClinVar questions scored 0.915 on them against 0.930 before. Since
+  other names a card goes by are part of its names, a card with many of them
+  has each count for a little less.
 - **Misspelt words.** A word of the question that no text holds is looked up
   for a misspelling (`ihub_retrieval.spelling`). The index offers the words it
   holds that share three-letter runs with it, and each is confirmed by edit

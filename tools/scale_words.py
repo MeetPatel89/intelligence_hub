@@ -9,6 +9,10 @@ their words to an index of the store, and searches by words. One JSON object is 
 took and in how many statements, and for a set of questions the statements and time of one search, at the
 median and the 95th percentile. On a server the index is made in a schema of its own, named `ihub_t_…`, and
 dropped at the end; on SQLite it is a file in a temporary directory. No `.env` is read. See docs/scale.md.
+
+With `--memory` the searches are answered as a server answers them: from a copy of the index in memory
+(`storage.fulltext.Mirror`), filled from the store first. The object then also says how long filling took, in
+how many statements, and how much memory the copy takes.
 """
 from __future__ import annotations
 
@@ -32,7 +36,8 @@ from ihub_semantic.storage import Database, StoreSettings, fulltext  # noqa: E40
 from ihub_semantic.storage.engine import server_engine  # noqa: E402
 
 SERVERS = {"postgresql": "CATALOG_TEST_STORE_POSTGRES_DSN", "azure-sql": "CATALOG_TEST_STORE_MSSQL_DSN"}
-CALLS = ("has", "add", "delete", "ids", "count", "statistics", "candidates", "unsettled", "near")
+CALLS = ("has", "add", "delete", "ids", "count", "statistics", "candidates", "unsettled", "near",
+         "state", "after", "rows", "read")
 
 
 class Counted:
@@ -92,6 +97,8 @@ def main() -> None:
     parser.add_argument("--profile", choices=sorted(sf.PROFILES), default="small")
     parser.add_argument("--store", choices=["sqlite", *SERVERS], default="sqlite")
     parser.add_argument("--repeat", type=int, default=5, help="times each question is asked")
+    parser.add_argument("--memory", action="store_true", help="answer the searches from a copy of the index in memory")
+    parser.add_argument("--memory-mb", type=float, default=256.0, help="what the copy may take")
     args = parser.parse_args()
 
     model, tables = catalog(args.profile)
@@ -125,8 +132,14 @@ def main() -> None:
             again = time.perf_counter()
             indexing.write_words(documents, counted)  # a pass that finds everything written
             unchanged = {"seconds": round(time.perf_counter() - again, 2), **counted.window()}
-            found = {}
-            with ai.use(dataclasses.replace(ai.current(), words=counted)):
+            found, memory, searched = {}, None, counted
+            if args.memory:
+                searched = fulltext.Mirror(counted, args.memory_mb)
+                began = time.perf_counter()
+                filled = searched.load()
+                memory = {"filled": filled, "seconds": round(time.perf_counter() - began, 2), **counted.window(),
+                          **searched.status()}
+            with ai.use(dataclasses.replace(ai.current(), words=searched)):
                 retrieval.search(model, "party", tables=tables, dense=False)  # the first search builds the cards
                 counted.window()
                 for name, asked in questions(model, tables).items():
@@ -147,6 +160,7 @@ def main() -> None:
             print(json.dumps({
                 "store": args.store, "profile": args.profile, "documents": len(documents), "texts": texts,
                 "cards_seconds": round(carded, 2), "written": written, "build": build, "unchanged_pass": unchanged,
+                "memory": memory,
                 "search": found, "read_cache": {"texts": len(read.items), "characters": read.held, "limit": read.chars},
                 "describe": getattr(index, "describe", lambda: "SQLite FTS5")()}))
         finally:

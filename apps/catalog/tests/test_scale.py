@@ -60,6 +60,7 @@ CHECKS = {
     "D-12 snapshot memory": None,
     "D-20 store statements": None,
     "D-21 word index": None,
+    "D-22 words in memory": None,
     "D-14 studio contracts": None,
     "D-15 conversation history": None,
 }
@@ -636,6 +637,9 @@ def main():
             texts = len({doc.word_key for _, _, build in indexing.sources(schema) for doc in build()})
             with ai.use(dataclasses.replace(ai.current(), words=Counting())):
                 indexing.sync(schema)  # writes what is missing and prunes what earlier checks left
+                settle = getattr(index, "settle", None)
+                if settle is not None:  # SQL Server reads what was written in the background
+                    settle(600.0)
                 window()
                 again = indexing.sync(schema)["words"]
                 unchanged = window()
@@ -665,6 +669,47 @@ def main():
                     and any(name == "near" for name, _ in found["acount identifer"]["asked"])
                     and 0 < added <= 2 * (len(plain["fields"]) + 1)
                     and edited["hits"] and edited["hits"][0]["ref"] == f"dataset:{plain['name']}"), detail
+
+        @check("D-22 words in memory", limit=0)
+        def _():
+            # A server answers searches by words from a copy of the store's index in its own memory. Filling
+            # the copy is one statement for each `LOAD_ROWS` texts and a fixed few more, a search then asks
+            # the store nothing, and the copy takes a few kilobytes a text, within what it may.
+            import dataclasses
+            from ihub_semantic.storage import fulltext
+            served = fulltext.current()
+            if not isinstance(served, fulltext.Mirror):
+                return False, {"index": type(served).__name__}
+            kept, calls = served.kept, []
+
+            class Counting:
+                def __getattr__(self, name):
+                    found = getattr(kept, name)
+                    if not callable(found):
+                        return found
+
+                    def call(*args, **kwargs):
+                        calls.append(name)
+                        return found(*args, **kwargs)
+                    return call
+            copy = fulltext.Mirror(Counting(), served.megabytes)
+            began = time.perf_counter()
+            filled = copy.load()
+            took, filling = time.perf_counter() - began, list(calls)
+            found = {}
+            with ai.use(dataclasses.replace(ai.current(), words=copy)):
+                retrieval.search(store.published_model(), "party", dense=False)  # learns what the copy holds
+                del calls[:]
+                for question in ("party identifier", "id", "acount identifer"):
+                    found[question] = len(retrieval.search(store.published_model(), question, dense=False, limit=30)["hits"])
+            said, texts = copy.status(), kept.count()
+            pages = filling.count("rows")
+            detail = {"texts": texts, "fill_seconds": round(took, 2), "fill_calls": len(filling), "pages": pages,
+                      "search_calls": list(calls), "hits": found, **said}
+            return (filled and said["served_from"] == "memory" and said["texts"] == texts > 5_000
+                    and pages <= texts // fulltext.LOAD_ROWS + 1 and len(filling) <= pages + 4
+                    and [name for name in calls if name != "state"] == [] and calls.count("state") <= 1
+                    and all(found.values()) and said["megabytes"] <= min(served.megabytes, 2 + texts * 0.003)), detail
 
         @check("D-8 model reads", limit=None)
         def _():

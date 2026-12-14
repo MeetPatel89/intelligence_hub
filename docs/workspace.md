@@ -335,7 +335,8 @@ in the same order as SQLite when the test databases below are set.
 with scikit-learn (a development dependency only) and says whether one holds
 on a catalog it was not chosen on. `uv run tools/scale_words.py --profile
 reference --store postgresql` measures the word index on a database: the
-build, and the statements and time of a search.
+build, and the statements and time of a search. Add `--memory` to search as a
+server does, from the copy in memory, and to measure filling it.
 Add `--llm` to run either with the configured chat model: after a change to
 what the planner is told or to how values are resolved, run
 `evaluate_answers --llm` before and after, since unit tests show what is sent

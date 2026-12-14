@@ -96,7 +96,8 @@ single size with, for example,
 `measure` times batched reflection there. `uv run tools/scale_words.py
 --profile reference --store postgresql` (or `azure-sql`, or `sqlite`) writes
 the generated catalog's texts to a word index on a test database and times
-the build and searches by words.
+the build and searches by words; with `--memory` it fills a copy in memory
+and searches that, as a server does.
 
 Set `CATALOG_TEST_SCALE_DSN` to an ODBC connection string to run the discovery
 checks against SQL Server too, on a database where `tools/scale_source.py build`
@@ -458,28 +459,59 @@ embedding input is told in parts the same way (`cards.mapping_cards`): one of
 Words are kept by the word index of the app's store (`storage.fulltext`):
 `search.db` beside the catalog on SQLite (FTS5), a `tsvector` column with a
 GIN index on PostgreSQL, a full-text index on Azure SQL. Every app instance on
-the store searches the same index, and a restart builds nothing. A card's text
+the store shares that index, and a restart builds nothing. A card's text
 is held once, under a digest of what the reader made of it, so the published
 model, every draft and the source tables share one copy and an edit writes
 the cards it changed.
 
-The app reads the words of cards and questions alike
-(`ihub_retrieval.analysis`), so the three databases hold the same words. A
-search asks the index two things: how many texts hold each word of the
-question, and each word's best 200 texts by the database's own rank, all words
-in one statement. A word most cards hold therefore brings 200 texts, not all
-of them, and cannot crowd out a rare word. The app then scores the texts it
-was offered with BM25F (`ihub_retrieval.ranking`), reading each from a cache
-of read texts that is bounded by size (48 million characters; the reference
-catalog is 5.7 million). The database's rank only chooses candidates:
-PostgreSQL's has no rarity and SQL Server's is another formula, and the same
-question has to find the same cards on all three
-(`test_search_relevance.py` holds them to the same five in the same order).
+A server answers searches from a copy of that index in its own memory
+(`fulltext.Mirror` over `ihub_retrieval.MemoryIndex`), as it answers vector
+searches from the vector files it has read. The copy holds, for each word,
+the texts that have it and how often in their names, body and examples, and
+for each text the length of those parts: what BM25F needs, and not the texts.
+A search then sends the store no statement at all.
 
-A word that no text holds costs one more statement: the index offers 16 words
-spelt like it, and the app confirms one by edit distance. The first four such
-words of a question are looked up, so a long question about something the
-catalog does not hold sends four statements for them, not one a word.
+- **Filling.** When the server starts, a background thread reads
+  `search_texts` 2,000 rows a statement in `rowid` order. Until it is done the
+  store answers, as below. Twelve statements and about a second at the
+  reference scale; one more for every 2,000 texts.
+- **Writing.** A write goes to the store and then to the copy.
+- **Other instances.** A search asks for the texts of its scope; those the
+  copy lacks are read from the store by key, 400 a statement, so a text
+  another instance wrote is found by the first search that needs it. Every
+  write raises `search_totals.revision`. While searches arrive the copy reads
+  that one row at most every 5 seconds, off the request, and when it moved
+  reads the keys after the last `rowid` it saw (5,000 a statement) and the
+  texts it lacks. When it then holds another number of texts than the store,
+  texts were deleted elsewhere, and it compares all keys, 5,000 a statement.
+- **Memory.** About 12 bytes for each distinct word of a text, 330 for each
+  distinct word of the index and 190 for each text: 22 MB at the reference
+  scale (18,517 texts, 28,500 distinct words). `CATALOG_SEARCH_MEMORY_MB`
+  (256) bounds it. Filling stops when the copy passes the bound, a copy that
+  grows past it is dropped, and the store answers from then on, which
+  `GET /api/status` says under `index.words.memory`. 0 keeps no copy.
+
+The app reads the words of cards and questions alike
+(`ihub_retrieval.analysis`), so every index holds the same words. A search
+asks two things: how many texts hold each word of the question, and each
+word's best 200 texts. A word most cards hold therefore brings 200 texts, not
+all of them, and cannot crowd out a rare word. The texts offered are scored
+with BM25F (`ihub_retrieval.ranking`). The copy in memory chooses a word's 200
+by that word's own share of the BM25F score, over every text that holds the
+word, and scores them from the counts it keeps. A database chooses them by its
+own rank (PostgreSQL's has no rarity and SQL Server's is another formula), and
+the app scores them from their texts, which it reads once into a cache bounded
+by size (48 million characters; the reference catalog is 5.7 million). Both
+ways give a text the same score, and the same question finds the same cards
+whichever answers: `test_search_relevance.py` holds SQLite, PostgreSQL, SQL
+Server and the copy in memory to the same five cards in the same order on
+every labelled question.
+
+A word that no text holds is looked up for a misspelling: the index offers
+16 words spelt like it, and the app confirms one by edit distance. The first
+four such words of a question are looked up. By the store that is a statement
+for each, so a long question about something the catalog does not hold sends
+four statements for them, not one a word.
 
 The index holds the texts of every model and draft. A scope of up to 400
 texts is given to the index to choose among. A larger one is filtered in the
@@ -490,11 +522,14 @@ A search finds what was just written. It writes up to 256 texts the index
 lacks itself, reads up to 2,000 more in the app beside the index's
 candidates, and past that answers with what is indexed and says the index is
 still building. The indexer writes the rest in batches of 256 and prunes what
-no model uses. On Azure SQL the full-text index is filled in the background:
-texts written in the last 30 seconds, or while it reports changes pending, are
-read in the app the same way. A process remembers which texts the index
-holds, so a pass over an unchanged catalog asks it nothing and a search asks
-only for its words.
+no model uses. On Azure SQL the store's full-text index is filled in the
+background: asked directly, texts written in the last 30 seconds while it
+reports changes pending are read in the app the same way, and when those are
+more than 2,000 (just after a first build) an edit is not found until the
+index has caught up. The copy in memory has a text as soon as it is written,
+so a running server does not wait for that. A process remembers which texts
+the index holds, so a pass over an unchanged catalog asks it nothing and a
+search asks only for its words.
 
 Rarity is counted over every text the index holds, each once: the model's
 cards, the drafts' changed cards and the source tables together. The counts
@@ -502,35 +537,45 @@ are kept beside the texts in the same transaction on a server, and are FTS5's
 own on SQLite.
 
 Measured at the reference scale (18,517 texts) with `tools/scale_words.py`,
-the databases in containers on the machine that ran the app, while it was
-also running tests:
+with and without `--memory`, the databases in containers on the machine that
+ran the app and nothing else running. Times are the median and the 95th
+percentile:
 
 | | SQLite | PostgreSQL 17 | SQL Server 2022 |
 | --- | --- | --- | --- |
-| Writing every text | 1.9 s | 3.7 s in 510 statements | 8.5 s in 662 statements, and 18 s more until the full-text index had read them |
-| A pass over an unchanged catalog, in a new process | 0.03 s | 0.16 s in 50 statements | 0.29 s in 50 statements |
-| A search for a name, median and 95th percentile | 17 and 20 ms | 24 and 28 ms | 26 and 42 ms |
-| A search for a word 11,400 texts hold (`id`) | 38 and 38 ms | 28 and 30 ms | 25 and 251 ms |
-| A search with a misspelt word | 54 and 69 ms | 40 and 47 ms | 31 and 48 ms |
-| Statements a search sends, with a misspelt word | none leave the process | 3, 5 | 4, 6 |
+| Writing every text | 2.0 s | 3.9 s in 432 statements | 7.4 s in 584 statements, and 23 s more until the full-text index had read them |
+| A pass over an unchanged catalog, in a new process | 0.02 s | 0.13 s in 48 statements | 0.25 s in 48 statements |
+| Filling the copy in memory | 0.7 s | 0.7 s in 12 statements | 1.1 s in 12 statements |
+| **From memory:** a search for a name | 10.3 and 11.2 ms | 10.1 and 11.1 ms | 10.2 and 12.8 ms |
+| a word 11,400 texts hold (`id`) | 10.2 and 10.9 ms | 9.6 and 11.1 ms | 9.5 and 10.3 ms |
+| a misspelt word | 10.1 and 11.0 ms | 9.8 and 11.0 ms | 9.7 and 15.5 ms |
+| statements a search sends | none | none | none |
+| **By the store:** a search for a name | 16.3 and 19.3 ms | 21.9 and 25.7 ms | 23.8 and 37.5 ms |
+| a word 11,400 texts hold (`id`) | 36.9 and 38.0 ms | 25.9 and 27.0 ms | 22.0 and 313 ms |
+| a misspelt word | 50.1 and 62.5 ms | 36.9 and 41.0 ms | 26.8 and 42.6 ms |
+| statements a search sends, with a misspelt word | none leave the process | 3, 5 | 4, 6 |
 
-Every search time includes 7 ms for the model's digest. The index kept in
-memory before this took 8 ms a search and 9 ms for `id`: word search now
-costs two to three times that, for an index that every instance shares, that
-outlives the process and that ranks alike on each database.
+Every search time includes 7 ms for the model's digest
+(`retrieval.model_key`), so the words of a search from memory take about
+3 ms. The index each process built for itself before the store kept one took
+8 ms a search and 9 ms for `id`.
 
-The limits: on a server a search is three to six round trips, and a database
-far from the app adds its latency to each (the times above were taken when
-each statement was preceded by one setting the lock wait, which a pooled
-connection is now told once: with the database on the same machine they did
-not change); SQL Server's first search of a common
-word after a build took 250 ms; a word that more than half of the texts hold
-counts for almost nothing, which makes a catalog of a few dozen cards rank
-mostly by its names and rarer words; the first indexing pass of a process
-asks about every text, 400 to a statement; texts read in the app are kept in
-each process, up to the cache's bound; on Azure SQL a number is kept as
-letters, because its word breaker reads `00014` and `14` as one word; and the
-vectors are still files in the server's memory.
+The limits. From memory: the model's digest is now most of a search; each
+server process holds its own copy and fills it at start; a word's rarity can
+trail another instance's writes by the few seconds above, and after a quiet
+spell by one search, though the texts a search needs are always read; and the
+copy's size is counted from what it holds, not measured (22.3 MB counted
+where Python had allocated 21.9 at the reference scale). By the store, which answers while
+the copy is filled, where it is turned off or over its bound, and for
+commands: a search is three to six round trips, and a database far from the
+app adds its latency to each; SQL Server's first search of a common word
+after a build took 300 ms; the first indexing pass of a process asks about
+every text, 400 to a statement; and texts read in the app are kept in each
+process, up to the cache's bound. Either way: a word that more than half of
+the texts hold counts for almost nothing, which makes a catalog of a few
+dozen cards rank mostly by its names and rarer words; on Azure SQL a number
+is kept as letters, because its word breaker reads `00014` and `14` as one
+word; and the vectors are still files in the server's memory.
 
 ### Vector files
 
@@ -677,4 +722,5 @@ stated at the end of each section above.
 | D-17 | `cards.card` for a value mapping | Listed the first 40 labels and every synonym on one line, so the labels after them were not searchable and a long card was cut at 8,000 characters for embedding. The card now tells every label with its codes, synonyms and description, in parts within the embedding input when it is long | `test_cards.py` | enforced |
 | D-19 | Word search (`ihub_retrieval`) | Kept a tokenizer, a 13-word stop list and a scoring formula of its own. The words a question is asked with ("how many … are there") are rare in the cards, so they outweighed the words the question was about and sent it to the wrong dataset, and a second stop list in `studio/consumption.py` disagreed with the first. Words are now read, stemmed and ranked by SQLite FTS5 in memory, with the Snowball English stop list left out of the question. A word in a name counts a fixed amount, so a long card does not hide its name. A search is one statement answering in one row, so searches of one index run side by side on four connections. The reader and the ranking have since moved into the app, the same for every database (D-21) | `test_retrieval.py`, the full-sentence cases of `evaluate_answers`, `test_scale.py` D-3 and D-5 | enforced |
 | D-20 | The app's own stores | Were SQLite files only, written with SQL text in sixteen modules, so several app instances could not share a catalog. They are now one set of table definitions and Core statements that run on SQLite, PostgreSQL and Azure SQL (`CATALOG_STORE`). On a server each statement is a round trip: a request reads the model in 2 to 4 statements and an edit sends 11, whatever the catalog's size. Found on the way: a model read without an `ORDER BY` listed datasets in any order on a server, which moved routing; and a serializable `MERGE` deadlocked concurrent run records on SQL Server | `test_storage.py` on each database, `test_scale.py` D-20, the app suite with `CATALOG_TEST_STORE` | enforced |
-| D-21 | Word search (`storage.fulltext`, `ihub_retrieval`) | Each app process built an FTS5 index of every card in its own memory at its first search, whatever `CATALOG_STORE` was: a second instance built a second index, a restart built it again, and the words were read by SQLite's stemmer alone. The words are now kept by the configured store (FTS5, a `tsvector` with a GIN index, or a full-text index), each text once under a digest of itself, written by the indexer and by the search that finds one missing. A search asks for the counts of its words and each word's best 200 texts and ranks those in the app with BM25F, so the three databases give the same order; an unknown word is checked for a misspelling in one more statement. At 18,517 texts a search takes 17 to 26 ms at the median and the first build 2 to 9 s. Found on the way: a table asked for by its name came after the relationships named after it until names were scaled by length, and a process forgot what the index held after every prune | `test_scale.py` D-21, `test_fulltext.py` and `test_search_relevance.py` on each database, `tools/scale_words.py` | enforced |
+| D-21 | Word search (`storage.fulltext`, `ihub_retrieval`) | Each app process built an FTS5 index of every card in its own memory at its first search, whatever `CATALOG_STORE` was: a second instance built a second index, a restart built it again, and the words were read by SQLite's stemmer alone. The words are now kept by the configured store (FTS5, a `tsvector` with a GIN index, or a full-text index), each text once under a digest of itself, written by the indexer and by the search that finds one missing. A search asks for the counts of its words and each word's best 200 texts and ranks those in the app with BM25F, so the three databases give the same order; an unknown word is checked for a misspelling in one more statement. At 18,517 texts a search by the store takes 16 to 24 ms at the median and the first build 2 to 8 s. Found on the way: a table asked for by its name came after the relationships named after it until names were scaled by length, and a process forgot what the index held after every prune | `test_scale.py` D-21, `test_fulltext.py` and `test_search_relevance.py` on each database, `tools/scale_words.py` | enforced |
+| D-22 | Word search on a server (`storage.fulltext.Mirror`, `ihub_retrieval.MemoryIndex`) | With the index in the store, a search took 17 to 26 ms where the index a process built for itself had taken 8, and sent a PostgreSQL or Azure SQL store 6 to 8 statements (9 to 11 with a misspelt word), half of them setting the lock wait of the read that followed. A pooled connection is now told its lock wait once, and a server answers searches from a copy of the index in its memory: filled in the background at start, written with the store, following other instances by the store's count of writes, and bounded by `CATALOG_SEARCH_MEMORY_MB`. At 18,517 texts a search takes 10 ms on every store, 7 of them the model's digest, and sends no statement; the copy takes 22 MB and 12 statements to fill. Left: the digest, and a copy for each process | `test_scale.py` D-22, `test_fulltext.py` and `test_search_relevance.py` on each database, `test_memory_index.py`, `tools/scale_words.py --memory` | enforced |
