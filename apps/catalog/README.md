@@ -833,27 +833,35 @@ Install the proprietary plugin with `uv run --package catalog-app --extra metiq 
 [ihub-metiq guide](../../packages/ihub-metiq/README.md). Optional packages are
 discovered from installed wheel metadata.
 
-Dense retrieval stores one disposable collection per embedding endpoint and
-model under the active profile's `vectors/` directory. Vectors are keyed by
-the text of each card, so every domain, draft and published version shares
-them. When an embedding model is configured, the server indexes the catalog in
-the background from startup. It indexes the published catalog, open change
-sets and source tables, re-checks shortly after each catalog change, and
-re-reads the source schema every ten minutes. Requests never wait for that
-work. While the first build runs, searches use the vectors already stored and
-match the rest by words with a warning. A search embeds at most 16 missing
-cards itself, such as a field just edited. `GET /api/status` reports the
-index under `index`: `state`, `documents`, `indexed`, `pending`, `skipped`,
-`last_synced` and `error`. Without an embedding model, `state` is `off`.
+Search finds cards by their words and, when an embedding model is configured,
+by their meaning. The words are in the word index the store keeps
+([Where the app keeps its state](#where-the-app-keeps-its-state)). Dense
+retrieval stores one disposable collection per embedding endpoint and model
+under the active profile's `vectors/` directory. Both are keyed by the text of
+each card, so every domain, draft and published version shares them.
 
-The `catalog index` commands manage the index from the command line. They
-also work while a server runs, which reloads changed or removed files and
-rebuilds what is missing.
+The server indexes the catalog in the background from startup: the words
+always, and the vectors when an embedding model is configured. It indexes the
+published catalog, open change sets and source tables, re-checks shortly after
+each catalog change, and re-reads the source schema every ten minutes.
+Requests never wait for that work. While the first build runs, a search reads
+up to 2,000 cards the word index lacks itself, and beyond that searches what
+is indexed with a warning; it uses the vectors already stored and matches the
+rest by words with a warning. A search writes at most 256 missing cards to the
+word index and embeds at most 16 itself, such as a field just edited.
+`GET /api/status` reports the index under `index`: `state`, `last_synced` and
+`error`; `documents`, `indexed`, `pending` and `skipped` for the vectors, which
+stay 0 without an embedding model; and `words` with its own `documents` and
+`indexed`.
+
+The `catalog index` commands manage both indexes from the command line. They
+also work while a server runs, which notices what was removed and writes it
+again. Without an embedding model they keep the word index alone.
 
 ```bash
-uv run catalog index status          # coverage, without embedding anything
-uv run catalog index rebuild         # embed what is missing, remove unused vectors
-uv run catalog index reset           # delete vectors/ and rebuild (--no-rebuild only deletes)
+uv run catalog index status          # coverage, without writing or embedding anything
+uv run catalog index rebuild         # index and embed what is missing, remove what nothing uses
+uv run catalog index reset           # empty the word index, delete vectors/ and rebuild (--no-rebuild only deletes)
 ```
 
 `reset` also removes collection files from the earlier per-scope layout.

@@ -1,4 +1,5 @@
-"""The vector index is built ahead of searches and follows catalog changes; no request waits for it."""
+"""The word index and the vector index are built ahead of searches and follow catalog changes; no request
+waits for them."""
 import contextlib
 import dataclasses
 import threading
@@ -10,6 +11,7 @@ from ihub_core import UnavailableError
 from ihub_core.testing import FakeEmbedder
 from ihub_retrieval import collection_name
 from ihub_semantic import ai, db, indexing, retrieval, seed, store
+from ihub_semantic.storage import fulltext
 from ihub_vectorstore import InMemoryVectorStore
 
 TABLES = [{"name": "AGENCY_CONTRACTS", "columns": [{"name": "CONTRACT_ID", "type": "INTEGER", "pk": True}],
@@ -258,9 +260,57 @@ def test_a_failing_provider_is_reported_and_retried_without_reaching_requests():
         indexer.stop()
 
 
-def test_index_commands_need_an_embedding_model():
-    with pytest.raises(ValueError, match="IHUB_EMBEDDING_MODEL"):
-        indexing.sync([])
+def word_keys(model, tables):
+    return {key for corpus in retrieval.corpora(model, tables) for key in corpus.word_keys}
+
+
+def test_without_an_embedding_model_the_words_are_indexed():
+    index = fulltext.current()
+    assert index.count() == 0
+    first = indexing.sync(TABLES)
+    keys = word_keys(store.published_model(), TABLES)
+    assert first == {"words": {"documents": len(keys), "written": len(keys), "pruned": 0}, "stopped": False}
+    assert set(index.ids()) == keys
+    assert indexing.sync(TABLES)["words"]["written"] == 0
+    assert indexing.status(TABLES) == {"words": {"documents": len(keys), "indexed": len(keys), "stored": len(keys),
+                                                 "unused": 0}}
+    # Fewer source tables: the words of the table that went are pruned.
+    after = indexing.sync([])
+    assert after["words"]["pruned"] == len(keys - word_keys(store.published_model(), [])) > 0
+    assert set(index.ids()) == word_keys(store.published_model(), [])
+
+
+def test_the_indexer_keeps_the_word_index_without_an_embedding_model():
+    s = ai.Services()
+    indexer = indexing.Indexer(s, debounce_s=0.01, tables=lambda: TABLES)
+    s = dataclasses.replace(s, index=indexer)
+    index = fulltext.current()
+    indexer.start()
+    try:
+        wait(lambda: indexer.status()["state"] == "ready")
+        ready = indexer.status()
+        keys = word_keys(store.published_model(), TABLES)
+        assert ready["words"] == {"documents": len(keys), "indexed": len(keys)} and set(index.ids()) == keys
+        assert ready["documents"] == ready["indexed"] == 0  # no vectors without an embedding model
+        cs = draft_status_description("Dormant wording for license status")
+        draft = word_keys(store.draft_model(cs)[0], [])
+        wait(lambda: draft <= set(index.ids()))
+        with ai.use(s):
+            found = retrieval.search(store.draft_model(cs)[0], "dormant wording", domain="producer_licensing")
+        assert found["hits"][0]["ref"] == "value_mapping:license_status" and not found["warnings"]
+        for p in store.list_proposals(cs):
+            store.decide_proposal(p["id"], "accept", "r.kim", "reviewer")
+        store.publish_change_set(cs, "r.kim")
+        now = word_keys(store.published_model(), TABLES)
+        wait(lambda: set(index.ids()) == now)  # the old wording was pruned
+        # Another process empties the index: a search still finds its cards, and the indexer writes them again.
+        index.clear()
+        with ai.use(s):
+            again = retrieval.search(store.published_model(), "dormant wording", domain="producer_licensing")
+        assert again["hits"][0]["ref"] == "value_mapping:license_status"
+        wait(lambda: set(index.ids()) == now)
+    finally:
+        indexer.stop()
 
 
 # ---------------------------------------------------------------- the server and the command line
@@ -285,6 +335,7 @@ def test_the_server_indexes_while_it_runs_and_reports_progress(monkeypatch):
         wait(lambda: client.get("/api/status").json()["index"]["state"] == "ready")
         index = client.get("/api/status").json()["index"]
         assert index["documents"] == index["indexed"] > 0 and index["pending"] == 0 and index["error"] is None
+        assert index["words"]["documents"] == index["words"]["indexed"] > 0
     # Shutting the server down stops the indexer.
     assert not any(t.name == "catalog-indexer" and t.is_alive() for t in threading.enumerate())
 
@@ -302,15 +353,23 @@ def test_index_commands_check_rebuild_and_reset(monkeypatch, capsys):
         cli.main()
         return capsys.readouterr().out
 
-    assert json.loads(run("status"))["indexed"] == 0
+    before = json.loads(run("status"))
+    assert before["indexed"] == 0 and before["words"]["indexed"] == 0
     built = json.loads(run("rebuild"))
     assert built["embedded"] == built["documents"] > 0
-    assert json.loads(run("status"))["indexed"] == built["documents"]
+    assert built["words"]["written"] == built["words"]["documents"] > 0
+    after = json.loads(run("status"))
+    assert after["indexed"] == built["documents"] and after["words"]["indexed"] == built["words"]["documents"]
     (config.DATA_DIR / "vectors").mkdir(exist_ok=True)
     out = run("reset", "--no-rebuild")
-    assert json.loads(out) == {"removed": str(config.DATA_DIR / "vectors")}
-    assert not (config.DATA_DIR / "vectors").exists()
+    assert json.loads(out) == {"removed": str(config.DATA_DIR / "vectors"), "words": "cleared"}
+    assert not (config.DATA_DIR / "vectors").exists() and fulltext.current().count() == 0
+    # Without an embedding model the commands keep the word index, and say that is all they do.
     monkeypatch.setattr("catalog_api.wiring.open_services", lambda: contextlib.nullcontext(ai.Services()))
-    with pytest.raises(SystemExit) as exit_:
-        run("status")
-    assert exit_.value.code == 1 and "IHUB_EMBEDDING_MODEL" in capsys.readouterr().err
+    capsys.readouterr()
+    monkeypatch.setattr("sys.argv", ["catalog", "index", "rebuild"])
+    cli.main()
+    said = capsys.readouterr()
+    assert "IHUB_EMBEDDING_MODEL" in said.err
+    assert json.loads(said.out)["words"]["written"] == built["words"]["documents"]
+    assert set(json.loads(run("status"))) == {"words"}

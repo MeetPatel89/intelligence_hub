@@ -373,6 +373,38 @@ def test_the_index_is_asked_once_which_of_a_scope_s_texts_it_holds():
     assert index.asked == 4 and index.count() == len({d.word_key for d in docs})
 
 
+def test_an_indexing_pass_writes_what_is_missing_and_prunes_what_nothing_uses():
+    _, docs = _random_documents(60)
+
+    class Counting(Fts5Index):
+        asked, listed = 0, 0
+
+        def has(self, ids):
+            self.asked += len(ids)
+            return super().has(ids)
+
+        def ids(self):
+            self.listed += 1
+            return super().ids()
+
+    index = Counting()
+    keys = {d.word_key for d in docs}
+    assert ihub_retrieval.unindexed(keys, index) == keys
+    assert ihub_retrieval.index_words((record(d) for d in docs[:40]), index) == 40
+    assert ihub_retrieval.unindexed(keys, index) == {d.word_key for d in docs[40:]}
+    asked = index.asked
+    assert ihub_retrieval.unindexed({d.word_key for d in docs[:40]}, index) == set() and index.asked == asked
+    stopped = ihub_retrieval.index_words((record(d) for d in docs[40:]), index, should_stop=lambda: True)
+    assert stopped == 20 and index.count() == len(keys)  # one batch: a stop is asked between batches
+    # Nothing is listed while the index holds as many texts as are kept.
+    assert ihub_retrieval.prune_words(keys, index) == 0 and index.listed == 0
+    kept = {d.word_key for d in docs[:50]}
+    assert ihub_retrieval.prune_words(kept, index) == len(keys - kept) and set(index.ids()) == kept
+    # What was pruned is known to be gone: it is asked about and written again.
+    assert ihub_retrieval.unindexed(keys, index) == keys - kept
+    assert [h.id for h in search(docs, "policy status", words=index).hits] and index.count() == len(keys)
+
+
 def test_searches_of_one_index_run_side_by_side(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
     docs = [Document(f"d{i:03d}", "Doc", f"policy {'status ' * (i % 7)} number {i}") for i in range(400)]

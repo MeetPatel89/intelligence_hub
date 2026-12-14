@@ -1,15 +1,17 @@
-"""Keep the catalog's vector index current ahead of searches.
+"""Keep the catalog's search indexes current ahead of searches: the word index, and vectors when an embedding
+model is configured.
 
 The corpus is every card a search can see: the published catalog, each open change set's draft, and the
-discovered source tables. Vectors are keyed by the text they embed (`ihub_retrieval`), so indexing a draft only
-embeds the cards its proposals changed, and publishing embeds nothing new.
+discovered source tables. A card's words are kept under a digest of its text in the store's word index
+(`storage.fulltext`), and its vector under the text it embeds (`ihub_retrieval`), so indexing a draft only
+writes and embeds the cards its proposals changed, and publishing adds nothing new.
 
 `sync` makes one pass over the whole corpus and is what the `catalog index` command runs. `Indexer` runs in the
 server: one background thread that indexes everything at start, again shortly after each catalog change
 (`db.on_change`), and every `refresh_s` seconds, which picks up source schema changes the server's discovery has
 saved. While the source schema is still being read, a pass indexes catalog definitions and another follows after
 `retry_s`. A pass skips a source (published or one draft) whose inputs have not changed since it was last indexed,
-unless the collection holds fewer vectors than when the last pass ended. Failures back off and are reported by
+unless an index holds fewer texts than when the last pass ended. Failures back off and are reported by
 `status()`; they never reach a request.
 """
 
@@ -25,11 +27,12 @@ import threading
 import time
 
 from ihub_core import ProviderError
-from ihub_retrieval import Document, collection_name, index_documents, prune
+from ihub_retrieval import (Document, collection_name, index_documents, index_words, prune, prune_words, record,
+                            unindexed)
 import sqlalchemy as sa
 from . import accounting, ai, db, retrieval, store
 from .sources import SourceNotReady
-from .storage import tables as T
+from .storage import fulltext, tables as T
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +50,19 @@ class _Accounted:
             return self.embedder.embed(texts, purpose=purpose)
 
 
-def _services():
-    services = ai.current()
-    if services.embedder is None or services.store is None:
-        raise ValueError("No embedding model is configured. Set IHUB_EMBEDDING_MODEL to index the catalog.")
-    return services
+def _embedding(services) -> bool:
+    return services.embedder is not None and services.store is not None
+
+
+def write_words(docs: list[Document], index, *, should_stop: Callable[[], bool] | None = None) -> tuple[set[str], int]:
+    """Write the texts of these documents that the word index lacks. Returns (their word keys, how many were
+    written)."""
+    wanted: dict[str, Document] = {}
+    for doc in docs:
+        wanted.setdefault(doc.word_key, doc)
+    lacking = unindexed(wanted, index)
+    written = index_words((record(wanted[key]) for key in sorted(lacking)), index, should_stop=should_stop)
+    return set(wanted), written
 
 
 def _documents(model, tables) -> list[Document]:
@@ -89,23 +100,33 @@ def sources(tables: list[dict]) -> list[tuple[str, str, Callable[[], list[Docume
 
 def sync(tables: list[dict] | None = None, *, prune_stale: bool = True, should_stop: Callable[[], bool] | None = None,
          on_progress: Callable[[dict], None] | None = None) -> dict:
-    """Index the whole corpus once and, with `prune_stale`, delete vectors no source uses any more.
+    """Index the whole corpus once and, with `prune_stale`, delete what no source uses any more: the words of
+    every card, and their vectors when an embedding model is configured.
 
     `tables` defaults to a fresh discovery of the source schema (definitions only when that fails)."""
-    services = _services()
+    services = ai.current()
     tables = _tables_or_empty() if tables is None else tables
-    embedder = _Accounted(services.embedder)
     corpus: dict[str, Document] = {}
+    docs: list[Document] = []
     for _, _, build in sources(tables):
         for doc in build():
+            docs.append(doc)
             corpus.setdefault(doc.fingerprint, doc)
+    index = fulltext.current()
+    keys, written = write_words(docs, index, should_stop=should_stop)
+    stopped = bool(should_stop and should_stop())
+    words = {"documents": len(keys), "written": written,
+             "pruned": prune_words(keys, index) if prune_stale and not stopped else 0}
+    if not _embedding(services) or stopped:
+        return {"words": words, "stopped": stopped}
+    embedder = _Accounted(services.embedder)
     result = index_documents(list(corpus.values()), embedder=embedder, store=services.store,
                              namespace=services.embedding_namespace, should_stop=should_stop,
                              on_progress=on_progress and (lambda r: on_progress(_counts(r))))
     stopped = bool(should_stop and should_stop())
     removed = prune(set(corpus), embedder=embedder, store=services.store,
                     namespace=services.embedding_namespace) if prune_stale and not stopped else 0
-    return _counts(result) | {"pruned": removed, "stopped": stopped}
+    return _counts(result) | {"pruned": removed, "stopped": stopped, "words": words}
 
 
 def _counts(result) -> dict:
@@ -114,17 +135,24 @@ def _counts(result) -> dict:
 
 
 def status(tables: list[dict] | None = None) -> dict:
-    """What the index holds now, without embedding anything. `tables` defaults to a fresh discovery."""
-    services = _services()
+    """What the indexes hold now, without writing or embedding anything. `tables` defaults to a fresh
+    discovery. The vector counts are there when an embedding model is configured."""
+    services = ai.current()
     tables = _tables_or_empty() if tables is None else tables
+    docs = [doc for _, _, build in sources(tables) for doc in build()]
+    index = fulltext.current()
+    keys, held = {doc.word_key for doc in docs}, set(index.ids())
+    words = {"documents": len(keys), "indexed": len(keys & held), "stored": len(held), "unused": len(held - keys)}
+    if not _embedding(services):
+        return {"words": words}
     name = collection_name(services.embedding_namespace, services.embedder.model_id)
     try:
         stored = set(services.store.ids(name))
     except KeyError:
         stored = set()
-    corpus = {doc.fingerprint for _, _, build in sources(tables) for doc in build()}
+    corpus = {doc.fingerprint for doc in docs}
     return {"model": services.embedder.model_id, "collection": name, "documents": len(corpus),
-            "indexed": len(corpus & stored), "stored": len(stored), "unused": len(stored - corpus)}
+            "indexed": len(corpus & stored), "stored": len(stored), "unused": len(stored - corpus), "words": words}
 
 
 def _tables_or_empty() -> list[dict]:
@@ -143,7 +171,10 @@ class _State:
     skipped: int = 0
     last_synced: str | None = None
     error: str | None = None
-    sources: dict[str, tuple[str, set[str]]] = field(default_factory=dict)
+    words: int = 0  # texts of the corpus whose words are indexed
+    texts: int = 0  # texts of the corpus, by their words
+    # For each source: its signature, the fingerprints of its texts and their word keys.
+    sources: dict[str, tuple[str, set[str], set[str]]] = field(default_factory=dict)
 
 
 class Indexer:
@@ -163,6 +194,7 @@ class Indexer:
         self._unsubscribe: Callable[[], None] | None = None
         self._failures = 0
         self._stored = 0  # vectors in the collection when the last pass ended
+        self._words_stored = 0  # texts in the word index when the last pass ended
         self._schema_pending = False  # the last pass ran while the source schema was still being read
 
     # ------------------------------------------------------------ public
@@ -215,7 +247,9 @@ class Indexer:
         s = self._status
         return {"state": s.state, "documents": s.documents, "indexed": s.indexed,
                 "pending": max(0, s.documents - s.indexed - s.skipped), "skipped": s.skipped,
-                "last_synced": s.last_synced, "error": s.error}
+                "last_synced": s.last_synced, "error": s.error,
+                # The word index, which is kept with or without an embedding model.
+                "words": {"documents": s.texts, "indexed": s.words}}
 
     # ------------------------------------------------------------ worker
 
@@ -278,11 +312,12 @@ class Indexer:
         for key in list(status.sources):
             if key not in open_keys:
                 del status.sources[key]  # A published, abandoned or discarded change set.
-        embedder = _Accounted(services.embedder)
-        name = collection_name(services.embedding_namespace, embedder.model_id)
-        if self._count(name) < self._stored:
-            # Vectors went away that this indexer did not remove (another process reset the index): every source
-            # is checked again. The collection is counted, not listed, so an idle pass costs a signature check.
+        words = fulltext.current()
+        embedder = _Accounted(services.embedder) if _embedding(services) else None
+        name = collection_name(services.embedding_namespace, embedder.model_id) if embedder else None
+        if (embedder and self._count(name) < self._stored) or words.count() < self._words_stored:
+            # Texts went away that this indexer did not remove (another process reset an index): every source
+            # is checked again. The indexes are counted, not listed, so an idle pass costs a signature check.
             status.sources.clear()
         for key, signature, build in found:
             known = status.sources.get(key)
@@ -290,29 +325,41 @@ class Indexer:
                 continue
             status.state = "building"
             docs = build()
-            fingerprints = {d.fingerprint for d in docs}
-            known = set().union(*(f for k, (_, f) in status.sources.items() if k != key))
-            status.documents = len(known | fingerprints)
-            base = len((known - fingerprints) - self._skip)
-
-            def progress(result, base=base):
-                status.indexed = base + result.present + result.embedded
-
-            result = index_documents(docs, embedder=embedder, store=services.store,
-                                     namespace=services.embedding_namespace, skip=self._skip,
-                                     should_stop=lambda: self._stop, on_progress=progress)
-            self._skip.update(result.skipped)
+            others = [held for k, held in status.sources.items() if k != key]
+            word_keys = {d.word_key for d in docs}
+            status.texts = len(word_keys.union(*(held[2] for held in others)))
+            write_words(docs, words, should_stop=lambda: self._stop)
             if self._stop:
                 return
-            status.sources[key] = (signature, fingerprints)
+            fingerprints = {d.fingerprint for d in docs}
+            if embedder is not None:
+                known = set().union(*(held[1] for held in others))
+                status.documents = len(known | fingerprints)
+                base = len((known - fingerprints) - self._skip)
+
+                def progress(result, base=base):
+                    status.indexed = base + result.present + result.embedded
+
+                result = index_documents(docs, embedder=embedder, store=services.store,
+                                         namespace=services.embedding_namespace, skip=self._skip,
+                                         should_stop=lambda: self._stop, on_progress=progress)
+                self._skip.update(result.skipped)
+                if self._stop:
+                    return
+            status.sources[key] = (signature, fingerprints if embedder is not None else set(), word_keys)
             self._recount()
         if prune_now and not self._stop:
-            keep = set().union(*(f for _, f in status.sources.values()))
-            removed = prune(keep, embedder=embedder, store=services.store, namespace=services.embedding_namespace)
+            if embedder is not None:
+                keep = set().union(*(held[1] for held in status.sources.values()))
+                removed = prune(keep, embedder=embedder, store=services.store, namespace=services.embedding_namespace)
+                if removed:
+                    logger.info("Removed %d unused catalog vectors", removed)
+            removed = prune_words(set().union(*(held[2] for held in status.sources.values())), words)
             if removed:
-                logger.info("Removed %d unused catalog vectors", removed)
+                logger.info("Removed %d unused texts from the word index", removed)
         self._recount()
-        self._stored = self._count(name)
+        self._stored = self._count(name) if embedder else 0
+        self._words_stored = words.count()
         status.state, status.error = "ready", None
         status.last_synced = datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -323,10 +370,12 @@ class Indexer:
             return 0
 
     def _recount(self) -> None:
-        corpus = set().union(*(f for _, f in self._status.sources.values())) if self._status.sources else set()
+        held = list(self._status.sources.values())
+        corpus = set().union(*(h[1] for h in held)) if held else set()
         self._status.documents = len(corpus)
         self._status.skipped = len(corpus & self._skip)
         self._status.indexed = len(corpus) - self._status.skipped
+        self._status.texts = self._status.words = len(set().union(*(h[2] for h in held))) if held else 0
 
 
 def _describe(exc: Exception) -> str:

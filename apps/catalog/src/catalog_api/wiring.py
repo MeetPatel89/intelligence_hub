@@ -48,12 +48,10 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
 
 @contextmanager
 def background_index(services: ai.Services):
-    """Run the catalog indexer while the server runs, when an embedding model is configured.
+    """Run the catalog indexer while the server runs: it keeps the word index, and the vectors when an
+    embedding model is configured.
 
-    Yields the services with the indexer attached (`Services.index`), or unchanged without embeddings."""
-    if services.embedder is None or services.store is None:
-        yield services
-        return
+    Yields the services with the indexer attached (`Services.index`)."""
     indexer = indexing.Indexer(services).start()
     try:
         yield dataclasses.replace(services, index=indexer)

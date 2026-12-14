@@ -260,9 +260,12 @@ embedding index lives in the profile's `vectors/` directory. It is derived
 from the published model, open change sets and source metadata, and vectors are
 keyed by the text they embed. The server keeps it current in a background
 thread from startup. Changing the endpoint or model selects another collection.
-`catalog index rebuild` completes it and `catalog index reset` deletes and
-rebuilds it, also beside a running server. Keep the authoring database when
-replacing the derived index. [Configuration variables and precedence](../apps/catalog/README.md)
+The word index is derived the same way and kept by the same thread, with or
+without an embedding model: `search.db` in the data directory, or the
+full-text index of the store's database (`ihub_semantic.storage.fulltext`).
+`catalog index rebuild` completes both and `catalog index reset` empties and
+rebuilds them, also beside a running server. Keep the authoring database when
+replacing a derived index. [Configuration variables and precedence](../apps/catalog/README.md)
 
 OpenAI generation uses Responses. Select `IHUB_CHAT_MODEL=openai:<model>`
 with `OPENAI_BASE_URL` and `OPENAI_API_KEY`. Historical `LLM_MODEL` and

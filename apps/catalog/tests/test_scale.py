@@ -163,11 +163,20 @@ def main():
             if state in (None, "ready", "error"):
                 break
             time.sleep(0.1)
+        # The checks count what one request does: cards built, bytes serialized, texts indexed. The server's
+        # indexer does the same work in the background whenever an edit asks it to, so it is stopped here and
+        # its pass is run once in the open.
+        indexer = client.app_state["services"].index
+        indexer.stop(timeout=120)
+        from ihub_semantic import indexing
+        indexing.sync(db.source_schema())
+        stopped = not any(thread.name == "catalog-indexer" and thread.is_alive() for thread in threading.enumerate())
 
         @check("B-0 discovery status", limit=None)
         def _():
             found = client.get("/api/status").json().get("discovery")
-            return bool(found) and found.get("state") == "ready" and found.get("tables") == len(tables), found
+            return (bool(found) and found.get("state") == "ready" and found.get("tables") == len(tables)
+                    and stopped), found
 
         @check("B-1 health")
         def _():

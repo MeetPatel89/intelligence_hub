@@ -77,6 +77,11 @@ index is still building. An index that is filled in the background says which
 texts are `unsettled`, and those are read here too. What the index holds is
 asked once for a scope; `forget_words(index)` after deleting from it.
 
+An indexing pass uses `unindexed(keys, index)` for the texts the index lacks,
+`index_words(records, index)` to write them in batches, and
+`prune_words(keep, index)` to delete what nothing uses. `prune_words` lists
+the index only when it holds another number of texts than it should.
+
 Without an index (`words` left out) every text in scope is read for each
 search and the statistics are those of the scope. That suits a few thousand
 documents and needs no setup.

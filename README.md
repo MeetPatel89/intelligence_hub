@@ -250,8 +250,10 @@ Vectors are stored in a disposable NumPy collection under each profile's `vector
 and model identify the collection, and each vector is keyed by the text it embeds. The server indexes the
 catalog in the background from startup and after each change, so no request waits for indexing. A changed
 draft definition adds one vector, and publishing embeds nothing new. Deleted objects disappear from results.
-A provider failure yields lexical hits and a warning. `catalog index status | rebuild | reset` manages the
-index from the command line. Optional embeddings send catalog metadata to the configured endpoint.
+A provider failure yields lexical hits and a warning. Words are found in a word index that the app's store
+keeps (an FTS5 file, or the full-text index of the PostgreSQL or Azure SQL database `CATALOG_STORE` names), built
+the same way with or without embeddings. `catalog index status | rebuild | reset` manages both indexes from the
+command line. Optional embeddings send catalog metadata to the configured endpoint.
 
 Run the five synthetic modeling workflow checks (explain, onboarding, description drafting, correction plus a
 regression example, and rejection memory) without changing the working catalog:

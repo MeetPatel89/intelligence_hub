@@ -113,6 +113,8 @@ class SearchResult:
     hits: tuple[Hit, ...] = ()
     mode: Literal["lexical", "hybrid"] = "lexical"
     warnings: tuple[str, ...] = ()
+    # Texts in scope that the word index did not hold when the search began. The search wrote or read them.
+    unindexed: int = 0
 
 
 @dataclass
@@ -214,6 +216,8 @@ class Corpus:
     def document(self, number: int) -> Document:
         doc = Document(self.ids[number], self.labels[number], self.texts[number], self.parts[number])
         doc.__dict__["fingerprint"] = self.fingerprints[number]  # already known: not hashed again
+        if self._word_keys is not None:
+            doc.__dict__["word_key"] = self._word_keys[number]
         return doc
 
     def documents(self) -> Iterator[Document]:
@@ -371,6 +375,22 @@ class _Held:
         with self.lock:
             self.keys, self.version, self.checked = set(), self.version + 1, time.monotonic()
 
+    def lacking(self, index: TextIndex, keys: Iterable[str]) -> set[str]:
+        """Which of these keys the index lacks, asking it only about those not known to be held."""
+        count, now = index.count(), time.monotonic()
+        with self.lock:
+            if count < self.count or now - self.checked >= ABSENT_RECHECK_S:
+                self.keys, self.version, self.checked = set(), self.version + 1, now
+            self.count, version = count, self.version
+            unknown = set(keys) - self.keys
+        if not unknown:
+            return unknown
+        found = index.has(unknown)
+        with self.lock:
+            if self.version == version:
+                self.keys |= found
+        return unknown - found
+
     def missing(self, index: TextIndex, scope: "Scope") -> frozenset[str]:
         count, now = index.count(), time.monotonic()
         with self.lock:
@@ -415,7 +435,7 @@ class _Words:
     scope is read. Either way BM25F (`ranking`) scores what was found."""
 
     def __init__(self, scope: Scope, words: Sequence[str], index: TextIndex | None, inline: int | None = None):
-        self.scope, self.words, self.pending = scope, tuple(dict.fromkeys(words)), False
+        self.scope, self.words, self.pending, self.unindexed = scope, tuple(dict.fromkeys(words)), False, 0
         self.weights: dict[str, float] = dict.fromkeys(self.words, 1.0)
         self.by_key: dict[str, float] = {}
         self.known = TextStatistics()
@@ -428,6 +448,7 @@ class _Words:
             return
         held = _known(index)
         missing = held.missing(index, scope)
+        self.unindexed = len(missing)
         if missing and (inline is None or len(missing) <= inline):
             index_words(scope.records(sorted(missing)), index)
             missing = held.missing(index, scope)
@@ -493,6 +514,30 @@ def index_words(records: Iterable[TextRecord], index: TextIndex, *, should_stop:
     if batch:
         index.add(batch)
     return written + len(batch)
+
+
+def unindexed(keys: Iterable[str], index: TextIndex) -> set[str]:
+    """Which of these word keys the index lacks. It is asked only about keys this process does not already
+    know it holds, so a pass over a corpus that is mostly indexed costs little."""
+    try:
+        return _known(index).lacking(index, keys)
+    except TypeError:  # An index that cannot be weakly referenced is asked about everything.
+        wanted = set(keys)
+        return wanted - index.has(wanted)
+
+
+def prune_words(keep: set[str], index: TextIndex) -> int:
+    """Delete the texts of the word index that are not in `keep` (word keys). Returns how many were removed.
+
+    The index is listed only when it holds another number of texts than `keep`: after a pass that wrote every
+    text of `keep`, the same number means there is nothing else in it."""
+    if index.count() == len(keep):
+        return 0
+    stale = sorted(set(index.ids()) - keep)
+    if stale:
+        index.delete(stale)
+        forget_words(index)
+    return len(stale)
 
 
 def lexical_scores(documents: "Sequence[Document] | Corpus | Scope", query: str,
@@ -751,7 +796,7 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
         except (KeyError, ValueError, OSError):
             log.warning("Vector scores of the hits could not be read", exc_info=True)
     hits = tuple(Hit(key, fused[key], worded.get(key, 0), vectors.get(key, 0)) for key in best)
-    return SearchResult(hits, "hybrid" if semantic else "lexical", warnings)
+    return SearchResult(hits, "hybrid" if semantic else "lexical", warnings, matched.unindexed)
 
 
 def _part(scope: Scope, corpus: Corpus) -> int:

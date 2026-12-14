@@ -110,8 +110,8 @@ def _parser():
     oimport.add_argument("--dry-run", action="store_true", help="Show what would change without proposing")
     index = sub.add_parser("index", help="Check, rebuild or reset the catalog's search index").add_subparsers(
         dest="index_command", metavar="action", required=True)
-    index.add_parser("status", help="Show how much of the catalog is indexed, without embedding anything")
-    index.add_parser("rebuild", help="Embed what is missing and remove vectors nothing uses")
+    index.add_parser("status", help="Show how much of the catalog is indexed, without writing or embedding anything")
+    index.add_parser("rebuild", help="Index the words and embed the texts that are missing, and remove what nothing uses")
     ireset = index.add_parser("reset", help="Delete the search index, then rebuild it")
     ireset.add_argument("--no-rebuild", action="store_true", help="Only delete the index")
     kept = sub.add_parser("store", help="Create, check or fill the store the app keeps its own state in").add_subparsers(
@@ -150,6 +150,7 @@ def _index_command(args, parser):
     import shutil
     import time
     from ihub_semantic import config, indexing, seed
+    from ihub_semantic.storage import fulltext
     from .wiring import open_services
 
     seed.ensure_seeded()
@@ -157,7 +158,8 @@ def _index_command(args, parser):
     if args.index_command == "reset":
         removed = directory.exists()
         shutil.rmtree(directory, ignore_errors=True)
-        print(json.dumps({"removed": str(directory) if removed else None}), flush=True)
+        fulltext.clear()  # the word index, wherever the store keeps it
+        print(json.dumps({"removed": str(directory) if removed else None, "words": "cleared"}), flush=True)
         if args.no_rebuild:
             return
     shown = [0.0]
@@ -165,12 +167,13 @@ def _index_command(args, parser):
     def progress(counts):
         if time.monotonic() - shown[0] >= 2:
             shown[0] = time.monotonic()
-            print(f"Indexed {counts['indexed']} of {counts['documents']}", file=sys.stderr, flush=True)
+            print(f"Embedded {counts['indexed']} of {counts['documents']}", file=sys.stderr, flush=True)
 
     try:
         with open_services() as services:
             if services.embedder is None:
-                raise ValueError("No embedding model is configured. Set IHUB_EMBEDDING_MODEL to index the catalog.")
+                print("No embedding model is configured (IHUB_EMBEDDING_MODEL): indexing words only.",
+                      file=sys.stderr, flush=True)
             if args.index_command == "status":
                 print(json.dumps(indexing.status(), indent=2))
             else:

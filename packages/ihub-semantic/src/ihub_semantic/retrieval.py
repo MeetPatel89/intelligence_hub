@@ -290,8 +290,8 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         tracing.attach(query=query, warnings=warnings + list(result.warnings), hits=[
             {"ref": hit.id, "label": doc["label"], "score": round(hit.score, 6),
              "lexical": _rounded(hit.lexical_score), "vector": round(hit.vector_score, 4)} for hit, doc in found])
-    if index is not None and PENDING_WARNING in result.warnings:
-        index.nudge()
+    if index is not None and (PENDING_WARNING in result.warnings or result.unindexed):
+        index.nudge()  # texts without a vector, or that the word index lacked
     hits = [{k: doc[k] for k in ("ref", "kind", "label", "domains")} | {
         "summary": doc["text"][:1200], "score": round(hit.score, 6),
         "lexical_score": _rounded(hit.lexical_score), "vector_score": round(hit.vector_score, 4)}
