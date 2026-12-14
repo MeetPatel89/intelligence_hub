@@ -37,6 +37,9 @@ _POSSESSIVE = re.compile(r"(?<=[^\W_])['’]s\b", re.IGNORECASE)
 # The pieces of one run of letters and digits, by the shape of the run (U an upper-case letter, D a digit, l any
 # other letter): an acronym before a capitalised word (`HTTP` in `HTTPServer`), a word, an acronym, a number.
 _PIECES = re.compile(r"U+(?=Ul)|U?l+|U+|D+")
+# A word is at most this long. A longer run of letters and digits (a hash, encoded data) is cut there, in
+# documents and questions alike, so every database can hold it as a key.
+MAX_WORD = 64
 # Chunks whose reading is remembered. Text repeats its words, so nearly every chunk of a card is found here.
 _REMEMBERED = 200_000
 
@@ -90,9 +93,9 @@ def _read_chunk(chunk: str) -> tuple[tuple[tuple[str, str], ...], str | None]:
     known = _chunks.get(chunk)
     if known is not None:
         return known
-    parts = [part.casefold() for run in chunk.split("_") if run for part in _parts(run)]
+    parts = [part.casefold()[:MAX_WORD] for run in chunk.split("_") if run for part in _parts(run)]
     pairs = tuple((part, stem(part)) for part in parts)
-    whole = "".join(parts) if len(parts) > 1 else None
+    whole = "".join(parts)[:MAX_WORD] if len(parts) > 1 else None
     if len(_chunks) >= _REMEMBERED:
         _chunks.clear()
     _chunks[chunk] = pairs, whole

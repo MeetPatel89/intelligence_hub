@@ -1,7 +1,8 @@
 """Every table the app keeps its own state in, defined once for SQLite, PostgreSQL and Azure SQL.
 
 Four stores: the catalog (`CATALOG`), recorded runs (`RUNS`), conversations (`CONVERSATIONS`) and the saved source
-schema with kept check results (`SNAPSHOT`). On SQLite each is a file; on a server they share one schema.
+schema with kept check results (`SNAPSHOT`). On SQLite each is a file; on a server they share one schema, which
+also holds the word index (`SEARCH`).
 
 Column types are chosen so the three databases compare and order text the same way:
 
@@ -281,6 +282,30 @@ state = _table(SNAPSHOT, "state", _col("source", Key), _col("body", nullable=Fal
 results = _table(
     SNAPSHOT, "results", _col("source", Key), _col("key", Key), _col("ref", Key, nullable=False),
     _col("body", nullable=False), _col("checked_at", Time, nullable=False), key=("source", "key"))
+
+# ---------------------------------------------------------------- word index
+
+# The words of search cards on a server (`storage.fulltext`). SQLite keeps them in an FTS5 file instead. Nothing
+# here is authored: it is made from the catalog and the source schema, and made again when emptied.
+SEARCH = sa.MetaData()
+
+# One row per distinct text, under a digest of it. The three fields are its words as `ihub_retrieval.analysis`
+# read them, and the database's full-text index is over them. `written` is when the row was added.
+search_texts = _table(
+    SEARCH, "search_texts", _col("key", Key), _col("names", nullable=False), _col("body", nullable=False),
+    _col("examples", nullable=False), _col("written", Time, nullable=False), Rowid(), key=("key",))
+sa.Index("search_texts_rowid", search_texts.c.rowid, unique=True)  # SQL Server's full-text index is keyed by it
+sa.Index("search_texts_written", search_texts.c.written)
+# How many texts hold each word, kept with the texts in one transaction.
+search_words = _table(SEARCH, "search_words", _col("term", Key), _col("holders", sa.BigInteger, nullable=False),
+                      key=("term",))
+# The three-letter runs of each word, to find the words spelt like a misspelt one.
+search_grams = _table(SEARCH, "search_grams", _col("gram", Label), _col("term", Key), key=("gram", "term"))
+# One row: the texts held, the words of each field over all of them, and the texts that have each field.
+search_totals = _table(
+    SEARCH, "search_totals", _col("one", sa.Integer, autoincrement=False),
+    *(_col(name, sa.BigInteger, nullable=False) for name in ("documents", "names", "body", "examples", "named",
+                                                             "bodied", "exampled")), key=("one",))
 
 # ---------------------------------------------------------------- layout versions
 

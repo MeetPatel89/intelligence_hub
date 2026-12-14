@@ -29,10 +29,11 @@ from .engine import server_engine, sqlite_engine
 from .settings import StoreSettings as StoreSettings
 from ..scratch import NotDisposable as NotDisposable
 
-STORES = ("catalog", "runs", "conversations", "snapshot")
+# `search` is the word index (`fulltext`): tables of the schema on a server, an FTS5 file of its own on SQLite.
+STORES = ("catalog", "runs", "conversations", "snapshot", "search")
 # Runs and conversations are written beside a request and must not hold it up: a write that cannot have its lock
 # within a second is dropped by its caller. The catalog and the snapshot wait as long as a page would.
-LOCK_TIMEOUT_S = {"catalog": 5.0, "runs": 1.0, "conversations": 1.0, "snapshot": 5.0}
+LOCK_TIMEOUT_S = {"catalog": 5.0, "runs": 1.0, "conversations": 1.0, "snapshot": 5.0, "search": 5.0}
 _WAL = {"runs", "conversations", "snapshot"}  # the catalog file keeps the journal mode it always had
 # The catalog's writers each wait for the one before, on every database: an authoring action reads the draft
 # and writes what follows from it. Runs and the snapshot write whole rows that do not depend on a read.
@@ -61,6 +62,8 @@ def configure(chosen: StoreSettings | None) -> None:
             _server.dispose()
         _settings, _server = chosen, None
         _databases.clear()
+    from . import fulltext
+    fulltext.forget()
 
 
 def sqlite_database(path: Path, store: str = "catalog") -> Database:
@@ -82,6 +85,8 @@ def database(store: str, path: Path | None = None) -> Database:
         raise ValueError(f"Unknown store {store!r}")
     chosen = settings()
     if chosen.kind == "sqlite":
+        if store == "search":
+            raise ValueError("On SQLite the word index is an FTS5 file: open it with storage.fulltext")
         if path is None:
             raise ValueError(f"The {store} store needs the path of its SQLite file")
         return sqlite_database(path, store)

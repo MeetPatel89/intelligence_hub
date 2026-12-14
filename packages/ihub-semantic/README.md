@@ -553,8 +553,9 @@ database. This is never the source a catalog describes.
 | Module | Holds |
 | --- | --- |
 | `storage.settings` | `StoreSettings.from_env()` reads `CATALOG_STORE` (`sqlite`, `postgresql`, `azure-sql`), `CATALOG_STORE_DSN`, `CATALOG_STORE_SCHEMA` (default `ihub`) and `CATALOG_STORE_AZURE_AUTH` / `_SERVER` / `_DATABASE`. `describe()` gives the kind, schema, host and database, never a credential |
-| `storage.tables` | Every table and index, defined once as SQLAlchemy Core tables in four `MetaData` groups: `CATALOG`, `RUNS`, `CONVERSATIONS`, `SNAPSHOT` |
+| `storage.tables` | Every table and index, defined once as SQLAlchemy Core tables in `MetaData` groups: `CATALOG`, `RUNS`, `CONVERSATIONS`, `SNAPSHOT`, and `SEARCH` for the word index on a server |
 | `storage.engine` | `Database` and `Conn`: connections, the one-writer lock, snapshot reads, upserts, counters and layout versions. Everything the three databases do differently is here |
+| `storage.fulltext` | The word index search cards are found by, and the one module that writes full-text statements, one form for each database |
 
 A store is real unless it was made to be thrown away (`ihub_semantic.scratch`):
 a SQLite file under the system's temporary directory or under a directory that
@@ -588,6 +589,36 @@ an error.
 | Rows that keep the numbers they bring | `database.keeping_numbers` | given rowid | `setval` afterwards | `IDENTITY_INSERT` |
 | A key too long to index | `storage.TooLong`, a `ValueError` | kept | kept | refused past 400 characters |
 | A layout version | `database.layout`, `set_layout` | `PRAGMA user_version` | `store_versions` table | `store_versions` table |
+
+### The word index
+
+Search finds cards by their words in an index the store keeps
+(`storage.fulltext.current()`, an `ihub_core.TextIndex`). A card's text is read
+into words by the app (`ihub_retrieval.analysis`: Unicode and case folded,
+identifiers in their parts, Snowball English stems), so each database is told to
+index it word for word, with no stemmer or stop list of its own, and a question
+finds the same cards on all three. The database answers which texts hold a word
+and offers each word's best 200. The score is BM25F, computed by the app
+(`ihub_retrieval.ranking`): only SQLite's own rank is BM25.
+
+| | SQLite | PostgreSQL | Azure SQL |
+| --- | --- | --- | --- |
+| Where | `search.db`, an FTS5 file | `search_*` tables of the schema | `search_*` tables of the schema |
+| The index | FTS5, `unicode61` | a generated `tsvector` (`simple`), GIN | a full-text index, neutral language, no stop list, in the catalog `<schema>_search` |
+| Candidates of a word | `MATCH`, by `bm25` | `@@`, by `ts_rank_cd` | `CONTAINSTABLE`, by its rank |
+| How many texts hold a word | `fts5vocab` | `search_words`, written with the texts | `search_words`, written with the texts |
+| Words spelt alike | an FTS5 `trigram` table | `pg_trgm` when the extension is there, else `search_grams` | `search_grams` |
+| When a written text is found | at once | at once | after the index is filled in the background; until then the search reads it itself (`unsettled`) |
+
+A text is kept once under a digest of what the card is called, what it says and
+its examples (`ihub_retrieval.Document.word_key`), so the published model, the
+drafts and the source tables share the index and an edit writes only the cards
+whose text changed. The index is derived: `seed.reset` empties it,
+`catalog store copy` does not copy it, and searches and the indexer write it
+again. SQL Server reads a run of digits as a number, so `00003` and `3` would be
+one word there: `SqlServerIndex` keeps a number as letters, and reads it back.
+The same checks hold all three (`ihub_retrieval.testing.TextIndexChecks`,
+`tests/test_fulltext.py`). Supply another index as `Services.words`.
 
 `storage.Held` keeps one SQLite connection open for a store written in many
 small steps, since closing the last connection of a WAL file checkpoints it.

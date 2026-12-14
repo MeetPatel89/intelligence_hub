@@ -156,8 +156,11 @@ def test_a_copy_that_cannot_be_whole_is_refused_before_anything_is_written(sourc
 
 
 def test_init_creates_an_empty_store_and_can_be_repeated(target):
+    assert json.loads(store_command(target, "check").stdout)["search"]["created"] is False  # a check makes nothing
     first = json.loads(store_command(target, "init").stdout)
     assert all(found["created"] for found in first["stores"].values()) and not first["problems"]
+    # The word index is made with the stores, empty: searches and the indexer fill it.
+    assert first["search"]["created"] is True and first["search"]["texts"] == 0
     assert first["stores"]["catalog"]["format"] == first["stores"]["catalog"]["current_format"]
     assert first["stores"]["runs"]["layout"] == first["stores"]["runs"]["current_layout"]
     assert json.loads(store_command(target, "init").stdout) == first

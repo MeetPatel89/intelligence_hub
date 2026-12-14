@@ -1,5 +1,8 @@
 """Create, check and fill the app's own stores: the work behind `catalog store init`, `check` and `copy`.
 
+The word index (`storage.fulltext`) is made and checked with them and never copied: it is derived, and the
+indexer writes it in the place a deployment moves to.
+
 The four stores are the catalog, the recorded runs, the conversations and the saved source schema with its kept
 check results. `CATALOG_STORE` says where they are kept (`storage.settings`). `copy` moves what a data
 directory's SQLite files hold into that place, for a deployment that starts on SQLite and moves to a server.
@@ -12,7 +15,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 from . import config, conversation_store, run_store, schema_store, storage, store
-from .storage import tables as T
+from .storage import fulltext, tables as T
 
 # Each store's tables, its SQLite file, and the layout version its module expects. The catalog keeps its object
 # format in `meta` instead, where `catalog migrate` raises it.
@@ -55,18 +58,22 @@ def init() -> dict:
     left as it is, so this is safe to repeat."""
     for name in STORES:
         _create(name)
-    return check()
+    return check(create_search=True)
 
 
-def check() -> dict:
+def check(*, create_search: bool = False) -> dict:
     """Connect to the configured store and say what it holds: where it is (never a credential), what the
-    database must allow and does not, and for each store whether it is created, its layout and its rows."""
+    database must allow and does not, for each store whether it is created, its layout and its rows, and the
+    same of the word index (`search`), which is made from the catalog and never copied."""
     chosen = storage.settings()
     report = {"store": chosen.describe(), "problems": [], "stores": {}}
     if chosen.kind == "sqlite":
         report["store"]["directory"] = str(config.DATA_DIR)
     else:
         report["problems"] = _database("catalog").problems()
+    search = fulltext.report(create=create_search)
+    report["problems"] = report["problems"] + search.pop("problems")
+    report["search"] = search
     for name, (metadata, file, version) in STORES.items():
         database = _database(name)
         tables = sorted(metadata.tables.values(), key=lambda table: table.name)

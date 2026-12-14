@@ -66,6 +66,13 @@ def test_indexed_text_is_words_and_single_spaces():
     assert text == " ".join(text.split()) and all(part.isalnum() for part in text.split())
 
 
+def test_a_word_is_cut_at_a_length_every_database_can_key():
+    long = "x" * 600
+    assert analysis.asked(long) == (long[:analysis.MAX_WORD],)
+    assert analysis.indexed(f"{long} {long}_{long}") == " ".join([long[:64]] * 4)
+    assert max(map(len, analysis.indexed("termination_date " + "ab_" * 300).split())) == 64
+
+
 def test_reading_is_the_same_from_several_threads():
     from concurrent.futures import ThreadPoolExecutor
     words = [f"classification{n} submitting{n} licenses" for n in range(400)]

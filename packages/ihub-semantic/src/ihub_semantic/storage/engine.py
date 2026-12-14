@@ -419,6 +419,7 @@ class Database:
             if self.dialect == "postgresql":
                 connection.exec_driver_sql(f"DROP SCHEMA IF EXISTS {quote(self.schema)} CASCADE")
             elif self.dialect == "mssql":
+                self._drop_fulltext()
                 names = connection.execute(sa.text(
                     "SELECT name FROM sys.tables WHERE schema_id = SCHEMA_ID(:schema)"), {"schema": self.schema}).scalars().all()
                 for name in names:  # their triggers go with them
@@ -428,6 +429,28 @@ class Database:
             else:
                 raise ValueError("A SQLite store has no schema to drop")
             connection.commit()
+
+    @property
+    def fulltext_catalog(self) -> str:
+        """The SQL Server full-text catalog of this schema's word index. A database keeps its catalogs apart
+        from its schemas, so the name carries the schema's."""
+        return f"{self.schema}_search"
+
+    def _drop_fulltext(self) -> None:
+        """Drop this schema's full-text indexes and its catalog, which do not go with the schema. Full-text
+        statements run outside a transaction."""
+        quote = self.engine.dialect.identifier_preparer.quote
+        with self.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            if not connection.execute(sa.text("SELECT CAST(FULLTEXTSERVICEPROPERTY('IsFullTextInstalled') AS INT)")).scalar():
+                return
+            names = connection.execute(sa.text(
+                "SELECT t.name FROM sys.fulltext_indexes i JOIN sys.tables t ON t.object_id = i.object_id "
+                "WHERE t.schema_id = SCHEMA_ID(:schema) ORDER BY t.name"), {"schema": self.schema}).scalars().all()
+            for name in names:
+                connection.exec_driver_sql(f"DROP FULLTEXT INDEX ON {quote(self.schema)}.{quote(name)}")
+            if connection.execute(sa.text("SELECT 1 FROM sys.fulltext_catalogs WHERE name = :name"),
+                                  {"name": self.fulltext_catalog}).first():
+                connection.exec_driver_sql(f"DROP FULLTEXT CATALOG {quote(self.fulltext_catalog)}")
 
     def create_counters(self, counters: Mapping[str, Sequence[str]], meta: sa.Table) -> None:
         """Triggers that raise a counter row of `meta` by one for every row written to the tables it watches,

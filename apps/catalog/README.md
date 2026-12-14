@@ -452,7 +452,11 @@ reviews and Knowledge Studio sessions), the recorded runs, the conversations,
 and the source schema as discovery last read it with the kept check results.
 By default each is a SQLite file under the data directory. All four can
 instead be tables in one schema of a PostgreSQL or Azure SQL database, which
-several app instances can share. This is the app's own state, never the source
+several app instances can share. The word index that search finds cards by is
+kept in the same place, with the database's own full-text features: an FTS5
+file (`search.db`), a `tsvector` with a GIN index, or a full-text index. It is
+made from the catalog and the source schema, so it is never copied and is
+written again whenever it is emptied. This is the app's own state, never the source
 the catalog describes, and it may be a different server from the source.
 
 | Setting | Meaning |
@@ -467,14 +471,21 @@ The account needs to create a schema, tables, indexes, triggers and, on
 PostgreSQL, a function, the first time; after that it reads and writes rows. On
 SQL Server the database must allow snapshot isolation, which Azure SQL does
 and a SQL Server instance does not until an administrator runs
-`ALTER DATABASE [name] SET ALLOW_SNAPSHOT_ISOLATION ON`. The connection string
+`ALTER DATABASE [name] SET ALLOW_SNAPSHOT_ISOLATION ON`. Word search on SQL
+Server needs Full-Text Search, which Azure SQL has and a SQL Server instance
+has when the feature is installed (`mssql-server-fts` on Linux), and the right
+to create a full-text catalog (`GRANT CREATE FULLTEXT CATALOG`); the catalog is
+named `<schema>_search`. On PostgreSQL nothing more is needed. When an
+administrator has enabled `pg_trgm` the app uses it to find words spelt like a
+misspelt one, and keeps a table of its own for that otherwise.
+`catalog store check` says what is missing. The connection string
 is never logged or shown: `GET /api/status` and `catalog store check` name
 only the kind, schema, host and database. Embedding vectors and the Azure
 sign-in record stay files under the data directory on every store.
 
 ```bash
-uv run catalog store init     # create what the configured store lacks; safe to repeat
-uv run catalog store check    # connect and report each store's tables, layout and rows
+uv run catalog store init     # create what the configured store lacks, the word index too; safe to repeat
+uv run catalog store check    # connect and report each store's tables, layout and rows, and the word index
 uv run catalog store copy --from data/blank
 ```
 

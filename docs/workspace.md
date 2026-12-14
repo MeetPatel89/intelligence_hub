@@ -221,7 +221,9 @@ schema (`CATALOG_STORE_DSN`, `CATALOG_STORE_SCHEMA`, and the
 `check` and `copy --from <data directory>` create, inspect and fill that
 store. Write a statement against these stores as a SQLAlchemy Core expression
 over `ihub_semantic.storage.tables`, never as SQL text: one definition then
-runs on all three databases.
+runs on all three databases. The one exception is `storage.fulltext`, the word
+index of search: full-text indexes are made and asked in a form of each
+database's own, and those statements are written there and nowhere else.
 [Store settings and commands](../apps/catalog/README.md#where-the-app-keeps-its-state),
 [the storage layer](../packages/ihub-semantic/README.md#where-state-is-kept)
 
@@ -357,8 +359,9 @@ once erased a catalog. For a script or a command of your own, set
 and works on the workspace it names.
 
 A change to what the app stores must hold on all three databases. The store
-checks in `packages/ihub-semantic/tests/test_storage.py` run on SQLite always,
-and on PostgreSQL and SQL Server when `CATALOG_TEST_STORE_POSTGRES_DSN` (a
+checks in `packages/ihub-semantic/tests/test_storage.py` and the word index
+checks in `test_fulltext.py` beside it run on SQLite always, and on PostgreSQL
+and SQL Server when `CATALOG_TEST_STORE_POSTGRES_DSN` (a
 `postgresql://` URI) and `CATALOG_TEST_STORE_MSSQL_DSN` (an ODBC connection
 string) name a database kept for tests. With one of those set,
 `CATALOG_TEST_STORE=postgresql` or `azure-sql` runs the whole app suite with
@@ -367,12 +370,15 @@ its state in that database, in a schema of its own that is dropped at the end:
 ```bash
 docker run -d --name store-pg -e POSTGRES_PASSWORD=... -e POSTGRES_DB=ihub_test -p 127.0.0.1:55432:5432 postgres:17
 export CATALOG_TEST_STORE_POSTGRES_DSN=postgresql://postgres:...@127.0.0.1:55432/ihub_test
-uv run pytest packages/ihub-semantic/tests/test_storage.py
+uv run pytest packages/ihub-semantic/tests/test_storage.py packages/ihub-semantic/tests/test_fulltext.py
 CATALOG_TEST_STORE=postgresql uv run pytest apps/catalog/tests
 ```
 
 A SQL Server test database needs `ALTER DATABASE ihub_test SET
-ALLOW_SNAPSHOT_ISOLATION ON` once. The tests that read SQLite query plans, or
+ALLOW_SNAPSHOT_ISOLATION ON` once, and an instance with Full-Text Search, which
+the official container image leaves out: `tools/sqlserver-fulltext/Dockerfile`
+builds one that has it. With `CREATE EXTENSION pg_trgm` in the PostgreSQL test
+database the word index checks cover both ways it finds words spelt alike. The tests that read SQLite query plans, or
 old SQLite catalog formats, are skipped on a server.
 
 A change must also hold at the reference scale in
