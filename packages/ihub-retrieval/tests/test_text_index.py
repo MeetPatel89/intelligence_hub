@@ -1,5 +1,6 @@
 """The SQLite word index does what every word index does (`ihub_retrieval.testing`)."""
 from concurrent.futures import ThreadPoolExecutor
+import sqlite3
 
 import pytest
 
@@ -22,6 +23,24 @@ class TestFts5InAFile(TextIndexChecks):
         Fts5Index(tmp_path / "kept.db").add(RECORDS)
         again = Fts5Index(tmp_path / "kept.db")
         assert again.count() == 5 and set(again.candidates(["produc"], 5)[0]) == {"licenses", "producers"}
+
+    def test_a_file_opened_read_only_is_read_and_never_written(self, tmp_path):
+        path = tmp_path / "kept.db"
+        with pytest.raises(FileNotFoundError):
+            Fts5Index(path, read_only=True)
+        assert not path.exists()
+        Fts5Index(path).add(RECORDS)
+        reading = Fts5Index(path, read_only=True)
+        assert reading.count() == 5 and {record.id for _, record in reading.rows(0, 10)} == {r.id for r in RECORDS}
+        assert set(reading.candidates(["produc"], 5)[0]) == {"licenses", "producers"}
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            reading.add([read("new", "New", "words")])
+        assert Fts5Index(path).count() == 5
+        other = tmp_path / "other.db"
+        with sqlite3.connect(other) as conn:
+            conn.execute("PRAGMA user_version = 1")
+        with pytest.raises(ValueError, match="layout 1"):
+            Fts5Index(other, read_only=True)
 
     def test_searches_and_writes_run_side_by_side(self, index):
         index.add(RECORDS)

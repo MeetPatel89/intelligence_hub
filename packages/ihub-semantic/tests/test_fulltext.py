@@ -337,6 +337,22 @@ def test_without_numpy_the_store_answers_and_says_why(tmp_path, monkeypatch):
     assert mirror.candidates(["contract"], 5) == [["contracts"]] and mirror.count() == 5
 
 
+def test_the_deployment_s_records_are_read_without_writing(tmp_path, monkeypatch):
+    from ihub_semantic import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    storage.configure(StoreSettings("sqlite"))
+    try:
+        assert list(fulltext.records()) == [] and not (tmp_path / fulltext.FILE).exists()
+        kept = fulltext.sqlite_index(tmp_path / fulltext.FILE)
+        kept.add(RECORDS)
+        found = list(fulltext.records(batch=2))
+        assert sorted(found, key=lambda r: r.id) == sorted(RECORDS, key=lambda r: r.id)
+        assert kept.count() == len(RECORDS)
+    finally:
+        storage.configure(None)
+        fulltext.forget()
+
+
 @in_memory
 def test_the_deployment_s_index_is_given_with_its_copy_unless_none_may_be_kept(tmp_path, monkeypatch):
     from ihub_semantic import config

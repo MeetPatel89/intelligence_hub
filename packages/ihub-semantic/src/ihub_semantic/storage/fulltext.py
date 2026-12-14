@@ -153,6 +153,32 @@ def report(*, create: bool = False) -> dict:
     return found
 
 
+def records(batch: int = 2000) -> Iterator[TextRecord]:
+    """Every record of this deployment's word index, in the order written, read without writing anything: an
+    SQLite file is opened read-only, and a server's index only when it is made. Nothing when there is none.
+    The retrieval notebooks read a configured catalog's index this way, so they rank as its server does."""
+    from .. import config, storage
+    if storage.settings().kind == "sqlite":
+        path = Path(config.DATA_DIR / FILE)
+        if not path.is_file():
+            return
+        scratch.require_test_path(path, "the search index")
+        kept: Fts5Index | _ServerIndex = Fts5Index(path, read_only=True)
+    else:
+        database = storage.database("search")
+        kept = (PostgresIndex if database.dialect == "postgresql" else SqlServerIndex)(database)
+        if not kept.exists():
+            return
+        kept._made = True  # an instance of its own, of an index that is made: reading asks for nothing to be made
+    place = 0
+    while True:
+        page = kept.rows(place, batch)
+        yield from (record for _, record in page)
+        if len(page) < batch:
+            return
+        place = page[-1][0]
+
+
 def forget() -> None:
     """Drop the opened indexes and their copies in memory, so the next `current()` opens the store's again.
     For tests and tools."""

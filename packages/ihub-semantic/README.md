@@ -627,6 +627,10 @@ again. SQL Server reads a run of digits as a number, so `00003` and `3` would be
 one word there: `SqlServerIndex` keeps a number as letters, and reads it back.
 The same checks hold all three (`ihub_retrieval.testing.TextIndexChecks`,
 `tests/test_fulltext.py`). Supply another index as `Services.words`.
+`fulltext.records()` reads every record of the deployment's index without
+writing anything (an SQLite file opened read-only, a server's index only when it
+is made), as the retrieval notebooks do to rank a configured catalog as its
+server does.
 
 `current()` gives the store's index with a copy of it in this process's memory
 (`storage.fulltext.Mirror` over `ihub_retrieval.MemoryIndex`). The indexer

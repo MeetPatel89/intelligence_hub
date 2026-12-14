@@ -69,14 +69,21 @@ def trigrams(word: str) -> list[str]:
 
 
 class Fts5Index:
-    """`path` is the index's file; without one the index lives in memory and goes with the object."""
+    """`path` is the index's file; without one the index lives in memory and goes with the object.
 
-    def __init__(self, path: Path | str | None = None):
+    `read_only` opens a file that exists, of this layout, for reading only: SQLite refuses every write
+    (`mode=ro`), and nothing is made or emptied. A tool reads another deployment's index this way."""
+
+    def __init__(self, path: Path | str | None = None, *, read_only: bool = False):
         self.path = None if path is None else Path(path)
+        if read_only and (self.path is None or not self.path.is_file()):
+            raise FileNotFoundError(f"No word index to read at {self.path}")
         self._shared = path is not None or sqlite3.sqlite_version_info >= (3, 36)
         if self.path is None:
             # SQLite's `memdb` VFS lets several connections read one in-memory database (3.36 and later).
             self._uri = f"file:/ihub-words-{os.getpid()}-{next(_serial)}?vfs=memdb" if self._shared else ":memory:"
+        elif read_only:
+            self._uri = self.path.resolve().as_uri() + "?mode=ro"
         else:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self._uri = self.path.resolve().as_uri()
@@ -85,6 +92,12 @@ class Fts5Index:
         self._lock, self._writing = Lock(), Lock()
         weakref.finalize(self, _close, self._connections)
         conn = self._connect()
+        if read_only:
+            layout = conn.execute("PRAGMA user_version").fetchone()[0]
+            if layout != LAYOUT:
+                raise ValueError(f"The word index at {self.path} has layout {layout}, not {LAYOUT}")
+            self._idle.put(conn)
+            return
         try:
             if self.path is not None:
                 conn.execute("PRAGMA journal_mode=WAL")

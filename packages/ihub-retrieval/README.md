@@ -100,7 +100,9 @@ words, under a digest of its three parts (`Document.word_key`). It answers
 which texts hold a word and how many texts hold each word. `Fts5Index` is the
 one kept here: SQLite FTS5 in memory, or in a file when given a path. The
 application's store keeps the same index in PostgreSQL or SQL Server. Pass
-one as `search(..., words=index)`.
+one as `search(..., words=index)`. `Fts5Index(path, read_only=True)` opens a
+file that exists for reading only: SQLite refuses every write, and nothing is
+made or emptied.
 
 A search asks the index two things. First the statistics of its words: how
 many texts there are, how long their parts are on average, and how many hold
