@@ -4,7 +4,8 @@ Pass a list of `Document(id, label, text)` to `search(documents, query)`.
 Words are read here, kept in a word index and ranked with BM25F. Supplying
 both an `Embedder` and a `VectorStore` enables cosine scoring. Reciprocal rank
 fusion combines the word ranking and dense hits above 0.15. Ties break by ID.
-Results expose both component scores.
+Results expose both component scores, and with `explain=True` what each stage
+produced (see [Explaining a search](#explaining-a-search)).
 
 ## Word search
 
@@ -218,6 +219,40 @@ warning. Pass `anchor` (a document ID) to also rank documents similar to that
 document, at `anchor_weight` (half by default) in the fusion. Without vectors,
 the anchor's label words stand in for its vector. The anchor itself is not
 boosted.
+
+### Fusion
+
+`reciprocal_rank_fusion` reads each ranking best first, ties by ID
+(`ranked`), and gives a document at place `rank` of a ranking
+`weight / (FUSION_K + rank)`, with `FUSION_K` 60. A document's fused score is
+the sum over the rankings, so a document both rankings place well beats one
+that only one ranking places first. The word ranking and the vector ranking
+weigh 1 each, the ranking by likeness to an anchor `anchor_weight`. A vector
+ranking keeps only texts whose cosine is above `VECTOR_FLOOR` (0.15). Scores
+themselves never cross rankings: a BM25F score and a cosine are not on one
+scale, and only places are added.
+
+### Explaining a search
+
+`search(..., explain=True)` also returns `SearchResult.stages`, gathered by
+the search that ranked the hits, so it cannot differ from what ranked them:
+
+| Field | What it holds |
+| --- | --- |
+| `terms` | Each word of the question: as written, the term searched (its stem, or the word in place of a misspelling), its weight, how many texts hold it and its rarity |
+| `documents`, `lengths` | N of the rarity, and the average words in names, body and examples |
+| `words` | The word ranking, best first: each document's BM25F score, the words in each of its parts and how often each term is in each part |
+| `unindexed`, `written` | Texts the word index lacked, and how many this search wrote itself |
+| `vectors` | The vector ranking, best first: each document's cosine, with those at or under the floor marked as left out |
+| `collection`, `probe` | The collection searched and the query's vector |
+| `embedded`, `unembedded`, `vector_error` | Texts this search embedded, texts still without a vector, and why there are no vectors when embedding failed |
+| `anchor`, `anchor_by`, `like` | The anchor, whether likeness was measured by vectors or by its label's words, and that ranking |
+| `rankings`, `weights`, `fused` | The rankings fused and their weights, and every document they gave the fusion: its place in each, what each gave it, the sum. The hits are the first `limit` |
+
+A match's score is `ranking.score_counts` of its counts, lengths and the
+terms' holders, so the arithmetic can be redone by hand. Each ranking holds at
+most `window` documents, so stages are bounded whatever the corpus holds.
+Nothing is gathered without `explain`.
 
 Recent query vectors are cached per embedder instance, so repeated questions
 cost no provider call. A corpus is indexed whole each time one is built: 0.1 s

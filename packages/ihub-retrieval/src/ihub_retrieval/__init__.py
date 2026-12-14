@@ -50,6 +50,13 @@ WORDS_PENDING_WARNING = "Search index is still building; some definitions were n
 # Each ranking (words, vectors, likeness to the anchor) gives the fusion its best documents, this many or four
 # times the result limit. A document below that in a ranking gets nothing from it.
 RANK_WINDOW = 200
+# Reciprocal rank fusion: a document at place `rank` of a ranking gets `weight / (FUSION_K + rank)` from it, and
+# its fused score is the sum over the rankings (Cormack, Clarke and Buettcher, 2009). The constant keeps the
+# first few places from outweighing agreement between rankings.
+FUSION_K = 60
+# A vector ranking keeps only texts whose cosine with the query (or the anchor) is above this: nearly every
+# text is a little like any question, and those would otherwise each get a share of the fusion.
+VECTOR_FLOOR = 0.15
 # A scope asks the store about all of its texts again after this long; between, only about those it found absent.
 ABSENT_RECHECK_S = 300
 # For each word of a question the word index offers this many texts, its own best first. A word that more
@@ -120,6 +127,71 @@ class Hit:
 
 
 @dataclass(frozen=True)
+class Term:
+    """A word of the question as the word ranking searched it."""
+    written: str  # the word as the question wrote it
+    term: str  # what the index was asked for: the word's stem, or the index's word in place of a misspelling
+    corrected: bool  # `term` stands in for a misspelt word
+    weight: float  # what the term counts for: 1, or `CORRECTED` in place of a misspelt word
+    holders: int  # texts of the index that hold the term
+    rarity: float  # weight times BM25's rarity of the term: the most one text can score by it
+
+
+@dataclass(frozen=True)
+class WordMatch:
+    """A document of the word ranking, with what its BM25F score is made of."""
+    id: str
+    score: float
+    lengths: tuple[int, int, int]  # words in its names, body and examples
+    counts: Mapping[str, tuple[int, int, int]]  # for each term it holds, how often in its names, body and examples
+
+
+@dataclass(frozen=True)
+class Ranked:
+    """A document of a vector ranking, or of the ranking by likeness to an anchor."""
+    id: str
+    score: float  # cosine of its text's vector with the query's (or the anchor's); a word score by the anchor's label
+    kept: bool  # whether the fusion counts it: a cosine must be above `VECTOR_FLOOR`
+
+
+@dataclass(frozen=True)
+class Fused:
+    """A document as reciprocal rank fusion scored it."""
+    id: str
+    score: float  # the sum of `shares`
+    ranks: tuple[int | None, ...]  # its place in each ranking of `Stages.rankings`, None where it is not
+    shares: tuple[float, ...]  # what each ranking gave it: weight / (FUSION_K + rank), 0 where it is not
+
+
+@dataclass(frozen=True)
+class Stages:
+    """What each stage of one search produced (`search(..., explain=True)`). Each ranking holds at most the
+    `window` documents it gave the fusion, so this is bounded whatever the corpus holds."""
+    query: str
+    scope: int  # documents the search could see
+    window: int  # how many of its best documents each ranking gives the fusion
+    limit: int  # hits asked for
+    terms: tuple[Term, ...]  # the question's words, in its order, as searched
+    documents: int  # texts the word index holds: N of the rarity
+    lengths: tuple[float, float, float]  # average words in the names, body and examples of the texts that have them
+    words: tuple[WordMatch, ...]  # the word ranking, best first
+    unindexed: int  # texts in scope the word index lacked when the search began
+    written: int  # of those, texts this search wrote to the word index itself
+    vectors: tuple[Ranked, ...]  # the vector ranking, best first, those under the floor included
+    collection: str | None  # the vector collection searched, None without an embedder
+    probe: tuple[float, ...] | None  # the query's vector
+    embedded: int  # texts in scope this search embedded itself
+    unembedded: int  # texts in scope still without a vector, which the vector ranking could not find
+    vector_error: str | None  # why there is no vector ranking, when embedding failed
+    anchor: str | None  # the document the search was anchored on
+    anchor_by: Literal["vectors", "words"] | None  # how likeness to it was measured
+    like: tuple[Ranked, ...]  # the ranking by likeness to the anchor, best first
+    rankings: tuple[str, ...]  # the rankings fused, in order: "words", "vectors", and "anchor" with one
+    weights: tuple[float, ...]  # each ranking's weight in the fusion
+    fused: tuple[Fused, ...]  # every document a ranking gave the fusion, best first: the hits are the first
+
+
+@dataclass(frozen=True)
 class SearchResult:
     hits: tuple[Hit, ...] = ()
     mode: Literal["lexical", "hybrid"] = "lexical"
@@ -128,6 +200,8 @@ class SearchResult:
     unindexed: int = 0
     # (a word as the question wrote it, the term of the index searched in its place) for each misspelt word.
     corrections: tuple[tuple[str, str], ...] = ()
+    # What each stage produced, when the search was asked to explain itself.
+    stages: Stages | None = None
 
 
 @dataclass
@@ -459,6 +533,7 @@ class _Words:
         """`words` is the question's terms, or each term with the word it was written as (`spelled`): a term
         the index does not know is then checked for a misspelling."""
         self.scope, self.words, self.pending, self.unindexed = scope, tuple(dict.fromkeys(words)), False, 0
+        self.written = 0
         self.weights: dict[str, float] = dict.fromkeys(self.words, 1.0)
         self.corrections: dict[str, str] = {}
         self.by_key: dict[str, float] = {}
@@ -475,7 +550,7 @@ class _Words:
         missing = held.missing(index, scope)
         self.unindexed = len(missing)
         if missing and (inline is None or len(missing) <= inline):
-            index_words(scope.records(sorted(missing)), index)
+            self.written = index_words(scope.records(sorted(missing)), index)
             missing = held.missing(index, scope)
         apart = set(missing) | (index.unsettled() & scope.words)
         if len(apart) > READ_LIMIT:
@@ -618,11 +693,17 @@ def lexical_scores(documents: "Sequence[Document] | Corpus | Scope", query: str,
     return _Words(_scope(documents), spelled(query), words).best(None)
 
 
+def ranked(scores: Mapping[str, float]) -> list[str]:
+    """The keys of a ranking best first, ties by key: the order the fusion reads every ranking in."""
+    return sorted(scores, key=lambda key: (-scores[key], key))
+
+
 def reciprocal_rank_fusion(*rankings: Mapping[str, float], weights: Sequence[float] | None = None) -> dict[str, float]:
+    """Each key's fused score: the sum over the rankings of `weight / (FUSION_K + rank)`."""
     fused = {}
     for scores, weight in zip(rankings, weights or [1] * len(rankings)):
-        for rank, key in enumerate(sorted(scores, key=lambda k: (-scores[k], k)), 1):
-            fused[key] = fused.get(key, 0) + weight / (60 + rank)
+        for rank, key in enumerate(ranked(scores), 1):
+            fused[key] = fused.get(key, 0) + weight / (FUSION_K + rank)
     return fused
 
 
@@ -782,19 +863,20 @@ def _dense(scope: Scope, query: str, *, embedder: Embedder, store: VectorStore, 
 
     Texts without a vector are embedded first when there are at most `inline` of them (no bound when None).
     Returns (query scores, anchor scores, number of texts still without a vector, the query's vector or None
-    when nothing is stored)."""
+    when nothing is stored, number of texts embedded here)."""
     collection = collection_name(namespace, embedder.model_id)
     probe = _query_vector(embedder, query)
     absent = scope.absent(store, collection)
+    embedded = 0
     if absent and (inline is None or len(absent) <= inline):
         holders = sorted((_part(scope, corpus), number) for key in absent for corpus, number in scope.holders(key))
-        index_documents((scope.parts[position][0].document(number) for position, number in holders),
-                        embedder=embedder, store=store, namespace=namespace)
+        embedded = index_documents((scope.parts[position][0].document(number) for position, number in holders),
+                                   embedder=embedder, store=store, namespace=namespace).embedded
         absent = scope.absent(store, collection)
     try:
         scores = _nearest(probe, scope, collection, store, window)
     except KeyError:  # nothing has been stored yet
-        return {}, {}, len(absent), None
+        return {}, {}, len(absent), None, embedded
     near = {}
     if anchor is not None:
         corpus, number = anchor
@@ -802,13 +884,13 @@ def _dense(scope: Scope, query: str, *, embedder: Embedder, store: VectorStore, 
         if stored:
             near = _nearest(stored[0].vector, scope, collection, store, window + 1)
             near.pop(corpus.ids[number], None)
-    return scores, near, len(absent), probe
+    return scores, near, len(absent), probe, embedded
 
 
 def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, namespace: str = "default",
            limit: int = 8, embedder: Embedder | None = None, store: VectorStore | None = None,
            inline: int | None = None, anchor: str | None = None, anchor_weight: float = .5,
-           window: int | None = None, words: TextIndex | None = None) -> SearchResult:
+           window: int | None = None, words: TextIndex | None = None, explain: bool = False) -> SearchResult:
     """Rank documents for a query. With `anchor` (a document ID), documents like that one also rank higher.
 
     `documents` is a list of documents, or a `Corpus` or `Scope` built once and searched many times. Each ranking
@@ -816,7 +898,10 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
 
     `words` is the word index the documents' texts are kept in. Without one every text in scope is read for
     each search, which suits a few thousand documents. With `inline` set, a search writes at most
-    `INLINE_WORDS` missing texts to the word index itself, as it embeds at most `inline`."""
+    `INLINE_WORDS` missing texts to the word index itself, as it embeds at most `inline`.
+
+    `explain` also returns what each stage produced (`SearchResult.stages`): the question's terms, the word
+    ranking with each document's counts, the vector ranking, the fusion. It changes no hit or score."""
     question = spelled(query)
     if not question:
         return SearchResult()
@@ -828,21 +913,25 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
     matched = _Words(scope, question, words, inline_words)
     lexical = matched.best(window)
     semantic, near, warnings, probe = {}, {}, (), None
+    pending, embedded, failed = 0, 0, None
     if matched.pending:
         warnings = (WORDS_PENDING_WARNING,)
     if embedder is not None and store is not None:
         try:
-            semantic, near, pending, probe = _dense(scope, query, embedder=embedder, store=store, namespace=namespace,
-                                                    inline=inline, window=window, anchor=focus)
+            semantic, near, pending, probe, embedded = _dense(scope, query, embedder=embedder, store=store,
+                                                              namespace=namespace, inline=inline, window=window,
+                                                              anchor=focus)
             if pending:
                 warnings += (PENDING_WARNING,)
         except (ProviderError, ValueError, OSError) as exc:
             log.warning("Dense retrieval failed; using lexical search", exc_info=True)
-            warnings += (f"Embedding retrieval unavailable ({type(exc).__name__}); used lexical search.",)
-    rankings, weights = [lexical, {k: v for k, v in semantic.items() if v > 0.15}], [1, 1]
+            failed = f"Embedding retrieval unavailable ({type(exc).__name__}); used lexical search."
+            warnings += (failed,)
+    rankings, weights = [lexical, {k: v for k, v in semantic.items() if v > VECTOR_FLOOR}], [1, 1]
+    like = None
     if focus is not None:
         if near:
-            like = {k: v for k, v in near.items() if v > 0.15}
+            like = {k: v for k, v in near.items() if v > VECTOR_FLOOR}
         else:  # Without vectors, the words of the anchor's label stand in for its vector.
             like = _Words(scope, asked(focus[0].labels[focus[1]]), words, inline_words).best(window + 1)
             like.pop(anchor, None)
@@ -867,8 +956,62 @@ def search(documents: "Sequence[Document] | Corpus | Scope", query: str, *, name
         except (KeyError, ValueError, OSError):
             log.warning("Vector scores of the hits could not be read", exc_info=True)
     hits = tuple(Hit(key, fused[key], worded.get(key, 0), vectors.get(key, 0)) for key in best)
+    stages = None
+    if explain:
+        collection = collection_name(namespace, embedder.model_id) if embedder is not None and store is not None else None
+        stages = Stages(
+            query=query, scope=scope.size, window=window, limit=limit, terms=_terms(question, matched),
+            documents=matched.known.documents, lengths=tuple(matched.known.lengths),
+            words=_word_matches(scope, lexical, matched.weights), unindexed=matched.unindexed,
+            written=matched.written,
+            vectors=tuple(Ranked(key, semantic[key], semantic[key] > VECTOR_FLOOR) for key in ranked(semantic)),
+            collection=collection, probe=tuple(probe) if probe is not None else None, embedded=embedded,
+            unembedded=pending, vector_error=failed, anchor=anchor if focus is not None else None,
+            anchor_by=None if focus is None else "vectors" if near else "words",
+            like=tuple(Ranked(key, (near or like)[key], key in like) for key in ranked(near or like))
+            if like is not None else (),
+            rankings=("words", "vectors", "anchor")[:len(rankings)], weights=tuple(weights),
+            fused=_fused(rankings, weights, fused))
     return SearchResult(hits, "hybrid" if semantic else "lexical", warnings, matched.unindexed,
-                        tuple((question[word], term) for word, term in matched.corrections.items()))
+                        tuple((question[word], term) for word, term in matched.corrections.items()), stages)
+
+
+def _terms(question: Mapping[str, str], matched: _Words) -> tuple[Term, ...]:
+    """The question's terms as the word ranking searched them, in the question's order."""
+    documents = max(matched.known.documents, 1)
+    found = []
+    for word in matched.words:
+        term = matched.corrections.get(word, word)
+        weight = matched.weights.get(term, 0.0)
+        holders = matched.known.holders.get(term, 0)
+        found.append(Term(question.get(word, word), term, word in matched.corrections, weight, holders,
+                          weight * ranking.rarity(holders, documents)))
+    return tuple(found)
+
+
+def _word_matches(scope: Scope, lexical: Mapping[str, float], weights: Mapping[str, float]) -> tuple[WordMatch, ...]:
+    """The word ranking best first, with each document's field lengths and counts of the terms, read from its
+    text as the index holds it."""
+    found = []
+    for key in ranked(lexical):
+        corpus, number = scope.find(key)
+        record = corpus.record(number)
+        fields = [text.split(" ") if text else [] for text in (record.names, record.body, record.examples)]
+        counts = {term: held for term in weights if any(held := tuple(field.count(term) for field in fields))}
+        found.append(WordMatch(key, lexical[key], tuple(len(field) for field in fields), counts))
+    return tuple(found)
+
+
+def _fused(rankings: Sequence[Mapping[str, float]], weights: Sequence[float],
+           fused: Mapping[str, float]) -> tuple[Fused, ...]:
+    """Every document the fusion scored, best first, with its place in each ranking and what each gave it."""
+    places = [{key: rank for rank, key in enumerate(ranked(scores), 1)} for scores in rankings]
+    found = []
+    for key in ranked(fused):
+        ranks = tuple(place.get(key) for place in places)
+        shares = tuple(weight / (FUSION_K + rank) if rank is not None else 0.0 for rank, weight in zip(ranks, weights))
+        found.append(Fused(key, fused[key], ranks, shares))
+    return tuple(found)
 
 
 def _part(scope: Scope, corpus: Corpus) -> int:
