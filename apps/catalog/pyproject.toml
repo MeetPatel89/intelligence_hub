@@ -8,6 +8,7 @@ dependencies = [
     "ihub-core==0.1.0",
     "ihub-semantic[azure-sql,postgres]==0.1.0",
     "ihub-providers==0.1.0",
+    "ihub-retrieval[numpy]==0.1.0",
     "ihub-vectorstore[numpy]==0.1.0",
     "ihub-observability==0.1.0",
     "sqlalchemy>=2.0,<3",

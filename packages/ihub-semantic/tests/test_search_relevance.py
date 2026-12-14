@@ -59,6 +59,19 @@ def test_the_families_change_the_question_they_are_given():
     assert evaluate_search.order("home states of producers") == "producers of states home"
 
 
+def test_every_question_finds_the_same_cards_in_the_same_order_from_memory(measured):
+    """The index held in memory chooses each word's records by the score itself, where a database's rank is
+    only like it, and scores from the counts it keeps, not from the texts. Every labelled question is still
+    answered as SQLite's index answers it."""
+    pytest.importorskip("numpy")
+    from ihub_retrieval import MemoryIndex
+    found = evaluate_search.run(evaluate_search.searching(MemoryIndex))
+    different = {key: (measured["ranked"][key], hits) for key, hits in found["ranked"].items()
+                 if hits != measured["ranked"][key]}
+    assert not different, f"{len(different)} of {len(found['ranked'])} questions differ: {sorted(different.items())[:3]}"
+    assert found["families"] == measured["families"]
+
+
 @pytest.mark.parametrize("kind", sorted(SERVERS))
 def test_every_question_finds_the_same_cards_in_the_same_order_on_a_server(kind, measured):
     """The ranking is the app's, so the word index of PostgreSQL or SQL Server answers every labelled question

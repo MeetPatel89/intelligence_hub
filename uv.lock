@@ -84,6 +84,7 @@ dependencies = [
     { name = "ihub-core" },
     { name = "ihub-observability" },
     { name = "ihub-providers" },
+    { name = "ihub-retrieval", extra = ["numpy"] },
     { name = "ihub-semantic", extra = ["azure-sql", "postgres"] },
     { name = "ihub-vectorstore", extra = ["numpy"] },
     { name = "pydantic" },
@@ -104,6 +105,7 @@ requires-dist = [
     { name = "ihub-metiq", marker = "extra == 'metiq'", editable = "packages/ihub-metiq" },
     { name = "ihub-observability", editable = "packages/ihub-observability" },
     { name = "ihub-providers", editable = "packages/ihub-providers" },
+    { name = "ihub-retrieval", extras = ["numpy"], editable = "packages/ihub-retrieval" },
     { name = "ihub-semantic", extras = ["azure-sql", "postgres"], editable = "packages/ihub-semantic" },
     { name = "ihub-vectorstore", extras = ["numpy"], editable = "packages/ihub-vectorstore" },
     { name = "pydantic", specifier = ">=2.9" },
@@ -591,12 +593,19 @@ dependencies = [
     { name = "snowballstemmer" },
 ]
 
+[package.optional-dependencies]
+numpy = [
+    { name = "numpy" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "ihub-core", editable = "packages/ihub-core" },
+    { name = "numpy", marker = "extra == 'numpy'", specifier = ">=2.1" },
     { name = "rapidfuzz", specifier = ">=3.9" },
     { name = "snowballstemmer", specifier = ">=3" },
 ]
+provides-extras = ["numpy"]
 
 [[package]]
 name = "ihub-semantic"

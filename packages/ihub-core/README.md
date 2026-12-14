@@ -3,7 +3,9 @@
 Import public types from `ihub_core`. This is the dependency root for all hub
 packages and has no runtime dependencies. Consumers accept the structural
 `ChatModel`, `Embedder`, `VectorStore`, `TextIndex` and `Telemetry` protocols.
-Changes to this API follow semantic versioning.
+Changes to this API follow semantic versioning. A word index that keeps how
+often each record holds each word may also offer `TextCounts`, and is then
+asked for the counts where a text would otherwise be read again.
 
 `ChatModel.complete()` and `ChatRequest` describe provider-neutral generation.
 The selected provider codec determines the HTTP API. For example, the

@@ -6,6 +6,10 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = ["ihub-core==0.1.0", "rapidfuzz>=3.9", "snowballstemmer>=3"]
 
+[project.optional-dependencies]
+# The word index held in memory (`MemoryIndex`). Without it words are searched in an index kept elsewhere.
+numpy = ["numpy>=2.1"]
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"

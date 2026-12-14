@@ -77,18 +77,27 @@ def averages(sums: Sequence[int], having: Sequence[int]) -> tuple[float, float, 
     return tuple(total / count if count > 0 else 0.0 for total, count in zip(sums, having))
 
 
+def _terms(words: Mapping[str, float], known: TextStatistics, weights: Weights):
+    """What a score is made of besides a record's own counts: each word's rarity times what the word counts
+    for, and each field's weight, `b` and average length."""
+    documents = max(known.documents, 1)
+    idf = {word: factor * rarity(known.holders.get(word, 0), documents) for word, factor in words.items()}
+    return idf, [(weights.weight[n], weights.b[n], known.lengths[n] or 1.0) for n in range(3)]
+
+
+def _total(idf: Mapping[str, float], counts: Mapping[str, float], k1: float) -> float:
+    """A record's score from its scaled count of each word. Added in the order of the question's words, so
+    the same counts give the same number however they were come by."""
+    return sum(idf[word] * counts[word] / (k1 + counts[word]) for word in idf if word in counts)
+
+
 def score(words: Mapping[str, float], records: Iterable[TextRecord], known: TextStatistics,
           weights: Weights | None = None) -> dict[str, float]:
     """The score of each record that holds a word, by record id. `words` gives each word of the question with
     what it counts for (1, or less for a word that stands in for a misspelt one). `weights` defaults to
     `WEIGHTS` as it is when called."""
     weights = weights or WEIGHTS
-    documents = max(known.documents, 1)
-    idf = {word: factor * rarity(known.holders.get(word, 0), documents) for word, factor in words.items()}
-    scale = []
-    for n in range(3):
-        average = known.lengths[n] or 1.0
-        scale.append((weights.weight[n], weights.b[n], average))
+    idf, scale = _terms(words, known, weights)
     found: dict[str, float] = {}
     wanted = set(idf)
     for record in records:
@@ -104,5 +113,31 @@ def score(words: Mapping[str, float], records: Iterable[TextRecord], known: Text
             for word in held:
                 counts[word] = counts.get(word, 0.0) + norm * parts.count(word)
         if counts:
-            found[record.id] = sum(idf[word] * tf / (weights.k1 + tf) for word, tf in counts.items())
+            found[record.id] = _total(idf, counts, weights.k1)
+    return found
+
+
+def score_counts(words: Mapping[str, float],
+                 counted: Mapping[str, tuple[Sequence[int], Mapping[str, Sequence[int]]]], known: TextStatistics,
+                 weights: Weights | None = None) -> dict[str, float]:
+    """`score` for records whose words are already counted, as an index that keeps the counts gives them
+    (`MemoryIndex.counts`): for each record id, the words in each field, and for each word of the question
+    the record holds, how often in each field. The arithmetic is `score`'s, step for step, so a record has
+    the same score whether its text was read or its counts were kept."""
+    weights = weights or WEIGHTS
+    idf, scale = _terms(words, known, weights)
+    found: dict[str, float] = {}
+    for key, (lengths, held) in counted.items():
+        counts: dict[str, float] = {}
+        for word, each in held.items():
+            if word not in idf:
+                continue
+            total = 0.0
+            for (weight, b, average), size, count in zip(scale, lengths, each):
+                if count:
+                    total += (weight / (1 - b + b * size / average) if b else weight) * count
+            if total:
+                counts[word] = total
+        if counts:
+            found[key] = _total(idf, counts, weights.k1)
     return found

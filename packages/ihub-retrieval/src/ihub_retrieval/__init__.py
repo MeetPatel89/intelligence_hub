@@ -32,6 +32,7 @@ from ihub_core import (Embedder, InvalidRequestError, ProviderError, ResponseFor
 from . import ranking, spelling
 from .analysis import STOP_WORDS as STOP_WORDS, asked as asked, indexed, spelled as spelled, terms as terms
 from .fts5 import BATCH, Fts5Index as Fts5Index
+from .memory import MemoryIndex as MemoryIndex
 
 log = logging.getLogger(__name__)
 
@@ -462,6 +463,7 @@ class _Words:
         self.corrections: dict[str, str] = {}
         self.by_key: dict[str, float] = {}
         self.known = TextStatistics()
+        self._counts = None
         if not self.words or not scope.size:
             return
         if index is None:
@@ -483,10 +485,21 @@ class _Words:
         if isinstance(words, Mapping):
             self._correct(index, words, read)
         asked = list(self.weights)
-        records = read + list(scope.records(self._offered(index, asked) - apart))
+        offered = self._offered(index, asked) - apart
+        self._counts = getattr(index, "counts", None)
+        counted = self._counted(offered)
+        records = read + list(scope.records(offered - counted.keys()))
         if not self.known.documents:  # nothing is indexed yet: count what was read
             self.known = ranking.statistics(records, asked)
         self.by_key = ranking.score(self.weights, records, self.known)
+        self.by_key.update(ranking.score_counts(self.weights, counted, self.known))
+
+    def _counted(self, keys: set[str]) -> dict:
+        """What the index says these texts hold of the question's words, where it keeps the counts
+        (`ihub_core.TextCounts`): those need not be read. A text it does not answer for is read."""
+        if self._counts is None or not keys:
+            return {}
+        return self._counts(list(self.weights), keys) or {}
 
     def _correct(self, index: TextIndex, written: Mapping[str, str], read: Sequence[TextRecord]) -> None:
         """Search a word the index holds in place of each term it does not know, when one is spelt nearly the
@@ -545,8 +558,10 @@ class _Words:
     def of(self, places: Iterable[tuple[Corpus, int]]) -> dict[str, float]:
         """The word score of each of these documents that matches, whether or not it was among the offered."""
         wanted = {corpus.word_keys[number]: corpus.ids[number] for corpus, number in places}
-        unread = [key for key in wanted if key not in self.by_key]
-        found = ranking.score(self.weights, self.scope.records(unread), self.known) if unread else {}
+        unread = {key for key in wanted if key not in self.by_key}
+        counted = self._counted(unread)
+        found = ranking.score(self.weights, self.scope.records(unread - counted.keys()), self.known) if unread else {}
+        found.update(ranking.score_counts(self.weights, counted, self.known))
         return {doc_id: score for key, doc_id in wanted.items()
                 if (score := self.by_key.get(key, found.get(key))) is not None}
 

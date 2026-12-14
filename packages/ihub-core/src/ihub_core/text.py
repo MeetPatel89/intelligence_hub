@@ -64,3 +64,15 @@ class TextIndex(Protocol):
         numbers are offered, and never the word itself. Every index answers alike, so a misspelt word is
         corrected the same way wherever the index is kept."""
         ...
+
+
+class TextCounts(Protocol):
+    """What an index that keeps how often each record holds each word offers besides `TextIndex`. Ranking then
+    needs no text read again."""
+
+    def counts(self, words: Sequence[str],
+               ids: Ids[str]) -> dict[str, tuple[tuple[int, int, int], dict[str, tuple[int, int, int]]]] | None:
+        """For each of these records the index holds: how many words its names, body and examples have, and
+        for each of these words it holds, how often in each. None when the index cannot say now, and the
+        caller reads the texts."""
+        ...

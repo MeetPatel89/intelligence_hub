@@ -56,7 +56,7 @@ def main():
                         "--with", f"pytest=={pytest}")
             tests = ("python", "-m", "pytest", "-q", str(member.relative_to(ROOT) / "tests"))
             run(*isolated, *tests)
-            if project["name"] == "ihub-vectorstore":
+            if project["name"] in ("ihub-vectorstore", "ihub-retrieval"):
                 run(*isolated, "--extra", "numpy", *tests)
     # The isolated passes run the scale checks on a 1,200-table schema; the full suite on the reference one.
     run(*uv, "--all-packages", "--all-extras", "python", "-m", "pytest", "-q", env={"IHUB_SCALE": "reference"})

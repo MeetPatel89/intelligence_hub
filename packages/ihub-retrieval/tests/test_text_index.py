@@ -40,3 +40,12 @@ def test_unsettled_is_empty_where_the_index_is_written_with_the_record():
     index = Fts5Index()
     index.add(RECORDS)
     assert index.unsettled() == set()
+
+
+def test_the_index_held_in_memory_says_what_to_install_without_numpy(monkeypatch):
+    import sys
+    from ihub_core import MissingDependencyError
+    from ihub_retrieval import MemoryIndex
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    with pytest.raises(MissingDependencyError, match="numpy"):
+        MemoryIndex()

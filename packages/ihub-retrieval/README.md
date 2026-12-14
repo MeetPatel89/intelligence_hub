@@ -92,6 +92,32 @@ The index also holds texts of other scopes. A scope of up to 400 texts is
 given to the index to choose among. For a larger one the index is asked for
 more candidates until each word has its share in scope.
 
+`MemoryIndex` is a `TextIndex` held in this process's memory, for searches
+that should ask nothing of a database. For each word it keeps the texts that
+hold it and how often each does in its names, body and examples, and for
+each text how long those parts are. That is all BM25F needs, so:
+
+- a word's candidates are its best texts by the word's own share of the
+  score, counted over every text that holds the word. The cut is exact, and
+  texts level at the cut are taken in key order;
+- `counts(words, ids)` gives what the candidates hold of the question's
+  words, and `ranking.score_counts` scores them from that. The arithmetic is
+  `ranking.score`'s step for step, so a text has the same score whether its
+  words were counted when it was indexed or read for the search. An index
+  that offers `counts` (`ihub_core.TextCounts`) is asked for them, and only
+  a text it does not answer for is read;
+- words spelt like a misspelt one are found from the three-letter runs of
+  the words it holds, by the rule every index follows.
+
+It keeps no text and does not outlast the process: put it in front of an
+index that does (the application's store does this, see
+`ihub_semantic.storage.fulltext`). It takes about ten bytes for each word of
+a text plus about 300 for each distinct word, 22 MB for the 18,517 texts of
+the reference catalog; `size()` says how much. A deleted text stays in its
+arrays, marked, until as many are marked as are live. It needs NumPy:
+install `ihub-retrieval[numpy]`. What a search takes with it is measured in
+[Designing for production scale](../../docs/scale.md#searching).
+
 A text the index lacks is written by the search that finds it missing, so an
 edit is searchable at once. With an indexer at work (`inline` set), a search
 writes at most `INLINE_WORDS` (256) texts and reads the rest itself, up to
