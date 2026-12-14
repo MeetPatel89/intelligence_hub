@@ -6,6 +6,8 @@ both an `Embedder` and a `VectorStore` enables cosine scoring. Reciprocal rank
 fusion combines the word ranking and dense hits above 0.15. Ties break by ID.
 Results expose both component scores, and with `explain=True` what each stage
 produced (see [Explaining a search](#explaining-a-search)).
+[How retrieval works](../../docs/retrieval.md) follows a catalog question
+through these stages and what the app does with the hits.
 
 ## Word search
 

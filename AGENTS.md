@@ -81,6 +81,10 @@ budget. Work that grows with tables, columns, rows or catalog elements needs a
 scale check. Record what a change fixes or leaves in the register in
 [Designing for production scale](docs/scale.md).
 
+[How retrieval works](docs/retrieval.md) follows a question from search to
+the prompt; its notebooks run in the suite, so save their outputs again
+(`uv run tools/notebooks.py --write`) when a change alters what they show.
+
 Run `uv run tools/check.py` for import contracts, isolated package tests and
 the complete regression suite. Run `npm --prefix apps/catalog/ui run build`
 after changing the React UI. Update the owning package guide and the workspace

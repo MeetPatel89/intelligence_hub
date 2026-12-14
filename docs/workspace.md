@@ -32,6 +32,13 @@ answering leaves it out. `test_attribute_coverage.py` fails until it is, and
 holds each declared text attribute to what the cards and the planner context
 contain. See [how a question is answered](../packages/ihub-semantic/README.md).
 
+[How retrieval works](retrieval.md) follows a question from the cards it
+searches to the text a model reads, naming the function and file of each
+step. The notebooks in `docs/notebooks` run those steps for a question you ask
+and show what each produced (`retrieval.search(..., explain=True)`), on a
+sample catalog or on the configured one, published or in a change set, read
+only. Open them with `uv run --group notebooks jupyter lab docs/notebooks`.
+
 ## First local run
 
 Run these commands from the repository root. The SQLite licensing profile
@@ -67,7 +74,9 @@ uv sync --frozen --all-packages --all-extras
 ```
 
 This includes the root development tools, all workspace members and their
-extras. A narrower application installation uses
+extras. The development group includes what runs the retrieval notebooks in the
+suite (nbclient, nbformat, ipykernel); the `notebooks` group adds JupyterLab to
+open them: `uv run --group notebooks jupyter lab docs/notebooks`. A narrower application installation uses
 `uv sync --frozen --package catalog-app`. Selecting only the
 application excludes the root project's development group, so that command
 can also remove tools such as pytest and Ruff from the shared `.venv`.
@@ -341,6 +350,14 @@ Add `--llm` to run either with the configured chat model: after a change to
 what the planner is told or to how values are resolved, run
 `evaluate_answers --llm` before and after, since unit tests show what is sent
 and not whether a model stops guessing.
+
+The suite runs the notebooks in `docs/notebooks` offline
+(`apps/catalog/tests/test_notebooks.py`) and fails on an error in any cell,
+including the cells that redo a stage's arithmetic and compare it with the
+code. It refuses a committed notebook whose first cells choose anything but a
+sample catalog or turn the configured models on. After a change that alters
+what they show, save their outputs again with `uv run tools/notebooks.py
+--write`, and look at the diff before committing.
 
 Run the tests with any path: `uv run pytest`, `uv run pytest packages apps` or
 one file. Every app test empties and reseeds the catalog it runs on, so a test

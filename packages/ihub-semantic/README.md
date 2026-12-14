@@ -509,6 +509,8 @@ fusion. Each fused card says what became of it: `hit`, `part` (another card
 of a table or value mapping that a better card already answered), `anchor`,
 `cut` (past the hits asked for once parts were merged) or `below` (past what
 was asked of the fusion). Stages are not traced; a run keeps the hits.
+[How retrieval works](../../docs/retrieval.md) explains each stage, and its
+notebooks show them for a question on a catalog you choose.
 
 Vectors are keyed by the text they embed, in one collection per embedding
 endpoint and model. Every domain, kind filter, draft and published version

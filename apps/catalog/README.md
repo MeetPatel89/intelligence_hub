@@ -845,6 +845,8 @@ by their meaning. The words are in the word index the store keeps
 retrieval stores one disposable collection per embedding endpoint and model
 under the active profile's `vectors/` directory. Both are keyed by the text of
 each card, so every domain, draft and published version shares them.
+[How retrieval works](../../docs/retrieval.md) describes each stage of a
+search and what decides which results reach a prompt.
 
 The server indexes the catalog in the background from startup: the words
 always, and the vectors when an embedding model is configured. It indexes the

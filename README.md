@@ -225,6 +225,9 @@ Catalog retrieval ranks business names, aliases, definitions, examples and disco
 the active domain. It works offline. To combine lexical ranking with semantic
 vectors using OpenAI, select an embedding model alongside the generation model.
 It uses `POST /embeddings` at the configured `OPENAI_BASE_URL`.
+[How retrieval works](docs/retrieval.md) follows a question through every stage of a search to the text the
+model reads, and its notebooks show each stage for a question you ask, on a sample or on your catalog, published
+or in a change set.
 
 ```bash
 export IHUB_EMBEDDING_MODEL=openai:your-embedding-model
