@@ -16,7 +16,8 @@ from threading import Lock
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from ihub_retrieval import PENDING_WARNING, Corpus, Document, Scope, search as search_documents, terms
+from ihub_retrieval import (FUSION_K, PENDING_WARNING, VECTOR_FLOOR, Corpus, Document, Scope, SearchResult,
+                            search as search_documents, terms)
 from . import accounting, ai, cards, refs, tracing
 from .db import source_schema
 from .storage import fulltext
@@ -246,13 +247,16 @@ def _rounded(score: float) -> float:
 
 def search(model: Model, query: str, *, domain: str | None = None, kinds: list[str] | None = None,
            limit: int = 8, cap: int = 30, tables: list[dict] | None = None, dense: bool = True,
-           anchor: str | None = None) -> dict:
+           anchor: str | None = None, explain: bool = False) -> dict:
     """Rank catalog documents for a query. `cap` bounds `limit`; `dense=False` searches by words only.
 
     `anchor` is the ref of a document the person is working on: documents like it rank higher too, and it is
-    not returned itself. The domain's documents, records with no domain, and the anchor are visible."""
+    not returned itself. The domain's documents, records with no domain, and the anchor are visible.
+
+    `explain` adds `stages`: what each stage of this search produced (`explained`). It is not traced: a run
+    records the hits."""
     if not terms(query):
-        return {"hits": [], "mode": "lexical", "warnings": []}
+        return {"hits": [], "mode": "lexical", "warnings": []} | ({"stages": None} if explain else {})
     warnings = []
     services = ai.current()
     index = services.index
@@ -278,7 +282,7 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         result = search_documents(scope, query, namespace=services.embedding_namespace,
                                   limit=wanted + bool(anchor) + min(wanted, view.parts),
                                   embedder=services.embedder if dense else None, store=services.store, anchor=anchor,
-                                  inline=inline, words=fulltext.current())
+                                  inline=inline, words=fulltext.current(), explain=explain)
         found, seen = [], {anchor}
         for hit in result.hits:
             doc = view.document(hit.id)
@@ -298,4 +302,51 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         "summary": doc["text"][:1200], "score": round(hit.score, 6),
         "lexical_score": _rounded(hit.lexical_score), "vector_score": round(hit.vector_score, 4)}
         for hit, doc in found]
-    return {"hits": hits, "mode": result.mode, "warnings": warnings + list(result.warnings)}
+    answer = {"hits": hits, "mode": result.mode, "warnings": warnings + list(result.warnings)}
+    if explain:
+        answer["stages"] = explained(result, view, anchor, wanted)
+    return answer
+
+
+def explained(result: SearchResult, view: _View, anchor: str | None, wanted: int) -> dict:
+    """A search's stages (`ihub_retrieval.Stages`) with each document told as the catalog knows it: its ref,
+    kind, label and, for a table or value mapping told in several cards, which `part`. Scores are as computed.
+
+    `fused` also says what became of each document: a `hit`; `part`, another card of an object already
+    answered by a better one; `anchor`, the object being worked on, which is never returned; `cut`, past the
+    hits asked for once parts were merged; `below`, past what was asked of the fusion."""
+    stages = result.stages
+
+    def card(doc_id: str, rank: int) -> dict:
+        doc = view.document(doc_id)
+        part = int(doc_id.rpartition("\x00")[2]) if "\x00" in doc_id else 1
+        return {"rank": rank, "ref": doc["ref"], "kind": doc["kind"], "label": doc["label"], "part": part}
+
+    outcome, seen, kept = {}, {anchor}, 0
+    for hit in result.hits:  # as `search` reads the hits
+        ref = view.document(hit.id)["ref"]
+        if ref == anchor:
+            outcome[hit.id] = "anchor"
+        elif ref in seen:
+            outcome[hit.id] = "part"
+        else:
+            seen.add(ref)
+            kept += 1
+            outcome[hit.id] = "hit" if kept <= wanted else "cut"
+    names = stages.rankings
+    return {
+        "query": stages.query, "scope": stages.scope, "window": stages.window, "asked": stages.limit,
+        "wanted": wanted, "terms": [vars(term) for term in stages.terms], "documents": stages.documents,
+        "lengths": list(stages.lengths), "unindexed": stages.unindexed, "written": stages.written,
+        "words": [card(m.id, n) | {"score": m.score, "lengths": list(m.lengths), "counts": dict(m.counts)}
+                  for n, m in enumerate(stages.words, 1)],
+        "vector_floor": VECTOR_FLOOR, "collection": stages.collection, "probe": stages.probe,
+        "embedded": stages.embedded, "unembedded": stages.unembedded, "vector_error": stages.vector_error,
+        "vectors": [card(v.id, n) | {"cosine": v.score, "kept": v.kept} for n, v in enumerate(stages.vectors, 1)],
+        "anchor": stages.anchor, "anchor_by": stages.anchor_by,
+        "like": [card(v.id, n) | {"score": v.score, "kept": v.kept} for n, v in enumerate(stages.like, 1)],
+        "rankings": list(names), "weights": list(stages.weights), "fusion_k": FUSION_K,
+        "fused": [card(f.id, n) | {"score": f.score, "ranks": dict(zip(names, f.ranks)),
+                                   "shares": dict(zip(names, f.shares)), "outcome": outcome.get(f.id, "below")}
+                  for n, f in enumerate(stages.fused, 1)],
+    }

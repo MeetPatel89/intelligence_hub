@@ -501,6 +501,14 @@ with `ihub_retrieval.terms`, which stems as the index does; keep no word list
 or tokenizer of your own.
 Pass `anchor=<ref>` to also rank documents similar to the object a person is
 working on; the anchor itself is not returned.
+Pass `explain=True` to add `stages`, what each stage of that search produced
+(`ihub_retrieval.Stages`), with every document told by its ref, kind, label
+and card `part`: the question's terms, the word ranking with each card's
+counts, the vector ranking with each cosine, the anchor ranking and the
+fusion. Each fused card says what became of it: `hit`, `part` (another card
+of a table or value mapping that a better card already answered), `anchor`,
+`cut` (past the hits asked for once parts were merged) or `below` (past what
+was asked of the fusion). Stages are not traced; a run keeps the hits.
 
 Vectors are keyed by the text they embed, in one collection per embedding
 endpoint and model. Every domain, kind filter, draft and published version
