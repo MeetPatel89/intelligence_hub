@@ -6,7 +6,7 @@ requires-python = ">=3.13"
 dependencies = ["catalog-app==0.1.0"]
 
 [dependency-groups]
-dev = ["pytest>=8.2", "ruff>=0.14", "import-linter>=2.5,<3", "ihub-metiq==0.1.0"]
+dev = ["pytest>=8.2", "ruff>=0.14", "import-linter>=2.5,<3", "ihub-metiq==0.1.0", "scikit-learn>=1.6"]
 
 [tool.uv]
 package = false

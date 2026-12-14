@@ -76,3 +76,22 @@ def test_nothing_is_corrected_without_an_index_or_when_nothing_is_alike():
     assert lexical_scores(DOCS, "termniated") == {}
     index = Fts5Index()
     assert search(DOCS, "xylophone", words=index).hits == () and search(DOCS, "xylophone", words=index).corrections == ()
+
+
+def test_only_the_first_few_unknown_words_of_a_question_are_looked_up():
+    import ihub_retrieval
+    asked = []
+
+    class Counting(Fts5Index):
+        def near(self, words, limit=16):
+            asked.append(list(words))
+            return super().near(words, limit)
+
+    index = Counting()
+    search(DOCS, "licenses", words=index)
+    found = search(DOCS, "zebra giraffe hippopotamus crocodile termniated conrtacts", words=index)
+    assert len(asked) == 1 and len(asked[0]) == ihub_retrieval.CORRECTED_WORDS == 4
+    assert found.corrections == ()  # the two misspelt words came after the first four unknown ones
+    assert search(DOCS, "zebra giraffe termniated conrtacts", words=index).corrections == (
+        ("termniated", "termin"), ("conrtacts", "contract"))
+

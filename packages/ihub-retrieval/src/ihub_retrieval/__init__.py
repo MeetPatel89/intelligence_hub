@@ -62,8 +62,14 @@ WORD_BATCH = 256
 READ_LIMIT = 2000
 # Read texts kept for scoring, by their total length in characters.
 _READ_CHARS = 48_000_000
+# The share of a word's candidates that must be in the scope searched before the index is asked for more: a
+# few texts of drafts among a word's best do not cost a second statement.
+ENOUGH = 0.9
 # For a word of the question that no text holds, the index offers this many words spelt like it.
 NEAR_WORDS = 16
+# How many unknown words of one question are looked up, the first ones asked: each is a statement to the index,
+# and a long question about something the catalog does not hold has many.
+CORRECTED_WORDS = 4
 # What a word counts for when it stands in for a misspelt word of the question.
 CORRECTED = 0.7
 # Part of every word key: change it when `analysis` reads a text differently, and every text is indexed anew.
@@ -381,6 +387,13 @@ class _Held:
         with self.lock:
             self.keys, self.version, self.checked = set(), self.version + 1, time.monotonic()
 
+    def dropped(self, keys: Iterable[str]) -> None:
+        """These keys were deleted from the index here. The others it is known to hold, it still holds."""
+        gone = set(keys)
+        with self.lock:
+            self.keys -= gone
+            self.count, self.version = max(0, self.count - len(gone)), self.version + 1
+
     def lacking(self, index: TextIndex, keys: Iterable[str]) -> set[str]:
         """Which of these keys the index lacks, asking it only about those not known to be held."""
         count, now = index.count(), time.monotonic()
@@ -482,6 +495,7 @@ class _Words:
         if unknown and read:
             held = ranking.statistics(read, unknown).holders
             unknown = [word for word in unknown if not held[word]]
+        unknown = unknown[:CORRECTED_WORDS]
         if not unknown:
             return
         near = index.near(unknown, NEAR_WORDS)
@@ -504,7 +518,7 @@ class _Words:
     def _offered(self, index: TextIndex, words: Sequence[str]) -> set[str]:
         """Word keys in scope that the index offers for these words. The index also holds texts of other
         scopes: a small scope is given to it to choose among, and for a larger one it is asked for more until
-        every word has its share in scope or has no more to offer."""
+        every word has its share in scope (`ENOUGH` of what a word may bring) or has no more to offer."""
         scope, limit = self.scope.words, WORD_CANDIDATES
         if len(scope) <= BATCH:
             return set().union(*index.candidates(words, limit, scope))
@@ -515,7 +529,7 @@ class _Words:
             for word, keys in zip(left, index.candidates(left, limit)):
                 mine = scope.intersection(keys)
                 found |= mine
-                if len(keys) >= limit and len(mine) < WORD_CANDIDATES:
+                if len(keys) >= limit and len(mine) < ENOUGH * WORD_CANDIDATES:
                     more.append(word)
             if not more:
                 break
@@ -575,7 +589,10 @@ def prune_words(keep: set[str], index: TextIndex) -> int:
     stale = sorted(set(index.ids()) - keep)
     if stale:
         index.delete(stale)
-        forget_words(index)
+        try:
+            _known(index).dropped(stale)
+        except TypeError:  # An index that cannot be weakly referenced has nothing remembered about it.
+            pass
     return len(stale)
 
 

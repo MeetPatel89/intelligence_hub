@@ -10,9 +10,10 @@ document has what it is called, what it says, and example questions it answers. 
 - The result is weighted by how rare the word is, `ln(1 + (N - n + 0.5) / (n + 0.5))`, where `n` of the
   index's `N` documents hold the word in any field.
 
-Names are not scaled by length (`b` 0): a word in a long name names the document as much as in a short one, and
-a card of 8,000 characters does not hide what it is called. Rarity is counted over whole documents, so a word
-is not rare for being in few names.
+A name is a field of its own, so a card of 8,000 characters does not hide what it is called. Names are scaled
+by length less than the body is: a name that is the words asked comes before a longer name that contains
+them, which is how a table is told from the relationships named after it. Rarity is counted over whole
+documents, so a word is not rare for being in few names.
 
 Only SQLite's own rank is BM25; PostgreSQL's has no rarity and SQL Server's is another formula. So the index
 offers candidates and this function ranks them, on every database alike.
@@ -28,9 +29,13 @@ from ihub_core import TextRecord, TextStatistics
 
 @dataclass(frozen=True)
 class Weights:
-    """Per field, in the order names, body, examples."""
+    """Per field, in the order names, body, examples.
+
+    `b` is how much a field's length counts against it. Names had 0 at first; `tools/fit_search.py` showed 0.5
+    to be better on catalogs it was not chosen on: a table asked for by its name came after the relationships
+    whose longer names contain it."""
     weight: tuple[float, float, float] = (3.0, 1.0, 2.0)
-    b: tuple[float, float, float] = (0.0, 0.75, 0.5)
+    b: tuple[float, float, float] = (0.5, 0.75, 0.5)
     k1: float = 1.2
 
 
@@ -73,9 +78,11 @@ def averages(sums: Sequence[int], having: Sequence[int]) -> tuple[float, float, 
 
 
 def score(words: Mapping[str, float], records: Iterable[TextRecord], known: TextStatistics,
-          weights: Weights = WEIGHTS) -> dict[str, float]:
+          weights: Weights | None = None) -> dict[str, float]:
     """The score of each record that holds a word, by record id. `words` gives each word of the question with
-    what it counts for (1, or less for a word that stands in for a misspelt one)."""
+    what it counts for (1, or less for a word that stands in for a misspelt one). `weights` defaults to
+    `WEIGHTS` as it is when called."""
+    weights = weights or WEIGHTS
     documents = max(known.documents, 1)
     idf = {word: factor * rarity(known.holders.get(word, 0), documents) for word, factor in words.items()}
     scale = []

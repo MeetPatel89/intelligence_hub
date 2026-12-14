@@ -59,6 +59,7 @@ CHECKS = {
     "D-11 validation issues": None,
     "D-12 snapshot memory": None,
     "D-20 store statements": None,
+    "D-21 word index": None,
     "D-14 studio contracts": None,
     "D-15 conversation history": None,
 }
@@ -596,6 +597,70 @@ def main():
                 sa.event.remove(engine, "before_cursor_execute", count)
             limits = {"index": 4, "dataset": 4, "search": 4, "ask": 4, "edit": 12}
             return all(found[name] <= limit for name, limit in limits.items()), found
+
+        @check("D-21 word index", limit=0)
+        def _():
+            # The store's word index holds each text once. A pass over an unchanged catalog writes nothing and
+            # never lists it. A search asks it a fixed few things (which of the question's words texts hold,
+            # each word's best texts, words spelt like an unknown one) and is handed a bounded number of
+            # texts, whatever the catalog holds. An edit writes the texts it changed.
+            import dataclasses
+            import ihub_retrieval
+            from ihub_semantic import indexing
+            from ihub_semantic.storage import fulltext
+            index, calls = fulltext.current(), []
+
+            class Counting:
+                def __getattr__(self, name):
+                    found = getattr(index, name)
+                    if name not in ("has", "add", "delete", "ids", "count", "statistics", "candidates", "unsettled", "near"):
+                        return found
+
+                    def call(*args, **kwargs):
+                        out = found(*args, **kwargs)
+                        calls.append((name, len(args[0]) if name in ("add", "delete", "has") else
+                                      max(map(len, out), default=0) if name == "candidates" else
+                                      len(out) if name in ("ids", "unsettled") else 0))
+                        return out
+                    return call
+
+            def window():
+                seen = list(calls)
+                del calls[:]
+                return seen
+            schema = db.source_schema()
+            texts = len({doc.word_key for _, _, build in indexing.sources(schema) for doc in build()})
+            with ai.use(dataclasses.replace(ai.current(), words=Counting())):
+                indexing.sync(schema)  # writes what is missing and prunes what earlier checks left
+                window()
+                again = indexing.sync(schema)["words"]
+                unchanged = window()
+                retrieval.search(store.published_model(), "party", dense=False)
+                window()
+                found = {}
+                for question in ("party identifier", "id", "acount identifer"):
+                    result = retrieval.search(store.published_model(), question, dense=False, limit=30)
+                    found[question] = {"hits": len(result["hits"]), "asked": window()}
+                draft = store.create_change_set("Scale words", "j.doe")["id"]
+                assert client.post("/api/edit", headers=editor, json={
+                    "cs_id": draft, "kind": "dataset", "element_id": plain["name"],
+                    "after": {**plain, "description": "The quokka register"}}).status_code == 200
+                window()
+                edited = retrieval.search(store.get_model(draft), "quokka register", dense=False, limit=5)
+                wrote = window()
+                store.abandon_change_set(draft, "j.doe", "developer")
+            asked = [call for f in found.values() for call in f["asked"]]
+            added = sum(size for name, size in wrote if name == "add")
+            detail = {"texts": texts, "stored": index.count(), "unchanged": unchanged, "again": again, **found,
+                      "edit_added": added, "edit_first": edited["hits"][0]["ref"] if edited["hits"] else None}
+            return (index.count() >= texts > 5_000 and again["written"] == 0 and again["pruned"] == 0
+                    and not any(name in ("ids", "add", "delete", "has") for name, _ in unchanged + asked)
+                    and all(f["hits"] and len(f["asked"]) <= 6 for f in found.values())
+                    and all(sum(name == "candidates" for name, _ in f["asked"]) == 1 for f in found.values())
+                    and max(size for name, size in asked if name == "candidates") <= 16 * ihub_retrieval.WORD_CANDIDATES < texts
+                    and any(name == "near" for name, _ in found["acount identifer"]["asked"])
+                    and 0 < added <= 2 * (len(plain["fields"]) + 1)
+                    and edited["hits"] and edited["hits"][0]["ref"] == f"dataset:{plain['name']}"), detail
 
         @check("D-8 model reads", limit=None)
         def _():

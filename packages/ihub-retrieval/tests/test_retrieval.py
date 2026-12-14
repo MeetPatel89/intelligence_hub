@@ -400,8 +400,10 @@ def test_an_indexing_pass_writes_what_is_missing_and_prunes_what_nothing_uses():
     assert ihub_retrieval.prune_words(keys, index) == 0 and index.listed == 0
     kept = {d.word_key for d in docs[:50]}
     assert ihub_retrieval.prune_words(kept, index) == len(keys - kept) and set(index.ids()) == kept
-    # What was pruned is known to be gone: it is asked about and written again.
-    assert ihub_retrieval.unindexed(keys, index) == keys - kept
+    # What was pruned is known to be gone. The forty the index was known to hold are not asked about again:
+    # only the twenty written since.
+    asked = index.asked
+    assert ihub_retrieval.unindexed(keys, index) == keys - kept and index.asked == asked + 20
     assert [h.id for h in search(docs, "policy status", words=index).hits] and index.count() == len(keys)
 
 

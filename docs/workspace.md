@@ -327,7 +327,13 @@ words alone and prints recall at five and mean reciprocal rank for each way a
 question can be written (a typo, a plural, British spelling, filler, another
 word order, capitals, an identifier as code writes it). Run it before and after
 a change to word search: `test_search_relevance.py` holds each family to the
-numbers last reached.
+numbers last reached, and on PostgreSQL and SQL Server to the same five cards
+in the same order as SQLite when the test databases below are set.
+`uv run tools/fit_search.py` tries other ranking weights on those questions
+with scikit-learn (a development dependency only) and says whether one holds
+on a catalog it was not chosen on. `uv run tools/scale_words.py --profile
+reference --store postgresql` measures the word index on a database: the
+build, and the statements and time of a search.
 Add `--llm` to run either with the configured chat model: after a change to
 what the planner is told or to how values are resolved, run
 `evaluate_answers --llm` before and after, since unit tests show what is sent

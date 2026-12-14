@@ -29,13 +29,19 @@ matches it word for word.
   weight and by how long the part is next to the average, added up, and then
   saturated, so a second occurrence adds less than the first. The result is
   weighted by how rare the word is over whole documents.
-- **Weights.** Names 3, examples 2, body 1; length counts fully for no part:
-  `b` is 0 for names, 0.5 for examples and 0.75 for the body; `k1` is 1.2.
-  A name is not scaled by its length: a table of 1,000 columns is called
-  what it is called as much as a small one. Rarity is counted over whole
+- **Weights.** Names 3, examples 2, body 1. How much a part's length counts
+  against it (`b`) is 0.5 for names and examples and 0.75 for the body; `k1`
+  is 1.2. A name is a part of its own, so a table of 1,000 columns is found
+  by what it is called. A name that is the words asked comes before a longer
+  name that contains them: without that, a table asked for by its name came
+  after the relationships named after it. Rarity is counted over whole
   documents, not over names, where a word in few names says nothing of what
   a question is about. A part's average length is taken over the documents
   that have the part, since few have example questions.
+  `uv run tools/fit_search.py` tries other weights on the labelled questions
+  of `ihub_semantic.evaluate_search` with scikit-learn, choosing on all
+  catalogs but one and scoring on that one. Change a weight only when it
+  says the change holds on questions it was not chosen by.
 - **Misspelt words.** A word of the question that no text holds is looked up
   for a misspelling (`ihub_retrieval.spelling`). The index offers the words it
   holds that share three-letter runs with it, and each is confirmed by edit
@@ -50,8 +56,9 @@ matches it word for word.
   is never replaced, so `licence` finds `license` only where no card says
   `licence`. Spelling cannot tell a slip from a rare word: a word no text
   holds that is one edit from another (`contact`, `contract`) is searched as
-  the other. Only with a word index: a search without one reads every text
-  and corrects nothing.
+  the other. The first four unknown words of a question are looked up
+  (`CORRECTED_WORDS`), since each is a statement to the index. Only with a
+  word index: a search without one reads every text and corrects nothing.
 - **Stop words.** `stopwords/english.stop` is the Snowball English list as
   PostgreSQL ships it. `stopwords/requests.stop` adds the few words people
   ask with ("show", "list", "many", "ones"), and is the only word list kept

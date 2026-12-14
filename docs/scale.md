@@ -93,7 +93,10 @@ minute for `reference`) and later runs reuse it until the generator changes. Run
 single size with, for example,
 `IHUB_SCALE=reference uv run pytest apps/catalog/tests/test_scale.py`.
 `uv run tools/scale_source.py build` creates the schema on another database and
-`measure` times batched reflection there.
+`measure` times batched reflection there. `uv run tools/scale_words.py
+--profile reference --store postgresql` (or `azure-sql`, or `sqlite`) writes
+the generated catalog's texts to a word index on a test database and times
+the build and searches by words.
 
 Set `CATALOG_TEST_SCALE_DSN` to an ODBC connection string to run the discovery
 checks against SQL Server too, on a database where `tools/scale_source.py build`
@@ -424,8 +427,9 @@ serialized the model and every table as JSON: 1.27 s at 10,000 tables, paid by
 each search and by each pass of the indexer.
 
 The limit: an edit to a draft changes its digest, so the cards of that model's
-elements are built and indexed again at its next search (about 0.2 s for 8,500
-cards, of which the index is 0.05 s).
+elements are built again at its next search (about 0.15 s for 8,500 cards).
+Only the cards whose text changed are written to the word index: a dataset's
+description is 20 texts at the reference catalog.
 
 A table's card lists every column. One longer than the embedding input (8,000
 characters, about 200 columns) is told in parts within it, each naming the
@@ -440,64 +444,81 @@ embedding input is told in parts the same way (`cards.mapping_cards`): one of
 
 ### Searching
 
-Each part is indexed once (`ihub_retrieval.Corpus`) as two SQLite FTS5 tables
-in memory, one of names and one of card text: 9 MB and 0.11 to 0.15 s for the
-18,518 documents of the reference scale. FTS5 reads the words, stems them and
-ranks with BM25, so this project keeps no tokenizer, stemmer or scoring
-formula. A search reads the postings of its own words.
+Words are kept by the word index of the app's store (`storage.fulltext`):
+`search.db` beside the catalog on SQLite (FTS5), a `tsvector` column with a
+GIN index on PostgreSQL, a full-text index on Azure SQL. Every app instance on
+the store searches the same index, and a restart builds nothing. A card's text
+is held once, under a digest of what the reader made of it, so the published
+model, every draft and the source tables share one copy and an edit writes
+the cards it changed.
 
-Names are matched in their table and not scored by it: each question word
-found in a name adds a fixed amount. BM25 scales a match down by how long its
-text is next to the others of the table, with a strength FTS5 fixes. With the
-name beside the card, a table of 1,000 columns, whose card is 8,000
-characters, came after short cards for a question that gave its exact name
-(`test_scale.py` D-5). BM25 over names alone weighs a word by how few names
-hold it, which sent a question to the dataset whose name was the rarer word,
-not the one it asked about. What a domain and kinds may see is a mark per document, kept with the
-model's cards and tested inside the statement that ranks, so a narrow scope
-costs less, not more.
+The app reads the words of cards and questions alike
+(`ihub_retrieval.analysis`), so the three databases hold the same words. A
+search asks the index two things: how many texts hold each word of the
+question, and each word's best 200 texts by the database's own rank, all words
+in one statement. A word most cards hold therefore brings 200 texts, not all
+of them, and cannot crowd out a rare word. The app then scores the texts it
+was offered with BM25F (`ihub_retrieval.ranking`), reading each from a cache
+of read texts that is bounded by size (48 million characters; the reference
+catalog is 5.7 million). The database's rank only chooses candidates:
+PostgreSQL's has no rarity and SQL Server's is another formula, and the same
+question has to find the same cards on all three
+(`test_search_relevance.py` holds them to the same five in the same order).
 
-A question's stop words are left out before it is searched: the Snowball
-English list that PostgreSQL ships, and a few words people ask with. Without
-that, "how", "many", "are" and "there" matched example questions and
-descriptions, and because few cards hold them they outweighed the words the
-question was about.
+A word that no text holds costs one more statement: the index offers 16 words
+spelt like it, and the app confirms one by edit distance. The first four such
+words of a question are looked up, so a long question about something the
+catalog does not hold sends four statements for them, not one a word.
 
-A word's rarity is counted over a whole part (every card of the model, or
-every source table), not over the domain and kinds searched. Catalog cards and
-table cards are ranked each with their own counts and merged by score.
+The index holds the texts of every model and draft. A scope of up to 400
+texts is given to the index to choose among. A larger one is filtered in the
+app, and a word is asked about again, for four times as many, when fewer than
+nine in ten of its candidates were in scope, twice at most.
 
-Each ranking gives the fusion its best 200 documents, or four times the limit.
-The vector store is asked for that many nearest texts, among the scope's own
-texts when the scope is a small share of the collection, and is never listed
-by a search. The indexer counts the collection instead of listing it, and
-looks up only the texts of a source whose signature changed.
+A search finds what was just written. It writes up to 256 texts the index
+lacks itself, reads up to 2,000 more in the app beside the index's
+candidates, and past that answers with what is indexed and says the index is
+still building. The indexer writes the rest in batches of 256 and prunes what
+no model uses. On Azure SQL the full-text index is filled in the background:
+texts written in the last 30 seconds, or while it reports changes pending, are
+read in the app the same way. A process remembers which texts the index
+holds, so a pass over an unchanged catalog asks it nothing and a search asks
+only for its words.
 
-Dataset ranking reads the best 200 cards of one search over six kinds: datasets,
-fields, and the metrics, value mappings, relationships and concepts that
-point at a dataset. Each hit is credited to the datasets it points at
-through an index kept with the value lexicon, so a mapping used by hundreds of
-fields costs one card and a loop over those fields, and the number of cards
-read does not grow with the kinds searched.
+Rarity is counted over every text the index holds, each once: the model's
+cards, the drafts' changed cards and the source tables together. The counts
+are kept beside the texts in the same transaction on a server, and are FTS5's
+own on SQLite.
 
-Searches run side by side. A part opens up to four connections to its table,
-and a search is one statement that filters, ranks, cuts to the window and
-answers in one row. Read row by row, four threads took three times as long as
-one, handing the interpreter lock back and forth. As one row, 200 searches
-take 1.7 s on one thread and 1.2 s on eight.
+Measured at the reference scale (18,517 texts) with `tools/scale_words.py`,
+the databases in containers on the machine that ran the app, while it was
+also running tests:
 
-Measured at the reference scale (18,518 documents): the first search builds
-the cards and both indexes in 0.4 s; after that a search by words takes 8 ms,
-of which 6 ms is the model's digest and 1 to 2 ms the index, and a question's
-dataset ranking 12 ms. The earlier index of this project's own took 0.57 s and
-6 to 9 ms.
+| | SQLite | PostgreSQL 17 | SQL Server 2022 |
+| --- | --- | --- | --- |
+| Writing every text | 1.9 s | 3.7 s in 510 statements | 8.5 s in 662 statements, and 18 s more until the full-text index had read them |
+| A pass over an unchanged catalog, in a new process | 0.03 s | 0.16 s in 50 statements | 0.29 s in 50 statements |
+| A search for a name, median and 95th percentile | 17 and 20 ms | 24 and 28 ms | 26 and 42 ms |
+| A search for a word 11,400 texts hold (`id`) | 38 and 38 ms | 28 and 30 ms | 25 and 251 ms |
+| A search with a misspelt word | 54 and 69 ms | 40 and 47 ms | 31 and 48 ms |
+| Statements a search sends, with a misspelt word | none leave the process | 6, 9 | 8, 11 |
 
-The limits: a query word that most documents hold (`id`, in 11,400 of them)
-is scored for each, 8 to 9 ms in the index; a fifth search of one part waits for a
-connection; a word that more than half of a part holds counts for almost
-nothing, which makes a catalog of a few dozen cards rank mostly by its names
-and rarer words; and the index, the card texts and the vectors are all in the server's
-memory.
+Every search time includes 7 ms for the model's digest. The index kept in
+memory before this took 8 ms a search and 9 ms for `id`: word search now
+costs two to three times that, for an index that every instance shares, that
+outlives the process and that ranks alike on each database.
+
+The limits: on a server half of a search's statements set the lock timeout of
+the transaction that follows, as every read of the store does, so a search is
+three or four round trips of work and as many of settings, and a database far
+from the app adds its latency to each; SQL Server's first search of a common
+word after a build took 250 ms; a word that more than half of the texts hold
+counts for almost nothing, which makes a catalog of a few dozen cards rank
+mostly by its names and rarer words; the first indexing pass of a process
+asks about every text, 400 to a statement; texts read in the app are kept in
+each process, up to the cache's bound; on Azure SQL a number is kept as
+letters, because its word breaker reads `00014` and `14` as one word; and the
+vectors are still files in the server's memory.
 
 ### Vector files
 
@@ -625,7 +646,7 @@ stated at the end of each section above.
 | B-11 | Verified query answers | Each answer listed the whole schema twice; a named lookup now reads only the named objects | `test_scale_source.py` | enforced |
 | D-1 | `routing.py` | Asked the search for every dataset and field card in scope, and kept every dataset as a candidate in the answer and the trace. A question now ranks the best 200 cards and keeps the best 50 datasets, the chosen one among them, with the number in scope; the "nothing matches" message names eight datasets and counts the rest | `test_scale.py` D-1, `test_routing.py` | enforced |
 | D-2 | `retrieval.documents` | Serialized and hashed the model and every table on each search, 1.27 s at the reference scale. The model is now named by a digest of its binary form (6 ms) and the tables by the snapshot's revision; table cards are built once per revision and shared by every model | `test_scale.py` D-2 | enforced |
-| D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once, as an SQLite FTS5 table in memory, and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them | `test_scale.py` D-3, `test_retrieval.py` | enforced |
+| D-3 | `ihub_retrieval` | Word and vector search scored every document on each search, and listed the vector collection to find texts without a vector. Documents are now indexed once, as an SQLite FTS5 table in memory, and searched through a kept scope; the vector store is asked for the nearest texts of a rank window, and for the texts it has, never for all of them. The words have since moved to the store's word index (D-21) | `test_scale.py` D-3, `test_retrieval.py` | enforced |
 | D-4 | `numpy_store` | Rewrote the whole vector file at each checkpoint. A collection is now a manifest of immutable segments: a write adds a segment with its own records, and merges rewrite each record a logarithmic number of times | `test_stores.py` (ihub-vectorstore) | enforced |
 | D-5 | `cards.table_cards` | Cards of wide tables were cut at 8,000 characters for embedding, so their later columns could be found by word but never by meaning. A card longer than the embedding input is now told in parts within it, each a search document, and a search answers with the table once | `test_scale.py` D-5, `test_cards.py` | enforced |
 | D-6 | `cards.planner_context` | Was cut at a character count, mid-line, without saying what was dropped. It is now fitted to its budget in whole lines: fewer datasets in full, then a wide dataset's fields told more briefly with the key and the fields the question names kept whole, and each list ending with how many it omitted | `test_scale.py` D-6, `test_cards.py` | enforced |
@@ -642,5 +663,6 @@ stated at the end of each section above.
 | D-16 | `planner` value matching | Compiled one regular expression per label, synonym and code of the chosen dataset and its direct relationships for every question, and once more for a repaired plan. Value words are now found by lookup in an index built once per catalog content (`values.Lexicon`), by the words of the question | `test_values.py` | enforced |
 | D-18 | `cards.planner_context` field lines | Wrote every value of a field's mapping on its line, so a field mapped to thousands of codes lost its whole line to the budget, and wrote no synonym at all. A line now lists 30 values with their synonyms, the ones the question names first, and counts the rest | `test_cards.py` | enforced |
 | D-17 | `cards.card` for a value mapping | Listed the first 40 labels and every synonym on one line, so the labels after them were not searchable and a long card was cut at 8,000 characters for embedding. The card now tells every label with its codes, synonyms and description, in parts within the embedding input when it is long | `test_cards.py` | enforced |
-| D-19 | Word search (`ihub_retrieval`) | Kept a tokenizer, a 13-word stop list and a scoring formula of its own. The words a question is asked with ("how many … are there") are rare in the cards, so they outweighed the words the question was about and sent it to the wrong dataset, and a second stop list in `studio/consumption.py` disagreed with the first. Words are now read, stemmed and ranked by SQLite FTS5 in memory, with the Snowball English stop list left out of the question. A word in a name counts a fixed amount, so a long card does not hide its name. A search is one statement answering in one row, so searches of one index run side by side on four connections | `test_retrieval.py`, the full-sentence cases of `evaluate_answers`, `test_scale.py` D-3 and D-5 | enforced |
+| D-19 | Word search (`ihub_retrieval`) | Kept a tokenizer, a 13-word stop list and a scoring formula of its own. The words a question is asked with ("how many … are there") are rare in the cards, so they outweighed the words the question was about and sent it to the wrong dataset, and a second stop list in `studio/consumption.py` disagreed with the first. Words are now read, stemmed and ranked by SQLite FTS5 in memory, with the Snowball English stop list left out of the question. A word in a name counts a fixed amount, so a long card does not hide its name. A search is one statement answering in one row, so searches of one index run side by side on four connections. The reader and the ranking have since moved into the app, the same for every database (D-21) | `test_retrieval.py`, the full-sentence cases of `evaluate_answers`, `test_scale.py` D-3 and D-5 | enforced |
 | D-20 | The app's own stores | Were SQLite files only, written with SQL text in sixteen modules, so several app instances could not share a catalog. They are now one set of table definitions and Core statements that run on SQLite, PostgreSQL and Azure SQL (`CATALOG_STORE`). On a server each statement is a round trip: a request reads the model in 2 to 4 statements and an edit sends 11, whatever the catalog's size. Found on the way: a model read without an `ORDER BY` listed datasets in any order on a server, which moved routing; and a serializable `MERGE` deadlocked concurrent run records on SQL Server | `test_storage.py` on each database, `test_scale.py` D-20, the app suite with `CATALOG_TEST_STORE` | enforced |
+| D-21 | Word search (`storage.fulltext`, `ihub_retrieval`) | Each app process built an FTS5 index of every card in its own memory at its first search, whatever `CATALOG_STORE` was: a second instance built a second index, a restart built it again, and the words were read by SQLite's stemmer alone. The words are now kept by the configured store (FTS5, a `tsvector` with a GIN index, or a full-text index), each text once under a digest of itself, written by the indexer and by the search that finds one missing. A search asks for the counts of its words and each word's best 200 texts and ranks those in the app with BM25F, so the three databases give the same order; an unknown word is checked for a misspelling in one more statement. At 18,517 texts a search takes 17 to 26 ms at the median and the first build 2 to 9 s. Found on the way: a table asked for by its name came after the relationships named after it until names were scaled by length, and a process forgot what the index held after every prune | `test_scale.py` D-21, `test_fulltext.py` and `test_search_relevance.py` on each database, `tools/scale_words.py` | enforced |

@@ -25,11 +25,18 @@ def test_a_word_counts_most_in_a_name_then_an_example_then_the_body():
     assert named > example > said > 0
 
 
-def test_a_long_name_counts_as_a_short_one_and_a_long_body_counts_less():
+def test_a_longer_field_counts_less_and_a_body_more_so_than_a_name():
     stats = known(licens=10)
     short = ranking.score({"licens": 1}, [TextRecord("a", "licens")], stats)["a"]
     long = ranking.score({"licens": 1}, [TextRecord("a", "licens " + " ".join(["x"] * 30))], stats)["a"]
-    assert short == long
+    assert short > long  # the name that is the word, before a name that only contains it
+    flat = ranking.Weights(b=(0.0, 0.75, 0.5))
+    assert (ranking.score({"licens": 1}, [TextRecord("a", "licens")], stats, flat)["a"]
+            == ranking.score({"licens": 1}, [TextRecord("a", "licens " + " ".join(["x"] * 30))], stats, flat)["a"])
+    # At twice the usual length of its field, a body loses more than a name does.
+    named = [ranking.score({"licens": 1}, [TextRecord("a", "licens" + " x" * extra)], stats)["a"] for extra in (1, 3)]
+    said = [ranking.score({"licens": 1}, [TextRecord("a", "", "licens" + " x" * extra)], stats)["a"] for extra in (19, 39)]
+    assert 1 > named[1] / named[0] > said[1] / said[0]
     brief = ranking.score({"licens": 1}, [TextRecord("a", "", "licens word")], stats)["a"]
     wordy = ranking.score({"licens": 1}, [TextRecord("a", "", "licens " + " ".join(["x"] * 400))], stats)["a"]
     assert brief > wordy

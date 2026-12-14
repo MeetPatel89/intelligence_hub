@@ -5,7 +5,9 @@ derives from them. `BAR` is what word search reaches: a change to word search ha
 family by family, and raises it when it does better. When the set was written (the in-memory FTS5 index with its
 own Porter stemmer) it reached 0.882 and 0.795 over all cases, 0.622 and 0.432 on identifiers. British
 spellings were then all first; one ("licence identifiers") is second, as "license identifiers" is: the card of a
-test named for identifiers comes before the field."""
+test named for identifiers comes before the field. Identifiers reached 0.963 and 0.713 until names were scaled
+by their length (`tools/fit_search.py`): a table of the scale fixture asked for by its name came fourth, after
+relationships named after it."""
 import os
 import secrets
 
@@ -19,9 +21,9 @@ SERVERS = {"postgresql": "CATALOG_TEST_STORE_POSTGRES_DSN", "azure-sql": "CATALO
 
 # family: (recall at five, mean reciprocal rank)
 BAR = {
-    "base": (1.0, 0.941), "typo": (1.0, 0.938), "plural": (1.0, 0.939), "british": (1.0, 0.967),
-    "filler": (1.0, 0.941), "order": (1.0, 0.938), "capitals": (1.0, 0.939), "identifier": (0.963, 0.713),
-    "column": (1.0, 0.85), "all": (0.993, 0.894),
+    "base": (1.0, 0.944), "typo": (1.0, 0.938), "plural": (1.0, 0.941), "british": (1.0, 0.967),
+    "filler": (1.0, 0.944), "order": (1.0, 0.94), "capitals": (1.0, 0.941), "identifier": (1.0, 0.994),
+    "column": (1.0, 0.85), "all": (1.0, 0.95),
 }
 
 
