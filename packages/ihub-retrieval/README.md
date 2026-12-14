@@ -1,8 +1,8 @@
 # ihub-retrieval
 
 Pass a list of `Document(id, label, text)` to `search(documents, query)`.
-Words are matched and ranked by SQLite FTS5, held in memory. Supplying both
-an `Embedder` and a `VectorStore` enables cosine scoring. Reciprocal rank
+Words are read here, kept in a word index and ranked with BM25F. Supplying
+both an `Embedder` and a `VectorStore` enables cosine scoring. Reciprocal rank
 fusion combines the word ranking and dense hits above 0.15. Ties break by ID.
 Results expose both component scores.
 
@@ -20,35 +20,22 @@ matches it word for word.
   and `p53` stay whole. Each word is stemmed by the Snowball English stemmer
   (`snowballstemmer`), so `licenses`, `License` and `licensing` are one word.
   English only.
-- **Ranking.** FTS5's BM25 for what a document says and the example
-  questions it answers. A word counts for more the fewer documents hold it,
-  and a long document needs more of a word than a short one.
 - **Where a word is.** A document is searched in three parts: what it is
   called, what it says and the example questions it answers. Pass them as
   `Document(..., parts=(names, body, examples))`. Left out, the label is the
   name and the text the body. Embeddings always read `text`.
-- **Names.** A question word found in a name adds a fixed amount, whatever
-  the word and however long the name: `NAME_WEIGHT` times what BM25 gives
-  one occurrence of a word that a single document holds, in a text of usual
-  length. FTS5 matches the names (a table of their own) and does not score
-  them, for two reasons that were both measured. BM25 scales a match down by
-  how long its text is, with a strength FTS5 fixes: with the name beside its
-  card, a table of 1,000 columns counted its own name for an eighth of a
-  usual card's and lost a search for it. And BM25 weighs a word by how few
-  names hold it, which says nothing of what a question is about: "licenses
-  for producer A9906586 in Ohio" went to Producers because more names hold
-  "license" than "producer".
-- **Weights.** `NAME_WEIGHT` 1, `BODY_WEIGHT` 1, `EXAMPLE_WEIGHT` 2. The
-  sample catalogs' tests (routing, golden answers, both evaluations, the scale
-  checks) pass alike with the name at 1, 2 and 4, so the values were chosen by
-  margin: how far the right dataset leads the next one, by words alone, over
-  16 questions of the licensing sample. The narrowest lead was 1.24 with the
-  name at 0.5, 1.38 at 1, 1.19 at 2 and 1.10 at 4, where 1.10 is a tie to
-  dataset ranking. A heavier name helps a question that names its dataset
-  and says little else, and hurts one whose evidence is in the card text.
-  With the examples at 1 the narrowest lead was 1.22, and at 4 it was 1.38
-  as at 2. This is a judgement on one small catalog. Measure again before
-  changing it.
+- **Ranking.** BM25F (`ihub_retrieval.ranking`): BM25 over the three parts.
+  How often a document holds a word is counted per part, scaled by the part's
+  weight and by how long the part is next to the average, added up, and then
+  saturated, so a second occurrence adds less than the first. The result is
+  weighted by how rare the word is over whole documents.
+- **Weights.** Names 3, examples 2, body 1; length counts fully for no part:
+  `b` is 0 for names, 0.5 for examples and 0.75 for the body; `k1` is 1.2.
+  A name is not scaled by its length: a table of 1,000 columns is called
+  what it is called as much as a small one. Rarity is counted over whole
+  documents, not over names, where a word in few names says nothing of what
+  a question is about. A part's average length is taken over the documents
+  that have the part, since few have example questions.
 - **Stop words.** `stopwords/english.stop` is the Snowball English list as
   PostgreSQL ships it. `stopwords/requests.stop` adds the few words people
   ask with ("show", "list", "many", "ones"), and is the only word list kept
@@ -60,29 +47,60 @@ matches it word for word.
   word each stem was written as. Use them wherever words are compared, so
   nothing reads differently from the index.
 
-BM25 counts how rare a word is over every card text of the corpus, so two
-limits follow. A word that more than half of a corpus holds scores almost
-nothing (millionths), which is right in a large catalog and makes a very small
-one rank mostly by its names and rarer words. And SQLite must be built with
-FTS5, which the python.org and uv builds are. Importing the package says so
-when it is not.
+### The word index
+
+A `TextIndex` (`ihub_core`) keeps each distinct text once, already read into
+words, under a digest of its three parts (`Document.word_key`). It answers
+which texts hold a word and how many texts hold each word. `Fts5Index` is the
+one kept here: SQLite FTS5 in memory, or in a file when given a path. The
+application's store keeps the same index in PostgreSQL or SQL Server. Pass
+one as `search(..., words=index)`.
+
+A search asks the index two things. First the statistics of its words: how
+many texts there are, how long their parts are on average, and how many hold
+each word. Then, for each word, the `WORD_CANDIDATES` (200) texts the index
+ranks best for that word alone. Each word brings its own, so a word most texts
+hold cannot crowd out a rare one. The candidates are scored here, by the one
+BM25F function, so the ranking is the same whichever database holds the index.
+The index's own rank (FTS5's `bm25`) only decides which texts of a very common
+word are offered.
+
+The index also holds texts of other scopes. A scope of up to 400 texts is
+given to the index to choose among. For a larger one the index is asked for
+more candidates until each word has its share in scope.
+
+A text the index lacks is written by the search that finds it missing, so an
+edit is searchable at once. With an indexer at work (`inline` set), a search
+writes at most `INLINE_WORDS` (256) texts and reads the rest itself, up to
+`READ_LIMIT` (2,000): beyond that it searches what is indexed and says the
+index is still building. An index that is filled in the background says which
+texts are `unsettled`, and those are read here too. What the index holds is
+asked once for a scope; `forget_words(index)` after deleting from it.
+
+Without an index (`words` left out) every text in scope is read for each
+search and the statistics are those of the scope. That suits a few thousand
+documents and needs no setup.
+
+How rare a word is, is counted over every text of the index, so two limits
+follow. A word that more than half of the texts hold scores little, which is
+right in a large catalog and makes a very small one rank mostly by its names
+and rarer words. And SQLite must be built with FTS5 and its trigram tokenizer
+(3.34 or later), which the python.org and uv builds are. Creating an
+`Fts5Index` says so when it is not.
+
+### Documents and scopes
 
 For a document set that is searched more than once, build a `Corpus(documents)`
-and keep it. It is two FTS5 tables in memory and is never changed. A `Scope` is
-what one search may see: `Scope(corpus)`, or `Scope((corpus, marks), ...)` with
-one byte per document, nonzero for the documents in scope, over one or more
-corpora. Marks decide which documents a search returns, inside the SQL
-statement that ranks them. They do not change a score: a word's rarity is the
-corpus's own count, whatever the scope. Each corpus of a scope ranks its own
-documents and the scores are merged. `search` takes a list, a `Corpus` or a
-`Scope`. Keep a scope with its corpora: it remembers which of its texts the
-store lacks, and asks about all of them again only when the collection has
-shrunk or after `ABSENT_RECHECK_S`.
+and keep it. It lists the documents and is never changed. A `Scope` is what
+one search may see: `Scope(corpus)`, or `Scope((corpus, marks), ...)` with one
+byte per document, nonzero for the documents in scope, over one or more
+corpora. `search` takes a list, a `Corpus` or a `Scope`. Keep a scope with its
+corpora: it remembers which of its texts the vector store lacks, and asks
+about all of them again only when the collection has shrunk or after
+`ABSENT_RECHECK_S`.
 
-A corpus opens up to `READERS` (4) connections to its tables, so searches run
-side by side. A search is one statement that filters, ranks, cuts to the
-window and answers in one row. Reading ranked rows one at a time would hand
-Python's interpreter lock back and forth between the threads.
+An `Fts5Index` opens up to `READERS` (4) connections, so searches run side by
+side while one writer adds texts.
 
 Each ranking gives the fusion its best `window` documents: `RANK_WINDOW` (200),
 or four times `limit` when that is more. A document below the window in one

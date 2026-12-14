@@ -10,6 +10,7 @@ from .models import (
 )
 from .plugins import load_plugin
 from .telemetry import NoOpTelemetry, Span, Telemetry
+from .text import TextIndex, TextRecord, TextStatistics
 from .tokens import Calibration, CallStats, ModelProfile, TokenCount, TokenPrices
 from .vectors import And, Collection, Eq, Filter, In, Metric, Not, Or, Scalar, VectorHit, VectorRecord, VectorStore, matches
 
@@ -18,6 +19,6 @@ __all__ = [
     "ContentFilterError", "ContextLengthError", "Embedder", "Embeddings", "Eq", "Filter", "In", "InvalidRequestError",
     "Message", "Metric", "MissingDependencyError", "ModelProfile", "NoOpTelemetry", "Not", "Or", "ProviderError",
     "ProviderTimeoutError", "Purpose", "RateLimitError", "ResponseFormatError", "RetryPolicy", "Role", "Scalar",
-    "Span", "Telemetry", "TextPart", "TokenCount", "TokenPrices", "ToolCall", "ToolSpec", "UnavailableError", "Usage", "VectorHit", "VectorRecord",
+    "Span", "Telemetry", "TextIndex", "TextPart", "TextRecord", "TextStatistics", "TokenCount", "TokenPrices", "ToolCall", "ToolSpec", "UnavailableError", "Usage", "VectorHit", "VectorRecord",
     "VectorStore", "load_plugin", "matches",
 ]

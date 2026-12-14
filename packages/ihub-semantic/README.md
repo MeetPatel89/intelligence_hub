@@ -249,8 +249,9 @@ them.
    (`routing.targets`: a metric's home, the fields that use a mapping, a
    relationship's two sides, a concept's bindings).
    So a question that names a dataset only by a metric's synonym, a value's
-   synonym or a concept's term still reaches it. Words are matched by SQLite
-   FTS5 (`ihub_retrieval`): a card is searched as what the object is called
+   synonym or a concept's term still reaches it. Words are read and
+   ranked by `ihub_retrieval` (BM25F) from the word index the store keeps
+   (`storage.fulltext`): a card is searched as what the object is called
    (its label, name and synonyms), what the card says and the example
    questions it gives (`cards.search_parts`), and the words a question is
    asked with ("how many", "show me", "are there") are left out, so they

@@ -190,10 +190,20 @@ def cases() -> tuple[Case, ...]:
 # ------------------------------------------------------------ measuring
 
 
+_indexes: dict[int, tuple[Model, object]] = {}
+
+
 def by_words(model: Model, tables: list[dict], question: str) -> list[str]:
-    """Refs of the first hits of the app's search by words alone."""
-    from . import retrieval
-    return [hit["ref"] for hit in retrieval.search(model, question, tables=tables, dense=False, limit=TOP)["hits"]]
+    """Refs of the first hits of the app's search by words alone. Each catalog has a word index of its own, in
+    memory: a deployment's index holds one catalog, and an evaluation writes to no store."""
+    import dataclasses
+
+    from ihub_retrieval import Fts5Index
+
+    from . import ai, retrieval
+    index = _indexes.setdefault(id(model), (model, Fts5Index()))[1]
+    with ai.use(dataclasses.replace(ai.current(), words=index)):
+        return [hit["ref"] for hit in retrieval.search(model, question, tables=tables, dense=False, limit=TOP)["hits"]]
 
 
 def run(search: Callable[[Model, list[dict], str], list[str]] = by_words) -> dict:

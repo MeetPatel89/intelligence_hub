@@ -14,7 +14,7 @@ dependency closure. The root project supplies the local development environment.
 | `ihub-metiq` | Company settings, gateway headers, response parsing, embedding truncation and emulated tool and JSON chat | [MetIQ plugin](../packages/ihub-metiq/README.md) |
 | `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence, in-memory snapshots and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
 | `ihub-observability` | Logging and recording sinks, content capture and completed-call records | [Observability](../packages/ihub-observability/README.md) |
-| `ihub-retrieval` | Word search on SQLite FTS5 with its stop lists, content-addressed indexing, dense scoring, fusion and word-only fallback | [Retrieval](../packages/ihub-retrieval/README.md) |
+| `ihub-retrieval` | Word search: the reader of words, BM25F ranking and the SQLite FTS5 word index, with content-addressed indexing, dense scoring, fusion and word-only fallback | [Retrieval](../packages/ihub-retrieval/README.md) |
 | `ihub-semantic` | Catalog model, SQL sources, proposals, publishing, assistant, planner and evaluation cases | [Semantic library](../packages/ihub-semantic/README.md) |
 | `catalog-app` | FastAPI routes, service construction, environment mapping, CLI, React UI and end-to-end regression tests | [Catalog application](../apps/catalog/README.md) |
 

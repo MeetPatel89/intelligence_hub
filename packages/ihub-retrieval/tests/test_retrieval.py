@@ -4,10 +4,11 @@ import pytest
 
 from ihub_core import (Collection, InvalidRequestError, UnavailableError, VectorHit, VectorRecord)
 from ihub_core.testing import FakeEmbedder
-from ihub_retrieval import (PENDING_WARNING, Corpus, Document, Scope, collection_name, index_documents,
-                            lexical_scores, missing, prune, reciprocal_rank_fusion, search, terms)
-from ihub_retrieval import STOP_WORDS, _best, spelled
-from ihub_retrieval import match
+import ihub_retrieval
+from ihub_retrieval import (PENDING_WARNING, WORDS_PENDING_WARNING, Corpus, Document, Fts5Index, Scope, asked,
+                            collection_name, index_documents, lexical_scores, missing, prune, ranking, record,
+                            reciprocal_rank_fusion, search, terms)
+from ihub_retrieval import STOP_WORDS, spelled
 
 DOCS = [Document("b", "Field", "policy records"), Document("a", "Policy", "policy policy")]
 
@@ -215,7 +216,7 @@ def test_words_are_read_as_the_index_reads_them_and_stop_words_are_left_out_of_w
     assert search(docs, "How many are there?").hits == ()
     assert [h.id for h in search(docs, "How many dormant ones are there?").hits] == ["licenses"]
     # A stop word is still indexed: it is what is asked that leaves it out.
-    assert lexical_scores(docs, "distinct")["lines"] > 0 and Corpus(docs).ranked('"are"') != []
+    assert lexical_scores(docs, "distinct")["lines"] > 0 and "are" in record(docs[0]).body.split()
 
 
 def test_a_word_counts_by_where_a_document_holds_it():
@@ -232,49 +233,156 @@ def test_a_word_counts_by_where_a_document_holds_it():
     assert plain["a"] > plain["b"] > 0
 
 
-def test_the_index_ranks_what_a_scope_may_see_with_the_corpus_own_weights():
+def _random_documents(count=300, seed=5):
     import random
-    rng = random.Random(5)
+    rng = random.Random(seed)
     words = ["policy", "policies", "license", "status", "agency", "party", "id", "code", "date", "the", "of",
              "contract", "holder", "premium", "claim_number", "Line-Of-Business", "état", "rows"]
-    docs = [Document(f"d{i:03d}", " ".join(rng.choices(words, k=rng.randint(1, 3))),
-                     " ".join(rng.choices(words, k=rng.randint(0, 40)))) for i in range(300)]
+    return rng, [Document(f"d{i:03d}", " ".join(rng.choices(words, k=rng.randint(1, 3))),
+                          " ".join(rng.choices(words, k=rng.randint(0, 40)))) for i in range(count)]
+
+
+def test_without_an_index_a_scope_is_read_and_ranked_by_what_it_holds():
+    rng, docs = _random_documents()
     corpus = Corpus(docs)
     for query in ["policy", "license status", "claim number of the party", "ID", "état line business", "nothing"]:
         found = lexical_scores(corpus, query)
-        assert found == lexical_scores(docs, query)  # a list is indexed as a corpus is
+        assert found == lexical_scores(docs, query)  # a list is read as a corpus is
         assert found.keys() == {d.id for d in docs if terms(query) & (terms(d.label) | terms(d.text))}
         assert all(score > 0 for score in found.values())
-    # Marks decide which documents a search returns. A document's score is the one its corpus gives it.
+    # Marks decide which documents a search sees. How rare a word is, is counted over those.
     first, second = Corpus(docs[:120]), Corpus(docs[120:])
     marks = [bytes(rng.random() < .6 for _ in part.ids) for part in (first, second)]
-    seen = {d.id for part, mark in ((docs[:120], marks[0]), (docs[120:], marks[1])) for d, m in zip(part, mark) if m}
+    seen = [d for part, mark in ((docs[:120], marks[0]), (docs[120:], marks[1])) for d, m in zip(part, mark) if m]
     scope = Scope((first, marks[0]), (second, marks[1]))
     assert scope.size == len(seen)
     for query in ["policy status", "agency contract date", "premium"]:
-        whole = {**lexical_scores(first, query), **lexical_scores(second, query)}
         expected = lexical_scores(scope, query)
-        assert expected == {key: score for key, score in whole.items() if key in seen} and len(expected) > 20
+        assert expected == lexical_scores(seen, query) and len(expected) > 20
         ranked = sorted(expected, key=lambda k: (-expected[k], k))[:10]
         hits = search(scope, query, limit=10).hits
         assert [h.id for h in hits] == ranked and [h.lexical_score for h in hits] == [expected[k] for k in ranked]
-        assert list(_best(scope, match(query), 10)) == ranked
     with pytest.raises(ValueError):
         Corpus(docs[:2] + docs[:1])
     with pytest.raises(ValueError):
         Scope((first, b"\x01"))
 
 
-def test_searches_of_one_corpus_run_side_by_side_on_a_few_connections():
+def _exact(docs, query, index):
+    """Every matching document's score, with the index's statistics."""
+    words = dict.fromkeys(asked(query), 1.0)
+    by_key = ranking.score(words, [record(d) for d in docs], index.statistics(list(words)))
+    return {d.id: by_key[d.word_key] for d in docs if d.word_key in by_key}
+
+
+def test_a_word_index_offers_each_word_s_texts_and_the_scores_are_bm25f():
+    rng, docs = _random_documents()
+    index, corpus = Fts5Index(), Corpus(docs)
+    assert index.count() == 0
+    found = lexical_scores(corpus, "claim number", index)  # the first search writes what the index lacks
+    assert index.count() == len({d.word_key for d in docs}) and set(index.ids()) == {d.word_key for d in docs}
+    # A word fewer texts hold than the index offers brings every one of them.
+    assert index.statistics(["claim"]).holders["claim"] < ihub_retrieval.WORD_CANDIDATES
+    assert found == pytest.approx(_exact(docs, "claim number", index)) and len(found) > 20
+    # A scope sees its own documents; a word weighs what the whole index says it does.
+    marks = bytes(rng.random() < .5 for _ in docs)
+    seen = [d for d, mark in zip(docs, marks) if mark]
+    scoped = lexical_scores(Scope((corpus, marks)), "claim number", index)
+    assert scoped == pytest.approx({key: score for key, score in found.items() if key in {d.id for d in seen}})
+    few = Scope((corpus, bytes(i < 40 for i in range(len(docs)))))  # a small scope is given to the index
+    assert lexical_scores(few, "policy status", index) == pytest.approx(_exact(docs[:40], "policy status", index))
+    # The same documents again add nothing, and another list of the same texts shares what is held.
+    lexical_scores([Document(f"copy-{d.id}", d.label, d.text) for d in docs], "premium", index)
+    assert index.count() == len({d.word_key for d in docs})
+
+
+def test_a_word_most_texts_hold_is_cut_to_the_index_s_best_and_a_rare_one_still_brings_its_own(monkeypatch):
+    docs = [Document(f"d{i:03d}", f"Doc {i}", f"policy {'status ' * (i % 7)} number {i}") for i in range(400)]
+    docs.append(Document("rare", "Reinsurance treaty", "policy of another kind"))
+    index, corpus = Fts5Index(), Corpus(docs)
+    monkeypatch.setattr(ihub_retrieval, "WORD_CANDIDATES", 25)
+    found = lexical_scores(corpus, "policy reinsurance", index)
+    exact = _exact(docs, "policy reinsurance", index)
+    assert 25 <= len(found) <= 26 and len(exact) == 401
+    assert all(score == pytest.approx(exact[key]) for key, score in found.items())
+    assert max(found, key=found.get) == "rare" == search(corpus, "policy reinsurance", words=index).hits[0].id
+    # A larger scope than the index is given to choose among is asked for more until the scope has its share.
+    half = Scope((corpus, bytes(i % 2 for i in range(len(docs)))))
+    assert len(lexical_scores(half, "policy", index)) == 25
+
+
+def test_texts_the_index_lacks_are_read_by_the_search(monkeypatch):
+    _, docs = _random_documents(120)
+    index, corpus = Fts5Index(), Corpus(docs)
+    scanned = search(corpus, "claim number of the party", limit=10)
+    monkeypatch.setattr(ihub_retrieval, "INLINE_WORDS", 0)
+    # With an indexer at work (`inline`), a search writes only a small gap: the rest it reads itself.
+    found = search(corpus, "claim number of the party", limit=10, words=index, inline=4)
+    assert index.count() == 0 and found.warnings == ()
+    assert [(h.id, h.lexical_score) for h in found.hits] == [(h.id, pytest.approx(h.lexical_score)) for h in scanned.hits]
+    # Part of the corpus indexed: the indexed and the unindexed are ranked together.
+    ihub_retrieval.index_words((record(d) for d in docs[:60]), index)
+    mixed = search(Corpus(docs), "claim number of the party", limit=10, words=index, inline=4)
+    assert index.count() == len({d.word_key for d in docs[:60]})
+    assert {h.id for h in mixed.hits} & {d.id for d in docs[60:]} and {h.id for h in mixed.hits} & {d.id for d in docs[:60]}
+    # More missing than a search reads: it says the index is still building, and searches what is indexed.
+    monkeypatch.setattr(ihub_retrieval, "READ_LIMIT", 10)
+    partial = search(Corpus(docs), "claim number of the party", limit=10, words=index, inline=4)
+    assert partial.warnings == (WORDS_PENDING_WARNING,) and {h.id for h in partial.hits} <= {d.id for d in docs[:60]}
+
+
+def test_texts_an_index_has_not_finished_indexing_are_read_by_the_search():
+    _, docs = _random_documents(80)
+
+    class Slow(Fts5Index):
+        """Like SQL Server: a record is held at once and found by its words only later."""
+        late: set = set()
+
+        def candidates(self, words, limit, ids=None):
+            return [[key for key in keys if key not in self.late] for keys in super().candidates(words, limit, ids)]
+
+        def unsettled(self):
+            return set(self.late)
+
+    index, settled = Slow(), Fts5Index()
+    expected = search(Corpus(docs), "policy status", limit=10, words=settled)
+    index.late = {d.word_key for d in docs[::2]}
+    found = search(Corpus(docs), "policy status", limit=10, words=index)
+    assert [(h.id, h.lexical_score) for h in found.hits] == [(h.id, h.lexical_score) for h in expected.hits]
+
+
+def test_the_index_is_asked_once_which_of_a_scope_s_texts_it_holds():
+    _, docs = _random_documents(100)
+
+    class Counting(Fts5Index):
+        asked = 0
+
+        def has(self, ids):
+            self.asked += 1
+            return super().has(ids)
+
+    index, corpus = Counting(), Corpus(docs)
+    scope = Scope(corpus)
+    for _ in range(5):
+        search(scope, "policy status", words=index)
+    assert index.asked == 2  # before writing what was missing, and after
+    search(Scope(Corpus(docs)), "policy status", words=index)  # another scope of texts already known to be held
+    assert index.asked == 2
+    index.delete([docs[0].word_key])  # the index has shrunk: everything is asked about again, and written
+    search(scope, "policy status", words=index)
+    assert index.asked == 4 and index.count() == len({d.word_key for d in docs})
+
+
+def test_searches_of_one_index_run_side_by_side(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
-    import ihub_retrieval
     docs = [Document(f"d{i:03d}", "Doc", f"policy {'status ' * (i % 7)} number {i}") for i in range(400)]
-    corpus = Corpus(docs)
-    expected = [h.id for h in search(corpus, "policy status", limit=20).hits]
-    with ThreadPoolExecutor(16) as pool:
-        found = list(pool.map(lambda _: [h.id for h in search(corpus, "policy status", limit=20).hits], range(200)))
-    assert all(ids == expected for ids in found)
-    assert 1 <= len(corpus._connections) <= ihub_retrieval.READERS
+    for index in (Fts5Index(), Fts5Index(tmp_path / "search.db")):
+        corpus = Corpus(docs)
+        with ThreadPoolExecutor(16) as pool:
+            found = list(pool.map(lambda _: [h.id for h in search(corpus, "policy status", limit=20, words=index).hits],
+                                  range(200)))
+        assert all(ids == found[0] for ids in found) and len(found[0]) == 20
+        assert index.count() == 400 and 1 <= len(index._connections) <= ihub_retrieval.fts5.READERS
 
 
 def test_a_search_asks_the_store_for_the_nearest_texts_not_for_every_vector():

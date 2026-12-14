@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ihub_retrieval import PENDING_WARNING, Corpus, Document, Scope, search as search_documents, terms
 from . import accounting, ai, cards, refs, tracing
 from .db import source_schema
+from .storage import fulltext
 from .sources import SourceNotReady, SourceTimeout
 from .model import Model
 
@@ -277,7 +278,7 @@ def search(model: Model, query: str, *, domain: str | None = None, kinds: list[s
         result = search_documents(scope, query, namespace=services.embedding_namespace,
                                   limit=wanted + bool(anchor) + min(wanted, view.parts),
                                   embedder=services.embedder if dense else None, store=services.store, anchor=anchor,
-                                  inline=inline)
+                                  inline=inline, words=fulltext.current())
         found, seen = [], {anchor}
         for hit in result.hits:
             doc = view.document(hit.id)

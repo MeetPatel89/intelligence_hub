@@ -26,6 +26,8 @@ class Services:
     run_retention_days: int | None = None
     # How many rows of an answer its run keeps: None keeps every row the answer returned, 0 keeps none.
     run_result_rows: int | None = None
+    # The word index search cards are found by (`ihub_core.TextIndex`): None is this deployment's own, in its store.
+    words: Any = None
     # Where conversations are kept (`conversation_store.ConversationStore`): None is this deployment's SQLite file.
     conversations: Any = None
     # How much of a conversation each agent is shown again with a follow-up: None reads the environment.
