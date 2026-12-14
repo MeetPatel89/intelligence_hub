@@ -6,7 +6,12 @@ requires-python = ">=3.13"
 dependencies = ["catalog-app==0.1.0"]
 
 [dependency-groups]
-dev = ["pytest>=8.2", "ruff>=0.14", "import-linter>=2.5,<3", "ihub-metiq==0.1.0", "scikit-learn>=1.6"]
+# nbclient, nbformat and ipykernel run the notebooks of docs/notebooks in the suite; scikit-learn fits the search
+# weights (tools/fit_search.py) and the notebooks' stand-in embedding model.
+dev = ["pytest>=8.2", "ruff>=0.14", "import-linter>=2.5,<3", "ihub-metiq==0.1.0", "scikit-learn>=1.6",
+       "nbclient>=0.10", "nbformat>=5.10", "ipykernel>=6.29"]
+# To open the notebooks: uv run --group notebooks jupyter lab docs/notebooks
+notebooks = ["jupyterlab>=4.2"]
 
 [tool.uv]
 package = false
