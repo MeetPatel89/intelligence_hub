@@ -436,6 +436,8 @@ value outside its range stops the server at startup.
 | Setting | Default | What it bounds |
 | --- | ---: | --- |
 | `CATALOG_QUERY_TIMEOUT_S` | 5 | One request-path source statement, 0.5 to 60 s |
+| `CATALOG_ANSWER_ROWS` | 200 | Rows an answer returns when its plan names no limit, 1 to 50,000 and at most `CATALOG_ANSWER_MAX_ROWS` |
+| `CATALOG_ANSWER_MAX_ROWS` | 50,000 | Most rows a plan may ask for, 1 to 50,000. An answer is one statement and one response, so 50,000 is the most a source read returns |
 | `CATALOG_DISCOVERY_BATCH` | 200 | Tables per schema reflection statement, 1 to 400 |
 | `CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S` | 30 | One discovery statement, 1 to 600 s |
 | `CATALOG_DISCOVERY_WORKERS` | 1 | Connections reading discovery batches at once, 1 to 16 |
@@ -553,12 +555,49 @@ Events when the request sends `Accept: text/event-stream`
 (`catalog_api.streaming`): `progress` events with the payloads described in the
 [semantic guide](../../packages/ihub-semantic/README.md#answering-a-question),
 then one `result` event with the JSON body, or one `error` event with the
-`status` and `detail` the JSON route would answer with. Errors found before
+`status` and `detail` the JSON route would answer with. An answer asked for
+with a summary sends a `partial` event first, the answer with its rows and
+`summary: {"status": "pending"}`, and its `result` leaves `rows` out: lay the
+result over the partial to get the body a JSON request returns
+([Answer summaries](#answer-summaries)). Errors found before
 the run starts, such as a role refusal, return as ordinary JSON errors. Other
 requests get plain JSON. Closing the stream stops an assistant turn at its
 next step; a call already in flight finishes first. Proxies in front of the
 app must not buffer `text/event-stream` responses; the app sends
 `X-Accel-Buffering: no` and `Cache-Control: no-store`.
+
+### Answer summaries
+
+With `summary: true`, `POST /api/ask` follows an answer that has rows with a
+summary the chat model writes: a few sentences on what the rows show,
+`highlights` with their figures, `context` the catalog gives (a definition, a
+caveat, what a status means) and `follow_ups`, questions to ask next of this
+dataset or one related to it. Verify / ask sends it with every question. The
+table shows as soon as the answer arrives, the Summary section above it fills
+in when the summary is written, and each question under **Ask next** is asked
+when clicked.
+
+The model is not sent the result. It is sent a profile of it (each column's
+type, range, distinct count and most frequent values), what the catalog says
+about the datasets the answer used, and may ask up to six typed queries of the
+rows (`ihub_semantic.frames`: filter, group, count, sum, share, quantile),
+whose outputs it sees, 50 rows each at most. A result of at most 30 rows that
+fits in 2,000 bytes is sent whole. So aggregates and sample values of an
+answer reach the provider: set `ANSWERING_SUMMARY=false` where they must not.
+
+The answer's `summary` has `status` `ok`, or `failed`, `stopped` or `limit`
+with a `reason`. A summary never costs the answer: a provider error, a run
+limit or **Stop** leaves the table as it was sent. `basis` says what the
+summary describes: the `rows` returned, whether they are all of them
+(`complete`), the `total_rows` the source counted behind the answer's limit in
+one more statement, and `profiled_rows` when a very large answer was read by
+its first rows. There is no `summary` when it was not asked for, is turned
+off, no chat model is configured, or the answer is an error, a choice of
+suggestions or a request for inputs.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ANSWERING_SUMMARY` | true | Whether an answer may be summarized by the chat model. `false` turns it off for every request. Any value other than true or false stops startup. |
 
 ## Model selection and startup
 
@@ -705,6 +744,12 @@ rows. Developers and reviewers can read the rows of every run, including
 answers to questions that viewers asked. A tool result the model saw is
 stored, and can hold a few sample values. A provider's opaque continuation
 state is never stored.
+
+An answer's summary is part of its run: the steps Summarizing the result,
+Counting the rows behind the limit, Writing the summary and Querying the
+result, each query with its arguments and output, and the summary with the
+answer's content. The run's facts keep only its status and how many queries
+it asked. A conversation turn keeps none of it.
 
 Knowledge Studio records one run for each query it interprets with the model:
 the question, the SQL, the prompt and reply, each observation that was
@@ -906,6 +951,7 @@ and single `.sql` files are also accepted, up to 64 queries and 2 MB a file.
 
 `POST /api/ask` answers a question (see the
 [semantic guide](../../packages/ihub-semantic/README.md#answering-a-question)).
+`summary: true` asks for a written summary after it ([Answer summaries](#answer-summaries)).
 An exact approved wording runs its verified query; close ones return
 `suggestions`, run with `verified_query` or declined with `route: "catalog"`;
 other questions go to the dataset retrieval ranks best. `planner` is `auto`

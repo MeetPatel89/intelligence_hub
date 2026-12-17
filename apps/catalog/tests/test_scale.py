@@ -63,6 +63,7 @@ CHECKS = {
     "D-22 words in memory": None,
     "D-14 studio contracts": None,
     "D-15 conversation history": None,
+    "D-24 answer summary": None,
 }
 
 
@@ -109,7 +110,7 @@ class Meter:
 def main():
     from fastapi.testclient import TestClient
     import sqlalchemy as sa
-    from ihub_core import ChatResponse, Message
+    from ihub_core import ChatResponse, Message, TextPart, ToolCall
     from ihub_core.testing import FakeChatModel
     from ihub_semantic import ai, assistant, cards, config, db, retrieval, routing, seed, store, technical, validation
     from ihub_semantic.sources import SQLiteSource, active_source
@@ -552,6 +553,83 @@ def main():
                     and all(json.loads(text)["dataset"] == wide["name"] for text in plans)
                     and (plans or f"Plan (in brief): rows of {wide['name']}" in block)
                     and planned["llm"]["datasets"][0] == wide["name"] and sent <= capacity), detail
+
+        @check("D-24 answer summary", limit=None)
+        def _():
+            # An answer of the widest dataset at the most rows an answer returns, summarized by a model that
+            # spends every query it has on as much as one returns. The summary sends the source one statement,
+            # frames a bounded number of cells, and sends the model a prompt and query outputs that do not grow
+            # with the answer. A stream carries the rows once.
+            import dataclasses
+            from ihub_semantic import accounting, frames, insight
+            from ihub_semantic.runtime import ask_query
+
+            def said(text, calls=()):
+                return ChatResponse(Message("assistant", (TextPart(text),), tuple(calls)))
+
+            def writer():
+                asked = [{"columns": names[:40], "limit": 50}, {"group_by": [names[1]], "limit": 50},
+                         {"columns": names, "limit": 50}, {"group_by": names[:6], "share": True, "limit": 50},
+                         {"columns": names[:12], "distinct": True, "limit": 50}, {"measures": [{"fn": "count"}]},
+                         {"measures": [{"fn": "count"}]}]
+                calls = [ToolCall(f"q{n}", "query_result", json.dumps(q)) for n, q in enumerate(asked)]
+                return FakeChatModel([said("", calls[:3]), said("", calls[3:5]), said("", calls[5:]),
+                                      said(json.dumps({"summary": "Written.", "follow_ups": ["What else?"]}))])
+
+            listed = ask_query({"type": "rows", "dataset": child["name"], "limit": 100}, model)
+            meter.reset()
+            names = [c["key"] for c in listed["columns"]]
+            fake = writer()
+            with ai.use(dataclasses.replace(ai.current(), chat=fake)):
+                behind = insight.summarize("List them", listed, model, child["domain"])
+            counted = len(meter.statements)
+
+            wide = max(model.datasets(), key=lambda d: len(d["fields"]))
+            names = [f["name"] for f in wide["fields"]]
+            few = [[f"{name} {r}" if n % 3 else r * n for n, name in enumerate(names)] for r in range(500)]
+            answer = {**listed, "query": {"type": "rows", "dataset": wide["name"], "limit": 50_000},
+                      "columns": [{"key": f["name"], "label": f["label"]} for f in wide["fields"]],
+                      "rows": [few[r % 500] for r in range(50_000)], "row_count": 50_000,
+                      "steps": [{"text": f"Read {wide['label']}", "element": f"dataset:{wide['name']}"}]}
+            meter.reset()
+            fake = writer()
+            began = time.perf_counter()
+            with ai.use(dataclasses.replace(ai.current(), chat=fake)), accounting.run("answering") as account:
+                summary = insight.summarize("Everything about " + wide["label"], answer, model, wide["domain"])
+                capacity = account.limits.capacity(account.profile, tools=True)
+                sent = account.estimate(fake.requests[-1]).tokens
+                most = account.limits.tool_result_bytes
+            seconds = round(time.perf_counter() - began, 2)
+            wide_sent = len(meter.statements)
+            outputs = [len(m.text.encode()) for m in fake.requests[-1].messages if m.role == "tool"]
+            prompt = len(fake.requests[0].messages[-1].text)
+            framed = frames.MAX_CELLS // len(names) if len(names) * 50_000 > frames.MAX_CELLS else None
+
+            plan = FakeChatModel([said(json.dumps({"type": "rows", "dataset": child["name"], "limit": 5000})),
+                                  said(json.dumps({"summary": "Written."}))])
+            with ai.use(dataclasses.replace(ai.current(), chat=plan)):
+                stream = TestClient(app).post("/api/ask", headers={"Accept": "text/event-stream"}, json={
+                    "domain": child["domain"], "question": f"List {child['label']}", "summary": True})
+            events = {}
+            for block in stream.text.split("\n\n"):
+                kind = next((line[7:] for line in block.split("\n") if line.startswith("event: ")), None)
+                if kind in ("partial", "result"):
+                    events.setdefault(kind, []).append(block)
+            partial, result = (json.loads("".join(line[6:] for line in events.get(kind, [""])[0].split("\n")
+                                                  if line.startswith("data: ")) or "{}") for kind in ("partial", "result"))
+            detail = {"count_statements": counted, "behind": behind.get("basis"), "wide_fields": len(names),
+                      "wide_statements": wide_sent, "status": summary["status"], "basis": summary.get("basis"),
+                      "queries": summary.get("queries"), "prompt_chars": prompt, "output_bytes": outputs, "most": most,
+                      "request_tokens": sent, "capacity": capacity, "seconds": seconds,
+                      "stream": {k: len(v[0]) for k, v in events.items()}, "stream_rows": len(partial.get("rows") or [])}
+            return (counted == 1 and behind.get("basis") == {"rows": 100, "complete": False, "total_rows": sf.CHILD_ROWS}
+                    and summary["status"] == "ok" and summary["queries"] == insight.QUERIES
+                    and wide_sent <= 1 and summary["basis"].get("profiled_rows") == framed
+                    and prompt <= insight.PROFILE_CHARS + insight.CATALOG_TOKENS * 4 + 4000
+                    and len(outputs) == insight.QUERIES + 1 and max(outputs) <= most and sent <= capacity
+                    and len(events.get("partial", [])) == len(events.get("result", [])) == 1
+                    and len(partial["rows"]) == 5000 and "rows" not in result and result["summary"]["status"] == "ok"
+                    and len(events["result"][0]) <= 64 * 1024), detail
 
         @check("D-7 catalog indexes", limit=None)
         def _():

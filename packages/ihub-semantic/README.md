@@ -325,8 +325,8 @@ call of a run is stored once. With `Services.run_content` false, or after
 `Message.provider_data` is never stored, only its size.
 `runlog.answer_summary(result, keep)` keeps the rows of an answer as one body:
 every row, or the first `Services.run_result_rows`, and never more than
-`runlog.ROWS_LIMIT` characters. `seed.seed_catalog` clears the runs with the
-catalog.
+`runlog.ROWS_LIMIT` characters, and the answer's summary with them when it has
+one. `seed.seed_catalog` clears the runs with the catalog.
 
 `progress.py` reports a run to a person waiting on it, as it happens. Inside
 `progress.listen(callback, cancelled)` each step sends
@@ -396,6 +396,44 @@ and the expected form. On SQL Server the parameter is cast to the column type. `
 tree and renders it for the source dialect with bound parameters. The model
 never writes executed SQL: the planner, the assistant's `run_query` tool and
 `POST /api/ask` all go through this contract.
+
+A rows or metric plan returns `config.ANSWER_ROWS` rows (`CATALOG_ANSWER_ROWS`,
+200) unless it names a `limit`, which may be `config.ANSWER_MAX_ROWS` at most
+(`CATALOG_ANSWER_MAX_ROWS`, 50,000, the ceiling of one source read).
+`compiler.compile_total(query, model)` compiles the count of the rows the same
+plan has without its limit, as one statement.
+
+### Summarizing an answer
+
+`insight.summarize(question, result, model, domain)` has the chat model write
+about an answer `runtime.ask` returned: `{status: "ok", text, highlights,
+context, follow_ups, basis, queries}`, or `status` `failed`, `stopped` or
+`limit` with a `reason`. It never raises, so a caller keeps its answer.
+`runtime.ask` does not call it; the app does when a request asks
+(`insight.available()` says whether a chat model is configured and
+`Services.answer_summary` allows it).
+
+The model is given figures, never the rows. `frames.frame_of(columns, rows)`
+holds the rows as a Polars frame (at most `frames.MAX_CELLS`, the first rows of
+a larger answer), `frames.profile` describes each column and
+`frames.profile_text` renders that to a budget in whole lines. The model may
+call one tool, `query_result`, with a `frames.FrameQuery`: `filters`,
+`group_by` (a column, or a date column by day, week, month, quarter or year),
+`measures` (`count`, `count_distinct`, `sum`, `mean`, `median`, `min`, `max`,
+`std`, `quantile`), `share`, `columns`, `distinct`, `order_by` and `limit`.
+`frames.run(frame, query, byte_limit)` answers it with at most
+`frames.QUERY_ROWS` (50) rows within the byte limit and raises `ValueError`
+with what to change for a column the frame lacks or a number asked of text. No
+SQL and no code from the model runs. `insight.basis_of` says how many rows the
+summary describes and, for an answer at its limit, counts the rows behind it on
+the source. The catalog section is `cards.planner_context` for the datasets the
+answer used and the ones a relationship away. A summary takes at most
+`insight.MODEL_CALLS` (4) calls and `insight.QUERIES` (6) queries on the
+request's accountant, and its steps are spans of the run being recorded.
+
+Polars is a required dependency, imported when the first frame is made and by
+`frames` alone. It uses `POLARS_MAX_THREADS` threads, 4 at most unless the
+environment sets it, so a summary does not take every core of a server.
 
 The public ClinVar snapshot and the modeling evaluation cases ship inside the wheel.
 The source databases, catalog history and credentials belong to the deployment.

@@ -66,6 +66,8 @@ source. Plain `uv sync --frozen` installs and retains `pyodbc`, `azure-identity`
 and the Entra authentication dependencies, including MSAL. The semantic library
 keeps its `azure-sql` extra optional for consumers that use SQLite. The app's
 empty `azure-sql` extra remains as a compatibility alias for older commands.
+`ihub-semantic` requires Polars, which analyses an answer's rows for its
+summary and is imported only when the first one is written.
 
 For a development checkout with all integrations, run this from the root.
 
@@ -179,6 +181,13 @@ Follow a query from SQL evidence to two reviewable proposals in
    turn and reads the ones before it, and `planner.plan_llm` shows them to the
    model within the `ANSWERING_HISTORY_*` limits, so a follow-up continues the
    earlier plan. See [Conversations](../apps/catalog/README.md#conversations).
+   The page also asks for a summary. Once the answer is sent (a `partial`
+   event of the stream), `insight.summarize` holds its rows as a Polars frame
+   (`frames.py`), sends the model a profile of them and the catalog's
+   description of the datasets used, answers the model's typed queries over
+   the frame, and returns the text, highlights and next questions the page
+   shows above the table. The model never receives the rows. See
+   [Answer summaries](../apps/catalog/README.md#answer-summaries).
 
 ### Follow a Knowledge Studio edit
 
@@ -247,7 +256,10 @@ The source schema as discovery last read it is in `source_schema.db` beside
 them, so a restarted server does not read the source's catalog again.
 The same file keeps each data check's and test's last result, under a key of the
 definitions it read and its tables' fingerprints, for 30 days.
-`CATALOG_QUERY_TIMEOUT_S` limits each request-path source statement. The
+`CATALOG_QUERY_TIMEOUT_S` limits each request-path source statement.
+`CATALOG_ANSWER_ROWS` and `CATALOG_ANSWER_MAX_ROWS` set how many rows an answer
+returns when its plan names no limit and the most a plan may ask for.
+`ANSWERING_SUMMARY=false` stops answers being summarized by the chat model. The
 `CATALOG_DISCOVERY_*` settings size discovery's batches, time limits, connections
 and budget, and how often the server runs it. `CATALOG_CHECK_MAX_ROWS`,
 `CATALOG_CHECK_BUDGET_S` and `CATALOG_IMPLICIT_CHECKS` bound data checks: the
@@ -700,6 +712,8 @@ tokenizer is closest.
 | `ASSISTANT_HISTORY_TURN_TOKENS`, `ANSWERING_HISTORY_TURN_TOKENS` | 1,500 and 400 | Most one earlier turn counts for when shown again. |
 | `ASSISTANT_HISTORY_TOKENS`, `ANSWERING_HISTORY_TOKENS` | 6,000 and 2,000 | Most the whole shown conversation counts for. |
 | `IHUB_CONVERSATION_RETENTION_DAYS` | 30 | Days a conversation is kept after its last turn, or `NEVER`. |
+| `ANSWERING_SUMMARY` | true | Whether an answer may be summarized by the chat model. A summary takes at most 4 model calls and 6 queries of the rows, within the run limits above. |
+| `POLARS_MAX_THREADS` | 4, or the CPU count when lower | Threads Polars uses to analyse an answer's rows for its summary. Read when the first frame is made. |
 
 The `ASSISTANT_*` run limits above also apply to the planner's calls. The
 history limits are per agent and only shorten what is shown:

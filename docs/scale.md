@@ -163,6 +163,8 @@ again; a local file is tried again at once.
 | Setting | Default | Bounds |
 | --- | --- | --- |
 | `CATALOG_QUERY_TIMEOUT_S` | 5 | Time limit of one request-path source statement, 0.5 to 60 s |
+| `CATALOG_ANSWER_ROWS` | 200 | Rows an answer returns when its plan names no limit, 1 to 50,000 |
+| `CATALOG_ANSWER_MAX_ROWS` | 50,000 | Most rows a plan may ask for, 1 to 50,000 |
 | `CATALOG_DISCOVERY_BATCH` | 200 | Tables per reflection statement, 1 to 400 |
 | `CATALOG_DISCOVERY_STATEMENT_TIMEOUT_S` | 30 | Time limit of one discovery statement, 1 to 600 s |
 | `CATALOG_DISCOVERY_WORKERS` | 1 | Connections reading batches at once, 1 to 16 |
@@ -674,6 +676,39 @@ subject sees its new dataset by one line until it names it. `conversations.db`
 is one SQLite file: writers queue for at most a second, and a turn that cannot
 be written is dropped, not the answer.
 
+An answer's summary (`insight.summarize`) is written from figures of the rows,
+not from the rows. The model is sent the question, how the answer was read, a
+profile of the result and the catalog's description of the datasets the answer
+used, and may ask typed queries of the rows (`frames.FrameQuery`); it is never
+sent the result, except one of at most 30 rows that fits in 2,000 bytes. Every
+part has a size of its own and none grows with the answer: the profile is at
+most 6,000 characters in whole lines (the first 80 columns are profiled, the
+rest are named while they fit and then counted), the catalog section is
+`cards.planner_context` at 2,500 tokens, a summary takes at most four model
+calls and six queries, and a query returns at most 50 rows within
+`ASSISTANT_MAX_TOOL_RESULT_BYTES`. With a small context window each part takes
+a quarter of what the model can read at most. The rows are held as a Polars
+frame of at most 2 million cells (`frames.MAX_CELLS`): 50,000 rows of 40
+columns, or the first 5,000 rows of a 400-column answer, and the summary says
+when it read the first rows only. An answer that stopped at its limit is
+counted on the source in one statement within the query time limit
+(`compiler.compile_total`); when that times out the summary says the answer has
+more rows and does not say how many.
+
+Measured on an answer of 400 columns and 50,000 rows: 0.6 s for the count, the
+frame, the profile and six queries together, a first prompt of 16,400
+characters, and query outputs of 5,300 bytes at most. Framing 50,000 rows of 40
+columns takes 0.5 s and a 17 MB frame, and about 160 MB of the process's memory
+while it is built.
+
+The limits: Polars analyses the rows an answer returned, 50,000 at most
+(`CATALOG_ANSWER_MAX_ROWS`), and does not let the app read more. What is true
+of a 100M-row table has to be computed by the source, and the summary can ask
+the source one thing only, the count. Each summary being written holds its
+frame until it is done, so many large answers summarized at once take that
+memory each. The figures the model quotes are not checked against the query
+outputs it was given.
+
 ## Register of known violations
 
 Status is **open** until a change enforces the rule with a check, then
@@ -725,3 +760,4 @@ stated at the end of each section above.
 | D-21 | Word search (`storage.fulltext`, `ihub_retrieval`) | Each app process built an FTS5 index of every card in its own memory at its first search, whatever `CATALOG_STORE` was: a second instance built a second index, a restart built it again, and the words were read by SQLite's stemmer alone. The words are now kept by the configured store (FTS5, a `tsvector` with a GIN index, or a full-text index), each text once under a digest of itself, written by the indexer and by the search that finds one missing. A search asks for the counts of its words and each word's best 200 texts and ranks those in the app with BM25F, so the three databases give the same order; an unknown word is checked for a misspelling in one more statement. At 18,517 texts a search by the store takes 16 to 24 ms at the median and the first build 2 to 8 s. Found on the way: a table asked for by its name came after the relationships named after it until names were scaled by length, and a process forgot what the index held after every prune | `test_scale.py` D-21, `test_fulltext.py` and `test_search_relevance.py` on each database, `tools/scale_words.py` | enforced |
 | D-22 | Word search on a server (`storage.fulltext.Mirror`, `ihub_retrieval.MemoryIndex`) | With the index in the store, a search took 17 to 26 ms where the index a process built for itself had taken 8, and sent a PostgreSQL or Azure SQL store 6 to 8 statements (9 to 11 with a misspelt word), half of them setting the lock wait of the read that followed. A pooled connection is now told its lock wait once, and a server answers searches from a copy of the index in its memory: filled in the background at start, written with the store, following other instances by the store's count of writes, and bounded by `CATALOG_SEARCH_MEMORY_MB`. At 18,517 texts a search takes 10 ms on every store, 7 of them the model's digest, and sends no statement; the copy takes 22 MB and 12 statements to fill. Left: the digest, and a copy for each process | `test_scale.py` D-22, `test_fulltext.py` and `test_search_relevance.py` on each database, `test_memory_index.py`, `tools/scale_words.py --memory` | enforced |
 | D-23 | Search stages (`explain=True`), the retrieval notebooks | New: a search can say what each of its stages produced. Each ranking in the stages holds at most the rank window (200, or four times the limit) whatever the catalog holds, nothing is gathered without `explain`, and no request asks for it. A notebook opened on a configured catalog is developer work, not a request path: it copies the published model or one draft, the saved schema and every record of the store's word index into memory (as a server's copy holds them, 22 MB at the reference scale), adds the cards the index lacks, and embeds every card (offline by a stand-in; with the configured models it stops past `embed_limit`, 500 cards, unless told more). Left: on a large catalog `lab.open` passes all of that through one JSON file and fits the stand-in in the notebook's process, in memory and time that grow with the catalog; it has been run on the samples and a seeded scratch catalog only | `test_explain.py` (window), `test_lab.py` (embed limit) | enforced |
+| D-24 | Answer summaries (`insight`, `frames`), `POST /api/ask` | New: with `summary: true` an answer is followed by a summary the model writes from a profile of the rows and typed queries over them, never from the rows. The prompt, each query's output, the calls and the queries are bounded whatever the answer holds; a frame holds at most 2 million cells, the first rows of a wider and longer answer; the source is sent at most one more statement, a count behind the answer's limit, within the query time limit; and a stream sends the rows once, in the `partial` event, with a closing `result` of a few KB. The rows an answer returns are now settings (`CATALOG_ANSWER_ROWS`, `CATALOG_ANSWER_MAX_ROWS`), with 50,000 still the most. Left: an answer is one statement and one response, so nothing reads past 50,000 rows; each summary in progress holds its frame in memory; the model's figures are not checked against the outputs it was given | `test_scale.py` D-24, `test_answer_summary.py`, `test_frames.py` | enforced |

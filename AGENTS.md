@@ -10,7 +10,8 @@ lockfile and shared development tools belong at the root. Runtime dependencies
 belong in the member that imports them. Keep concrete provider selection in
 `apps/catalog`. The semantic library receives its AI services by injection.
 
-Plain `uv sync --frozen` includes Azure SQL, Entra and PostgreSQL support because the app
+Plain `uv sync --frozen` includes Polars, which `ihub-semantic` requires to
+analyse an answer's rows, and Azure SQL, Entra and PostgreSQL support because the app
 depends on `ihub-semantic[azure-sql,postgres]` for its default source and its store. The semantic library
 keeps those dependencies optional for other consumers. Use
 `uv sync --frozen --all-packages --all-extras` for every workspace integration.
@@ -48,6 +49,14 @@ Verify / ask and the modeling assistant keep conversations on the server
 question with a reply or a plan and its outcome, never result rows. The
 `ASSISTANT_HISTORY_*` and `ANSWERING_HISTORY_*` settings limit size and never
 refuse a request. See [Conversations](apps/catalog/README.md#conversations).
+
+An answer's summary (`ihub_semantic.insight`) is written by the model from
+figures of the rows, never from the rows. Hold an answer's rows as a frame only
+through `ihub_semantic.frames`, the one module that imports Polars, and give
+the model a profile or the output of a typed `FrameQuery`, each within its
+budget. No SQL or code from the model runs over a frame. A summary never
+changes or fails its answer, and what it wrote goes to the run record, not to
+a conversation turn. See [Answer summaries](apps/catalog/README.md#answer-summaries).
 
 The app keeps its own state (catalog, runs, conversations, schema snapshot)
 in SQLite files, or in the PostgreSQL or Azure SQL database `CATALOG_STORE`
