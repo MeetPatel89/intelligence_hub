@@ -133,8 +133,9 @@ export function CallView({ call, previous }: { call: RunCall; previous?: RunCall
       ["Attempts", usage.attempts > 1 && number(usage.attempts)],
     ]} />
     {call.error && <Body title={`${call.error.type}${call.error.reason ? ` (${words(call.error.reason)})` : ""}`} value={call.error.message} note="failed" tone="danger" />}
-    {call.reply && <div className="stack"><b className="small">Reply</b>
-      <div className="run-message assistant"><MessageBody message={call.reply} /></div></div>}
+    {call.reply && <div className="run-message assistant">
+      <MessageBody message={call.reply} heading={<span className="run-role">Reply</span>} />
+    </div>}
     {call.messages && <div className="stack"><b className="small">Messages sent ({call.messages.length})</b>
       <Transcript label="Messages sent" messages={call.messages} fresh={fresh} /></div>}
   </div>;
@@ -151,7 +152,7 @@ function Statements({ statements }: { statements: any[] }) {
           {statement.error ? <Badge tone="danger">failed</Badge> : <span>{number(statement.rows)} row{statement.rows === 1 ? "" : "s"}{statement.truncated ? " (cut at the row limit)" : ""}</span>}
           <span>{duration(statement.duration_ms)}</span>
         </div>
-        {statement.error && <Body title="Error" value={statement.error} />}
+        {statement.error && <Body title="Error" value={statement.error} tone="danger" />}
         {isStub(statement.params) && statement.params.bytes > 2 && <Body title="Parameters" value={statement.params} />}
       </div>;
     })}</div>;

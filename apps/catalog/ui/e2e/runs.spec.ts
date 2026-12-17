@@ -191,6 +191,8 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await readable(page, "run-usage");
   await main.getByRole("link", { name: "Raw" }).click();
   await expect(main.locator("pre").first()).toContainText('"content_state": "captured"');
+  await expect(main.getByRole("button", { name: "Copy stored run" })).toBeVisible();
+  await readable(page, "run-raw");
 
   // The same run stored with capture off keeps its shape and says what is missing.
   document = { ...recorded, content: null, content_state: "off", title: null };
@@ -203,6 +205,11 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await main.getByRole("link", { name: /^Timeline/ }).click();
   await expect(steps.getByRole("link")).toHaveCount(9);
   await readable(page, "run-not-captured");
+  document = { ...recorded, content: null, content_state: "pruned", title: null };
+  await main.getByRole("button", { name: "Refresh" }).click();
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Content removed after retention");
+  await expect(detail).toContainText("Removed after retention");
+  await expect(detail.getByRole("button", { name: /Copy/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

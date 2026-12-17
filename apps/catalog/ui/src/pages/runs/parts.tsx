@@ -11,8 +11,8 @@ export function Body({ title, value, note, tone, code = true }: {
   const { content, state } = useContext(RunContent);
   if (value == null || value === "") return null;
   const text = isStub(value) ? bodyText(content, value) : value;
-  return <div className="run-body">
-    {(title || text != null) && <div className="row between run-body-head">
+  return <div className={`run-body${tone === "danger" ? " danger" : ""}`}>
+    {(title || text != null) && <div className="row between gap run-body-head">
       <span className="small">{title && <b>{title}</b>} {note && <Badge tone={tone}>{note}</Badge>}</span>
       {text != null && <CopyButton text={text} label={`Copy ${typeof title === "string" ? title.toLowerCase() : "text"}`} />}
     </div>}
@@ -34,20 +34,21 @@ const ROLES: Record<string, string> = { system: "System", user: "User", assistan
 export function Transcript({ messages, fresh, label }: { messages: Message[]; fresh?: Set<number>; label: string }) {
   return <ol className="run-transcript" aria-label={label}>{messages.map((message, index) =>
     <li key={index} className={`run-message ${message.role}`}>
-      <div className="run-message-head">
+      <MessageBody message={message} heading={<span className="run-message-head">
         <span className="run-role">{ROLES[message.role] || words(message.role)}</span>
         {message.tool_call_id && <span className="mono tiny muted">{message.tool_call_id}</span>}
         {fresh?.has(index) && <Badge tone="draft">new in this call</Badge>}
-      </div>
-      <MessageBody message={message} />
+      </span>} />
     </li>)}</ol>;
 }
 
-export function MessageBody({ message }: { message: Message }) {
+export function MessageBody({ message, heading }: { message: Message; heading: ReactNode }) {
   const empty = !message.text && !message.tool_calls?.length && !message.reasoning?.length;
+  const textFirst = message.text && !message.reasoning?.length;
   return <div className="run-message-body">
+    {!textFirst && heading}
     {message.reasoning?.map((summary, index) => <Body key={index} title="Reasoning summary" value={summary} code={false} />)}
-    <Body value={message.text} />
+    <Body title={textFirst ? heading : undefined} value={message.text} />
     {message.tool_calls?.map(call => <Body key={call.id} value={call.arguments}
       title={<>Calls <span className="mono">{call.name}</span> <span className="mono tiny muted">{call.id}</span></>} />)}
     {!!message.opaque_bytes && <p className="small muted">Carries {message.opaque_bytes.toLocaleString()} bytes of provider continuation state, which is not stored.</p>}

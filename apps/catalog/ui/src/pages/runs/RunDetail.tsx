@@ -292,7 +292,7 @@ function Prompt({ run, meta }: { run: RunDoc; meta: RunMeta }) {
       <Sections parts={parts} /></section>}
     <section className="stack"><h2>Conversation as sent <span className="tab-count">{rest.length}</span></h2>
       <Transcript label="Conversation as sent" messages={rest} /></section>
-    <section className="stack"><h2>Tools offered <span className="tab-count">{call.tools?.names.length || 0}</span></h2>
+    <section className="stack run-tools"><h2>Tools offered <span className="tab-count">{call.tools?.names.length || 0}</span></h2>
       {!call.tools ? <p className="muted small">No tools were offered on this call{call.json_output ? ": it asked for JSON output" : ""}.</p>
         : specs ? specs.map(spec => <Disclosure key={spec.name} title={<span className="run-tool"><span className="mono">{spec.name}</span>
           <span className="muted">{String(spec.description || "").split("\n")[0]}</span></span>}>
@@ -363,7 +363,7 @@ function Usage({ meta }: { meta: RunMeta }) {
 
 function Raw({ run }: { run: RunDoc }) {
   const { content: _content, ...stored } = run;
-  return <div className="stack">
+  return <div className="stack run-raw">
     <p className="small muted">The run as stored. Each body is a reference into the run's content, which Download JSON includes{run.content ? "" : " when it is kept"}.</p>
     <Body title="Stored run" value={JSON.stringify(stored, null, 2)} />
   </div>;
