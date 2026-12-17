@@ -113,8 +113,8 @@ export function DataTable({ dense, editable, tall, className, children, ...props
   </div>;
 }
 
-export function Disclosure({ title, children, open = false, keepMounted = false, className, onToggle }: {
-  title: ReactNode; children: ReactNode; open?: boolean; keepMounted?: boolean; className?: string;
+export function Disclosure({ title, actions, children, open = false, keepMounted = false, className, onToggle }: {
+  title: ReactNode; actions?: ReactNode; children: ReactNode; open?: boolean; keepMounted?: boolean; className?: string;
   onToggle?: (open: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(open);
@@ -123,6 +123,7 @@ export function Disclosure({ title, children, open = false, keepMounted = false,
   return <div className={classes("disclosure", className)}>
     <Button variant="text" className="disclosure-toggle" aria-expanded={expanded} aria-controls={id}
       onClick={() => { setExpanded(!expanded); onToggle?.(!expanded); }}><Icon aria-hidden="true" />{title}</Button>
+    {actions}
     <div id={id} className="disclosure-body" hidden={!expanded}>{(expanded || keepMounted) && children}</div>
   </div>;
 }

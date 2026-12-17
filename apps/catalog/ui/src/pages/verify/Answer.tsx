@@ -83,6 +83,8 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
   const { model, user, failing, setSelection, setRightTab } = useApp();
   // A conversation holds several answers: from the second on, each names its regions so they stay distinguishable.
   const which = n > 1 ? `, answer ${n}` : "";
+  const inspect = <InspectRun runId={res.run_id} />;
+  const trace = res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} inspect={inspect} />;
   const { overrides } = request;
 
   // Design 2.2: answers built on uncertified, stale or failing definitions say so — per field and relationship used.
@@ -151,8 +153,8 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
     {!!res.inputs?.length && <Inputs inputs={res.inputs} request={request} busy={busy} onRun={parameters => onRefine({ parameters })} />}
     {continued && <p className="muted small">{continued}</p>}
     {earlier && !earlier.stored && <p className="muted small">This turn could not be saved, so a follow-up will not be read with it.</p>}
-    {res.error && res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} />}
-    {res.error && canObserve(user) && res.run_id && <div className="chat-actions pinned"><InspectRun runId={res.run_id} /></div>}
+    {res.error && trace}
+    {res.error && !trace && canObserve(user) && res.run_id && <div className="chat-actions pinned">{inspect}</div>}
     {!res.error && <>
       {res.approved === false && <Alert tone="warning" role="status"><b>Unapproved draft.</b> This verified query has no release approval
         for its current definition. Use the answer to test the draft only.</Alert>}
@@ -225,13 +227,13 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
           <CopyButton text={res.sql} label="Copy SQL" />
         </div>
       </Disclosure>
-      {res.trace && <TracePanel trace={res.trace} label={"Developer trace" + which} />}
+      {trace}
       <div className="chat-actions pinned">
         {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button size="small" onClick={onSave} disabled={!!earlier?.used}
           title={earlier?.used ? "This answer depends on earlier turns. A test is one question that stands on its own: ask it in full to save it."
             : "Proposed in the change set; a business owner confirms the expected answer"}>Looks right — save as a test</Button>}
         <Button size="small" onClick={() => onReport(null)}>Something is wrong — report</Button>
-        <InspectRun runId={res.run_id} />
+        {!trace && inspect}
         <CopyButton label="Copy result" text={[res.columns.map((c: any) => cell(c.label ?? c)), ...res.rows.map((r: any[]) => r.map(cell))].map(r => r.join("\t")).join("\n")} />
       </div>
     </>}
