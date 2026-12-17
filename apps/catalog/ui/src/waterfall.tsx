@@ -19,21 +19,21 @@ export function branches<T extends { depth: number }>(items: T[]): Branch<T>[] {
 }
 
 /** Indent the label alone. Guides stretch from row to row, including across wrapped labels. */
-export function StepLabel<T>({ branch, icon, children, parentName }: {
-  branch: Branch<T>; icon?: ReactNode; children: ReactNode; parentName?: string;
+export function StepLabel<T>({ branch, icon, children, parentName, as: Tag = "span" }: {
+  branch: Branch<T>; icon?: ReactNode; children: ReactNode; parentName?: string; as?: "div" | "span";
 }) {
   const guides: ReactNode[] = [];
   for (let node = branch; node.parent; node = node.parent) {
     guides.push(<span key={guides.length} className={`step-line${node === branch ? " elbow" : ""}${node.hasSibling ? " continued" : ""}`} />);
   }
-  return <span className={`step-label${branch.hasChildren ? " group" : ""}`} style={{ "--level": guides.length } as CSSProperties}>
+  return <Tag className={`step-label${branch.hasChildren ? " group" : ""}`} style={{ "--level": guides.length } as CSSProperties}>
     <span className="step-guides" aria-hidden="true">
       {guides.reverse()}
       <span className="step-node">{icon || <span className="step-dot" />}</span>
     </span>
     {children}
     {parentName && <span className="sr-only"> Nested under {parentName}</span>}
-  </span>;
+  </Tag>;
 }
 
 const ENDED: Record<string, [string, Tone]> = {

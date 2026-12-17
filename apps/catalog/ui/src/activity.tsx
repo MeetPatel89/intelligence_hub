@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ProgressEvent } from "./api";
 import { RichText } from "./components";
 import { Check, ChevronDown, ChevronRight, CircleAlert, Square } from "./ui/icons";
+import { branches, StepLabel } from "./waterfall";
 
 /** What an agent did while a person waited: its steps and the notes the model wrote, in order. */
 export type ActivityStep = {
@@ -71,23 +72,28 @@ function useElapsed(since: number, running: boolean) {
 
 function Timeline({ id, items, hidden }: { id: string; items: ActivityRun["items"]; hidden: boolean }) {
   return <ol id={id} className="activity-timeline" hidden={hidden}>
-    {items.map((item, i) => item.kind === "thought"
-      ? <li key={i} className={`activity-thought ${item.source}`} style={{ "--depth": item.depth } as any}>
+    {branches(items).map((branch, i) => {
+      const { item, parent } = branch;
+      const parentName = parent?.item.kind === "step" ? parent.item.label : undefined;
+      if (item.kind === "thought") return <li key={i} className={`activity-thought ${item.source}`}>
+        <StepLabel as="div" branch={branch} parentName={parentName}>
           {item.source === "reasoning" && <span className="sr-only">Reasoning: </span>}<RichText text={item.text.replace(/\n{2,}/g, "\n")} />
-        </li>
-      : <li key={i} className={`activity-step ${item.state}`} style={{ "--depth": item.depth } as any}>
-          <span className="activity-icon" aria-hidden="true">
-            {item.state === "running" ? <span className="activity-pulse" />
-              : item.state === "done" ? <Check /> : item.state === "error" ? <CircleAlert /> : <Square />}
-          </span>
+        </StepLabel>
+      </li>;
+      const icon = item.state === "running" ? <span className="activity-pulse" />
+        : item.state === "done" ? <Check /> : item.state === "error" ? <CircleAlert /> : <Square />;
+      return <li key={i} className={`activity-step ${item.state}`}>
+        <StepLabel branch={branch} icon={icon} parentName={parentName}>
           <span className="activity-step-text">
-            <span className="activity-step-label">{item.label}</span>
+            <span className="step-title">{item.label}</span>
             {item.detail && <span className="activity-detail">{item.detail}</span>}
             {item.error && <span className="activity-error">{item.error}</span>}
           </span>
-          {item.duration_ms !== undefined && <span className="activity-time">{seconds(item.duration_ms)}</span>}
           <span className="sr-only">{item.state === "running" ? "in progress" : item.state === "done" ? "" : item.state}</span>
-        </li>)}
+        </StepLabel>
+        {item.duration_ms !== undefined && <span className="activity-time">{seconds(item.duration_ms)}</span>}
+      </li>;
+    })}
   </ol>;
 }
 
@@ -123,7 +129,7 @@ export function Activity({ run, live = false }: { run: ActivityRun | null | unde
   const summary = run.stopped ? `Stopped after ${took}` : `Thought for ${took}`;
   return <div className="activity">
     <button type="button" className="activity-toggle" aria-expanded={open} aria-controls={id} onClick={toggle}>
-      <span className="activity-label">{summary}{counted > 0 && <span className="activity-detail">· {counted} {counted === 1 ? "step" : "steps"}</span>}</span>
+      <span className="activity-label">{summary}{counted > 0 && <span className="activity-detail">· {counted} main {counted === 1 ? "step" : "steps"}</span>}</span>
       <Chevron className="activity-chevron" aria-hidden="true" />
     </button>
     <Timeline id={id} items={run.items} hidden={!open} />
