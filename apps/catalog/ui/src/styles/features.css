@@ -546,16 +546,18 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .activity-chevron { width: var(--icon); height: var(--icon); flex-shrink: 0; }
 .activity-pulse { display: inline-block; width: var(--space-2); height: var(--space-2); flex-shrink: 0; border-radius: var(--radius-pill); background: var(--accent); animation: activity-pulse var(--motion-pulse) var(--ease-standard) infinite; }
 .activity-shimmer { background: linear-gradient(90deg, var(--text) 0%, var(--text) 35%, var(--text-muted) 50%, var(--text) 65%, var(--text) 100%); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: activity-shimmer var(--motion-shimmer) linear infinite; }
-.activity-timeline { list-style: none; margin: var(--space-1) 0 0; padding: var(--space-1) 0; border: var(--line) solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.activity-timeline > li { position: relative; padding: var(--space-1) var(--space-3); }
-.activity-timeline .step-label { --node-center: calc(var(--space-1) + .75em); --indent: var(--space-5); }
+.activity-timeline { list-style: none; margin: var(--space-1) 0 0; padding: var(--space-1) 0; border: var(--line) solid var(--trace-border); border-radius: var(--radius-lg); background: var(--surface); }
+.activity-timeline > li { position: relative; padding: var(--space-2) var(--space-3); }
+.activity-timeline .step-label { --icon: var(--space-5); --indent: calc(var(--space-5) + var(--space-2)); }
+.activity-timeline .step-dot { margin: calc((var(--icon) - var(--space-2)) / 2); }
 .activity-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
-.activity-step.done .step-node { color: var(--success-fg); }
-.activity-step.error .step-node, .activity-error { color: var(--danger-fg); }
-.activity-step.stopped .step-node { color: var(--text-muted); }
+.activity-step .activity-time { display: flex; gap: var(--space-1); align-items: center; align-self: start; color: var(--trace-muted); }
+.activity-time svg { color: var(--success-fg); height: var(--text-sm); width: var(--text-sm); }
+.activity-step.error .activity-time, .activity-error { color: var(--danger-fg); }
+.activity-step.stopped .step-icon { color: var(--text-muted); }
+.activity-step.running .step-icon { background: var(--trace-search-soft); }
 .activity-step-text { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); }
 .activity-step.running .step-title { font-weight: var(--weight-semibold); }
-.activity-step.running .activity-pulse { margin: var(--space-1); }
 .activity-error { flex-basis: 100%; }
 .activity-thought { color: var(--text-muted); overflow-wrap: anywhere; }
 .activity-thought b { color: var(--text); font-weight: var(--weight-semibold); }

@@ -43,6 +43,9 @@ test("shows what the assistant did while it thought, then keeps it collapsed abo
   await summary.click();
   await expect(log.getByText("I will read the dataset first.")).toBeVisible();
   await expect(log.getByText("Searching the catalog", { exact: true })).toHaveCount(2);
+  await expect(log.locator(".activity-step .step-icon.retrieval")).toHaveCount(2);
+  await expect(log.locator(".activity-step .step-icon.model")).toHaveCount(1);
+  await expect(log.locator(".activity-step.error .step-icon")).toBeVisible();
   const nested = log.locator(".activity-step").filter({ hasText: "Read metadata" });
   await expect(nested).toContainText("Nested under Searching the catalog");
   await expect(nested.locator(".step-line")).toHaveCount(2);

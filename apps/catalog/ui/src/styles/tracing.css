@@ -50,7 +50,9 @@
   --indent: var(--row-indent);
   --node-center: calc(var(--space-2) + .75rem);
 }
-.trace-line .step-line::before, .trace-line .step-line::after, .trace-line .step-label.group .step-node::after { border-color: var(--trace-guide); }
+:is(.trace-line, .activity-timeline) .step-line::before,
+:is(.trace-line, .activity-timeline) .step-line::after,
+:is(.trace-line, .activity-timeline) .step-label.group .step-node::after { border-color: var(--trace-guide); }
 .trace-entry.folded .step-node::after { display: none; }
 .trace-line .step-title { font-weight: var(--weight-medium); }
 .trace-line[aria-current] .step-title { font-weight: var(--weight-semibold); }
@@ -61,7 +63,7 @@
 }
 .trace-line[aria-current] .trace-numbers { color: var(--text); }
 .trace-numbers .tiny { color: var(--trace-muted); }
-.trace-entry.error .step-icon { color: var(--danger-fg); background: var(--danger-soft); }
+:is(.trace-entry, .activity-step).error .step-icon { color: var(--danger-fg); background: var(--danger-soft); }
 .trace-entry.error .trace-numbers { color: var(--danger-fg); }
 .trace-fold.button {
   position: absolute; right: 0; top: calc(var(--space-2) + .75rem - var(--control-h-sm) / 2); color: var(--trace-muted);

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ProgressEvent } from "./api";
 import { RichText } from "./components";
+import { StepIcon } from "./TraceTree";
 import { Check, ChevronDown, ChevronRight, CircleAlert, Square } from "./ui/icons";
 import { branches, StepLabel } from "./waterfall";
 
@@ -22,6 +23,7 @@ const LABELS: Record<string, string> = {
   "Compile": "Writing the SQL",
   "Run SQL": "Running the query",
 };
+const stageNames = new Map(Object.entries(LABELS).map(([name, label]) => [label, name]));
 
 const OPEN_KEY = "activity.open";
 const readOpen = () => { try { return localStorage.getItem(OPEN_KEY) !== "0"; } catch { return true; } };
@@ -80,8 +82,9 @@ function Timeline({ id, items, hidden }: { id: string; items: ActivityRun["items
           {item.source === "reasoning" && <span className="sr-only">Reasoning: </span>}<RichText text={item.text.replace(/\n{2,}/g, "\n")} />
         </StepLabel>
       </li>;
-      const icon = item.state === "running" ? <span className="activity-pulse" />
-        : item.state === "done" ? <Check /> : item.state === "error" ? <CircleAlert /> : <Square />;
+      const icon = item.state === "done" ? <StepIcon step={{ name: stageNames.get(item.label) ?? item.label }} />
+        : <span className="step-icon">{item.state === "running" ? <span className="activity-pulse" />
+          : item.state === "error" ? <CircleAlert /> : <Square />}</span>;
       return <li key={i} className={`activity-step ${item.state}`}>
         <StepLabel branch={branch} icon={icon} parentName={parentName}>
           <span className="activity-step-text">
@@ -89,9 +92,12 @@ function Timeline({ id, items, hidden }: { id: string; items: ActivityRun["items
             {item.detail && <span className="activity-detail">{item.detail}</span>}
             {item.error && <span className="activity-error">{item.error}</span>}
           </span>
-          <span className="sr-only">{item.state === "running" ? "in progress" : item.state === "done" ? "" : item.state}</span>
+          <span className="sr-only">{item.state === "running" ? "in progress" : item.state}</span>
         </StepLabel>
-        {item.duration_ms !== undefined && <span className="activity-time">{seconds(item.duration_ms)}</span>}
+        <span className="activity-time">
+          {item.state === "done" && <Check aria-hidden="true" />}
+          {item.duration_ms !== undefined && seconds(item.duration_ms)}
+        </span>
       </li>;
     })}
   </ol>;
