@@ -570,17 +570,48 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 
 
 /* ---- agent runs: the list of recorded runs ---- */
-.run-metrics { padding: var(--space-3) var(--space-4); border: var(--line) solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.runs-page, .run-detail { container: runs / inline-size; }
+.run-metrics {
+  gap: 0; padding-block: var(--space-3); border: var(--line) solid var(--border);
+  border-radius: var(--radius-lg); background: var(--surface);
+}
+.run-metrics .metric { flex: 1 1 0; padding: 0 var(--space-4); }
 .run-metrics .metric strong { font-size: var(--text-xl); }
-.run-search { flex: 1 1 var(--size-240); max-width: var(--size-360); }
-.run-session-filter { display: inline-flex; align-items: center; gap: var(--space-1); padding-inline-start: var(--space-2); border-radius: var(--radius-pill); background: var(--accent-soft); }
+.run-metrics .metric strong > span { color: inherit; font: inherit; }
+.run-metrics .metric strong > .err-text { color: var(--danger-fg); }
+.run-metrics .metric > span { font-size: var(--text-xs); margin-top: var(--line-strong); }
+.run-filters { display: grid; grid-template-columns: minmax(var(--size-240), 2fr) 1fr 1.25fr 1fr 1fr; }
+.run-filter-actions { grid-column: 1 / -1; }
+.run-session-filter { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-md); background: var(--accent-soft); }
 .runs-table :is(td, th).num { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.runs-table td { vertical-align: middle; }
-.runs-table td.run-input { width: 40%; max-width: 0; min-width: var(--size-220); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 43.75em) {
-  .run-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
-  .run-metrics .metric { border-left: 0; padding: 0; }
-  .runs-table td.run-input { max-width: var(--size-240); }
+.runs-table.dense :is(td, th) { vertical-align: middle; padding-block: var(--space-2); }
+.runs-table :is(td, th):first-child { position: sticky; left: 0; box-shadow: inset calc(-1 * var(--line)) 0 var(--border); }
+.runs-table th:first-child { z-index: 2; }
+.runs-table td.run-input { width: 32%; max-width: 0; min-width: min(44cqi, var(--size-220)); background: var(--surface); }
+.run-input a { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-weight: var(--weight-semibold); }
+.run-input a:focus-visible { -webkit-line-clamp: unset; }
+.runs-table time { font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.run-agent { white-space: nowrap; }
+@container runs (max-width: 62rem) {
+  .run-filters { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
+  .run-search { grid-column: 1 / -1; }
+  .run-metrics .metric { padding-inline: var(--space-2); }
+  .run-metrics .metric strong { font-size: var(--text-lg); }
+}
+@container runs (max-width: 52rem) {
+  .run-metrics { padding: var(--space-2) 0; row-gap: var(--space-2); }
+  .run-metrics .metric { flex: 1 0 33%; }
+  .run-metrics .metric:nth-child(4) { border-left: 0; }
+}
+@container runs (max-width: 40rem) {
+  .run-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .run-filters select { font-size: var(--text-sm); }
+  .run-agent { max-width: var(--size-110); white-space: normal; }
+}
+@container runs (max-width: 24rem) {
+  .run-metrics .metric { flex-basis: 50%; }
+  .run-metrics .metric:nth-child(odd) { border-left: 0; }
+  .run-metrics .metric:nth-child(4) { border-left: var(--line) solid var(--border); }
 }
 
 /* ---- agent runs: one run ---- */
@@ -608,7 +639,6 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .run-tool { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); text-align: start; font-weight: var(--weight-regular); }
 .run-call-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 
-.run-detail { container-type: inline-size; }
 .run-timeline { display: grid; grid-template-columns: minmax(var(--size-360), 9fr) minmax(0, 11fr); gap: var(--space-4); align-items: start; }
 .run-waterfall {
   container: lanes / inline-size;

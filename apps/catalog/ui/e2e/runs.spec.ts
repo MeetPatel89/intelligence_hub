@@ -112,7 +112,15 @@ test("developers open the run behind an answer and an assistant reply, and find 
   await expect(table.getByRole("link", { name: "explain", exact: true })).toBeVisible();
   await expect(main.locator(".run-metrics")).toContainText("Median time");
   await expect(main).toContainText("Prompts and results are kept with every run.");
+  if (shots) await page.screenshot({ path: `${shots}/runs-side-panel.png` });
+  await page.getByRole("button", { name: "Close side panel" }).click();
   await readable(page, "runs-list");
+  await page.setViewportSize({ width: 390, height: 900 });
+  const input = table.getByRole("link", { name: "producer licenses" });
+  const left = (await input.boundingBox())!.x;
+  await main.getByRole("region", { name: "Agent runs scroll area" }).evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  expect((await input.boundingBox())!.x).toBeCloseTo(left, 0);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await main.getByLabel("Agent", { exact: true }).selectOption("assistant");
   await expect(page).toHaveURL(/agent=assistant/);
   await expect(table.getByRole("link", { name: "producer licenses" })).toHaveCount(0);

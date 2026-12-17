@@ -68,7 +68,9 @@ function RunList() {
       actions={<Button onClick={reload} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>} />
     {stats && <div className="metrics run-metrics" aria-label="Totals for these runs">
       <Metric label="Runs">{number(stats.runs)}</Metric>
-      <Metric label={stats.runs > 0 ? `Failed · ${Math.round(stats.failed / stats.runs * 100)}%` : "Failed"}>{number(stats.failed)}</Metric>
+      <Metric label={stats.runs > 0 ? `Failed · ${Math.round(stats.failed / stats.runs * 100)}%` : "Failed"}>
+        <span className={stats.failed ? "err-text" : undefined}>{number(stats.failed)}</span>
+      </Metric>
       <Metric label="Median time">{duration(stats.median_ms)}</Metric>
       <Metric label="95th percentile">{duration(stats.p95_ms)}</Metric>
       <Metric label="Tokens">{number(stats.tokens)}</Metric>
@@ -97,24 +99,26 @@ function RunList() {
         <option value="">Any time</option>
         {Object.entries(PERIODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>
-      {filters.session && <span className="run-session-filter small">{filters.session.startsWith("S-") ? "One Knowledge Studio session" : "One conversation"}
-        <Button variant="text" size="small" onClick={() => set({ session: "" })}>Show all</Button></span>}
-      {filtered && <Button variant="text" size="small" onClick={clear}>Clear filters</Button>}
+      {filtered && <div className="cluster run-filter-actions">
+        {filters.session && <span className="run-session-filter small">{filters.session.startsWith("S-") ? "One Knowledge Studio session" : "One conversation"}
+          <Button variant="text" size="small" onClick={() => set({ session: "" })}>Show all</Button></span>}
+        <Button variant="text" size="small" onClick={clear}>Clear filters</Button>
+      </div>}
     </Toolbar>
     {error || !data ? <LoadState label="Loading runs…" error={error} retry={reload} />
       : data.runs.length === 0 ? <EmptyState>{filtered ? "No runs match these filters."
         : "No runs yet. Ask a question on Verify or send the assistant a message, and the run appears here."}</EmptyState>
       : <DataTable dense aria-label="Agent runs" className="runs-table" aria-busy={loading}>
-        <thead><tr><th scope="col">Started</th><th scope="col">Agent</th><th scope="col">Input</th><th scope="col">User</th>
-          <th scope="col">Status</th><th scope="col" className="num">Time</th><th scope="col" className="num">Model calls</th>
+        <thead><tr><th scope="col">Input</th><th scope="col">Status</th><th scope="col">Agent</th>
+          <th scope="col">Started</th><th scope="col">User</th><th scope="col" className="num">Time</th><th scope="col" className="num">Model calls</th>
           <th scope="col" className="num">Tools</th><th scope="col" className="num">Tokens</th><th scope="col" className="num">Cost</th></tr></thead>
         <tbody>{data.runs.map(run => <tr key={run.id}>
-          <td className="nowrap"><time dateTime={run.started_at}>{when(run.started_at)}</time></td>
-          <td className="nowrap">{AGENTS[run.agent] || run.agent}</td>
           <td className="run-input"><Link path={`runs/${run.id}`} className={run.title ? undefined : "muted"}
             title={run.title || undefined}>{runTitle(run)}</Link></td>
-          <td className="nowrap">{run.author || "—"}</td>
           <td><RunStatus status={run.status} /></td>
+          <td className="run-agent">{AGENTS[run.agent] || run.agent}</td>
+          <td className="nowrap"><time dateTime={run.started_at}>{when(run.started_at)}</time></td>
+          <td className="nowrap">{run.author || "—"}</td>
           <td className="num">{runTime(run)}</td>
           <td className="num">{number(run.model_calls)}</td>
           <td className="num">{number(run.tool_calls)}{run.tool_errors > 0 && <span className="err-text"> · {run.tool_errors} failed</span>}</td>
