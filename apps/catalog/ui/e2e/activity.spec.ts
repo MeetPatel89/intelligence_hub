@@ -49,6 +49,8 @@ test("shows what the assistant did while it thought, then keeps it collapsed abo
   await expect(nested.locator(".step-line.continued")).toBeVisible();
   await expect(log.getByText("license status")).toBeVisible();
   await expect(log.getByText("Unknown source table.")).toBeVisible();
+  await expect(log.getByRole("button", { name: /What I looked at/ })).toContainText("1 context section · 0 tool calls");
+  if (process.env.SHOTS) await log.screenshot({ path: `${process.env.SHOTS}/assistant-activity.png` });
   expect((await new AxeBuilder({ page }).include("#catalog-side-panel").analyze()).violations).toEqual([]);
   expect(errors).toEqual([]);
 });

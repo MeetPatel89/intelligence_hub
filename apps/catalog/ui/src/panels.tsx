@@ -195,7 +195,8 @@ function Assistant({ hidden }: { hidden: boolean }) {
             )}
             {m.result && (
               <Disclosure className="assistant-diagnostics" title={<span className="small">What I looked at
-                <span className="muted"> {m.result.context_sections.length} context sections · {m.result.tool_log.length} tool calls</span></span>}>
+                <span className="muted"> {m.result.context_sections.length} context {m.result.context_sections.length === 1 ? "section" : "sections"}
+                  {" · "}{m.result.tool_log.length} tool {m.result.tool_log.length === 1 ? "call" : "calls"}</span></span>}>
                 <div className="small">
                   <b>Context</b> {m.result.context_sections.join(" · ")}
                 </div>
