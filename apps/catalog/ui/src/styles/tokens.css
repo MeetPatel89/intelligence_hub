@@ -46,9 +46,23 @@
   --shadow: 0 4px 18px rgb(0 54 82 / 12%);
   --shadow-lg: 0 12px 40px rgb(0 54 82 / 20%);
 
+  /* Trace navigation and code surfaces. Icons and text also distinguish the operation. */
+  --trace-hover: #f5f8fb;
+  --trace-selected: #e6f2fc;
+  --trace-border: #dfe6ed;
+  --trace-guide: #bccbd8;
+  --trace-muted: #526679;
+  --trace-layer: #e8eef5;
+  --trace-sql: #006c64;
+  --trace-sql-soft: #def6ef;
+  --trace-model-soft: #f0eaff;
+  --trace-search-soft: #e4f2ff;
+  --trace-tool-soft: #fff1cf;
+
   --font-sans: "Inter Variable", Inter, Roboto, "Open Sans", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", Menlo, monospace;
   --weight-regular: 400;
+  --weight-medium: 500;
   --weight-semibold: 600;
   --tracking-caps: .1em;
   --text-xs: 12px;

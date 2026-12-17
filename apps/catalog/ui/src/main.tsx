@@ -20,3 +20,4 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </DialogProvider>
   </React.StrictMode>,
 );
+import "./styles/tracing.css";

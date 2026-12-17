@@ -2,20 +2,26 @@ import type { CSSProperties, ReactNode } from "react";
 import { Badge, type Tone } from "./ui";
 import { duration } from "./usage";
 
-type Branch<T> = { item: T; parent?: Branch<T>; hasChildren: boolean; hasSibling: boolean };
+export type Branch<T> = { index: number; item: T; parent?: Branch<T>; hasChildren: boolean; hasSibling: boolean };
 
 /** Keep recording order. A later sibling extends its parent's guide through the preceding subtree. */
 export function branches<T extends { depth: number }>(items: T[]): Branch<T>[] {
   const path: Branch<T>[] = [];
-  return items.map(item => {
+  return items.map((item, index) => {
     const parent = path[item.depth - 1];
     if (parent) parent.hasChildren = true;
     if (path[item.depth]) path[item.depth].hasSibling = true;
-    const branch = { item, parent, hasChildren: false, hasSibling: false };
+    const branch = { index, item, parent, hasChildren: false, hasSibling: false };
     path.length = item.depth;
     path.push(branch);
     return branch;
   });
+}
+
+export function ancestors<T>(branch: Branch<T> | undefined) {
+  const path: Branch<T>[] = [];
+  for (let node = branch?.parent; node; node = node.parent) path.push(node);
+  return path.reverse();
 }
 
 /** Indent the label alone. Guides stretch from row to row, including across wrapped labels. */
