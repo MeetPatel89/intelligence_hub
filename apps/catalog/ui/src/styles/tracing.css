@@ -1,3 +1,25 @@
+/* The controls sit outside the scroller. Switching views keeps the same tree mounted. */
+.trace-explorer { container: explorer / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.trace-toolbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: none;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); gap: var(--space-2);
+  border-bottom: var(--line) solid var(--trace-border);
+}
+.trace-switch {
+  display: inline-flex; gap: var(--line-strong); padding: var(--line-strong); background: var(--trace-hover);
+  border-radius: calc(var(--radius-md) + var(--line-strong)); border: var(--line) solid var(--trace-border);
+}
+.trace-switch button {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--space-6);
+  padding: var(--line-strong) var(--space-2); border: 0; border-radius: var(--radius-md);
+  font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--trace-muted); background: transparent; cursor: pointer;
+}
+.trace-switch button:hover { color: var(--brand); background: var(--trace-layer); }
+.trace-switch button[aria-pressed="true"] { color: var(--on-brand); background: var(--brand); }
+.trace-switch svg { height: var(--text-md); width: var(--text-md); }
+.trace-scroll { overflow: auto; min-height: 0; }
+.trace-scroll:focus-visible { outline-offset: calc(-1 * var(--line-marker)); }
+
 /* Shared by the run timeline, the inline answer trace and live activity. */
 .step-icon {
   display: inline-grid; place-items: center; flex: none; width: var(--space-5); height: var(--space-5);
@@ -28,7 +50,7 @@
   --indent: var(--row-indent);
   --node-center: calc(var(--space-2) + .75rem);
 }
-.trace-line .step-line::before, .trace-line .step-line::after, .trace-line .step-node::after { border-color: var(--trace-guide); }
+.trace-line .step-line::before, .trace-line .step-line::after, .trace-line .step-label.group .step-node::after { border-color: var(--trace-guide); }
 .trace-entry.folded .step-node::after { display: none; }
 .trace-line .step-title { font-weight: var(--weight-medium); }
 .trace-line[aria-current] .step-title { font-weight: var(--weight-semibold); }
@@ -46,3 +68,31 @@
 }
 .trace-fold.button:hover { background: var(--trace-layer); color: var(--text); }
 .contains-current .trace-fold { color: var(--accent); background: var(--trace-selected); }
+
+/* The time axis and all timing tracks use the same inset regardless of nesting. */
+.waterfall { --track: 36%; --end: var(--space-8); }
+.waterfall .trace-line { grid-template-columns: minmax(0, 1fr) auto var(--track); }
+.trace-axis {
+  display: grid; grid-template-columns: 1fr var(--track); align-items: center; z-index: 1; position: sticky; top: 0;
+  padding: var(--space-2) calc(var(--end) + var(--space-2)) var(--space-2) var(--space-5);
+  background: var(--trace-hover); color: var(--trace-muted); font-size: var(--text-xs);
+}
+.waterfall .trace-entry { scroll-margin-top: var(--space-10); }
+.waterfall .time-axis { color: inherit; }
+.waterfall .time-track {
+  margin-block: calc(-1 * var(--space-2)); --border: var(--trace-border);
+}
+.waterfall .time-track.group .time-bar { border-radius: var(--radius-sm); }
+.waterfall .time-note { border-color: var(--trace-border); padding-inline: var(--space-5); }
+@container explorer (max-width: 37rem) {
+  .waterfall .trace-line { grid-template-columns: minmax(0, 1fr) auto; padding-right: var(--space-3); }
+  .waterfall .trace-numbers { margin-right: calc(var(--end) - var(--space-3)); }
+  .waterfall .time-track { grid-column: 1 / -1; height: var(--space-3); margin: 0 0 0 var(--space-10); }
+  .trace-axis { grid-template-columns: minmax(0, 1fr); padding-inline: calc(var(--space-5) + var(--space-10)) var(--space-5); }
+  .trace-axis > span:first-child { display: none; }
+}
+@container explorer (max-width: 26rem) {
+  .trace-tree { --row-indent: var(--space-6); }
+  .trace-toolbar { padding-inline: var(--space-3); }
+  .trace-line { font-size: var(--text-sm); }
+}

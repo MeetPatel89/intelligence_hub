@@ -3,19 +3,19 @@ import { qs } from "../../api";
 import { useApp } from "../../state";
 import { SqlBlock } from "../../studio/shared";
 import { RetrievalTab } from "../../trace";
-import { Alert, Badge, DataTable, EmptyState, Link } from "../../ui";
-import { Activity, Clock, Cpu, Database, Layers, Search, Wrench } from "../../ui/icons";
+import { Alert, Badge, DataTable, EmptyState } from "../../ui";
+import { Clock } from "../../ui/icons";
+import { TraceTree } from "../../TraceTree";
 import { duration, money, number } from "../../usage";
-import { branches, StepLabel, StepStatus, TimeAxis, TimeBar } from "../../waterfall";
+import { branches, StepStatus } from "../../waterfall";
 import { Body, Facts, MessageBody, RunContent, Transcript } from "./parts";
 import { bodyText, isStub, missingNote, reveal, words, type Message, type RunCall, type RunMeta, type RunStep, type Stub } from "./shared";
 
-const ICONS: Record<string, typeof Cpu> = { model: Cpu, tool: Wrench, retrieval: Search, context: Layers, sql: Database };
 const KINDS: Record<string, string> = { model: "Model call", tool: "Tool", retrieval: "Search", context: "Context", sql: "SQL", step: "Step" };
 const score = (value: number) => value ? value.toFixed(3) : "—";
 const tokensOf = (calls: RunCall[]) => calls.reduce((sum, call) => sum + (call.usage.execution_tokens || 0), 0);
 
-/** Every step of a run in order, with a bar for when it ran, and the selected step in full beside it. */
+/** Switching the presentation leaves the step addressed by the run URL selected. */
 export function Timeline({ meta, total, runId }: { meta: RunMeta; total: number; runId: string }) {
   const { route, go } = useApp();
   const bySpan = new Map<number, RunCall[]>();
@@ -27,32 +27,13 @@ export function Timeline({ meta, total, runId }: { meta: RunMeta; total: number;
   const span = Math.max(total, ...meta.steps.map(step => step.start_ms + (step.duration_ms || 0)), 1);
   const path = (id: number) => `runs/${runId}${qs({ tab: "timeline", step: id })}`;
   return <div className="run-timeline">
-    <div className="run-waterfall">
-      <div className="run-step-columns"><span>Recorded steps</span><span>Duration</span><TimeAxis total={span} /></div>
-      <ol className="run-steps" aria-label="Steps">{steps.map(branch => {
-        const step = branch.item;
-        const Icon = ICONS[step.kind] || Activity;
-        const calls = bySpan.get(step.id) || [];
-        return <li key={step.id}>
-          <Link path={path(step.id)} className={`run-step ${step.status}`}
-            aria-current={step.id === selected.item.id ? "true" : undefined}
-            aria-description={branch.parent && `Nested under ${branch.parent.item.name}`}
-            onClick={event => { event.preventDefault(); go(path(step.id)); }}>
-            <StepLabel branch={branch} icon={<Icon />}>
-              <span className="step-title">{step.name}</span> <StepStatus status={step.status} />
-              <Shown stub={step.shown} />
-            </StepLabel>
-            <span className="run-step-figures">
-              <span className="sr-only">Started at {duration(step.start_ms)}, duration </span>
-              {duration(step.duration_ms)}
-              {calls.length > 0 && <span className="muted tiny">{number(tokensOf(calls))} tok</span>}
-            </span>
-            <TimeBar step={step} total={span} group={branch.hasChildren} />
-          </Link>
-        </li>;
-      })}</ol>
-      {steps.some(step => step.hasChildren) && <div className="time-note">Parent durations include nested steps.</div>}
-    </div>
+    <TraceTree steps={steps} total={span} label="Steps" selected={selected}
+      link={step => ({ path: path(step.id), onClick: event => { event.preventDefault(); go(path(step.id)); } })}
+      detail={step => <Shown stub={step.shown} />}
+      tokens={step => {
+        const calls = bySpan.get(step.id);
+        return calls && <span className="tiny">{number(tokensOf(calls))} tok</span>;
+      }} />
     <StepDetail key={selected.item.id} step={selected.item} parent={selected.parent?.item}
       calls={bySpan.get(selected.item.id) || []} meta={meta} />
   </div>;

@@ -17,13 +17,14 @@ async function json(response: APIResponse) {
 }
 
 async function readable(page: Page, name: string) {
-  const waterfall = page.locator(".run-waterfall");
-  const timeline = await waterfall.isVisible();
+  const explorer = page.locator(".run-timeline .trace-explorer");
+  const timeline = await explorer.isVisible();
   for (const width of timeline ? [1440, 1120, 390] : [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     if (timeline) {
-      await checkWaterfall(waterfall);
-      const steps = await waterfall.boundingBox();
+      await expect(explorer.getByRole("button", { name: "Tree", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(explorer.locator(".time-track")).toHaveCount(0);
+      const steps = await explorer.boundingBox();
       const detail = await page.getByRole("region", { name: "Selected step" }).boundingBox();
       if (width === 390) expect(detail!.y).toBeGreaterThanOrEqual(steps!.y + steps!.height);
       else expect(detail!.x).toBeGreaterThanOrEqual(steps!.x + steps!.width);
@@ -31,6 +32,14 @@ async function readable(page: Page, name: string) {
     if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png`, animations: "disabled" });
     expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
     expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+    if (timeline) {
+      const url = page.url();
+      await explorer.getByRole("button", { name: "Waterfall" }).click();
+      await checkWaterfall(explorer);
+      await expect(page).toHaveURL(url);
+      if (shots) await page.screenshot({ path: `${shots}/${name}-waterfall-${width}.png` });
+      await explorer.getByRole("button", { name: "Tree", exact: true }).click();
+    }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
@@ -170,6 +179,15 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await expect(search.locator(".step-line.elbow")).toBeVisible();
   await search.press("Enter");
   await expect(search).toHaveAttribute("aria-current", "true");
+  const selectedURL = page.url();
+  await steps.getByRole("button", { name: "Collapse Gathering context" }).click();
+  await expect(search).toHaveCount(0);
+  await main.getByRole("button", { name: "Waterfall" }).click();
+  await expect(search).toHaveCount(0);
+  await steps.getByRole("button", { name: /Expand Gathering context/ }).press("Enter");
+  await expect(search).toHaveAttribute("aria-current", "true");
+  await main.getByRole("button", { name: "Tree", exact: true }).click();
+  await expect(page).toHaveURL(selectedURL);
   await expect(main.locator(".run-step-head").getByText("Search", { exact: true })).toHaveCount(1);
   await expect(main.getByRole("region", { name: "Selected step" })).toContainText("Nested under Gathering context");
   await steps.getByRole("link", { name: /Thinking/ }).nth(1).click();

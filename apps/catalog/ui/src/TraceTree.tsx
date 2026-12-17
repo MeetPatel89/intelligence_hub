@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode } from "react";
 import { IconButton, Link } from "./ui";
-import { ChevronDown, ChevronRight, Cpu, Database, FileCode, GitBranch, Layers, ListChecks, ScrollText, Search, Wrench } from "./ui/icons";
+import { ChartNoAxesGantt, ChevronDown, ChevronRight, Cpu, Database, FileCode, GitBranch, Layers, ListChecks, ListTree, ScrollText, Search, Wrench } from "./ui/icons";
 import { duration } from "./usage";
-import { ancestors, StepLabel, StepStatus, type Branch } from "./waterfall";
+import { ancestors, StepLabel, StepStatus, TimeAxis, TimeBar, type Branch } from "./waterfall";
 
 type Step = {
   name: string; kind?: string; status: string; start_ms: number; duration_ms: number | null;
@@ -29,6 +29,7 @@ export function StepIcon({ step }: { step: { name: string; kind?: string } }) {
 type TreeProps<T extends Step> = {
   steps: Branch<T>[];
   label: string;
+  total: number;
   selected?: Branch<T>;
   link?: (step: T) => { path: string; onClick: MouseEventHandler<HTMLAnchorElement> };
   detail: (step: T) => ReactNode;
@@ -36,7 +37,8 @@ type TreeProps<T extends Step> = {
 };
 
 /** The order and depth come from the recording. Only visibility is local to this view. */
-export function TraceTree<T extends Step>({ steps, label, selected, link, detail, tokens }: TreeProps<T>) {
+export function TraceTree<T extends Step>({ steps, label, total, selected, link, detail, tokens }: TreeProps<T>) {
+  const [waterfall, setWaterfall] = useState(false);
   const [folded, setFolded] = useState<Set<number>>(new Set());
   const current = useRef<HTMLLIElement>(null);
   const path = ancestors(selected);
@@ -57,7 +59,7 @@ export function TraceTree<T extends Step>({ steps, label, selected, link, detail
     setFolded(next);
   };
   const hidden = new Set<Branch<T>>();
-  return <ol className="trace-tree" aria-label={label}>{steps.map(branch => {
+  const rows = steps.map(branch => {
     const { item: step, index, parent, hasChildren } = branch;
     if (parent && (folded.has(parent.index) || hidden.has(parent))) {
       hidden.add(branch);
@@ -71,10 +73,11 @@ export function TraceTree<T extends Step>({ steps, label, selected, link, detail
         {detail(step)}
       </StepLabel>
       <span className="trace-numbers">
-        <span className="sr-only">Started at {duration(step.start_ms)}, duration </span>
-        <span>{duration(step.duration_ms)}</span>
+        <span><span className="sr-only">Duration </span>{duration(step.duration_ms)}</span>
+        <span className={link ? "sr-only" : "tiny"}>Start {duration(step.start_ms)}</span>
         {tokens?.(step)}
       </span>
+      {waterfall && <TimeBar step={step} total={total} group={hasChildren} />}
     </>;
     const Chevron = closed ? ChevronRight : ChevronDown;
     return <li key={index} ref={branch === selected ? current : undefined}
@@ -86,5 +89,20 @@ export function TraceTree<T extends Step>({ steps, label, selected, link, detail
         label={`${closed ? "Expand" : "Collapse"} ${step.name}${hiddenBy === branch ? ", contains selected step" : ""}`}
         aria-expanded={!closed} onClick={() => toggle(index)}><Chevron aria-hidden="true" /></IconButton>}
     </li>;
-  })}</ol>;
+  });
+
+  return <div className={`trace-explorer${waterfall ? " waterfall" : ""}`}>
+    <div className="trace-toolbar">
+      <b>{link ? "Trace" : "Steps"}</b>
+      <div role="group" aria-label="Trace view" className="trace-switch">
+        <button type="button" aria-pressed={!waterfall} onClick={() => setWaterfall(false)}><ListTree aria-hidden="true" />Tree</button>
+        <button type="button" aria-pressed={waterfall} onClick={() => setWaterfall(true)}><ChartNoAxesGantt aria-hidden="true" />Waterfall</button>
+      </div>
+    </div>
+    <div className="trace-scroll" tabIndex={0} role="region" aria-label={`${label} scroll area`}>
+      {waterfall && <div className="trace-axis"><span>Elapsed time</span><TimeAxis total={total} /></div>}
+      <ol className="trace-tree" aria-label={label}>{rows}</ol>
+      {waterfall && steps.some(step => step.hasChildren) && <div className="time-note">Parent durations include nested steps.</div>}
+    </div>
+  </div>;
 }
