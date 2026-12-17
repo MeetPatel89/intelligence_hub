@@ -3,8 +3,8 @@ import { ApiError, api, download, qs } from "../../api";
 import { ResultTable, RichText } from "../../components";
 import { useApp } from "../../state";
 import { SqlBlock } from "../../studio/shared";
-import { Alert, Badge, Button, Card, CopyButton, DataTable, Disclosure, EmptyState, Link, LoadState, Metric, Page, PageHeader, Pager, TabNav } from "../../ui";
-import { Download, RefreshCw } from "../../ui/icons";
+import { Alert, Badge, Button, Card, CopyButton, DataTable, Disclosure, EmptyState, Link, LoadState, Page, PageHeader, Pager, TabNav } from "../../ui";
+import { ArrowLeft, ChevronRight, Clock, Coins, Cpu, Download, Layers, RefreshCw, Wrench } from "../../ui/icons";
 import { duration, money, number, signed } from "../../usage";
 import { Body, Facts, RunContent, Transcript } from "./parts";
 import { AGENTS, RunStatus, bodyText, isStub, missingNote, reveal, runCost, runTime, runTitle, when, words,
@@ -41,23 +41,43 @@ export function RunDetail({ id }: { id: string }) {
   const studio = run.agent === "studio";
   return <RunContent.Provider value={{ content: run.content, state: run.content_state }}>
     <Page width="wide" className="run-detail">
-      <PageHeader back={back} title={<span className={run.title ? undefined : "muted"}>{runTitle(run)}</span>}
-        meta={<span className="cluster run-meta">
-          <RunStatus status={run.status} />
-          <span>{AGENTS[run.agent] || run.agent}</span>
-          <time dateTime={run.started_at}>{when(run.started_at)}</time>
-          {run.author && <span>{run.author}{run.role && ` (${words(run.role)})`}</span>}
-          {run.domain && <span>{run.domain}</span>}
-          {run.change_set_id && <Link path={`changesets/${run.change_set_id}`}>{run.change_set_id}</Link>}
-          {run.model && <span className="mono run-model">{run.model}</span>}
-        </span>}
-        actions={<>
-          <span className="run-id"><span className="mono small">{run.id}</span><CopyButton text={run.id} label="Copy run ID" /></span>
-          <span className="cluster run-controls">
-            <Button size="small" onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
+      <header className="run-heading">
+        <div className="run-heading-actions">
+          <div className="page-back"><ArrowLeft aria-hidden="true" />{back}<ChevronRight aria-hidden="true" />
+            <span className="mono run-id">{run.id}</span><CopyButton text={run.id} label="Copy run ID" />
+          </div>
+          <div className="cluster run-controls">
+            <Button size="small" variant="text" onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
             <Button size="small" onClick={() => download(`/api/runs/${encodeURIComponent(run.id)}`, `${run.id}.json`)}><Download aria-hidden="true" />Download JSON</Button>
-          </span>
-        </>} />
+          </div>
+        </div>
+        <div className="run-meta">
+          <div className="cluster">
+            <h1 className={run.title ? undefined : "muted"}>{runTitle(run)}</h1>
+            <RunStatus status={run.status} />
+          </div>
+          <div className="cluster run-byline">
+            <span>{AGENTS[run.agent] || run.agent}</span>
+            <time dateTime={run.started_at}>{when(run.started_at)}</time>
+            {run.author && <span>{run.author}{run.role && ` (${words(run.role)})`}</span>}
+            {run.domain && <span>{run.domain}</span>}
+            {run.change_set_id && <Link path={`changesets/${run.change_set_id}`}>{run.change_set_id}</Link>}
+            {run.model && <span className="mono">{run.model}</span>}
+          </div>
+        </div>
+        <div className="run-totals" role="group" aria-label="Run totals">
+          <span><Clock aria-hidden="true" /><span className="sr-only">Time </span><b>{runTime(run)}</b></span>
+          <span><Cpu aria-hidden="true" /><b>{number(run.model_calls)}</b> {run.model_calls === 1 ? "model call" : "model calls"}</span>
+          <span><Wrench aria-hidden="true" /><b>{number(run.tool_calls)}</b> {run.tool_calls === 1 ? "tool call" : "tool calls"}
+            {run.tool_errors > 0 && <b className="err-text"> · {run.tool_errors} failed</b>}</span>
+          <span><Layers aria-hidden="true" /><b>{number(run.execution_tokens)}</b> tokens
+            {run.input_tokens != null && <span className="tiny">({number(run.input_tokens)} in, {number(run.output_tokens)} out)</span>}</span>
+          <span><Coins aria-hidden="true" /><span className="sr-only">Cost </span><b>{runCost(run)}</b></span>
+          {window?.peak != null && window.limit > 0 && <span>
+            <b>{Math.round(window.peak / window.limit * 100)}%</b> context peak <span className="tiny">({number(window.peak)} of {number(window.limit)})</span>
+          </span>}
+        </div>
+      </header>
       {studio && run.session_id && turn >= 0 && <nav className="cluster small run-turns" aria-label="Knowledge Studio session">
         <span>Run {turn + 1} of {run.session.length} in this Knowledge Studio session</span>
         {turn > 0 && <Link path={`runs/${run.session[turn - 1].id}`}>Previous run</Link>}
@@ -74,15 +94,6 @@ export function RunDetail({ id }: { id: string }) {
       {run.content_state !== "captured" && <Alert className="run-retention" tone="neutral">{run.content_state === "off"
         ? "Content capture was off for this run. Its steps, timings, tokens and tool names are kept, without prompts or results."
         : "The prompts and results of this run were removed after the retention period. Its steps, timings and tokens are kept."}</Alert>}
-      <div className="metrics run-metrics" role="group" aria-label="Run totals">
-        <Metric label="Time">{runTime(run)}</Metric>
-        <Metric label="Model calls">{number(run.model_calls)}</Metric>
-        <Metric label={<>Tool calls{run.tool_errors > 0 && <b className="err-text"> · {run.tool_errors} failed</b>}</>}>{number(run.tool_calls)}</Metric>
-        <Metric label={run.input_tokens != null ? `Tokens · ${number(run.input_tokens)} in, ${number(run.output_tokens)} out` : "Tokens"}>{number(run.execution_tokens)}</Metric>
-        <Metric label="Cost">{runCost(run)}</Metric>
-        {window?.peak != null && window.limit > 0 && <Metric label={`Context peak · ${number(window.peak)} of ${number(window.limit)}`}>
-          {Math.round(window.peak / window.limit * 100)}%</Metric>}
-      </div>
       {!meta ? <Alert>{run.status === "running" ? "This run is still going. Its steps appear when it ends."
         : "The server stopped while this run was going, so its steps were not recorded."}</Alert> : <>
         <TabNav aria-label="Run sections">{TABS.map(name => <Link key={name} className="tab" path={`runs/${run.id}${qs({ tab: name })}`}

@@ -72,7 +72,7 @@ function StepDetail({ step, parent, calls, meta }: { step: RunStep; parent?: Run
   const facts: [string, ReactNode][] = Object.entries(step.detail).map(([key, value]) =>
     [words(key).replace(/^./, c => c.toUpperCase()), isStub(value) ? bodyText(content, value) ?? missingNote(value, state) : String(value)]);
   const rest = Object.entries(data).filter(([key]) => !HANDLED.has(key));
-  return <section className="run-step-detail" aria-label="Selected step">
+  return <section className="run-step-detail" tabIndex={0} aria-label="Selected step">
     <header className="run-step-head">
       <div className="cluster tiny muted">
         {kind !== step.name && <span>{kind}</span>}

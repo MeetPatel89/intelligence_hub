@@ -152,8 +152,9 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   const main = page.getByRole("main");
   await page.goto(`/#/runs/${recorded.id}`);
   await expect(main.getByRole("heading", { level: 1, name: "Draft a row meaning for the licenses dataset." })).toBeVisible();
-  await expect(main.locator(".run-metrics")).toContainText("Tool calls · 1 failed");
-  await expect(main.locator(".run-metrics")).toContainText("19,814");
+  const totals = main.getByRole("group", { name: "Run totals" });
+  await expect(totals).toContainText("tool calls · 1 failed");
+  await expect(totals).toContainText("19,814");
   await expect(main.getByRole("navigation", { name: "Conversation" })).toContainText("Turn 1 of 2");
   await expect(main.getByRole("heading", { name: "What came of it" })).toBeVisible();
   await expect(main).toContainText("P-ee373141");
