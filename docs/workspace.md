@@ -176,9 +176,13 @@ Follow a query from SQL evidence to two reviewable proposals in
    assistant turn and every query Knowledge Studio interprets or validates as
    a run, which developers and reviewers read under **Agent runs**. Verify / ask
    streams progress by name while the answer runs, for every role.
-   The [shared UI components](../apps/catalog/ui/src/waterfall.tsx) draw
-   branches from step order and depth in live activity, the answer trace and
-   the run timeline. Each chart aligns all steps to the same time axis.
+   Live activity, the answer trace and the run timeline share
+   [branch guides](../apps/catalog/ui/src/waterfall.tsx) drawn from step
+   order and depth. The answer trace and run timeline use the same
+   [tree and waterfall views](../apps/catalog/ui/src/TraceTree.tsx).
+   View choice and folded branches are local to the component. The
+   [run inspector](../apps/catalog/ui/src/pages/runs/Timeline.tsx) uses
+   the step in the URL and displays the recorded bodies available to it.
    The page keeps each question and
    answer on screen as a conversation and sends each question alone with the
    conversation's `session` and its own `turn`. `conversation.open` stores the

@@ -874,11 +874,19 @@ assistant reply or an answer in **Verify / ask**. When an answer has a
 
 The activity above a reply counts main steps, excluding nested work,
 **Thinking** and **Gathering context**. The **Timeline** tab counts every
-recorded step. In both **Trace** and **Timeline**, branches connect a parent
-to its children and all rows share the same time scale. A bracket spans a
-parent's duration, which already includes its children. For example, the
-model call under **Plan** is part of planning time. Select a step in
-**Timeline** to see its details beside the chart or below it on narrow screens.
+recorded step. **Trace** and **Timeline** open in **Tree** view. Follow the
+connecting lines to see which calls belong to a step. Use the chevron on a
+parent to collapse or expand its branch. Switch to **Waterfall** to compare
+steps against the same time axis. A bracket spans a parent's duration, which
+already includes its children. For example, the model call under **Plan**
+is part of planning time.
+
+Select a step in **Timeline** to inspect it beside the tree or below it on
+narrow screens. The address links to that step. Switching views keeps the
+selection and the branches you folded. Captured inputs and outputs start
+open and can be folded separately. Open **Metadata** for additional details
+such as response IDs, retries and token counts. Copying a highlighted JSON
+body preserves its original text.
 
 **Overview** shows the input, environment, output and any retained result
 rows. **Prompt** shows the system prompt, context, conversation and tools for
