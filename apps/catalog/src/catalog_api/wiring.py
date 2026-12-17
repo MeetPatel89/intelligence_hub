@@ -42,7 +42,8 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
                                 run_result_rows=settings.run_result_rows,
                                 assistant_history=settings.assistant_history,
                                 answering_history=settings.answering_history,
-                                conversation_retention_days=settings.conversation_retention_days)) as services:
+                                conversation_retention_days=settings.conversation_retention_days,
+                                answer_summary=settings.answer_summary)) as services:
             yield services
 
 

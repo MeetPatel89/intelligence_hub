@@ -5,6 +5,11 @@ A route opts in by passing its work to `respond`. A request that sends `Accept: 
 one `error` event with the status and detail the JSON route would have answered with. Any other request gets
 the plain JSON response, unchanged. Closing the stream asks the run to stop at its next checkpoint
 (`progress.check`); a model or tool call already in flight finishes first.
+
+Work that has something to show before it ends sends it with `partial`: a `partial` event with the body so
+far, which the `result` event then completes. The client keeps the partial and lays the result over it, so
+the route leaves out of the result what the partial already carried and nothing large is sent twice. A
+request that does not stream gets no partial and one whole body.
 """
 from __future__ import annotations
 
@@ -26,12 +31,24 @@ from ihub_semantic import progress
 KEEPALIVE_S = 10
 HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
 _DONE = object()
+# How the work running in this context sends a partial body: set while a stream waits on it.
+_partial = contextvars.ContextVar("stream_partial", default=None)
 
 logger = logging.getLogger(__name__)
 
 
 def wants_stream(request: Request) -> bool:
     return "text/event-stream" in request.headers.get("accept", "")
+
+
+def partial(body: dict) -> bool:
+    """Send `body` now, ahead of the result that will complete it. True when the client is following the
+    work as a stream and was sent it; False, with nothing sent, for a request that waits for one JSON body."""
+    send = _partial.get()
+    if send is None:
+        return False
+    send(body)
+    return True
 
 
 def respond(request: Request, work: Callable[[], dict]):
@@ -42,6 +59,8 @@ def respond(request: Request, work: Callable[[], dict]):
     cancelled = threading.Event()
 
     def run():
+        # Set in the run's own copy of the context, so only this work can send to this stream.
+        _partial.set(lambda body: events.put(("partial", jsonable_encoder(body))))
         try:
             with progress.listen(lambda event: events.put(("progress", event)), cancelled):
                 result = work()

@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field, PositiveInt, model_validator
 from sqlalchemy.exc import DBAPIError
 
 from ihub_semantic import (
-    accounting, ai, assistant, conversation, files, progress, refs, removal, rename, runlog, seed, store, technical,
-    tracing, usage_ledger,
+    accounting, ai, assistant, conversation, files, insight, progress, refs, removal, rename, runlog, seed, store,
+    technical, tracing, usage_ledger,
 )
 from ihub_semantic.budgets import BudgetStop
 from ihub_semantic import config, storage
@@ -1140,6 +1140,8 @@ class AskIn(BaseModel):
                                        description="A suggested verified query the person confirmed.")
     route: Literal["auto", "catalog"] = Field(default="auto", description="catalog answers from datasets only.")
     trace: bool = Field(default=False, description="Return a developer trace (developers and reviewers).")
+    summary: bool = Field(default=False, description="Have the chat model summarize the result, with what the "
+                                                     "catalog says about it and questions to ask next.")
     session: str | None = Field(default=None, max_length=64, pattern=SESSION,
                                 description="The conversation this question belongs to, for the run record.")
     turn: str | None = TURN
@@ -1161,7 +1163,14 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
     With `session` and `turn` the question is one turn of a conversation kept on the server
     (`ihub_semantic.conversation`): the planner is shown the earlier turns' questions, plans and outcomes within
     the ANSWERING_HISTORY_* limits, and the answer's `conversation` says how many it was shown, whether the plan
-    depended on them and whether this turn was stored. Without `turn` the question is answered on its own."""
+    depended on them and whether this turn was stored. Without `turn` the question is answered on its own.
+
+    With `summary` an answer that has rows also carries `summary` (`ihub_semantic.insight`): a few sentences
+    on what the rows say, highlights, what the catalog says that bears on them and questions to ask next, each
+    written by the chat model from figures of the result and never from the rows themselves. Its `status` is
+    ok, or says why nothing was written; the answer stands either way. A stream sends the answer first, as a
+    `partial` event whose summary is pending, and the `result` event that completes it leaves out the rows it
+    already sent. A deployment without a chat model, or with ANSWERING_SUMMARY off, writes none."""
     if body.cs_id and user["role"] == "viewer":
         raise store.PermissionDenied("Viewers can ask against the published catalog")
     model = store.get_model(body.cs_id)
@@ -1203,13 +1212,21 @@ def run_ask(body: AskIn, request: Request, user=Depends(current_user)):
                                     outcome=conversation.outcome_of(result), row_count=result.get("row_count"),
                                     continued=None if body.query is not None else bool(shown["used"]))
                 result["conversation"] = facts["conversation"] = shown | {"stored": thread.stored}
+            result["run_id"] = run.id
+            shown = False
+            if body.summary and not result.get("error") and isinstance(result.get("rows"), list) and insight.available():
+                # The turn is stored and the person has the table before the summary starts: neither waits on
+                # it, and stopping it loses neither.
+                shown = streaming.partial({**result, "summary": {"status": "pending"}})
+                result["summary"] = insight.summarize(body.question, result, model, domain)
+                facts["summary"] = {"status": result["summary"]["status"], "queries": result["summary"].get("queries", 0)}
             # An answer that is an error, a request for inputs or a list of suggestions answered nothing yet.
             run.finish("unanswered" if result.get("error") else "ok",
                        runlog.answer_summary(result, ai.current().run_result_rows), **facts)
-            result["run_id"] = run.id
             if body.trace and developer:
                 result["trace"] = tracing.export(run.trace, meter.summary())
-        return result
+        # The stream already carried the rows: the result that completes it does not send them again.
+        return {key: value for key, value in result.items() if key != "rows"} if shown else result
     return streaming.respond(request, answer)
 
 

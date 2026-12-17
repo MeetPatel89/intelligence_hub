@@ -55,6 +55,8 @@ class Settings:
     assistant_history: HistoryBudget = field(default_factory=lambda: HistoryBudget(*HistoryBudget.DEFAULTS["ASSISTANT"]))
     answering_history: HistoryBudget = field(default_factory=lambda: HistoryBudget(*HistoryBudget.DEFAULTS["ANSWERING"]))
     conversation_retention_days: int | None = 30
+    # Whether an answer may be summarized by the chat model, which is then shown figures of the result.
+    answer_summary: bool = True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
@@ -101,6 +103,9 @@ class Settings:
             conversation_days = int(kept_days)
         else:
             raise ValueError("IHUB_CONVERSATION_RETENTION_DAYS must be a positive whole number of days, or NEVER")
+        summary = env.get("ANSWERING_SUMMARY", "").strip().lower()
+        if summary not in ("", "true", "1", "yes", "false", "0", "no", "off"):
+            raise ValueError("ANSWERING_SUMMARY must be true or false")
         profiles = load_profiles(env.get("IHUB_MODEL_PROFILES_FILE"))
         budget = RunBudget.from_env(env)
         for name in (chat, embed):
@@ -113,4 +118,5 @@ class Settings:
                    run_result_rows=int(kept) if kept else None,
                    assistant_history=HistoryBudget.from_env("ASSISTANT", env),
                    answering_history=HistoryBudget.from_env("ANSWERING", env),
-                   conversation_retention_days=conversation_days)
+                   conversation_retention_days=conversation_days,
+                   answer_summary=summary not in ("false", "0", "no", "off"))
