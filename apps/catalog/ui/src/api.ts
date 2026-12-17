@@ -45,12 +45,17 @@ export type ProgressEvent =
   | { type: "thought"; source: "note" | "reasoning"; text: string };
 
 /** POST and follow the run's progress as Server-Sent Events, resolving with its result. A server or proxy
- * that answers with plain JSON gives the same result without progress. Aborting `signal` stops the run. */
-async function stream(path: string, body: any, { onEvent, signal }: { onEvent?: (e: ProgressEvent) => void; signal?: AbortSignal } = {}): Promise<any> {
+ * that answers with plain JSON gives the same result without progress. Aborting `signal` stops the run.
+ * A run with something to show before it ends sends it as a partial body: `onPartial` gets it then, and the
+ * result that completes it is laid over it, since the server does not send twice what the partial carried. */
+async function stream(path: string, body: any, { onEvent, onPartial, signal }: {
+  onEvent?: (e: ProgressEvent) => void; onPartial?: (body: any) => void; signal?: AbortSignal;
+} = {}): Promise<any> {
   const res = await fetch(path, { ...init("POST", body, { Accept: "text/event-stream" }), signal });
   if (!res.ok || !res.body || !(res.headers.get("content-type") || "").includes("text/event-stream")) return json(res);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
+  let partial: any = null;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -68,7 +73,8 @@ async function stream(path: string, body: any, { onEvent, signal }: { onEvent?: 
       if (!data.length) continue; // A keep-alive comment.
       const payload = JSON.parse(data.join("\n"));
       if (event === "progress") onEvent?.(payload);
-      else if (event === "result") return payload;
+      else if (event === "partial") { partial = payload; onPartial?.(payload); }
+      else if (event === "result") return partial ? { ...partial, ...payload } : payload;
       else if (event === "error") throw new ApiError(payload.status, payload);
     }
   }

@@ -37,6 +37,39 @@ function Inputs({ inputs, request, busy, onRun }: {
   </form>;
 }
 
+const count = (n: number) => n.toLocaleString("en-US");
+
+/** What the model wrote about the result: a few sentences, findings with their figures, what the catalog says that
+ * bears on them and questions to ask next. It arrives after the table, so it has a pending state, and it can fail
+ * or be stopped without the answer changing. The model wrote it from figures of the result, and the note says so. */
+function Summary({ summary, which, busy, onAsk }: { summary: any; which: string; busy: boolean; onAsk: (question: string) => void }) {
+  const basis = summary.basis;
+  const partly = basis && !basis.complete && (basis.total_rows != null
+    ? `It describes the first ${count(basis.rows)} of ${count(basis.total_rows)} rows.`
+    : `It describes the first ${count(basis.rows)} rows; the answer has more.`);
+  return <section className="answer-section answer-summary" aria-label={"Summary" + which}>
+    <h2 className="answer-label">Summary</h2>
+    {summary.status === "pending" && <p className="muted" role="status">Writing a summary of this result…</p>}
+    {summary.status !== "pending" && summary.status !== "ok" && <p className="muted small" role="status">
+      {summary.status === "stopped" ? "The summary was stopped before it was written." : `No summary was written. ${summary.reason || ""}`}</p>}
+    {summary.status === "ok" && <>
+      <p className="summary-text">{summary.text}</p>
+      {summary.highlights?.length > 0 && <ul className="summary-points">
+        {summary.highlights.map((point: string, i: number) => <li key={i}>{point}</li>)}</ul>}
+      {summary.context?.length > 0 && <>
+        <h3 className="answer-label">Good to know</h3>
+        <ul className="summary-points">{summary.context.map((note: string, i: number) => <li key={i}>{note}</li>)}</ul>
+      </>}
+      <p className="muted small">{partly} Written by the model from figures of this result. Check them against the table.</p>
+      {summary.follow_ups?.length > 0 && <>
+        <h3 className="answer-label">Ask next</h3>
+        <div className="chips">{summary.follow_ups.map((question: string) =>
+          <Button key={question} className="chip" disabled={busy} onClick={() => onAsk(question)}>{question}</Button>)}</div>
+      </>}
+    </>}
+  </section>;
+}
+
 /** One answer in the Verify conversation: the result first, then how the question was read and the SQL behind it.
  * Its controls ask again with the same question, so the answer changes in place. */
 export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onReport }: {
@@ -119,6 +152,7 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
     {!res.error && <>
       {res.approved === false && <Alert tone="warning" role="status"><b>Unapproved draft.</b> This verified query has no release approval
         for its current definition. Use the answer to test the draft only.</Alert>}
+      {res.summary && <Summary summary={res.summary} which={which} busy={busy} onAsk={onAsk} />}
       <section className="answer-section">
         <h2 className="answer-label">Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h2>
         <ResultTable columns={res.columns} rows={res.rows} label={"Result" + which} />

@@ -68,19 +68,30 @@ export function Verify() {
     patch(() => ({ failure: null }));
     setBusyId(id);
     activity.start();
+    // The answer arrives before its summary: the table is shown while the summary is still being written.
+    let answered = false;
     try {
       const res = await api.stream("/api/ask", {
         question: request.question, cs_id: request.target === "draft" ? request.csId : null, domain: domainId,
         ...(developer ? { planner, trace: tracing } : {}),
         parameters: request.parameters, dimension: request.dimension,
         overrides: Object.entries(request.overrides).map(([element, o]) => ({ element, ...o })), ...request.pick,
-        session: conversation.current, turn: String(id),
-      }, { onEvent: activity.onEvent, signal: stop.signal });
+        session: conversation.current, turn: String(id), summary: true,
+      }, { onEvent: activity.onEvent, signal: stop.signal, onPartial: shown => {
+        answered = true;
+        if (mounted.current) patch(() => ({ request, res: shown }));
+      } });
       if (!mounted.current) return;
       patch(() => ({ request, res, activity: activity.finish() }));
     } catch (e: any) {
       if (!mounted.current) return;
       const stopped = stop.signal.aborted;
+      if (answered) {
+        // The answer is on the page and stays: only its summary was stopped, or lost with the connection.
+        const summary = { status: stopped ? "stopped" : "failed", reason: stopped ? "Stopped." : e?.message || "The summary could not be written." };
+        patch(turn => ({ res: turn.res && { ...turn.res, summary }, activity: activity.finish(stopped) }));
+        return;
+      }
       activity.finish(stopped);
       // A stopped refinement leaves the answer it was refining; anything else is shown in the turn with Retry.
       patch(turn => ({ failure: stopped && turn.res ? null

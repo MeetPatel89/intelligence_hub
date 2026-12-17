@@ -112,6 +112,44 @@ test("Verify stops a question that is still running and can ask it again", async
   await expect(turns).toHaveCount(1);
 });
 
+test("Verify shows the answer before its summary, and asks a suggested question next", async ({ page }) => {
+  const asked: any[] = [];
+  const summary = {
+    status: "ok", text: "Seven licenses are on file, all of them active.", highlights: ["7 licenses in all"],
+    context: ["A license is one published license record."], follow_ups: ["How many licenses are there by state?"],
+    basis: { rows: 1, complete: false, total_rows: 1234 }, queries: 1,
+  };
+  await page.route("**/api/ask", async route => {
+    const body = route.request().postDataJSON();
+    asked.push(body);
+    // The answer goes first with its rows; the result that completes it carries the summary and not the rows again.
+    const { rows, ...rest } = { ...answer(body.question, [[7]]), run_id: `RUN-${asked.length}` };
+    // The second stream ends after the answer: the connection was lost while the summary was being written.
+    await route.fulfill({ headers: { "content-type": "text/event-stream" },
+      body: frame("partial", { ...rest, rows, summary: { status: "pending" } }) + (asked.length === 1 ? frame("result", { ...rest, summary }) : "") });
+  });
+  const { box, turns, results } = await openVerify(page);
+  await box.fill("How many licenses are there?");
+  await box.press("Enter");
+  const written = turns.nth(0).getByRole("region", { name: "Summary" });
+  await expect(written).toContainText("Seven licenses are on file, all of them active.");
+  await expect(written.getByRole("listitem")).toHaveText(["7 licenses in all", "A license is one published license record."]);
+  await expect(written).toContainText("It describes the first 1 of 1,234 rows. Written by the model from figures of this result.");
+  // The rows came with the answer and are still there once the summary has arrived.
+  await expect(turns.nth(0).getByRole("table", { name: "Result" })).toContainText("7");
+  expect(asked[0].summary).toBe(true);
+  expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
+
+  await written.getByRole("button", { name: "How many licenses are there by state?" }).click();
+  await expect(results).toHaveCount(2);
+  expect(asked[1]).toMatchObject({ question: "How many licenses are there by state?", turn: "2", session: asked[0].session });
+  // A summary that never arrives leaves the answer in place and says so, with nothing to retry.
+  await expect(turns.nth(1).getByRole("region", { name: "Summary, answer 2" })).toContainText("No summary was written.");
+  await expect(turns.nth(1).getByRole("table", { name: "Result, answer 2" })).toContainText("7");
+  await expect(turns.nth(1).getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(page.locator("form.question-bar").getByRole("button", { name: "Ask" })).toBeVisible();
+});
+
 test("Verify offers Jump to latest after the reader scrolls up", async ({ page }) => {
   const rows = Array.from({ length: 60 }, (_, i) => [i]);
   await page.route("**/api/ask", route => route.fulfill({ json: answer(route.request().postDataJSON().question, rows) }));

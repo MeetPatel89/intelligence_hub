@@ -447,6 +447,13 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .answer-section .steps { margin-top: 0; }
 /* A button is laid out as one box even inline: align it to the top so the step number sits on its first line. */
 .answer-section .steps .button.text { font-weight: var(--weight-regular); vertical-align: top; }
+/* What the model wrote above the result: prose at reading width, then short lists and the questions to ask next. */
+.answer-summary { max-width: var(--size-760); }
+.answer-summary .summary-text { margin: 0 0 var(--space-2); font-size: var(--text-md); line-height: 1.6; }
+.answer-summary .summary-points { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
+.answer-summary .summary-points li { margin: var(--space-1) 0; }
+.answer-summary h3.answer-label { margin-top: var(--space-3); font-weight: var(--weight-regular); }
+.answer-summary .chips { margin-bottom: var(--space-1); }
 .answer-grouping { max-width: var(--size-320); margin-block: var(--space-2); }
 .answer-inputs { align-items: flex-end; }
 .suggestion-question { font-weight: var(--weight-semibold); }
