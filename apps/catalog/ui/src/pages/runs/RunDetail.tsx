@@ -49,12 +49,14 @@ export function RunDetail({ id }: { id: string }) {
           {run.author && <span>{run.author}{run.role && ` (${words(run.role)})`}</span>}
           {run.domain && <span>{run.domain}</span>}
           {run.change_set_id && <Link path={`changesets/${run.change_set_id}`}>{run.change_set_id}</Link>}
-          {run.model && <span className="mono">{run.model}</span>}
+          {run.model && <span className="mono run-model">{run.model}</span>}
         </span>}
         actions={<>
           <span className="run-id"><span className="mono small">{run.id}</span><CopyButton text={run.id} label="Copy run ID" /></span>
-          <Button onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
-          <Button onClick={() => download(`/api/runs/${encodeURIComponent(run.id)}`, `${run.id}.json`)}><Download aria-hidden="true" />Download JSON</Button>
+          <span className="cluster run-controls">
+            <Button size="small" onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>
+            <Button size="small" onClick={() => download(`/api/runs/${encodeURIComponent(run.id)}`, `${run.id}.json`)}><Download aria-hidden="true" />Download JSON</Button>
+          </span>
         </>} />
       {studio && run.session_id && turn >= 0 && <nav className="cluster small run-turns" aria-label="Knowledge Studio session">
         <span>Run {turn + 1} of {run.session.length} in this Knowledge Studio session</span>
@@ -69,13 +71,13 @@ export function RunDetail({ id }: { id: string }) {
         {turn < run.session.length - 1 && <Link path={`runs/${run.session[turn + 1].id}`}>Next turn</Link>}
         <Link path={`runs${qs({ session: run.session_id })}`}>All turns</Link>
       </nav>}
-      {run.content_state !== "captured" && <Alert tone="neutral">{run.content_state === "off"
+      {run.content_state !== "captured" && <Alert className="run-retention" tone="neutral">{run.content_state === "off"
         ? "Content capture was off for this run. Its steps, timings, tokens and tool names are kept, without prompts or results."
         : "The prompts and results of this run were removed after the retention period. Its steps, timings and tokens are kept."}</Alert>}
-      <div className="metrics run-metrics">
+      <div className="metrics run-metrics" role="group" aria-label="Run totals">
         <Metric label="Time">{runTime(run)}</Metric>
         <Metric label="Model calls">{number(run.model_calls)}</Metric>
-        <Metric label={run.tool_errors > 0 ? `Tool calls · ${run.tool_errors} failed` : "Tool calls"}>{number(run.tool_calls)}</Metric>
+        <Metric label={<>Tool calls{run.tool_errors > 0 && <b className="err-text"> · {run.tool_errors} failed</b>}</>}>{number(run.tool_calls)}</Metric>
         <Metric label={run.input_tokens != null ? `Tokens · ${number(run.input_tokens)} in, ${number(run.output_tokens)} out` : "Tokens"}>{number(run.execution_tokens)}</Metric>
         <Metric label="Cost">{runCost(run)}</Metric>
         {window?.peak != null && window.limit > 0 && <Metric label={`Context peak · ${number(window.peak)} of ${number(window.limit)}`}>
@@ -85,7 +87,7 @@ export function RunDetail({ id }: { id: string }) {
         : "The server stopped while this run was going, so its steps were not recorded."}</Alert> : <>
         <TabNav aria-label="Run sections">{TABS.map(name => <Link key={name} className="tab" path={`runs/${run.id}${qs({ tab: name })}`}
           aria-current={tab === name ? "page" : undefined}>{label(name)}
-          {name === "timeline" && <span className="tab-count">{meta.steps.length}</span>}</Link>)}</TabNav>
+          {name === "timeline" && <span className="tab-count" title="Recorded steps">{meta.steps.length}<span className="sr-only"> recorded steps</span></span>}</Link>)}</TabNav>
         {tab === "overview" && <Overview run={run} meta={meta} />}
         {tab === "timeline" && <Timeline meta={meta} total={run.duration_ms || 0} runId={run.id} />}
         {tab === "prompt" && <Prompt run={run} meta={meta} />}
@@ -166,33 +168,48 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
   return <div className="run-overview">
     {meta.error && <Alert tone="danger" className="run-wide"><b>{meta.error.type}</b>{meta.error.reason && ` (${words(meta.error.reason)})`}: <Text value={meta.error.message} />
       {failed && <> <Link path={`runs/${run.id}${qs({ tab: "timeline", step: failed.id })}`}>Open the step that failed</Link></>}</Alert>}
-    <Card>
-      <h2>Input</h2>
-      <Body title={run.agent === "assistant" ? "Message" : input.task === "validate" ? "Task" : "Question"} value={input.text} code={false} />
-      {input.also_asked?.length > 0 && <div><b className="small">Also asked as</b>
-        <ul className="small run-notes">{input.also_asked.map((text: any, index: number) => <li key={index}><Text value={text} /></li>)}</ul></div>}
-      <Facts items={[
-        ["Studio task", input.task && (TASKS[input.task] || words(input.task))],
-        ["Dialect", input.sql && input.dialect],
-        ["Mode", input.mode && (facts.mode && facts.mode !== input.mode ? `${words(input.mode)}, run as ${words(facts.mode)}` : words(input.mode))],
-        ["Selection", selection && <span className="mono">{selection}</span>],
-        ["Earlier messages", input.history?.length > 1 && number(input.history.length - 1)],
-        ["Conversation turn", has(input.turn) && <span className="mono">{input.turn}</span>],
-        ["Earlier turns shown", facts.conversation && (facts.conversation.sent
-          ? `${number(facts.conversation.sent)}${facts.conversation.shortened ? `, ${number(facts.conversation.shortened)} shortened` : ""}${facts.conversation.omitted ? `, ${number(facts.conversation.omitted)} left out` : ""}${facts.conversation.used ? " · the plan depends on them" : ""}`
-          : "None")],
-        ["Planner asked for", input.planner && words(input.planner)],
-        ["Catalog", input.target && (input.target === "draft" ? `Draft in ${run.change_set_id}` : "Published")],
-        ["Route", input.route && input.route !== "auto" && "Skipped verified queries"],
-        ["Verified query chosen", input.verified_query],
-        ["Grouping", has(input.dimension) && <Text value={input.dimension} />],
-      ]} />
-      {input.sql && (asked != null ? <div><b className="small">SQL</b><SqlBlock sql={asked} /></div> : <Body title="SQL" value={input.sql} />)}
-      {has(input.query) && <Body title="Structured query" value={input.query} />}
-      {has(input.parameters) && <Body title="Parameters" value={input.parameters} />}
-      {has(input.overrides) && <Body title="Adjustments for this conversation" value={input.overrides} />}
-      {input.workbench && <Body title="Workbench" value={JSON.stringify(reveal(content, input.workbench), null, 2)} />}
-    </Card>
+    <div className="run-input-group stack">
+      <Card>
+        <h2>Input</h2>
+        <Body title={run.agent === "assistant" ? "Message" : input.task === "validate" ? "Task" : "Question"} value={input.text} code={false} />
+        {input.also_asked?.length > 0 && <div><b className="small">Also asked as</b>
+          <ul className="small run-notes">{input.also_asked.map((text: any, index: number) => <li key={index}><Text value={text} /></li>)}</ul></div>}
+        <Facts items={[
+          ["Studio task", input.task && (TASKS[input.task] || words(input.task))],
+          ["Dialect", input.sql && input.dialect],
+          ["Mode", input.mode && (facts.mode && facts.mode !== input.mode ? `${words(input.mode)}, run as ${words(facts.mode)}` : words(input.mode))],
+          ["Selection", selection && <span className="mono">{selection}</span>],
+          ["Earlier messages", input.history?.length > 1 && number(input.history.length - 1)],
+          ["Conversation turn", has(input.turn) && <span className="mono">{input.turn}</span>],
+          ["Earlier turns shown", facts.conversation && (facts.conversation.sent
+            ? `${number(facts.conversation.sent)}${facts.conversation.shortened ? `, ${number(facts.conversation.shortened)} shortened` : ""}${facts.conversation.omitted ? `, ${number(facts.conversation.omitted)} left out` : ""}${facts.conversation.used ? " · the plan depends on them" : ""}`
+            : "None")],
+          ["Planner asked for", input.planner && words(input.planner)],
+          ["Catalog", input.target && (input.target === "draft" ? `Draft in ${run.change_set_id}` : "Published")],
+          ["Route", input.route && input.route !== "auto" && "Skipped verified queries"],
+          ["Verified query chosen", input.verified_query],
+          ["Grouping", has(input.dimension) && <Text value={input.dimension} />],
+        ]} />
+        {input.sql && (asked != null ? <div><b className="small">SQL</b><SqlBlock sql={asked} /></div> : <Body title="SQL" value={input.sql} />)}
+        {has(input.query) && <Body title="Structured query" value={input.query} />}
+        {has(input.parameters) && <Body title="Parameters" value={input.parameters} />}
+        {has(input.overrides) && <Body title="Adjustments for this conversation" value={input.overrides} />}
+        {input.workbench && <Body title="Workbench" value={JSON.stringify(reveal(content, input.workbench), null, 2)} />}
+      </Card>
+      <Card className="run-environment">
+        <h2>Environment</h2>
+        <Facts items={[
+          ["Catalog software", environment.version && `v${environment.version}`],
+          ["Request", environment.transport === "stream" ? "Streamed with live progress"
+            : environment.transport === "background" ? "Background task" : "Plain request"],
+          ["Person left before the end", environment.abandoned],
+          ["Stop reason", meta.usage.stop_reason && words(meta.usage.stop_reason)],
+          ["Assistant prompt", facts.prompt_digest && <span className="mono">{facts.prompt_digest}</span>],
+          ["Used a model", facts.llm === false ? "No, answered offline" : undefined],
+          ["Context window", environment.context_window && `${number(environment.context_window)} tokens`],
+        ]} />
+      </Card>
+    </div>
     <Card>
       <h2>Output</h2>
       {output.reply && (reply != null ? <div className="run-reply"><RichText text={reply} /></div> : <Body value={output.reply} />)}
@@ -233,7 +250,7 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         && <p className="muted small">The run ended without an output.</p>}
     </Card>
     <Result output={output} />
-    {(feedback.corrections.length > 0 || feedback.proposals.length > 0 || feedback.questions.length > 0) && <Card>
+    {(feedback.corrections.length > 0 || feedback.proposals.length > 0 || feedback.questions.length > 0) && <Card className="run-wide">
       <h2>What came of it</h2>
       {feedback.corrections.map(report => <div key={report.id} className="run-outcome">
         <span><Link path="issues">{report.id}</Link> Problem reported by {report.reported_by}: {report.observed || words(report.category)}</span>
@@ -245,19 +262,6 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         <span><b>{question.id}</b> Asked the {words(question.ask_role || "owner")}: {question.text}</span>
         <Badge kind={question.status}>{words(question.status)}</Badge></div>)}
     </Card>}
-    <Card>
-      <h2>Environment</h2>
-      <Facts items={[
-        ["Catalog software", environment.version && `v${environment.version}`],
-        ["Request", environment.transport === "stream" ? "Streamed with live progress"
-          : environment.transport === "background" ? "Background task" : "Plain request"],
-        ["Person left before the end", environment.abandoned],
-        ["Stop reason", meta.usage.stop_reason && words(meta.usage.stop_reason)],
-        ["Assistant prompt", facts.prompt_digest && <span className="mono">{facts.prompt_digest}</span>],
-        ["Used a model", facts.llm === false ? "No, answered offline" : undefined],
-        ["Context window", environment.context_window && `${number(environment.context_window)} tokens`],
-      ]} />
-    </Card>
   </div>;
 }
 

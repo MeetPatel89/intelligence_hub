@@ -28,7 +28,7 @@ export function Timeline({ meta, total, runId }: { meta: RunMeta; total: number;
   const path = (id: number) => `runs/${runId}${qs({ tab: "timeline", step: id })}`;
   return <div className="run-timeline">
     <div className="run-waterfall">
-      <div className="run-step-columns"><span>Step</span><span>Duration</span><TimeAxis total={span} /></div>
+      <div className="run-step-columns"><span>Recorded steps</span><span>Duration</span><TimeAxis total={span} /></div>
       <ol className="run-steps" aria-label="Steps">{steps.map(branch => {
         const step = branch.item;
         const Icon = ICONS[step.kind] || Activity;
