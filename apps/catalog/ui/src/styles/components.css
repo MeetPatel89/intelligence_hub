@@ -191,7 +191,7 @@ input.token-add { border-style: dashed; }
 .step-line.continued.elbow::before { border-radius: 0; }
 .step-label .badge { vertical-align: middle; }
 .time-axis, .time-track { display: block; position: relative; min-width: 0; }
-.time-axis { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.time-axis { display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .time-axis span:nth-child(2) { position: absolute; left: 50%; transform: translateX(-50%); }
 .time-track {
   align-self: stretch;

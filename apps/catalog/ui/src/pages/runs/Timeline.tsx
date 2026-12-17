@@ -67,6 +67,7 @@ function Shown({ stub }: { stub?: Stub }) {
 function StepDetail({ step, parent, calls, meta }: { step: RunStep; parent?: RunStep; calls: RunCall[]; meta: RunMeta }) {
   const { content, state } = useContext(RunContent);
   const { data } = step;
+  const kind = KINDS[step.kind] || words(step.kind);
   const chats = meta.calls.filter(call => call.operation === "chat");
   const facts: [string, ReactNode][] = Object.entries(step.detail).map(([key, value]) =>
     [words(key).replace(/^./, c => c.toUpperCase()), isStub(value) ? bodyText(content, value) ?? missingNote(value, state) : String(value)]);
@@ -74,7 +75,7 @@ function StepDetail({ step, parent, calls, meta }: { step: RunStep; parent?: Run
   return <section className="run-step-detail" aria-label="Selected step">
     <header className="run-step-head">
       <div className="cluster tiny muted">
-        <span>{KINDS[step.kind] || words(step.kind)}</span>
+        {kind !== step.name && <span>{kind}</span>}
         {parent && <span>Nested under <b>{parent.name}</b></span>}
         <StepStatus status={step.status} />
         {!step.live && <span>Not shown to the person while it ran</span>}

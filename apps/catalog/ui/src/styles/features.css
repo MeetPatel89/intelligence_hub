@@ -762,13 +762,14 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 @container lanes (max-width: 30rem) {
   .run-step-columns, .run-step { grid-template-columns: minmax(0, 1fr) auto; }
   .run-step-columns .time-axis, .run-step .time-track { grid-column: 1 / -1; margin-inline-start: var(--space-10); }
-  .run-step-columns .time-axis { margin-top: var(--space-1); color: var(--text-muted); }
+  .run-step-columns .time-axis { margin-top: var(--space-1); }
   .run-step .time-track { height: var(--space-3); margin-bottom: var(--space-2); }
   .run-step .step-label { --indent: var(--space-5); }
   .run-step { scroll-margin-top: calc(var(--space-4) * 4); }
 }
 .run-step-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; padding: var(--space-4); border: var(--line) solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .run-step-head { display: grid; gap: var(--space-1); border-bottom: var(--line) solid var(--border); padding-bottom: var(--space-3); }
+.run-step-head > .cluster:empty { display: none; }
 .run-step-timing { gap: var(--space-2); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .run-step-timing svg { width: var(--text-md); height: var(--text-md); }
 .run-step-timing b { color: var(--text); }

@@ -169,6 +169,7 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await expect(search.locator(".step-line.elbow")).toBeVisible();
   await search.press("Enter");
   await expect(search).toHaveAttribute("aria-current", "true");
+  await expect(main.locator(".run-step-head").getByText("Search", { exact: true })).toHaveCount(1);
   await expect(main.getByRole("region", { name: "Selected step" })).toContainText("Nested under Gathering context");
   await steps.getByRole("link", { name: /Thinking/ }).nth(1).click();
   const detail = main.getByRole("region", { name: "Selected step" });
