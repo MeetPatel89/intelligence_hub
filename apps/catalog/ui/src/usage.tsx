@@ -1,4 +1,5 @@
-import { Card, DataTable, Disclosure, EmptyState, LoadState } from "./ui";
+import type { ReactNode } from "react";
+import { Badge, Card, DataTable, Disclosure, EmptyState, LoadState } from "./ui";
 import { api, qs } from "./api";
 import { useLoad } from "./state";
 
@@ -29,18 +30,30 @@ type Budget = {
   compactions?: { reason: string; tier: string; before: number; after: number }[];
 };
 
+function UsageLine({ label, children }: { label: string; children: ReactNode }) {
+  return <div><dt>{label}</dt>{" "}<dd>{children}</dd></div>;
+}
+
 export function RunUsage({ budget }: { budget: Budget }) {
   const b = budget;
-  return <div className="small">
+  return <div className="small assistant-budget">
     {b.version === 2 ? <>
-      <div><b>Input capacity</b> {number(b.limit)} tokens</div>
-      <div>Peak estimate {number(b.peak)} ({number(Math.round((b.peak_utilization ?? 0) * 100))}%)
-        {" · "}Last estimate {number(b.used)}{" · "}Estimated room {number(b.remaining_capacity)}</div>
-      {b.peak_reported_input != null && <div>Largest reported input {number(b.peak_reported_input)} tokens</div>}
-      <div><b>Turn total</b> {number(b.execution_tokens)} tokens{b.estimated_usage && " (includes estimates)"}
-        {" · "}{money(b.cost_micro_usd)}{b.calls?.some(c => c.cost_estimated) && b.cost_micro_usd != null && " (estimated)"}</div>
-      <div>{number(b.model_calls)} model calls · {number(b.tool_calls)} tool calls · {b.stop_reason?.replaceAll("_", " ")}</div>
-      <div>Sent {number(b.request_bytes)} bytes · Received {number(b.response_bytes)} bytes</div>
+      <dl className="usage-facts">
+        <UsageLine label="Input capacity">{number(b.limit)} tokens</UsageLine>
+        <UsageLine label="Peak estimate">{number(b.peak)} ({number(Math.round((b.peak_utilization ?? 0) * 100))}%)</UsageLine>
+        <UsageLine label="Last estimate">{number(b.used)}</UsageLine>
+        <UsageLine label="Estimated room">{number(b.remaining_capacity)}</UsageLine>
+        {b.peak_reported_input != null && <UsageLine label="Largest reported input">{number(b.peak_reported_input)} tokens</UsageLine>}
+      </dl>
+      <dl className="usage-facts">
+        <UsageLine label="Turn total">{number(b.execution_tokens)} tokens{b.estimated_usage && " (includes estimates)"}</UsageLine>
+        <UsageLine label="Cost">{money(b.cost_micro_usd)}{b.calls?.some(c => c.cost_estimated) && b.cost_micro_usd != null && " (estimated)"}</UsageLine>
+        <UsageLine label="Model calls">{number(b.model_calls)}</UsageLine>
+        <UsageLine label="Tool calls">{number(b.tool_calls)}</UsageLine>
+        <UsageLine label="Sent">{number(b.request_bytes)} bytes</UsageLine>
+        <UsageLine label="Received">{number(b.response_bytes)} bytes</UsageLine>
+        {b.stop_reason && <UsageLine label="Stop reason">{b.stop_reason.replaceAll("_", " ")}</UsageLine>}
+      </dl>
       <CallList calls={b.calls || []} />
       {!!b.compactions?.length && <Disclosure title={`Context reductions (${b.compactions.length})`}>
         {b.compactions.map((event, i) => <div key={i}>{event.tier.replaceAll("_", " ")} · {event.reason.replaceAll("_", " ")}
@@ -59,18 +72,35 @@ export function RunUsage({ budget }: { budget: Budget }) {
 
 /** One disclosure per model or embedding call: estimates against reported usage, cost and errors. */
 export function CallList({ calls }: { calls: Call[] }) {
-  return <>{calls.map((c, index) => <Disclosure key={c.id ?? index} title={`${c.operation === "chat" ? "Model" : "Embedding"} call ${index + 1} · ${number(c.execution_tokens)} tokens${c.duration_ms != null ? ` · ${duration(c.duration_ms)}` : ""}`}>
-    <div>{c.model} · {c.method} · correction factor {c.factor.toFixed(2)}</div>
-    <div>Estimated input {number(c.estimated_input)} · Reported input {number(c.usage_source === "reported" ? c.input_tokens : null)}
-      {" · "}Estimate error {signed(c.input_error)}</div>
-    {c.usage_source === "reported" ? <>
-      <div>Cached input {number(c.cached_input_tokens)} · Cache writes {number(c.cache_write_tokens)}</div>
-      <div>Output {number(c.output_tokens)} · Reasoning {number(c.reasoning_tokens)}</div>
-    </> : <div>{c.usage_source === "total_only" ? `Provider reported ${number(c.unattributed_tokens)} tokens without a breakdown.`
-      : c.usage_source === "estimated" ? "Provider usage unavailable. Execution usage estimated." : "Request rejected."}</div>}
-    <div>{number(c.attempts)} transport attempts · {money(c.cost_micro_usd)}{c.cost_estimated ? " (estimated)" : ""}</div>
-    {c.error && <div>{c.error}</div>}
-  </Disclosure>)}</>;
+  if (!calls.length) return null;
+  return <div className="usage-list">
+    {calls.some(c => c.operation !== "chat") && <p className="muted">Model calls count chat requests. Tokens and cost include embeddings.</p>}
+    {calls.map((c, index) => <Disclosure key={c.id ?? index} title={<span className="usage-call-title">
+      <b>{c.operation === "chat" ? "Model" : "Embedding"} call {index + 1}</b> · {number(c.execution_tokens)} tokens{c.duration_ms != null ? ` · ${duration(c.duration_ms)}` : ""}
+      {c.error && <> <Badge tone="danger">failed</Badge></>}
+    </span>}>
+      <div className="usage-model mono">{c.model}</div>
+      <dl className="usage-facts">
+        <UsageLine label="Counting method">{c.method}</UsageLine>
+        <UsageLine label="Correction factor">{c.factor.toFixed(2)}</UsageLine>
+        <UsageLine label="Estimated input">{number(c.estimated_input)}</UsageLine>
+        <UsageLine label="Reported input">{number(c.usage_source === "reported" ? c.input_tokens : null)}</UsageLine>
+        <UsageLine label="Estimate error">{signed(c.input_error)}</UsageLine>
+        {c.usage_source === "reported" && <>
+          <UsageLine label="Cached input">{number(c.cached_input_tokens)}</UsageLine>
+          <UsageLine label="Cache writes">{number(c.cache_write_tokens)}</UsageLine>
+          <UsageLine label="Output">{number(c.output_tokens)}</UsageLine>
+          <UsageLine label="Reasoning">{number(c.reasoning_tokens)}</UsageLine>
+        </>}
+        <UsageLine label="Transport attempts">{number(c.attempts)}</UsageLine>
+        <UsageLine label="Cost">{money(c.cost_micro_usd)}{c.cost_estimated ? " (estimated)" : ""}</UsageLine>
+      </dl>
+      {c.usage_source !== "reported" && <div className="muted">{c.usage_source === "total_only"
+        ? `Provider reported ${number(c.unattributed_tokens)} tokens without a breakdown.`
+        : c.usage_source === "estimated" ? "Provider usage unavailable. Execution usage estimated." : "Request rejected."}</div>}
+      {c.error && <div className="err-text">{c.error}</div>}
+    </Disclosure>)}
+  </div>;
 }
 
 type Group = { name: string; calls: number; execution_tokens: number; estimated_usage_calls: number;

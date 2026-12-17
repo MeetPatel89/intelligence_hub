@@ -194,15 +194,16 @@ function Assistant({ hidden }: { hidden: boolean }) {
                 ),
             )}
             {m.result && (
-              <Disclosure title={<span className="small muted">What I looked at ({m.result.context_sections.length} context sections, {m.result.tool_log.length} tool calls)</span>}>
+              <Disclosure className="assistant-diagnostics" title={<span className="small">What I looked at
+                <span className="muted"> {m.result.context_sections.length} context sections · {m.result.tool_log.length} tool calls</span></span>}>
                 <div className="small">
-                  <b>Context:</b> {m.result.context_sections.join(" · ")}
+                  <b>Context</b> {m.result.context_sections.join(" · ")}
                 </div>
                 {m.result.context_budget && <RunUsage budget={m.result.context_budget} />}
                 <div className="small muted">Retrieval · {m.result.retrieval?.mode || "lexical"}</div>
-                {m.result.retrieval?.warnings?.map((warning: string) => <div className="small" key={warning}>{warning}</div>)}
+                {m.result.retrieval?.warnings?.map((warning: string) => <div className="small warn-text" key={warning}>{warning}</div>)}
                 {m.result.tool_log.map((t: any, j: number) => (
-                  <div key={j} className="mono tiny">
+                  <div key={j} className="mono tiny assistant-tool">
                     {t.tool}({JSON.stringify(t.args).slice(0, 120)})
                   </div>
                 ))}

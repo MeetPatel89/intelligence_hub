@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 test("distinguishes request capacity, turn totals, and historical byte diagnostics", async ({ page }) => {
@@ -35,6 +36,11 @@ test("distinguishes request capacity, turn totals, and historical byte diagnosti
   await page.getByText("Model call 1 · 4,200 tokens").click();
   await expect(page.getByText(/Reported input 3,470/)).toBeVisible();
   await expect(page.getByText(/Estimate error \+60/)).toBeVisible();
+  const diagnostics = page.locator(".assistant-diagnostics");
+  await diagnostics.scrollIntoViewIfNeeded();
+  await expect(diagnostics).toContainText("Unpriced");
+  expect((await new AxeBuilder({ page }).include("#catalog-side-panel").analyze()).violations).toEqual([]);
+  if (process.env.SHOTS) await page.locator("#catalog-side-panel").screenshot({ path: `${process.env.SHOTS}/assistant-usage.png` });
   await page.getByPlaceholder("Ask the modeling assistant…").fill("Explain the older turn");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.getByRole("button", { name: /What I looked at/ })).toHaveCount(2);

@@ -535,6 +535,28 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
   .trace-steps .time-track { height: var(--space-3); }
 }
 
+/* Call diagnostics are shared by Verify and the narrower modeling assistant. */
+.assistant-diagnostics { padding-top: var(--space-2); border-top: var(--line) solid var(--border); }
+.assistant-diagnostics > .disclosure-toggle .muted { display: block; margin-top: var(--line-strong); font-weight: var(--weight-regular); }
+.assistant-diagnostics > .disclosure-body:not([hidden]), .assistant-budget { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.assistant-tool { padding: var(--space-2); border-radius: var(--radius-md); background: var(--surface-subtle); overflow-wrap: anywhere; }
+.usage-facts { margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1) var(--space-6); }
+.usage-facts > div { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(55%); gap: var(--space-2); overflow-wrap: anywhere; }
+.usage-facts dt { color: var(--text-muted); }
+.usage-facts dd { margin: 0; font-variant-numeric: tabular-nums; text-align: end; }
+.assistant-budget > .usage-facts { padding: var(--space-2) var(--space-3); background: var(--surface-subtle); border-radius: var(--radius-md); }
+.assistant-budget > .usage-facts > div:first-child :is(dt, dd) { font-weight: var(--weight-semibold); color: var(--text); }
+.usage-list { container: calls / inline-size; }
+.usage-list > p { margin: 0 0 var(--space-2); }
+.usage-list > .disclosure { border-bottom: var(--line) solid var(--border); }
+.usage-list .disclosure-toggle { width: 100%; justify-content: start; min-height: var(--control-h); padding-block: var(--space-2); }
+.usage-list .disclosure-body:not([hidden]) { display: grid; gap: var(--space-2); padding: 0 0 var(--space-3) var(--space-6); }
+.usage-model { overflow-wrap: anywhere; }
+.usage-call-title { font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
+@container calls (min-width: 36rem) {
+  .usage-list .usage-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* agent activity: the thinking indicator and the steps a run took */
 .activity { font-size: var(--text-sm); flex-shrink: 0; }
 .msg .activity { margin-bottom: var(--space-2); }
