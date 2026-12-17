@@ -15,7 +15,7 @@ A stored run has two parts:
 With `Services.run_content` off, or after retention pruned it, a run has no content and is otherwise the
 same. A model's opaque continuation data (`Message.provider_data`) is never stored, only its size. An answer
 keeps the rows the person was shown: all of them unless `Services.run_result_rows` says fewer, and never
-more than `ROWS_LIMIT` characters.
+more than `ROWS_LIMIT` characters. It keeps the summary written above them as content too.
 """
 from __future__ import annotations
 
@@ -157,6 +157,9 @@ def answer_summary(result: dict, keep: int | None = None) -> dict:
         out["rows_kept"] = len(rows)
         if keep != 0:
             out["rows"] = rows
+    if isinstance(result.get("summary"), dict):
+        # What was written above the rows (`insight`). Its words are content, like the rows they describe.
+        out["summary"] = result["summary"]
     return out
 
 

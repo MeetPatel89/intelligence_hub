@@ -33,6 +33,9 @@ class Services:
     # How much of a conversation each agent is shown again with a follow-up: None reads the environment.
     assistant_history: HistoryBudget | None = None
     answering_history: HistoryBudget | None = None
+    # Whether an answer may be summarized by the chat model (`insight`), which is then shown figures of the
+    # result. False for a deployment whose result values must not reach the provider.
+    answer_summary: bool = True
     # Days a conversation nobody adds to is kept before the server deletes it: None keeps it for good.
     conversation_retention_days: int | None = None
 
