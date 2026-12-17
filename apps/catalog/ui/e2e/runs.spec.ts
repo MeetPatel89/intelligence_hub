@@ -186,9 +186,18 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await expect(main).toContainText("needs_confirmation_by");
   await readable(page, "run-prompt");
   await main.getByRole("link", { name: "Usage" }).click();
-  await expect(main.getByRole("table", { name: "Model and embedding calls" }).getByRole("row")).toHaveCount(4);
+  const usage = main.getByRole("table", { name: "Model and embedding calls" });
+  await expect(usage.getByRole("rowheader")).toHaveCount(3);
+  await expect(usage.getByRole("columnheader", { name: "Reported tokens" })).toBeVisible();
+  await expect(usage.locator("tbody tr").first().getByRole("cell")).toHaveText(
+    ["fake:chat", "4,933", "-277", "5,210", "0", "96", "0", "5,306", "Unpriced", "1", "0 B", "0 B"]);
   await expect(main.getByRole("heading", { name: "Context window" })).toBeVisible();
   await readable(page, "run-usage");
+  await page.setViewportSize({ width: 390, height: 900 });
+  const firstCall = usage.getByRole("rowheader").first();
+  const callLeft = (await firstCall.boundingBox())!.x;
+  await main.getByRole("region", { name: "Model and embedding calls scroll area" }).evaluate(el => { el.scrollLeft = el.scrollWidth; });
+  expect((await firstCall.boundingBox())!.x).toBeCloseTo(callLeft, 0);
   await main.getByRole("link", { name: "Raw" }).click();
   await expect(main.locator("pre").first()).toContainText('"content_state": "captured"');
   await expect(main.getByRole("button", { name: "Copy stored run" })).toBeVisible();

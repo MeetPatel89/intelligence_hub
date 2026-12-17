@@ -309,27 +309,36 @@ function Usage({ meta }: { meta: RunMeta }) {
   const { limits, prices } = meta.environment;
   const stepName = (call: RunCall) => meta.steps.find(step => step.id === call.span)?.name || "—";
   const cell = (value: ReactNode) => <td className="num mono">{value}</td>;
-  return <div className="stack run-usage">
-    <section className="stack"><h2>Model and embedding calls</h2>
+  return <div className="run-usage">
+    <section className="stack run-usage-calls"><h2>Model and embedding calls</h2>
       {meta.calls.length === 0 ? <p className="muted small">This run made no model or embedding calls.</p>
-        : <div className="run-table"><DataTable dense aria-label="Model and embedding calls">
-          <thead><tr><th scope="col">#</th><th scope="col">Step</th><th scope="col">Model</th>
-            {["Estimated", "Input", "Cached", "Output", "Reasoning", "Total", "Estimate error", "Cost", "Attempts", "Sent", "Received"]
-              .map(name => <th key={name} scope="col" className="num">{name}</th>)}</tr></thead>
+        : <div className="run-table"><DataTable className="usage-calls" dense aria-label="Model and embedding calls">
+          <colgroup span={2} /><colgroup span={2} /><colgroup span={4} /><colgroup span={2} /><colgroup span={3} />
+          <thead>
+            <tr>
+              <th scope="col" rowSpan={2}>Call and step</th><th scope="col" rowSpan={2}>Model</th>
+              <th scope="colgroup" colSpan={2}>Input estimate</th><th scope="colgroup" colSpan={4}>Reported tokens</th>
+              <th scope="colgroup" colSpan={2}>Execution</th><th scope="colgroup" colSpan={3}>Transport</th>
+            </tr>
+            <tr>{["Estimated", "Estimate error", "Input", "Cached", "Output", "Reasoning", "Total tokens", "Cost", "Attempts", "Sent", "Received"]
+              .map(name => <th key={name} scope="col" className="num">{name}</th>)}</tr>
+          </thead>
           <tbody>{meta.calls.map((call, index) => { const u = call.usage; const reported = u.usage_source === "reported"; return <tr key={index}>
-            <td className="mono">{index + 1}</td>
-            <td>{stepName(call)}<small>{call.operation === "chat" ? "Chat" : words(call.operation)}{u.error ? ` · ${u.error}` : ""}</small></td>
+            <th scope="row"><span className="usage-step"><span className="muted">{index + 1}</span>
+              <span>{stepName(call)}<span className="muted tiny">{call.operation === "chat" ? "Chat" : words(call.operation)}</span>
+                {u.error && <span className="err-text tiny">{u.error}</span>}</span></span></th>
             <td className="mono">{u.model}</td>
-            {cell(number(u.estimated_input))}{cell(reported ? number(u.input_tokens) : "—")}{cell(reported ? number(u.cached_input_tokens) : "—")}
-            {cell(reported ? number(u.output_tokens) : "—")}{cell(reported ? number(u.reasoning_tokens) : "—")}{cell(number(u.execution_tokens))}
-            {cell(signed(u.input_error))}{cell(u.cost_micro_usd == null ? "Unpriced" : money(u.cost_micro_usd) + (u.cost_estimated ? "*" : ""))}
+            {cell(number(u.estimated_input))}{cell(signed(u.input_error))}
+            {cell(reported ? number(u.input_tokens) : "—")}{cell(reported ? number(u.cached_input_tokens) : "—")}
+            {cell(reported ? number(u.output_tokens) : "—")}{cell(reported ? number(u.reasoning_tokens) : "—")}
+            {cell(<b>{number(u.execution_tokens)}</b>)}{cell(u.cost_micro_usd == null ? "Unpriced" : money(u.cost_micro_usd) + (u.cost_estimated ? "*" : ""))}
             {cell(number(u.attempts))}{cell(`${number(u.request_bytes)} B`)}{cell(`${number(u.response_bytes)} B`)}
           </tr>; })}</tbody>
         </DataTable></div>}
       <p className="small muted">Estimated is what the catalog counted before sending. Estimate error is that count minus what the provider reported.
         {meta.calls.some(call => call.usage.cost_estimated) && " A cost marked * is estimated."}</p>
     </section>
-    {window && <section className="stack"><h2>Context window</h2>
+    {window && <Card className="stack"><h2>Context window</h2>
       <Facts items={[
         ["Input capacity", `${number(window.limit)} tokens`], ["Reduces context above", window.soft_limit && `${number(window.soft_limit)} tokens`],
         ["Peak estimate", window.peak != null && `${number(window.peak)} tokens (${Math.round((window.peak_utilization || 0) * 100)}%)`],
@@ -349,15 +358,15 @@ function Usage({ meta }: { meta: RunMeta }) {
         <thead><tr><th scope="col">Reduced</th><th scope="col">Because</th><th scope="col" className="num">Before</th><th scope="col" className="num">After</th></tr></thead>
         <tbody>{window.compactions.map((event: any, index: number) => <tr key={index}><td>{words(event.tier)}</td><td>{words(event.reason)}</td>
           {cell(number(event.before))}{cell(number(event.after))}</tr>)}</tbody></DataTable></div>}
-    </section>}
-    {limits && <section className="stack"><h2>Limits in force</h2>
+    </Card>}
+    {limits && <Card className="stack"><h2>Limits in force</h2>
       <Facts items={Object.entries(limits).map(([key, value]): [string, ReactNode] =>
         [words(key).replace(/^./, c => c.toUpperCase()), value == null ? "No limit" : typeof value === "number" ? number(value) : String(value)])} />
       <h2>Prices</h2>
       {prices ? <Facts items={Object.entries(prices).map(([key, value]): [string, ReactNode] =>
         [words(key).replace(/^./, c => c.toUpperCase()), `$${value} per million tokens`])} />
         : <p className="muted small">No prices were configured for this model, so the run is unpriced.</p>}
-    </section>}
+    </Card>}
   </div>;
 }
 
