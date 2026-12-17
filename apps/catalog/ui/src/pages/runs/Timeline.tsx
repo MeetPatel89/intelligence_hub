@@ -5,7 +5,7 @@ import { SqlBlock } from "../../studio/shared";
 import { RetrievalTab } from "../../trace";
 import { Alert, Badge, DataTable, Disclosure, EmptyState } from "../../ui";
 import { ChevronRight, Clock, Coins, Layers } from "../../ui/icons";
-import { StepIcon, TraceTree } from "../../TraceTree";
+import { outcomeText, StepIcon, TraceTree } from "../../TraceTree";
 import { duration, money, number } from "../../usage";
 import { ancestors, branches, StepStatus } from "../../waterfall";
 import { Body, Facts, MessageBody, RunContent, Transcript } from "./parts";
@@ -68,9 +68,9 @@ function StepDetail({ step, parents, calls, meta }: { step: RunStep; parents: Ru
   const { data, detail } = step;
   const kind = KINDS[step.kind] || words(step.kind);
   const chats = meta.calls.filter(call => call.operation === "chat");
-  const noMatch = step.name === "Match verified queries" && detail.outcome === "none";
+  const outcome = outcomeText(step);
   const facts: [string, ReactNode][] = Object.entries(detail)
-    .filter(([key]) => key !== "error" && !(noMatch && key === "outcome"))
+    .filter(([key]) => key !== "error" && !(outcome && key === "outcome"))
     .map(([key, value]) => [words(key).replace(/^./, c => c.toUpperCase()),
       isStub(value) ? bodyText(content, value) ?? missingNote(value, state) : String(value)]);
   if (data.call_id) facts.push(["Call ID", <span className="mono">{data.call_id}</span>]);
@@ -110,7 +110,7 @@ function StepDetail({ step, parents, calls, meta }: { step: RunStep; parents: Ru
     {data.fallback && <Alert>Fell back · <Inline value={data.fallback} /></Alert>}
     {data.truncated && <Alert>The result was longer than a tool result may be, so the model saw a shortened copy. The whole result is below.</Alert>}
     {data.warnings?.map((warning: any, index: number) => <Alert key={index}><Inline value={warning} /></Alert>)}
-    {noMatch && <div className="step-outcome"><b>Outcome</b><p>No verified query matched.</p></div>}
+    {outcome && <div className="step-outcome"><b>Outcome</b><p>{outcome}</p></div>}
     {calls.map((call, index) => <CallView key={index} call={call} multiple={calls.length > 1}
       previous={call.operation === "chat" ? chats[chats.indexOf(call) - 1] : undefined} />)}
     {data.arguments && <StepSection title="Input"><Body title="Arguments" value={data.arguments} /></StepSection>}

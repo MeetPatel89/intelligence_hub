@@ -21,14 +21,19 @@ const STAGES: Record<string, Kind> = {
 
 export function StepIcon({ step }: { step: { name: string; kind?: string } }) {
   const kind = step.kind && step.kind !== "step" && Object.hasOwn(ICONS, step.kind)
-    ? step.kind as Kind : STAGES[step.name] ?? "step";
+    ? step.kind as Kind : Object.hasOwn(STAGES, step.name) ? STAGES[step.name] : "step";
   const Icon = ICONS[kind];
   return <span className={`step-icon ${kind}`} aria-hidden="true"><Icon /></span>;
+}
+
+export function outcomeText(step: { name: string; detail?: Record<string, unknown> }) {
+  return step.name === "Match verified queries" && step.detail?.outcome === "none" ? "No verified query matched." : null;
 }
 
 type TreeProps<T extends Step> = {
   steps: Branch<T>[];
   label: string;
+  caption?: ReactNode;
   total: number;
   selected?: Branch<T>;
   link?: (step: T) => { path: string; onClick: MouseEventHandler<HTMLAnchorElement> };
@@ -37,7 +42,7 @@ type TreeProps<T extends Step> = {
 };
 
 /** The order and depth come from the recording. Only visibility is local to this view. */
-export function TraceTree<T extends Step>({ steps, label, total, selected, link, detail, tokens }: TreeProps<T>) {
+export function TraceTree<T extends Step>({ steps, label, caption, total, selected, link, detail, tokens }: TreeProps<T>) {
   const [waterfall, setWaterfall] = useState(false);
   const [folded, setFolded] = useState<Set<number>>(new Set());
   const current = useRef<HTMLLIElement>(null);
@@ -69,7 +74,7 @@ export function TraceTree<T extends Step>({ steps, label, total, selected, link,
     const parentName = parent?.item.name;
     const fields = <>
       <StepLabel branch={branch} icon={<StepIcon step={step} />} parentName={link ? undefined : parentName}>
-        <span className="step-title">{step.name}</span> <StepStatus status={step.status} />
+        <span className="step-name"><span className="step-title">{step.name}</span> <StepStatus status={step.status} /></span>
         {detail(step)}
       </StepLabel>
       <span className="trace-numbers">
@@ -93,7 +98,7 @@ export function TraceTree<T extends Step>({ steps, label, total, selected, link,
 
   return <div className={`trace-explorer${waterfall ? " waterfall" : ""}`}>
     <div className="trace-toolbar">
-      <b>{link ? "Trace" : "Steps"}</b>
+      <div className="cluster"><b>{link ? "Trace" : "Steps"}</b>{caption}</div>
       <div role="group" aria-label="Trace view" className="trace-switch">
         <button type="button" aria-pressed={!waterfall} onClick={() => setWaterfall(false)}><ListTree aria-hidden="true" />Tree</button>
         <button type="button" aria-pressed={waterfall} onClick={() => setWaterfall(true)}><ChartNoAxesGantt aria-hidden="true" />Waterfall</button>

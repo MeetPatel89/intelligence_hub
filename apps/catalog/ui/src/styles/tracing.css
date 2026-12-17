@@ -142,3 +142,27 @@
 .run-step-detail .json-key { color: var(--accent); font-weight: var(--weight-semibold); }
 .run-step-detail .json-string { color: var(--trace-sql); }
 .run-step-detail .json-literal { color: var(--draft-fg); }
+
+/* Answer traces have a second line for start times and the facts from each step. */
+.trace .trace-explorer {
+  background: var(--surface); border: var(--line) solid var(--trace-border); border-radius: var(--radius-lg);
+}
+.trace .trace-scroll { max-height: min(65dvh, var(--size-760)); }
+.trace .trace-line:hover { background: var(--trace-hover); }
+.trace-planner { color: var(--trace-muted); font-size: var(--text-sm); }
+.trace-planner b { color: var(--text); font-weight: var(--weight-medium); }
+.trace-facts { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); font-size: var(--text-xs); }
+.trace-facts .muted { color: var(--trace-muted); }
+@container explorer (max-width: 37rem) {
+  /* The description spans the width below both the step name and its timings. */
+  .trace .trace-line { row-gap: var(--line-strong); padding-inline-end: var(--space-3); }
+  .trace .trace-numbers { grid-area: 1 / 2; margin-inline-end: calc(var(--space-8) - var(--space-3)); }
+  .trace .step-label { display: contents; }
+  .trace .step-name, .trace .trace-facts { padding-inline-start: calc((var(--level) + 1) * var(--indent)); }
+  .trace .trace-facts { grid-column: 1 / -1; }
+  .trace .time-track { margin-top: var(--space-1); }
+}
+@container explorer (max-width: 24rem) {
+  .trace .trace-toolbar > .cluster { display: grid; gap: 0; }
+  .trace-planner { font-size: var(--text-xs); }
+}

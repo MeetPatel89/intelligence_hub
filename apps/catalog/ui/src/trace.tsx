@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Alert, Badge, CopyButton, DataTable, Disclosure, Tabs } from "./ui";
-import { Layers } from "./ui/icons";
-import { branches, StepLabel, StepStatus, TimeAxis, TimeBar } from "./waterfall";
+import { outcomeText, TraceTree } from "./TraceTree";
+import { branches } from "./waterfall";
 import { CallList, duration, money, number, type Call } from "./usage";
 
 export type Span = { name: string; start_ms: number; duration_ms: number | null; depth: number; status: string; detail: Record<string, any> };
@@ -38,33 +38,9 @@ export function TracePanel({ trace, label = "Developer trace", inspect }: { trac
     <Disclosure className="trace-panel" open={read(OPEN_KEY) === "1"} onToggle={open => write(OPEN_KEY, open ? "1" : "0")}
       title={<span className="trace-summary"><b>Trace</b>{summary.map(s => <span key={s}>{s}</span>)}</span>} actions={inspect}>
       <div className="trace-body">
-        <div className="trace-waterfall">
-          <DataTable dense aria-label="Answer steps" className="trace-steps">
-            <thead><tr><th scope="col">Step</th><th scope="col" className="num">Start</th><th scope="col" className="num">Duration</th>
-              <th scope="col" className="trace-timing"><span className="sr-only">Timeline</span><TimeAxis total={total} /></th></tr></thead>
-            <tbody>{steps.map((branch, i) => {
-              const s = branch.item;
-              const facts = Object.entries(s.detail || {}).filter(([k]) => k !== "error");
-              return <tr key={i}>
-                <td className="trace-step">
-                  <StepLabel branch={branch} icon={branch.hasChildren && <Layers />} parentName={branch.parent?.item.name}>
-                    <span className="step-title">{s.name}</span> <StepStatus status={s.status} />
-                    {s.detail?.error ? <span className="trace-facts err-text">{s.detail.error}</span> :
-                      facts.length > 0 && <span className="trace-facts">{facts.map(([key, value]) =>
-                        <span key={key}><span className="muted">{key.replaceAll("_", " ")}</span> {String(value)}</span>)}</span>}
-                  </StepLabel>
-                </td>
-                <td className="num muted">{duration(s.start_ms)}</td>
-                <td className="num">{duration(s.duration_ms)}</td>
-                <td className="trace-timing"><TimeBar step={s} total={total} group={branch.hasChildren} /></td>
-              </tr>;
-            })}</tbody>
-          </DataTable>
-          <div className="time-note row between wrap gap">
-            <span>Planner <b>{trace.planner?.used || "verified query"}</b></span>
-            {steps.some(step => step.hasChildren) && <span>Parent durations include nested steps.</span>}
-          </div>
-        </div>
+        <TraceTree steps={steps} total={total} label="Answer steps"
+          caption={<span className="trace-planner">Planner <b>{trace.planner?.used || "verified query"}</b></span>}
+          detail={step => <TraceFacts step={step} />} />
         <Tabs label="Trace details" tabs={TABS} active={tab} onChange={t => { setTab(t); write("verify.trace.tab", t); }} />
         {tab === "Retrieval" && <RetrievalTab retrieval={trace.retrieval} />}
         {tab === "Context" && <ContextTab planner={trace.planner} />}
@@ -73,6 +49,17 @@ export function TracePanel({ trace, label = "Developer trace", inspect }: { trac
       </div>
     </Disclosure>
   </section>;
+}
+
+function TraceFacts({ step }: { step: Span }) {
+  if (step.detail?.error) return <span className="trace-facts err-text">{step.detail.error}</span>;
+  const outcome = outcomeText(step);
+  const facts = Object.entries(step.detail || {}).filter(([key]) => key !== "error" && !(outcome && key === "outcome"));
+  if (!outcome && !facts.length) return null;
+  return <span className="trace-facts">
+    {outcome && <span className="muted">{outcome}</span>}
+    {facts.map(([key, value]) => <span key={key}><span className="muted">{key.replaceAll("_", " ")}</span> {String(value)}</span>)}
+  </span>;
 }
 
 export function RetrievalTab({ retrieval }: { retrieval: Retrieval[] }) {

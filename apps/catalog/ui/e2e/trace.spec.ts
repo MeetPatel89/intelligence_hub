@@ -39,7 +39,7 @@ test("developers see a trace of retrieval, planning and usage; business owners d
   await expect(toggle).toContainText("0 model calls");
   await expect(toggle).toContainText("lexical retrieval");
   await toggle.click();
-  const steps = trace.getByRole("table", { name: "Answer steps" });
+  const steps = trace.getByRole("list", { name: "Answer steps" });
   for (const step of ["Rank datasets", "Plan", "Compile", "Run SQL"]) await expect(steps).toContainText(step);
   await expect(trace.getByRole("table", { name: "datasets candidates" })).toContainText("chosen");
   if (shots) await trace.screenshot({ path: `${shots}/trace-retrieval.png` });
@@ -107,13 +107,24 @@ test("an answer shows nested search, planning and summary work on the same time 
   await expect(trace.getByRole("link", { name: "Inspect run" })).toHaveAttribute("href", "#/runs/RUN-test");
   await trace.getByRole("button", { name: /^Trace/ }).click();
   await expect(trace.getByText("2 model calls", { exact: true })).toHaveCount(1);
-  await expect(trace.locator(".time-bar")).toHaveCount(spans.length);
-  await expect(trace.locator(".time-track.group")).toHaveCount(3);
+  const tree = trace.getByRole("list", { name: "Answer steps" });
+  await expect(trace.getByRole("button", { name: "Tree", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(tree.getByRole("listitem")).toHaveCount(spans.length);
+  await expect(tree).toContainText("No verified query matched.");
+  await expect(tree.locator(".time-track")).toHaveCount(0);
   for (const [child, parent] of [["Search", "Rank datasets"], ["Model call", "Plan"], ["Writing the summary", "Summarizing the result"]]) {
-    const row = trace.getByRole("row").filter({ has: page.getByText(child, { exact: true }) });
+    const row = tree.getByRole("listitem").filter({ has: page.getByText(child, { exact: true }) });
     await expect(row).toContainText(`Nested under ${parent}`);
     await expect(row.locator(".step-line.elbow")).toBeVisible();
   }
+  await tree.getByRole("button", { name: "Collapse Plan" }).press("Enter");
+  await expect(tree.getByRole("listitem")).toHaveCount(spans.length - 1);
+  await expect(tree.getByText("Model call", { exact: true })).toHaveCount(0);
+  await trace.getByRole("button", { name: "Waterfall" }).click();
+  await expect(tree.locator(".time-bar")).toHaveCount(spans.length - 1);
+  await tree.getByRole("button", { name: "Expand Plan" }).click();
+  await expect(tree.locator(".time-bar")).toHaveCount(spans.length);
+  await expect(tree.locator(".time-track.group")).toHaveCount(3);
   for (const width of [1440, 768, 390]) {
     await page.setViewportSize({ width, height: 1600 });
     await checkWaterfall(trace);
@@ -155,20 +166,23 @@ test("a nested failure keeps its parent, error and recorded timing on a narrow s
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   const trace = page.getByRole("region", { name: "Developer trace" });
   await trace.getByRole("button", { name: /^Trace/ }).click();
-  const failed = trace.getByRole("row").filter({ hasText: error });
+  const failed = trace.getByRole("listitem").filter({ hasText: error });
   await expect(failed).toContainText("Nested under Model call");
   await expect(failed).toContainText("failed");
   await expect(failed.locator(".step-line.continued")).toHaveCount(1);
+  await expect(failed.locator(".trace-facts")).toBeVisible();
+  await trace.getByRole("button", { name: "Waterfall" }).click();
   await expect(failed.locator(".time-bar")).toBeVisible();
   const facts = await failed.locator(".trace-facts").boundingBox();
-  const start = await failed.getByRole("cell", { name: "100 ms" }).boundingBox();
-  expect(facts!.x + facts!.width).toBeGreaterThan(start!.x + start!.width);
-  const stopped = trace.getByRole("row").filter({ hasText: "stopped" });
+  const times = await failed.locator(".trace-numbers").boundingBox();
+  expect(facts!.y).toBeGreaterThanOrEqual(times!.y + times!.height);
+  expect(facts!.x + facts!.width).toBeGreaterThan(times!.x + times!.width);
+  const stopped = trace.getByRole("listitem").filter({ hasText: "stopped" });
   await expect(stopped).toContainText("Nested under Plan");
   await expect(stopped.locator(".time-bar")).toHaveCount(0);
-  await expect(stopped.getByRole("cell", { name: "—" })).toBeVisible();
+  await expect(stopped.locator(".trace-numbers")).toContainText("—");
   await checkWaterfall(trace);
-  expect(await trace.locator(".trace-waterfall .table-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  expect(await trace.locator(".trace-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
   await trace.getByRole("button", { name: "Context" }).click();
   await expect(trace.getByText("Rejected")).toBeVisible();
   await expect(trace.getByRole("note")).toHaveText(error);
