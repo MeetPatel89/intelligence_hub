@@ -174,8 +174,12 @@ Follow a query from SQL evidence to two reviewable proposals in
    `tracing.py`'s record of timed steps, retrieval candidates, planner context
    and usage. `runlog.py` stores the whole record of every answer, every
    assistant turn and every query Knowledge Studio interprets or validates as
-   a run, which developers and reviewers read under **Agent runs**. Verify / ask streams the same steps by name
-   while the answer runs, for every role. The page keeps each question and
+   a run, which developers and reviewers read under **Agent runs**. Verify / ask
+   streams progress by name while the answer runs, for every role.
+   The [shared UI components](../apps/catalog/ui/src/waterfall.tsx) draw
+   branches from step order and depth in live activity, the answer trace and
+   the run timeline. Each chart aligns all steps to the same time axis.
+   The page keeps each question and
    answer on screen as a conversation and sends each question alone with the
    conversation's `session` and its own `turn`. `conversation.open` stores the
    turn and reads the ones before it, and `planner.plan_llm` shows them to the
@@ -441,7 +445,11 @@ stay on screen, refining an answer in place, Stop and Retry, Enter and
 Shift+Enter, and reply formatting.
 The agent run checks open the run behind an answer and behind an assistant
 reply, walk a recorded model run's tabs with and without captured content, and
-confirm that business owners and viewers are refused.
+confirm that business owners and viewers are refused. The trace and timeline
+checks verify nesting, time alignment and the visibility of short steps at
+different widths. After building, run
+`SHOTS=/tmp/ihub-traces npm --prefix apps/catalog/ui run test:studio -- activity.spec.ts trace.spec.ts runs.spec.ts token-usage.spec.ts`
+to keep screenshots of these views for visual review.
 The domain editor check exercises Enter in **Example questions** and verifies
 that saving keeps each question and skips blank lines.
 The Model view checks seed a synthetic 120-dataset domain and cover the default

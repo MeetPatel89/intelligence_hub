@@ -868,12 +868,25 @@ get 403.
   `observability.retention_days` and `observability.result_rows`.
 
 **Agent runs** in the sidebar lists runs with totals and filters kept in the
-address. A run opens on five tabs: Overview (input, output and, for an answer,
-the result table it kept), Timeline (every step with a bar
-for when it ran, and the selected step in full), Prompt (system prompt,
-context sections, conversation and tools for any model call), Usage and Raw.
-Each assistant reply and each answer on Verify / ask has **Inspect run** for
-the two roles. In a Knowledge Studio session, **Agent runs** in the header
+address. Developers and reviewers can also choose **Inspect run** on an
+assistant reply or an answer in **Verify / ask**. When an answer has a
+**Trace**, the link is in its header, even when the trace is closed.
+
+The activity above a reply counts main steps, excluding nested work,
+**Thinking** and **Gathering context**. The **Timeline** tab counts every
+recorded step. In both **Trace** and **Timeline**, branches connect a parent
+to its children and all rows share the same time scale. A bracket spans a
+parent's duration, which already includes its children. For example, the
+model call under **Plan** is part of planning time. Select a step in
+**Timeline** to see its details beside the chart or below it on narrow screens.
+
+**Overview** shows the input, environment, output and any retained result
+rows. **Prompt** shows the system prompt, context, conversation and tools for
+the selected model call. **Usage** groups input estimates, reported tokens,
+execution totals and transport figures by call. **Raw** shows the stored
+record with references to its content.
+
+In a Knowledge Studio session, **Agent runs** in the header
 lists the session's runs and a query's **Semantic observations** link to the
 run that produced them. The pages are in `ui/src/pages/Runs.tsx` and
 `ui/src/pages/runs`.
