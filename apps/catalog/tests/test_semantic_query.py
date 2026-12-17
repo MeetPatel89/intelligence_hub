@@ -5,13 +5,13 @@ import pytest
 
 from catalog_api.app import app
 from ihub_semantic import ossie, store
-from ihub_semantic.compiler import PlanError, compile_query
+from ihub_semantic.compiler import PlanError, compile_metric, compile_query, compile_total
 from ihub_semantic.db import run_source_query
 from ihub_semantic.models import normalize
 from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import element_doc
 from ihub_semantic.runtime import execute_query
-from ihub_semantic.semantic_query import RowsQuery
+from ihub_semantic.semantic_query import MetricQuery, RowsQuery
 from ihub_semantic.sources import active_source
 
 
@@ -77,6 +77,38 @@ def test_count_group_order_and_limit():
     assert by_state["row_count"] == 2
     with pytest.raises(PlanError, match="not an output column"):
         compile_query(RowsQuery(dataset="licenses", order_by=[{"by": "nope"}]), store.published_model())
+
+
+def test_the_total_behind_a_limit_counts_the_same_rows_in_one_statement():
+    model = store.published_model()
+
+    def total(query):
+        counted = compile_total(query, model)
+        return run_source_query(counted["sql"], counted["params"], max_rows=1, dialect=counted["dialect"])["rows"][0][0]
+
+    limited = RowsQuery(dataset="licenses", filters=[{"field": "state", "op": "ne", "values": ["PA"]}], limit=5,
+                        related=[{"relationship": "covers_product_line", "where": [{"field": "product_line", "values": ["AH"]}]}],
+                        order_by=[{"by": "license_id", "desc": True}])
+    assert execute_query(limited, model)["row_count"] == 5
+    assert total(limited) == execute_query(limited.model_copy(update={"limit": 50_000}), model)["row_count"] == 55
+    # The same filters in the same order, so the same values are bound.
+    assert compile_total(limited, model)["params"] == compile_query(limited, model)["params"] == ["PA", "AH"]
+    # Groups, distinct rows and a metric's groups are counted as the answer would list them.
+    assert total(RowsQuery(dataset="licenses", count={"group_by": ["state"]}, limit=2)) == 5
+    assert total(RowsQuery(dataset="licenses", columns=["state"], distinct=True, limit=2)) == 5
+    by_state = MetricQuery(metrics=["active_licenses"], dimensions=["state"], limit=3)
+    assert execute_query(by_state, model)["row_count"] == 3 and total(by_state) == 5
+    assert compile_metric(by_state, model)["sql"].endswith("LIMIT 3")
+
+
+def test_the_total_is_written_for_sql_server_without_an_order_or_a_limit():
+    model = store.published_model()
+    query = RowsQuery(dataset="licenses", columns=["state"], distinct=True, limit=2, order_by=[{"by": "state", "desc": True}])
+    answer, counted = compile_query(query, model, "tsql")["sql"], compile_total(query, model, "tsql")["sql"]
+    assert "TOP 2" in answer and "ORDER BY" in answer
+    # The datasets stay at the top, the count is 64-bit, and the derived table has neither TOP nor ORDER BY.
+    assert counted.startswith("WITH [ds_licenses] AS (")
+    assert counted.endswith("SELECT COUNT_BIG(*) AS [total] FROM (SELECT DISTINCT b.[state] AS [state] FROM [ds_licenses] AS b) AS answered")
 
 
 def test_dataset_with_looked_up_field_and_filter():

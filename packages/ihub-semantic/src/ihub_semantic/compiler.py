@@ -292,6 +292,22 @@ def _render(tree: exp.Expression, params: _Params, dialect: str | None) -> tuple
     return re.sub(marker, bind, sql), ordered
 
 
+def _counted(tree: exp.Select) -> exp.Select:
+    """Count the rows `tree` returns without its limit. The count needs no order, and SQL Server allows none
+    in a derived table. The datasets' common table expressions stay at the top, the one place it allows them."""
+    inner = tree.copy()
+    key = "with_" if "with_" in exp.Select.arg_types else "with"
+    datasets = inner.args.get(key)
+    for part in (key, "order", "limit"):
+        inner.set(part, None)
+    # SQL Server's COUNT is a 32-bit integer; a table of the reference scale's order can pass it.
+    big = {"big_int": True} if "big_int" in exp.Count.arg_types else {}
+    counted = exp.select(exp.Count(this=exp.Star(), **big).as_(_ident("total"))).from_(inner.subquery("answered"))
+    if datasets is not None:
+        counted.set(key, datasets)
+    return counted
+
+
 def _across(model: Model, ds: dict, ctes: dict, dialect: str | None):
     """Resolve a relationship from `ds`: (relationship, other dataset, join pairs seen from ds, element)."""
     def across(name: str) -> tuple[dict, dict, list[tuple[str, str]], str]:
@@ -325,7 +341,7 @@ def _exists(model: Model, ds: dict, step: Related, alias: str, across, params: "
     return (node if step.exists else exp.not_(node)), text
 
 
-def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) -> dict:
+def compile_query(query: RowsQuery, model: Model, dialect: str | None = None, *, total: bool = False) -> dict:
     dialect = dialect or target_dialect()
     ds = model.dataset(query.dataset)
     if not ds:
@@ -444,7 +460,7 @@ def compile_query(query: RowsQuery, model: Model, dialect: str | None = None) ->
     tree = tree.limit(int(query.limit))
     for name, select in ctes.items():
         tree = tree.with_(_ident("ds_" + name), as_=select)
-    sql, ordered = _render(tree, params, dialect)
+    sql, ordered = _render(_counted(tree) if total else tree, params, dialect)
     return {"sql": sql, "params": ordered, "steps": steps, "columns": columns, "grain": grain, "dialect": dialect}
 
 
@@ -470,7 +486,7 @@ def metric_home(model: Model, metric: dict) -> str:
     return qualifiers.pop()
 
 
-def compile_metric(query: MetricQuery, model: Model, dialect: str | None = None) -> dict:
+def compile_metric(query: MetricQuery, model: Model, dialect: str | None = None, *, total: bool = False) -> dict:
     dialect = dialect or target_dialect()
     metrics = []
     for ref in query.metrics:
@@ -574,7 +590,7 @@ def compile_metric(query: MetricQuery, model: Model, dialect: str | None = None)
     if not query.order_by and dims:
         tree = tree.order_by(*[exp.column(_ident(k)) for _, k, _ in dims])
     tree = tree.limit(int(query.limit))
-    sql, ordered = _render(tree, params, dialect)
+    sql, ordered = _render(_counted(tree) if total else tree, params, dialect)
     grain = f"one row per {', '.join(lbl for _, _, lbl in dims)}" if dims else "a single row"
     return {"sql": sql, "params": ordered, "steps": steps, "columns": columns, "grain": grain, "dialect": dialect}
 
@@ -634,6 +650,15 @@ def compile_verified(call: VerifiedCall, model: Model, dialect: str | None = Non
             "grain": "Rows of the verified query",
             "steps": [{"kind": "recipe", "element": el,
                        "text": f"Run the verified query “{vq['label'] or vq['question']}”" + (f" with {shown}" if shown else "")}]}
+
+
+def compile_total(query: RowsQuery | MetricQuery, model: Model, dialect: str | None = None) -> dict:
+    """One statement that counts the rows `query` returns when its limit is left off: `{sql, params, dialect}`.
+    It is the same statement as the answer's, filters, joins and groups, inside a COUNT. A verified query runs
+    as it was reviewed and has no such statement."""
+    compile_ = compile_metric if isinstance(query, MetricQuery) else compile_query
+    compiled = compile_(query, model, dialect, total=True)
+    return {key: compiled[key] for key in ("sql", "params", "dialect")}
 
 
 def compile_semantic(query, model: Model, dialect: str | None = None) -> dict:
