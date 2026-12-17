@@ -107,6 +107,7 @@ test("an answer shows nested search, planning and summary work on the same time 
   await expect(trace.getByRole("link", { name: "Inspect run" })).toHaveAttribute("href", "#/runs/RUN-test");
   await trace.getByRole("button", { name: /^Trace/ }).click();
   await expect(trace.getByText("2 model calls", { exact: true })).toHaveCount(1);
+  await expect(trace.locator(".time-bar")).toHaveCount(spans.length);
   await expect(trace.locator(".time-track.group")).toHaveCount(3);
   for (const [child, parent] of [["Search", "Rank datasets"], ["Model call", "Plan"], ["Writing the summary", "Summarizing the result"]]) {
     const row = trace.getByRole("row").filter({ has: page.getByText(child, { exact: true }) });
@@ -131,4 +132,46 @@ test("an answer shows nested search, planning and summary work on the same time 
   await expect(page.getByRole("button", { name: "Copy SQL" })).toBeVisible();
   await page.getByRole("button", { name: "Report a problem with step 2" }).click();
   await expect(page.getByRole("dialog")).toContainText("Where License status is 7013");
+});
+
+test("a nested failure keeps its parent, error and recorded timing on a narrow screen", async ({ page }) => {
+  const error = "Unknown column producer_licenses.license_jurisdiction_description";
+  const spans = [
+    { name: "Plan", depth: 0, start_ms: 0, duration_ms: 100, status: "error" },
+    { name: "Model call", depth: 1, start_ms: 5, duration_ms: 95, status: "error" },
+    { name: "Check proposed dataset and column references", detail: { error }, depth: 2,
+      start_ms: 100, duration_ms: 0, status: "error" },
+    { name: "Retry", depth: 1, start_ms: 100, duration_ms: null, status: "stopped" },
+  ];
+  const llm = { datasets: ["producer_licenses"], system: "System", context: "Context", attempts: [{ output: "{}", error }] };
+  await page.route("**/api/ask", route => route.fulfill({ json: {
+    error: "No valid plan", run_id: "RUN-failed",
+    trace: { spans, retrieval: [], duration_ms: 100, planner: { used: "llm", llm } },
+  } }));
+  await page.setViewportSize({ width: 390, height: 1800 });
+  await page.goto("/#/verify");
+  await page.getByRole("checkbox", { name: "Trace" }).check();
+  await page.getByLabel("Business question").fill("Which licenses are active?");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  const trace = page.getByRole("region", { name: "Developer trace" });
+  await trace.getByRole("button", { name: /^Trace/ }).click();
+  const failed = trace.getByRole("row").filter({ hasText: error });
+  await expect(failed).toContainText("Nested under Model call");
+  await expect(failed).toContainText("failed");
+  await expect(failed.locator(".step-line.continued")).toHaveCount(1);
+  await expect(failed.locator(".time-bar")).toBeVisible();
+  const facts = await failed.locator(".trace-facts").boundingBox();
+  const start = await failed.getByRole("cell", { name: "100 ms" }).boundingBox();
+  expect(facts!.x + facts!.width).toBeGreaterThan(start!.x + start!.width);
+  const stopped = trace.getByRole("row").filter({ hasText: "stopped" });
+  await expect(stopped).toContainText("Nested under Plan");
+  await expect(stopped.locator(".time-bar")).toHaveCount(0);
+  await expect(stopped.getByRole("cell", { name: "—" })).toBeVisible();
+  await checkWaterfall(trace);
+  expect(await trace.locator(".trace-waterfall .table-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  await trace.getByRole("button", { name: "Context" }).click();
+  await expect(trace.getByText("Rejected")).toBeVisible();
+  await expect(trace.getByRole("note")).toHaveText(error);
+  if (shots) await trace.screenshot({ path: `${shots}/trace-error.png` });
+  expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
 });

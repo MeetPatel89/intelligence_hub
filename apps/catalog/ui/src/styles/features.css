@@ -525,8 +525,13 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
   .trace-panel > .copy-button { min-height: var(--space-5); }
   .trace-summary { column-gap: var(--space-2); }
   .trace-summary b { flex-basis: 100%; }
-  .trace-steps tr { position: relative; grid-template-columns: minmax(0, 1fr) 4.6rem 5.1rem; }
+  .trace-steps tr {
+    --start-width: 4.6rem; --duration-width: 5.1rem;
+    position: relative; grid-template-columns: minmax(0, 1fr) var(--start-width) var(--duration-width);
+  }
   .trace-step { position: static; }
+  /* Details start on their own line, below both single-line time cells. */
+  .trace-facts { position: relative; margin-inline-end: calc(var(--space-2) - var(--start-width) - var(--duration-width)); }
   .trace-steps.dense :is(td, th) { padding-inline: var(--space-1); border: 0; }
   .trace-steps.dense :is(td, th).num { padding-inline-end: var(--space-2); }
   .trace-steps.dense .trace-timing { grid-column: 1 / -1; padding: 0 var(--space-3) var(--space-2); }
