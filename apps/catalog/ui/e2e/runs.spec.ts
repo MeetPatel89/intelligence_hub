@@ -265,6 +265,48 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   expect(errors).toEqual([]);
 });
 
+test("Back reveals a deep link inside folded branches without altering the original output", async ({ page }) => {
+  const output = '{ "license": 12345678901234567890, "active": true, "note": "line\\nbreak" }';
+  const names = ["Plan", "Build context", "Rank datasets", "Search", "Check candidates", "Model call", "Compile"];
+  const steps = names.map((name, i) => ({
+    name, id: i + 1, depth: name === "Compile" ? 0 : i, kind: "step", start_ms: i, duration_ms: i < 6 ? 836 - i : 0,
+    live: true, status: "ok", detail: {}, data: name === "Model call" ? { output: { $text: "body", chars: output.length } } : {},
+  }));
+  const run = { ...recorded, duration_ms: 836, content: { body: output }, meta: { ...recorded.meta, steps, calls: [] } };
+  await page.route(`**/api/runs/${run.id}`, route => route.fulfill({ json: run }));
+  await page.setViewportSize({ width: 320, height: 990 });
+  const url = `/#/runs/${run.id}?tab=timeline&step=6`;
+  await page.goto(url);
+  const tree = page.getByRole("list", { name: "Steps" });
+  const selected = tree.getByRole("link", { name: /Model call/ });
+  const detail = page.getByRole("region", { name: "Selected step" });
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  await expect(selected).toHaveAccessibleDescription("Nested under Check candidates");
+  await expect(selected.locator(".step-line")).toHaveCount(5);
+  await expect(detail.locator(".json-literal").first()).toHaveText("12345678901234567890");
+  expect(await detail.locator("pre").textContent()).toBe(output);
+  await tree.getByRole("button", { name: "Collapse Search" }).click();
+  await expect(selected).toHaveCount(0);
+  await expect(detail.getByRole("heading", { name: "Model call" })).toBeVisible();
+  await tree.getByRole("button", { name: "Collapse Plan" }).click();
+  await expect(tree.getByRole("link")).toHaveCount(2);
+  await tree.getByRole("link", { name: /Compile/ }).click();
+  await expect(detail.getByRole("heading", { name: "Compile" })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(url);
+  await expect(selected).toHaveAttribute("aria-current", "true");
+  for (const mode of ["Tree", "Waterfall"]) {
+    await page.getByRole("button", { name: mode, exact: true }).click();
+    await expect(page.getByRole("button", { name: mode, exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(selected).toBeInViewport({ ratio: 1 });
+    if (shots) await page.locator(".run-timeline").screenshot({ path: `${shots}/deep-${mode}.png` });
+    expect(await tree.evaluate(el => el.parentElement!.clientHeight)).toBeGreaterThan(200);
+    expect(await tree.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+    const title = await selected.locator(".step-title").boundingBox();
+    expect(title!.height).toBeLessThan(45); // No more than two lines even at five levels.
+  }
+});
+
 test("a question the catalog cannot answer is declined with questions it can, and recorded as unanswered", async ({ page, request }) => {
   const domain = "decline_review";
   const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Decline review" } }));

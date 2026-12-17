@@ -752,7 +752,7 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .run-message .code-block { max-height: var(--size-240); }
 .run-message .run-body:first-child .code-block { border: 0; background: transparent; padding: var(--space-1) 0; }
 @container runs (max-width: 54rem) {
-  .run-timeline, .run-timeline:has(.waterfall) { grid-template-columns: minmax(0, 1fr); flex: none; background: var(--surface); align-content: start; }
+  .run-timeline { display: flex; flex-direction: column; flex: none; min-height: 0; background: var(--surface); }
   .run-step-detail { overflow: visible; }
-  .run-timeline .trace-explorer { max-height: min(38dvh, var(--size-320)); border-right: 0; border-bottom: var(--line) solid var(--trace-border); }
+  .run-timeline .trace-explorer { flex: none; max-height: min(38dvh, var(--size-320)); border-right: 0; border-bottom: var(--line) solid var(--trace-border); }
 }

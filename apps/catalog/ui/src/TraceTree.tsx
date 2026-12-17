@@ -55,7 +55,7 @@ export function TraceTree<T extends Step>({ steps, label, caption, total, select
   }, [selected?.index]);
   useLayoutEffect(() => {
     current.current?.scrollIntoView({ block: "nearest" });
-  }, [selected?.index, hiddenBy?.index]);
+  }, [selected?.index, hiddenBy?.index, waterfall]);
 
   const toggle = (index: number) => {
     const next = new Set(folded);
