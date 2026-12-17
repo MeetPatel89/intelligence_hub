@@ -17,9 +17,17 @@ async function json(response: APIResponse) {
 }
 
 async function readable(page: Page, name: string) {
-  for (const width of [1440, 390]) {
+  const waterfall = page.locator(".run-waterfall");
+  const timeline = await waterfall.isVisible();
+  for (const width of timeline ? [1440, 1120, 390] : [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    if (await page.locator(".run-waterfall").count()) await checkWaterfall(page.locator(".run-waterfall"));
+    if (timeline) {
+      await checkWaterfall(waterfall);
+      const steps = await waterfall.boundingBox();
+      const detail = await page.getByRole("region", { name: "Selected step" }).boundingBox();
+      if (width === 390) expect(detail!.y).toBeGreaterThanOrEqual(steps!.y + steps!.height);
+      else expect(detail!.x).toBeGreaterThanOrEqual(steps!.x + steps!.width);
+    }
     if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png`, animations: "disabled" });
     expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
     expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
@@ -159,7 +167,7 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   const search = steps.getByRole("link", { name: /Search/ });
   await expect(search).toHaveAccessibleDescription("Nested under Gathering context");
   await expect(search.locator(".step-line.elbow")).toBeVisible();
-  await search.click();
+  await search.press("Enter");
   await expect(search).toHaveAttribute("aria-current", "true");
   await expect(main.getByRole("region", { name: "Selected step" })).toContainText("Nested under Gathering context");
   await steps.getByRole("link", { name: /Thinking/ }).nth(1).click();
