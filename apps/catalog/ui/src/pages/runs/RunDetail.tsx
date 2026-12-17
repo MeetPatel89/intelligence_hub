@@ -39,12 +39,12 @@ export function RunDetail({ id }: { id: string }) {
   const turn = run.session.findIndex(other => other.id === run.id);
   const window = meta?.facts.window;
   const studio = run.agent === "studio";
-  return <RunContent.Provider value={{ content: run.content, state: run.content_state }}>
+  return <RunContent.Provider value={{ content: run.content, state: run.content_state, highlightJson: tab === "timeline" }}>
     <Page width="wide" className="run-detail">
       <header className="run-heading">
         <div className="run-heading-actions">
           <div className="page-back"><ArrowLeft aria-hidden="true" />{back}<ChevronRight aria-hidden="true" />
-            <span className="mono run-id">{run.id}</span><CopyButton text={run.id} label="Copy run ID" />
+            <span className="mono run-id" title={run.id}>{run.id}</span><CopyButton text={run.id} label="Copy run ID" />
           </div>
           <div className="cluster run-controls">
             <Button size="small" variant="text" onClick={() => setAttempt(n => n + 1)} disabled={loading}><RefreshCw aria-hidden="true" />Refresh</Button>

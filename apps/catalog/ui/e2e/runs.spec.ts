@@ -192,14 +192,29 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   await expect(main.getByRole("region", { name: "Selected step" })).toContainText("Nested under Gathering context");
   await steps.getByRole("link", { name: /Thinking/ }).nth(1).click();
   const detail = main.getByRole("region", { name: "Selected step" });
+  const inputSection = detail.getByRole("button", { name: /^Input/ });
+  const outputSection = detail.getByRole("button", { name: "Output", exact: true });
+  const metadata = detail.getByRole("button", { name: "Metadata", exact: true });
+  await expect(inputSection).toHaveAttribute("aria-expanded", "true");
+  await expect(outputSection).toHaveAttribute("aria-expanded", "true");
+  await expect(metadata).toHaveAttribute("aria-expanded", "false");
+  await expect(detail.locator(".json-key").last()).toBeVisible();
+  await inputSection.click();
+  await expect(detail.getByRole("list", { name: "Messages sent" })).toHaveCount(0);
+  await expect(outputSection).toHaveAttribute("aria-expanded", "true");
+  await inputSection.click();
+  await metadata.click();
   await expect(detail).toContainText("served by gpt-fake-2026-10");
   await expect(detail).toContainText("5,000 cached");
   await expect(detail).toContainText("Messages sent (6)");
   await expect(detail.getByText("new in this call")).toHaveCount(3); // the three tool results; its own earlier reply is not new
   await expect(detail).toContainText("Calls propose_change");
+  await metadata.click();
+  await detail.evaluate(el => { el.scrollTop = 0; });
   await readable(page, "run-model-call");
   // A tool: arguments, result and the SQL it ran.
   await steps.getByRole("link", { name: /Profiling a column/ }).click();
+  await metadata.click();
   await expect(detail).toContainText("profile_column");
   await expect(detail).toContainText("SQL run against the source (2)");
   await steps.getByRole("link", { name: /Gathering context/ }).click();

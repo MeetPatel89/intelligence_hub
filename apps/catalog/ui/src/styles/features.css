@@ -649,7 +649,7 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .run-heading .page-back { flex-wrap: nowrap; font-size: var(--text-sm); gap: var(--space-2); color: var(--text-muted); }
 .run-heading .page-back > :is(a, svg, button) { flex: none; }
 .run-heading .page-back a { font-weight: var(--weight-semibold); }
-.run-id { font-size: var(--text-xs); }
+.run-id { font-size: var(--text-xs); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-controls .button { font-weight: var(--weight-regular); min-height: var(--control-h-sm); }
 .run-controls .button:not(.text) { border: var(--line) solid var(--border-strong); border-radius: var(--radius-md); background: var(--surface); color: var(--text); }
 .run-controls .button:not(.text):hover { border-color: var(--brand); background: var(--accent-soft); }
@@ -759,12 +759,6 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
   gap: var(--space-4); min-width: 0; padding: var(--space-5) var(--inset);
 }
 .run-step-detail:focus-visible { outline-offset: calc(-1 * var(--line-marker)); }
-.run-step-head { display: grid; gap: var(--space-1); border-bottom: var(--line) solid var(--border); padding-bottom: var(--space-3); }
-.run-step-head > .cluster:empty { display: none; }
-.run-step-timing { gap: var(--space-2); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.run-step-timing svg { width: var(--text-md); height: var(--text-md); }
-.run-step-timing b { color: var(--text); }
-.run-call + .run-call { padding-top: var(--space-3); border-top: var(--line) solid var(--border); }
 .run-statement { display: grid; gap: var(--space-1); }
 .run-statement pre.sql { margin: 0; }
 

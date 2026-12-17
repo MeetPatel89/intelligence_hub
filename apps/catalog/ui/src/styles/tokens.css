@@ -58,6 +58,8 @@
   --trace-model-soft: #f0eaff;
   --trace-search-soft: #e4f2ff;
   --trace-tool-soft: #fff1cf;
+  --trace-output: #f1faf7;
+  --trace-output-border: #cfe9df;
 
   --font-sans: "Inter Variable", Inter, Roboto, "Open Sans", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", Menlo, monospace;

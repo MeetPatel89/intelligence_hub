@@ -3,12 +3,30 @@ import { Badge, CopyButton, type Tone } from "../../ui";
 import { bodyText, isStub, missingNote, words, type Content, type Message, type RunRow, type Stub } from "./shared";
 
 /** The bodies of the run being shown, for every block below it. */
-export const RunContent = createContext<{ content: Content; state: RunRow["content_state"] }>({ content: null, state: "captured" });
+export const RunContent = createContext<{ content: Content; state: RunRow["content_state"]; highlightJson?: boolean }>({ content: null, state: "captured" });
+
+/** Keep the original spelling and whitespace, including large numeric identifiers.
+ * Large payloads stay plain to bound the number of elements in each message. */
+function JsonText({ text }: { text: string }) {
+  if (text.length > 64_000 || !/^\s*[\[{]/.test(text)) return text;
+  try { JSON.parse(text); } catch { return text; }
+  const tokens: ReactNode[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g)) {
+    if (tokens.length >= 4000) return text;
+    const token = match[0];
+    tokens.push(text.slice(end, match.index));
+    end = match.index + token.length;
+    const kind = token[0] !== '"' ? "literal" : /^\s*:/.test(text.slice(end)) ? "key" : "string";
+    tokens.push(<span key={end} className={`json-${kind}`}>{token}</span>);
+  }
+  return <code>{tokens}{text.slice(end)}</code>;
+}
 
 /** One body of a run: a prompt, a message, arguments, a result. Says so when it was not kept. */
 export function Body({ title, value, note, tone, code = true }: {
   title?: ReactNode; value: Stub | string | null | undefined; note?: ReactNode; tone?: Tone; code?: boolean }) {
-  const { content, state } = useContext(RunContent);
+  const { content, state, highlightJson } = useContext(RunContent);
   if (value == null || value === "") return null;
   const text = isStub(value) ? bodyText(content, value) : value;
   return <div className={`run-body${tone === "danger" ? " danger" : ""}`}>
@@ -17,7 +35,7 @@ export function Body({ title, value, note, tone, code = true }: {
       {text != null && <CopyButton text={text} label={`Copy ${typeof title === "string" ? title.toLowerCase() : "text"}`} />}
     </div>}
     {text == null ? <p className="run-missing small">{missingNote(value as Stub, state)}</p>
-      : code ? <pre className="code-block" tabIndex={0}>{text}</pre> : <p className="run-prose">{text}</p>}
+      : code ? <pre className="code-block" tabIndex={0}>{highlightJson ? <JsonText text={text} /> : text}</pre> : <p className="run-prose">{text}</p>}
   </div>;
 }
 
