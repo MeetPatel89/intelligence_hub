@@ -165,6 +165,53 @@
 .token-add { width: auto; min-width: var(--size-130); max-width: 100%; min-height: var(--control-h-sm); font-size: var(--text-sm); }
 input.token-add { border-style: dashed; }
 
+/* Tree guides are positioned against the whole step. Only the name gets an indent. */
+.step-label {
+  --indent: var(--space-6);
+  --node-center: calc(var(--space-2) + .75em);
+  display: block;
+  min-width: 0;
+  padding-inline-start: calc((var(--level) + 1) * var(--indent));
+  overflow-wrap: anywhere;
+}
+.step-title { font-weight: var(--weight-regular); }
+.step-label.group .step-title { font-weight: var(--weight-semibold); }
+.step-guides { position: absolute; inset: 0 auto 0 var(--space-3); display: flex; pointer-events: none; }
+.step-line, .step-node { position: relative; width: var(--indent); }
+.step-node { display: flex; align-items: flex-start; padding-top: calc(var(--node-center) - var(--icon) / 2); color: var(--text-muted); }
+.step-node svg { width: var(--icon); height: var(--icon); }
+.step-dot { width: var(--space-2); height: var(--space-2); margin: var(--space-1); border-radius: var(--radius-pill); background: var(--brand-hover); }
+.step-label.group .step-node { color: var(--brand); }
+.step-label.group .step-node::after, .step-line.elbow::before, .step-line.continued::after {
+  content: ""; position: absolute; left: calc(var(--icon) / 2); border-color: var(--border-control); border-style: solid; border-width: 0 0 0 var(--line);
+}
+.step-label.group .step-node::after { top: calc(var(--node-center) + var(--icon) / 2 + var(--line-strong)); bottom: 0; }
+.step-line.elbow::before { top: 0; height: var(--node-center); right: var(--line-marker); border-bottom-width: var(--line); border-bottom-left-radius: var(--radius-md); }
+.step-line.continued::after { inset-block: 0; }
+.step-line.continued.elbow::before { border-radius: 0; }
+.step-label .badge { vertical-align: middle; }
+.time-axis, .time-track { display: block; position: relative; min-width: 0; }
+.time-axis { display: flex; align-items: center; justify-content: space-between; font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.time-axis span:nth-child(2) { position: absolute; left: 50%; transform: translateX(-50%); }
+.time-track {
+  align-self: stretch;
+  background: repeating-linear-gradient(to right, var(--border) 0 var(--line), transparent var(--line) 25%);
+  box-shadow: inset calc(-1 * var(--line)) 0 var(--border);
+  --bar: var(--brand-hover);
+}
+.time-track.group { --bar: var(--brand); }
+.time-track.error { --bar: var(--danger-fg); }
+.time-track.limit { --bar: var(--warning-fg); }
+.time-track.stopped { --bar: var(--text-muted); }
+.time-bar {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  left: min(var(--offset), 100% - var(--line-marker));
+  width: clamp(var(--line-marker), var(--share), 100% - var(--offset));
+  height: var(--space-2); border-radius: var(--radius-sm); background: var(--bar);
+}
+.time-track.group .time-bar { background: transparent; border: var(--line-strong) solid var(--bar); border-bottom: 0; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.time-note { color: var(--text-muted); font-size: var(--text-xs); padding: var(--space-2) var(--space-3); border-top: var(--line) solid var(--border); }
+
 /* Assistant text: paragraphs, lists, code and links (chat/RichText.tsx) */
 .rich-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
 .rich-text p { margin: 0; white-space: pre-wrap; }

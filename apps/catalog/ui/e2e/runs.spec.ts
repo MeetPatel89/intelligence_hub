@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIResponse, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { checkWaterfall } from "./waterfall";
 
 const developer = { "X-User": "j.doe", "X-Role": "developer" };
 const shots = process.env.SHOTS; // set to a directory to keep screenshots of the run pages
@@ -18,6 +19,7 @@ async function json(response: APIResponse) {
 async function readable(page: Page, name: string) {
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
+    if (await page.locator(".run-waterfall").count()) await checkWaterfall(page.locator(".run-waterfall"));
     if (shots) await page.screenshot({ path: `${shots}/${name}-${width}.png`, animations: "disabled" });
     expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
     expect(await page.locator("main").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
@@ -146,6 +148,12 @@ test("a model run shows its calls, tools, prompt and usage, and says what was no
   const steps = main.getByRole("list", { name: "Steps" });
   await expect(steps.getByRole("link")).toHaveCount(9);
   await expect(steps.getByRole("link", { name: /Reading a definition.*failed/ })).toBeVisible();
+  const search = steps.getByRole("link", { name: /Search/ });
+  await expect(search).toHaveAccessibleDescription("Nested under Gathering context");
+  await expect(search.locator(".step-line.elbow")).toBeVisible();
+  await search.click();
+  await expect(search).toHaveAttribute("aria-current", "true");
+  await expect(main.getByRole("region", { name: "Selected step" })).toContainText("Nested under Gathering context");
   await steps.getByRole("link", { name: /Thinking/ }).nth(1).click();
   const detail = main.getByRole("region", { name: "Selected step" });
   await expect(detail).toContainText("served by gpt-fake-2026-10");

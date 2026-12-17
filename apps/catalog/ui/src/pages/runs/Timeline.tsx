@@ -4,15 +4,14 @@ import { useApp } from "../../state";
 import { SqlBlock } from "../../studio/shared";
 import { RetrievalTab } from "../../trace";
 import { Alert, Badge, DataTable, EmptyState, Link } from "../../ui";
-import { Activity, Cpu, Database, Layers, Search, Wrench } from "../../ui/icons";
+import { Activity, Clock, Cpu, Database, Layers, Search, Wrench } from "../../ui/icons";
 import { duration, money, number } from "../../usage";
+import { branches, StepLabel, StepStatus, TimeAxis, TimeBar } from "../../waterfall";
 import { Body, Facts, MessageBody, RunContent, Transcript } from "./parts";
 import { bodyText, isStub, missingNote, reveal, words, type Message, type RunCall, type RunMeta, type RunStep, type Stub } from "./shared";
 
 const ICONS: Record<string, typeof Cpu> = { model: Cpu, tool: Wrench, retrieval: Search, context: Layers, sql: Database };
 const KINDS: Record<string, string> = { model: "Model call", tool: "Tool", retrieval: "Search", context: "Context", sql: "SQL", step: "Step" };
-const ENDED: Record<string, [string, "danger" | "warning" | "neutral"]> = {
-  error: ["failed", "danger"], limit: ["limit reached", "warning"], stopped: ["stopped", "neutral"] };
 const score = (value: number) => value ? value.toFixed(3) : "—";
 const tokensOf = (calls: RunCall[]) => calls.reduce((sum, call) => sum + (call.usage.execution_tokens || 0), 0);
 
@@ -21,31 +20,41 @@ export function Timeline({ meta, total, runId }: { meta: RunMeta; total: number;
   const { route, go } = useApp();
   const bySpan = new Map<number, RunCall[]>();
   for (const call of meta.calls) if (call.span != null) bySpan.set(call.span, [...(bySpan.get(call.span) || []), call]);
-  const steps = meta.steps;
+  const steps = branches(meta.steps);
   if (!steps.length) return <EmptyState>This run recorded no steps.</EmptyState>;
   const wanted = Number(route.query.get("step") ?? NaN);
-  const selected = steps.find(step => step.id === wanted) || steps.find(step => step.status === "error") || steps[0];
-  const span = Math.max(total, ...steps.map(step => step.start_ms + (step.duration_ms || 0)), 1);
+  const selected = steps.find(({ item }) => item.id === wanted) || steps.find(({ item }) => item.status === "error") || steps[0];
+  const span = Math.max(total, ...meta.steps.map(step => step.start_ms + (step.duration_ms || 0)), 1);
   const path = (id: number) => `runs/${runId}${qs({ tab: "timeline", step: id })}`;
   return <div className="run-timeline">
-    <ol className="run-steps" aria-label="Steps">{steps.map(step => {
-      const Icon = ICONS[step.kind] || Activity;
-      const calls = bySpan.get(step.id) || [];
-      const style = { "--depth": step.depth, "--offset": `${(step.start_ms / span) * 100}%`,
-        "--share": `${Math.max(((step.duration_ms || 0) / span) * 100, .5)}%` } as CSSProperties;
-      return <li key={step.id}>
-        <Link path={path(step.id)} className={`run-step ${step.status}`} style={style}
-          aria-current={step.id === selected.id ? "true" : undefined}
-          onClick={event => { event.preventDefault(); go(path(step.id)); }}>
-          <span className="run-step-name"><Icon aria-hidden="true" /><span><b>{step.name}</b> <Shown stub={step.shown} /></span>
-            {ENDED[step.status] && <Badge tone={ENDED[step.status][1]}>{ENDED[step.status][0]}</Badge>}</span>
-          <span className="run-step-figures">{calls.length > 0 && <span>{number(tokensOf(calls))} tok</span>}
-            <span>{duration(step.duration_ms)}</span></span>
-          <span className="run-step-bar" aria-hidden="true" />
-        </Link>
-      </li>;
-    })}</ol>
-    <StepDetail key={selected.id} step={selected} calls={bySpan.get(selected.id) || []} meta={meta} />
+    <div className="run-waterfall">
+      <div className="run-step-columns"><span>Step</span><span>Duration</span><TimeAxis total={span} /></div>
+      <ol className="run-steps" aria-label="Steps">{steps.map(branch => {
+        const step = branch.item;
+        const Icon = ICONS[step.kind] || Activity;
+        const calls = bySpan.get(step.id) || [];
+        return <li key={step.id}>
+          <Link path={path(step.id)} className={`run-step ${step.status}`}
+            aria-current={step.id === selected.item.id ? "true" : undefined}
+            aria-description={branch.parent && `Nested under ${branch.parent.item.name}`}
+            onClick={event => { event.preventDefault(); go(path(step.id)); }}>
+            <StepLabel branch={branch} icon={<Icon />}>
+              <span className="step-title">{step.name}</span> <StepStatus status={step.status} />
+              <Shown stub={step.shown} />
+            </StepLabel>
+            <span className="run-step-figures">
+              <span className="sr-only">Started at {duration(step.start_ms)}, duration </span>
+              {duration(step.duration_ms)}
+              {calls.length > 0 && <span className="muted tiny">{number(tokensOf(calls))} tok</span>}
+            </span>
+            <TimeBar step={step} total={span} group={branch.hasChildren} />
+          </Link>
+        </li>;
+      })}</ol>
+      {steps.some(step => step.hasChildren) && <div className="time-note">Parent durations include nested steps.</div>}
+    </div>
+    <StepDetail key={selected.item.id} step={selected.item} parent={selected.parent?.item}
+      calls={bySpan.get(selected.item.id) || []} meta={meta} />
   </div>;
 }
 
@@ -55,7 +64,7 @@ function Shown({ stub }: { stub?: Stub }) {
   return text ? <span className="muted">{text}</span> : null;
 }
 
-function StepDetail({ step, calls, meta }: { step: RunStep; calls: RunCall[]; meta: RunMeta }) {
+function StepDetail({ step, parent, calls, meta }: { step: RunStep; parent?: RunStep; calls: RunCall[]; meta: RunMeta }) {
   const { content, state } = useContext(RunContent);
   const { data } = step;
   const chats = meta.calls.filter(call => call.operation === "chat");
@@ -64,12 +73,15 @@ function StepDetail({ step, calls, meta }: { step: RunStep; calls: RunCall[]; me
   const rest = Object.entries(data).filter(([key]) => !HANDLED.has(key));
   return <section className="run-step-detail" aria-label="Selected step">
     <header className="run-step-head">
-      <h2>{step.name} <Shown stub={step.shown} /></h2>
-      <div className="cluster small muted">
+      <div className="cluster tiny muted">
         <span>{KINDS[step.kind] || words(step.kind)}</span>
-        <span>Started at {duration(step.start_ms)}</span><span>Took {duration(step.duration_ms)}</span>
-        {ENDED[step.status] && <Badge tone={ENDED[step.status][1]}>{ENDED[step.status][0]}</Badge>}
+        {parent && <span>Nested under <b>{parent.name}</b></span>}
+        <StepStatus status={step.status} />
         {!step.live && <span>Not shown to the person while it ran</span>}
+      </div>
+      <h2>{step.name} <Shown stub={step.shown} /></h2>
+      <div className="cluster small run-step-timing"><Clock aria-hidden="true" />
+        <span>Started at <b>{duration(step.start_ms)}</b></span><span>Took <b>{duration(step.duration_ms)}</b></span>
       </div>
     </header>
     <Facts items={[...facts, ["Call ID", data.call_id && <span className="mono">{data.call_id}</span>],
