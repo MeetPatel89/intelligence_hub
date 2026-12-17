@@ -47,6 +47,8 @@ STEPS_TOLD = 20
 NOTES_TOLD = 6
 LINE_CHARS = 300
 SUMMARY_CHARS = 1500
+# Kept of a query's size for what is added to its output: how many queries are left.
+NOTE_BYTES = 120
 
 SYSTEM = (
     "You write the short summary a person reads above the result table of a business question they asked of a "
@@ -98,7 +100,8 @@ def _cut(text: str, chars: int) -> str:
 def basis_of(result: dict, model: Model) -> dict:
     """What the summary describes: how many `rows` the answer returned, whether they are all of them
     (`complete`) and, when the answer stopped at its limit, how many the source says there are
-    (`total_rows`), or why that was not counted (`uncounted`).
+    (`total_rows`), or why that was not counted (`uncounted`). `summarize` adds `profiled_rows` when the
+    rows returned were too many cells to frame and the first of them were read.
 
     An answer that returned fewer rows than its limit is complete, and so is one that is a single row by its
     shape. Otherwise one statement counts the rows. A verified query runs as it was reviewed: it is complete
@@ -129,10 +132,14 @@ def basis_of(result: dict, model: Model) -> dict:
 def _basis_line(basis: dict) -> str:
     rows = f"{basis['rows']:,} row{'' if basis['rows'] == 1 else 's'} returned."
     if basis["complete"]:
-        return f"{rows} They are all the rows of the answer."
-    if basis.get("total_rows") is not None:
-        return f"{rows} They are the first {basis['rows']:,} of {basis['total_rows']:,} rows the answer has, counted on the source."
-    return f"{rows} The answer has more rows than these. How many was not counted."
+        line = f"{rows} They are all the rows of the answer."
+    elif basis.get("total_rows") is not None:
+        line = f"{rows} They are the first {basis['rows']:,} of {basis['total_rows']:,} rows the answer has, counted on the source."
+    else:
+        line = f"{rows} The answer has more rows than these. How many was not counted."
+    if basis.get("profiled_rows") is not None:
+        line += f" The profile and the queries read the first {basis['profiled_rows']:,} of the rows returned, no more."
+    return line
 
 
 def datasets_of(result: dict, model: Model) -> list[str]:
@@ -202,7 +209,7 @@ def _query(frame: frames.Frame, call, byte_limit: int) -> dict:
     with tracing.span("Querying the result", shown=_label(args), kind="tool", tool=TOOL.name) as step:
         if refused is None:
             try:
-                output = frames.run(frame, args, byte_limit)
+                output = frames.run(frame, args, byte_limit - NOTE_BYTES)
             except ValueError as error:
                 refused = str(error)
         if refused is not None:
@@ -284,12 +291,15 @@ def _summarize(question: str, result: dict, model: Model, domain: str | None, ke
     caps = chat.capabilities
     kept["basis"] = basis = basis_of(result, model)
     frame = frames.frame_of(result.get("columns") or [], result.get("rows") or [])
+    if frame.rows < frame.of:
+        # A very wide and long answer is described by its first rows (`frames.MAX_CELLS`), and says so.
+        basis["profiled_rows"] = frame.rows
     with accounting.run("summary", domain=domain) as meter:
         tools = (TOOL,) if caps.tools else ()
         # Each part takes a share of what the model can read, so a small context shortens the parts and
         # is never why the summary fails.
         share = max(256, meter.limits.capacity(meter.profile, tools=bool(tools)) // 4)
-        byte_limit = min(meter.limits.tool_result_bytes, max(400, share * 4 // QUERIES))
+        byte_limit = min(meter.limits.tool_result_bytes, max(600, share * 4 // QUERIES))
         told = frames.profile(frame)
         profile = frames.profile_text(told, min(PROFILE_CHARS, share * 4))
         shown = frames.whole(frame, min(2000, byte_limit))

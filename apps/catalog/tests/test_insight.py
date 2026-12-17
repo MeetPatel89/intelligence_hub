@@ -3,7 +3,7 @@ import json
 
 from ihub_core import ChatResponse, Message, TextPart, ToolCall
 from ihub_core.testing import FakeChatModel
-from ihub_semantic import ai, insight, store, tracing
+from ihub_semantic import ai, frames, insight, store, tracing
 from ihub_semantic.runtime import ask_query
 
 WRITTEN = {"summary": "Licenses are held in five states. Pennsylvania accounts for the largest share of them.",
@@ -36,6 +36,20 @@ def test_an_answer_is_summarized_outside_a_request_and_raises_nothing():
         assert not insight.available()
         assert insight.summarize("Which licenses are there?", answer, model) == {
             "status": "failed", "reason": "No chat model is configured."}
+
+
+def test_an_answer_too_large_to_frame_is_described_by_its_first_rows(monkeypatch):
+    model = store.published_model()
+    answer = ask_query({"dataset": "licenses", "limit": 100}, model)
+    monkeypatch.setattr(frames, "MAX_CELLS", 40 * len(answer["columns"]))
+    fake = FakeChatModel([said(WRITTEN)])
+    with ai.use(ai.Services(chat=fake)):
+        summary = insight.summarize("", answer, model)
+    assert summary["basis"] == {"rows": 100, "complete": False, "total_rows": 136, "profiled_rows": 40}
+    user = fake.requests[0].messages[1].text
+    assert "They are the first 100 of 136 rows the answer has, counted on the source. The profile and the queries " \
+           "read the first 40 of the rows returned, no more." in user
+    assert "Result profile:\n40 rows, 5 columns." in user
 
 
 def test_what_the_model_writes_is_read_leniently_and_kept_short():

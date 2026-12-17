@@ -37,6 +37,16 @@ def test_values_polars_cannot_type_are_told_as_text():
     assert frame.data["when"].to_list() == [dt.date(2024, 1, 2), dt.date(2024, 1, 3), None]
 
 
+def test_a_frame_holds_a_bounded_number_of_cells_and_says_how_many_rows_it_left():
+    rows = [[n, n * 2, n * 3] for n in range(1000)]
+    whole = frames.frame_of(["a", "b", "c"], rows)
+    assert (whole.rows, whole.of) == (1000, 1000) and frames.MAX_CELLS == 2_000_000
+    first = frames.frame_of(["a", "b", "c"], rows, max_cells=300)
+    assert (first.rows, first.of) == (100, 1000) and first.data["a"].to_list() == list(range(100))
+    # Never no rows: a row wider than the bound is still one row.
+    assert frames.frame_of(["a", "b", "c"], rows, max_cells=2).rows == 1
+
+
 def test_an_answer_with_no_rows_is_a_frame_with_its_columns():
     frame = frames.frame_of(COLUMNS, [])
     assert frame.rows == 0 and len(frame.columns) == 7

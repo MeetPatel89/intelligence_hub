@@ -25,6 +25,9 @@ from pydantic import Field as PField, ValidationError, field_validator, model_va
 
 from .semantic_query import FilterOp, OrderBy, Scalar, Strict, rejection_reason
 
+# The most cells a frame holds: 50,000 rows of 40 columns, or 5,000 rows of the widest dataset's 400. An answer
+# with more is framed by its first rows, so a summary's memory and time do not grow with the widest answer.
+MAX_CELLS = 2_000_000
 # The most rows one query returns, and the most characters of one value.
 QUERY_ROWS = 50
 CELL_CHARS = 120
@@ -50,9 +53,11 @@ def _polars():
 @dataclass(frozen=True)
 class Frame:
     """The rows of one answer. `data` is a `polars.DataFrame` whose columns are numbers, booleans, dates,
-    times and text; `labels` gives each column the name the person sees."""
+    times and text; `labels` gives each column the name the person sees. `of` is how many rows the answer
+    returned, which is more than the frame holds when they passed `MAX_CELLS`."""
     data: Any
     labels: dict[str, str]
+    of: int = 0
 
     @property
     def rows(self) -> int:
@@ -65,8 +70,9 @@ class Frame:
 
 # ---------------------------------------------------------------- making a frame
 
-def frame_of(columns: list, rows: list) -> Frame:
-    """The frame of an answer's `columns` (keys, or `{key, label}`) and `rows` (a list of rows).
+def frame_of(columns: list, rows: list, max_cells: int | None = None) -> Frame:
+    """The frame of an answer's `columns` (keys, or `{key, label}`) and `rows` (a list of rows): all of them,
+    or the first that fit in `max_cells` (`MAX_CELLS` unless given).
 
     A column keeps the type its values have. Decimals become floats, text that is a date or a date and time in
     every row becomes one, and anything else that is not a number, a boolean or a date is told as text. Two
@@ -81,13 +87,17 @@ def frame_of(columns: list, rows: list) -> Frame:
             name, again = f"{key}_{again}", again + 1
         names.append(name)
         labels[name] = label
+    returned = len(rows)
+    cells = MAX_CELLS if max_cells is None else max_cells
+    if names and returned * len(names) > cells:
+        rows = rows[:max(1, cells // len(names))]
     try:
         data = pl.DataFrame(rows, schema=names, orient="row", infer_schema_length=None)
     except (pl.exceptions.PolarsError, TypeError, ValueError, OverflowError):
         # One column Polars cannot type does not cost the others theirs.
         data = pl.DataFrame([_series(pl, name, [row[i] if i < len(row) else None for row in rows])
                              for i, name in enumerate(names)])
-    return Frame(_plain(pl, data), labels)
+    return Frame(_plain(pl, data), labels, returned)
 
 
 def _series(pl, name: str, values: list):

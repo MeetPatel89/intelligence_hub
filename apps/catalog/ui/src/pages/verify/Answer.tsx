@@ -43,10 +43,14 @@ const count = (n: number) => n.toLocaleString("en-US");
  * bears on them and questions to ask next. It arrives after the table, so it has a pending state, and it can fail
  * or be stopped without the answer changing. The model wrote it from figures of the result, and the note says so. */
 function Summary({ summary, which, busy, onAsk }: { summary: any; which: string; busy: boolean; onAsk: (question: string) => void }) {
+  // The rows it read are the first the answer returned: fewer than the answer has when it stopped at its limit,
+  // and fewer than it returned when they were too many to read.
   const basis = summary.basis;
-  const partly = basis && !basis.complete && (basis.total_rows != null
-    ? `It describes the first ${count(basis.rows)} of ${count(basis.total_rows)} rows.`
-    : `It describes the first ${count(basis.rows)} rows; the answer has more.`);
+  const read = basis?.profiled_rows ?? basis?.rows;
+  const all = basis?.total_rows ?? (basis?.complete || basis?.profiled_rows != null ? basis.rows : null);
+  const partly = basis && (!basis.complete || basis.profiled_rows != null) && (all != null
+    ? `It describes the first ${count(read)} of ${count(all)} rows.`
+    : `It describes the first ${count(read)} rows; the answer has more.`);
   return <section className="answer-section answer-summary" aria-label={"Summary" + which}>
     <h2 className="answer-label">Summary</h2>
     {summary.status === "pending" && <p className="muted" role="status">Writing a summary of this result…</p>}
