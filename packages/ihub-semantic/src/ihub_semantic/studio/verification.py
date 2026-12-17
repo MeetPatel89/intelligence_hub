@@ -47,7 +47,7 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
         checks.append(("parameterized", sql, tuple(args), query["dialect"], True))
     if semantic is not None:
         try:
-            bounded = type(semantic).model_validate({**semantic.model_dump(), "limit": min(limit + 1, 50_000)})
+            bounded = type(semantic).model_validate({**semantic.model_dump(), "limit": min(limit + 1, config.ANSWER_MAX_ROWS)})
             compiled = compile_semantic(bounded, model, source.dialect)
         except PlanError as e:
             report.update(structural="failed", equivalence="failed", limitation=str(e)[:300])

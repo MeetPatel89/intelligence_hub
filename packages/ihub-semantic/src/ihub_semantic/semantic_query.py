@@ -22,6 +22,8 @@ from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field as PField, ValidationError, field_validator, model_validator
 
+from . import config
+
 Scalar = str | int | float | bool
 FilterOp = Literal["in", "not_in", "eq", "ne", "gt", "gte", "lt", "lte", "between", "like", "is_null", "not_null"]
 
@@ -84,7 +86,7 @@ class RowsQuery(Strict):
     include: list[Include] = PField(default_factory=list)
     count: RowCount | None = None
     order_by: list[OrderBy] = PField(default_factory=list)
-    limit: int = PField(default=200, ge=1, le=50_000)
+    limit: int = PField(default=config.ANSWER_ROWS, ge=1, le=config.ANSWER_MAX_ROWS)
 
 
 class MetricRef(Strict):
@@ -105,7 +107,7 @@ class MetricQuery(Strict):
     filters: list[Filter] = PField(default_factory=list, description="Filters on the home dataset.")
     related: list[Related] = PField(default_factory=list)
     order_by: list[OrderBy] = PField(default_factory=list)
-    limit: int = PField(default=200, ge=1, le=50_000)
+    limit: int = PField(default=config.ANSWER_ROWS, ge=1, le=config.ANSWER_MAX_ROWS)
 
     @field_validator("metrics", mode="before")
     @classmethod
@@ -158,7 +160,7 @@ def rejection_reason(exc: Exception) -> str:
 FILTER_TEXT = ('{"field": str, "op": "in"|"not_in"|"eq"|"ne"|"gt"|"gte"|"lt"|"lte"|"between"|"like"|"is_null"|'
                '"not_null", "values": [str|number]}')
 OPTIONAL_RULES = ("Leave out any key the question does not need. limit is optional: a whole number from 1 to "
-                  "50000, 200 when left out.")
+                  f"{config.ANSWER_MAX_ROWS}, {config.ANSWER_ROWS} when left out.")
 VALUE_RULES = ("Filter values follow the field type: stored codes for coded text, numbers for numeric fields, "
                "true or false for booleans, and ISO dates (YYYY-MM-DD, or YYYY-MM-DD HH:MM:SS) for date fields. "
                "A date on a date-time field means that whole day. between takes [low, high], both included. "

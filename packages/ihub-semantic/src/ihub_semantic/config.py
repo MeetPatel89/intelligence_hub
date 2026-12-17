@@ -94,6 +94,12 @@ DISCOVERY_WORKERS = _setting("CATALOG_DISCOVERY_WORKERS", 1, 1, 16, int)
 DISCOVERY_BUDGET_S = _setting("CATALOG_DISCOVERY_BUDGET_S", 1800.0, 10, 86_400)
 # How often the server reads what changed in the source schema while it runs, besides at startup.
 DISCOVERY_REFRESH_S = _setting("CATALOG_DISCOVERY_REFRESH_S", 600.0, 10, 86_400)
+# An answer returns ANSWER_ROWS rows when its plan names no limit, and a plan may ask for ANSWER_MAX_ROWS at most.
+# 50,000 is the ceiling of one source read (`SqlSource.query`): an answer is one statement and one response.
+ANSWER_ROWS = _setting("CATALOG_ANSWER_ROWS", 200, 1, 50_000, int)
+ANSWER_MAX_ROWS = _setting("CATALOG_ANSWER_MAX_ROWS", 50_000, 1, 50_000, int)
+if ANSWER_ROWS > ANSWER_MAX_ROWS:
+    raise ValueError("CATALOG_ANSWER_ROWS must be at most CATALOG_ANSWER_MAX_ROWS.")
 # A data check (key uniqueness, mapped values, relationship cardinality) reads at most this many rows of a dataset.
 CHECK_MAX_ROWS = _setting("CATALOG_CHECK_MAX_ROWS", 1_000_000, 1_000, 100_000_000, int)
 # Running checks on request ("Run checks", "Run tests") or before publishing stops starting new ones after this long;

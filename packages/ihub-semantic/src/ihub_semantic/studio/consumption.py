@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 from ihub_retrieval import spelled, terms
 
-from .. import tracing
+from .. import config, tracing
 from ..compiler import PlanError, bind_parameters, compile_metric, literal_sql
 from ..retrieval import search
 from ..semantic_query import MetricQuery
@@ -136,7 +136,8 @@ def select_recipe(question, model, domain, dimension=None, *, chosen: str | None
 
 
 def grouped_query(q, dimension: str) -> MetricQuery:
-    return MetricQuery.model_validate({**q["semantic_query"], "dimensions": [{"field": dimension}], "limit": 50_000})
+    return MetricQuery.model_validate({**q["semantic_query"], "dimensions": [{"field": dimension}],
+                                      "limit": config.ANSWER_MAX_ROWS})
 
 
 SUGGEST = "Did you mean one of these approved questions? Choose one to run it, or answer from the catalog instead."
