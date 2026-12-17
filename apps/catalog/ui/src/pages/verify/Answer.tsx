@@ -6,6 +6,7 @@ import { Alert, Badge, Button, CopyButton, Disclosure, Field, IconButton } from 
 import { useApp, useLoad } from "../../state";
 import { ResultTable, USE_LABEL, USE_TECH, refLabel } from "../../components";
 import { TracePanel } from "../../trace";
+import { SqlBlock } from "../../studio/shared";
 
 export type Overrides = Record<string, { use?: string; keep_unmatched?: boolean }>;
 /** A suggested verified query the person chose, or "catalog" when they declined the suggestions. */
@@ -60,11 +61,11 @@ function Summary({ summary, which, busy, onAsk }: { summary: any; which: string;
       <p className="summary-text">{summary.text}</p>
       {summary.highlights?.length > 0 && <ul className="summary-points">
         {summary.highlights.map((point: string, i: number) => <li key={i}>{point}</li>)}</ul>}
-      {summary.context?.length > 0 && <>
+      {summary.context?.length > 0 && <div className="summary-context">
         <h3 className="answer-label">Good to know</h3>
         <ul className="summary-points">{summary.context.map((note: string, i: number) => <li key={i}>{note}</li>)}</ul>
-      </>}
-      <p className="muted small">{partly} Written by the model from figures of this result. Check them against the table.</p>
+      </div>}
+      <p className="summary-source muted small">{partly} Written by the model from figures of this result. Check them against the table.</p>
       {summary.follow_ups?.length > 0 && <>
         <h3 className="answer-label">Ask next</h3>
         <div className="chips">{summary.follow_ups.map((question: string) =>
@@ -159,39 +160,43 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
       {res.approved === false && <Alert tone="warning" role="status"><b>Unapproved draft.</b> This verified query has no release approval
         for its current definition. Use the answer to test the draft only.</Alert>}
       {res.summary && <Summary summary={res.summary} which={which} busy={busy} onAsk={onAsk} />}
-      <section className="answer-section">
-        <h2 className="answer-label">Result: {res.row_count} row(s){res.truncated ? " (truncated)" : ""}</h2>
+      <section className="answer-section answer-result">
+        <h2 className="answer-label">Result: <span className="muted">{res.row_count} {res.row_count === 1 ? "row" : "rows"}</span>
+          {res.truncated && <Badge tone="warning">truncated</Badge>}</h2>
         <ResultTable columns={res.columns} rows={res.rows} label={"Result" + which} />
       </section>
-      <section className="answer-section">
+      <section className="answer-section answer-interpretation">
         <h2 className="answer-label">Interpretation</h2>
         <ol className="steps">
           {res.steps.map((s: any, i: number) => (
-            <li key={i}>
-              {s.element ? <Button variant="text" className="inline" onClick={() => selectStep(s)} title="Show the definition this step used in the Inspector">{s.text}</Button> : s.text}
-              {s.use && <Badge kind={s.use === "qualify" || s.use === "exclude" ? "ok" : ""} title={USE_TECH[s.use]}>{USE_LABEL[s.use]}</Badge>}
-              {(() => {
-                const rel = relOf(s);
-                if (!rel) return null;
-                const keeps = overrides[s.element]?.keep_unmatched ?? rel.join_type === "left_outer";
-                const options: [string, string][] = [
-                  ...(OTHER_USES[s.use] || []).map(([u, label]): [string, string] => [`use:${u}`, label]),
-                  ...(s.use === "expand" || s.use === "enrich" ? [[`keep:${!keeps}`, keeps ? "Drop rows with no match" : "Keep rows with no match"] as [string, string]] : []),
-                ];
-                if (!options.length) return null;
-                return (
-                  <select className="tiny-select" value="" disabled={busy} title="Adjust how this answer uses the relationship. Nothing is saved."
-                    onChange={(e) => {
-                      const [k, v] = e.target.value.split(":");
-                      override(s.element, k === "use" ? { use: v } : { keep_unmatched: v === "true" });
-                    }}>
-                    <option value="">For this session…</option>
-                    {options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-                  </select>
-                );
-              })()}
-              <Button variant="text" size="small" onClick={() => onReport(i)}>Report…</Button>
-            </li>
+            <li key={i}><div className="interpret-step">
+              <span className="interpret-text">
+                {s.element ? <Button variant="text" className="inline" onClick={() => selectStep(s)} title="Show the definition this step used in the Inspector">{s.text}</Button> : s.text}
+                {s.use && <Badge kind={s.use === "qualify" || s.use === "exclude" ? "ok" : ""} title={USE_TECH[s.use]}>{USE_LABEL[s.use]}</Badge>}
+                {(() => {
+                  const rel = relOf(s);
+                  if (!rel) return null;
+                  const keeps = overrides[s.element]?.keep_unmatched ?? rel.join_type === "left_outer";
+                  const options: [string, string][] = [
+                    ...(OTHER_USES[s.use] || []).map(([u, label]): [string, string] => [`use:${u}`, label]),
+                    ...(s.use === "expand" || s.use === "enrich" ? [[`keep:${!keeps}`, keeps ? "Drop rows with no match" : "Keep rows with no match"] as [string, string]] : []),
+                  ];
+                  if (!options.length) return null;
+                  return (
+                    <select className="tiny-select" value="" disabled={busy} title="Adjust how this answer uses the relationship. Nothing is saved."
+                      onChange={(e) => {
+                        const [k, v] = e.target.value.split(":");
+                        override(s.element, k === "use" ? { use: v } : { keep_unmatched: v === "true" });
+                      }}>
+                      <option value="">For this session…</option>
+                      {options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                    </select>
+                  );
+                })()}
+              </span>
+              <Button className="step-report" variant="text" size="small" aria-label={`Report a problem with step ${i + 1}`}
+                onClick={() => onReport(i)}>Report…</Button>
+            </div></li>
           ))}
         </ol>
         {res.routing && <div className="routing-line small"><span className="muted">Routed to</span> {chosen ? refLabel(model, chosen) : "the catalog"}
@@ -218,17 +223,17 @@ export function Answer({ n, request, res, busy, onRefine, onAsk, onSave, onRepor
         {Object.keys(res.compatible_dimensions || {}).length > 0 && <Field className="answer-grouping">Group by <select aria-label="Approved grouping"
           value={res.dimension || ""} disabled={busy} onChange={e => onRefine({ dimension: e.target.value || undefined })}>
           <option value="">All counted records</option>{Object.entries<string>(res.compatible_dimensions).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>}
-        <div className="small">Result grain: <b>{res.grain}</b></div>
+        <div className="small"><span className="muted">Result grain</span> <b>{res.grain}</b></div>
       </section>
-      <Disclosure title="SQL (generated from the model)">
-        <pre className="sql">{res.sql}</pre>
+      <Disclosure className="answer-sql" title={<>SQL <span className="muted small">Generated from the model</span></>}>
+        <SqlBlock sql={res.sql} />
         <div className="row between gap wrap">
-          <span className="mono tiny">params: {JSON.stringify(res.params)}</span>
+          <span className="small">Parameters <span className="mono">{JSON.stringify(res.params)}</span></span>
           <CopyButton text={res.sql} label="Copy SQL" />
         </div>
       </Disclosure>
       {trace}
-      <div className="chat-actions pinned">
+      <div className="chat-actions answer-actions pinned">
         {user.role !== "viewer" && !["published_recipe", "draft_recipe"].includes(res.planner) && <Button size="small" onClick={onSave} disabled={!!earlier?.used}
           title={earlier?.used ? "This answer depends on earlier turns. A test is one question that stands on its own: ask it in full to save it."
             : "Proposed in the change set; a business owner confirms the expected answer"}>Looks right — save as a test</Button>}

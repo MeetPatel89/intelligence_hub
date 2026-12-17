@@ -441,23 +441,46 @@ table.compare td.intended { box-shadow: inset 0 0 0 var(--line-strong) var(--suc
 .suggestions { padding: var(--space-3) var(--space-4); border: var(--line) solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .suggestions h2 { font-size: var(--text-lg); }
 .suggestions .suggestion-list li:last-child { margin-bottom: var(--space-2); }
-/* Verify: the parts of one answer, as quiet labelled sections in the conversation. */
+/* Verify separates the model's summary, returned rows and interpretation from the developer trace. */
 .answer-section { min-width: 0; }
-.answer-label { margin: 0 0 var(--space-2); color: var(--text-muted); font-size: var(--text-xs); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
-.answer-section .steps { margin-top: 0; }
-/* A button is laid out as one box even inline: align it to the top so the step number sits on its first line. */
-.answer-section .steps .button.text { font-weight: var(--weight-regular); vertical-align: top; }
-/* What the model wrote above the result: prose at reading width, then short lists and the questions to ask next. */
+.answer-label { margin: 0 0 var(--space-2); font-size: var(--text-md); }
+.answer-label .muted { font-size: var(--text-sm); font-weight: var(--weight-regular); }
+.answer-label .badge { margin-inline-start: var(--space-2); }
+.answer-result .table-scroll { border-radius: var(--radius-md); }
+.answer-result .data-table td { padding-block: var(--space-2); font-variant-numeric: tabular-nums; }
+.answer-interpretation { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.answer-interpretation .answer-label { margin-bottom: 0; }
+.answer-interpretation .steps { margin-block: 0 var(--space-1); }
+.answer-interpretation .steps li { margin: 0; padding-block: var(--space-1); }
+.answer-interpretation .steps li::marker { color: var(--text-muted); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.interpret-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: baseline; }
+.interpret-text > .button.text { font-weight: var(--weight-regular); line-height: inherit; vertical-align: top; overflow-wrap: anywhere; }
+.interpret-text > :is(.badge, select) { margin-inline-start: var(--space-1); vertical-align: middle; }
+.interpret-text select { max-width: calc(100% - var(--space-1)); }
+.button.text.step-report { color: var(--text-muted); font-weight: var(--weight-regular); }
+.button.text.step-report:hover { color: var(--accent); }
 .answer-summary { max-width: var(--size-760); }
-.answer-summary .summary-text { margin: 0 0 var(--space-2); font-size: var(--text-md); line-height: 1.6; }
+.answer-summary .summary-text { margin: 0 0 var(--space-2); font-size: var(--text-lg); line-height: 1.5; }
 .answer-summary .summary-points { margin: 0 0 var(--space-3); padding-left: var(--space-5); }
-.answer-summary .summary-points li { margin: var(--space-1) 0; }
-.answer-summary h3.answer-label { margin-top: var(--space-3); font-weight: var(--weight-regular); }
-.answer-summary .chips { margin-bottom: var(--space-1); }
+.answer-summary .summary-points li + li { margin-top: var(--space-1); }
+.answer-summary .summary-points li::marker { color: var(--brand-hover); }
+.answer-summary h3.answer-label { margin-top: var(--space-3); font-size: var(--text-sm); }
+.summary-context { padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: var(--text-sm); }
+.summary-context h3.answer-label { margin: 0 0 var(--space-1); }
+.summary-context .summary-points { margin-bottom: 0; }
+.summary-source { margin: var(--space-2) 0 0; }
+.answer-summary .chips { align-items: flex-start; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-1); }
+.answer-summary .button.chip { text-align: left; font-size: var(--text-sm); }
+.answer-sql .disclosure-toggle { color: var(--brand); }
+.answer-sql .disclosure-toggle span { font-weight: var(--weight-regular); }
+.answer-sql .sql { margin: 0 0 var(--space-2); }
+.answer-actions.chat-actions { margin-top: 0; }
+.answer-actions .copy-button:first-of-type, .answer-actions > button.copy-button { margin-inline-start: auto; }
+.answer-actions a.copy-button + button.copy-button { margin-inline-start: 0; }
 .answer-grouping { max-width: var(--size-320); margin-block: var(--space-2); }
 .answer-inputs { align-items: flex-end; }
 .suggestion-question { font-weight: var(--weight-semibold); }
-.routing-line { margin: var(--space-2) 0 var(--space-1); overflow-wrap: anywhere; }
+.routing-line { padding-top: var(--space-2); border-top: var(--line) solid var(--border); overflow-wrap: anywhere; }
 
 /* The trace toggle and run link are separate keyboard targets, including when the trace is open. */
 .trace { container: trace / inline-size; margin-top: var(--space-1); border-block: var(--line) solid var(--border); }

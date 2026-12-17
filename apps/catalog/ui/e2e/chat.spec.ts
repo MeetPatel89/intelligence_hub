@@ -161,7 +161,15 @@ test("Verify offers Jump to latest after the reader scrolls up", async ({ page }
   }
   const thread = page.getByRole("region", { name: "Conversation" });
   const jump = page.getByRole("button", { name: "Jump to latest" });
-  await thread.evaluate(el => { el.scrollTop = 0; });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await thread.evaluate(el => { el.scrollTop = 0; });
+    await expect(jump).toBeVisible();
+    const button = (await jump.boundingBox())!;
+    const column = (await thread.locator(".chat-column").boundingBox())!;
+    const scroll = (await thread.boundingBox())!;
+    expect(button.x >= column.x + column.width || button.y >= scroll.y + scroll.height).toBeTruthy();
+  }
   await jump.click();
   await expect(jump).toHaveCount(0);
   expect(await thread.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2)).toBe(true);

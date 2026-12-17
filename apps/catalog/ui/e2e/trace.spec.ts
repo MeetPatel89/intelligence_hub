@@ -118,9 +118,17 @@ test("an answer shows nested search, planning and summary work on the same time 
     await checkWaterfall(trace);
     expect(await trace.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
     expect((await new AxeBuilder({ page }).include("main").analyze()).violations).toEqual([]);
-    if (shots) await page.locator(".chat-turn.assistant").screenshot({ path: `${shots}/answer-${width}.png` });
+    if (shots) {
+      await page.setViewportSize({ width, height: 2600 });
+      await page.locator(".chat-turn.assistant").screenshot({ path: `${shots}/answer-${width}.png` });
+    }
   }
   await trace.getByRole("button", { name: "Model calls", exact: true }).click();
   await expect(trace.getByRole("button", { name: /Embedding call 1/ })).toBeVisible();
   await expect(trace.getByRole("button", { name: /Model call 3/ })).toBeVisible();
+  await page.getByRole("button", { name: /^SQL/ }).click();
+  await expect(page.locator("pre.sql")).toHaveText(answer.sql);
+  await expect(page.getByRole("button", { name: "Copy SQL" })).toBeVisible();
+  await page.getByRole("button", { name: "Report a problem with step 2" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Where License status is 7013");
 });
