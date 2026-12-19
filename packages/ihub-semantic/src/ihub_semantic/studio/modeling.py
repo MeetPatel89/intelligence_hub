@@ -13,13 +13,13 @@ Anything outside the modelled subset is left to the reviewed SQL, never partiall
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 from typing import NamedTuple
 
 from sqlglot import exp
 
 from .. import config
 from ..extract import _conjuncts, discovered_dataset
+from ..lookups import keyed, looked_up, slug
 from ..model import Model, field_column, is_raw
 from ..models import element_id, normalize
 from .analysis import Analysis, parsed
@@ -37,13 +37,6 @@ def only(node: exp.Expression, *keys: str):
 
 def parts(node):
     return _conjuncts(node.this) if node is not None else []
-
-
-def slug(text: str) -> str:
-    words = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
-    if len(words) > 48:  # cut at a word boundary, not mid-word
-        words = words[:49].rsplit("_", 1)[0] if "_" in words[:49] else words[:48]
-    return words.strip("_") or "item"
 
 
 def scalar(text: str, is_string: bool):
@@ -171,34 +164,14 @@ class Candidates:
         """The name of a field of `home` that reads `field` of its `parent` row, the one matching `pairs`
         [(home field, parent field)]. The parent fields are a declared key of the parent, so the subquery yields
         one value. Reuses a field of `home` with the same expression."""
-        h, p, read = self.model.dataset(home), self.model.dataset(parent), self.model.field(parent, field)
-
-        def column(dataset: str, name: str, row: str) -> exp.Column:
-            source_column = field_column(self.model.field(dataset, name))
-            return exp.Column(this=exp.to_identifier(source_column, quoted=True), table=exp.to_identifier(row))
-
-        match = exp.and_(*[column(parent, theirs, "x").eq(column(home, mine, "t")) for mine, theirs in pairs])
-        text = "(" + exp.select(column(parent, field, "x")).from_(exp.to_table(p["source"]).as_("x")).where(match).sql() + ")"
-        for f in h["fields"]:
-            if any(v["dialect"].upper() == "ANSI_SQL" and v["expression"] == text
-                   for v in f["expression"].get("dialects") or []):
-                return self.use(f"dataset:{home}/fields/{f['name']}").rsplit("/", 1)[1]
-        taken = {f["name"] for f in h["fields"]}
-        name, n = slug(f"{parent}_{field}"), 2
-        while name in taken:
-            name, n = f"{slug(f'{parent}_{field}')}_{n}", n + 1
-        keys = ", ".join(self.model.field(parent, theirs)["label"] for _, theirs in pairs)
-        added = {k: v for k, v in {
-            "name": name, "label": f"{p['label']} › {read['label']}",
-            "description": f"{read['label']} of the {p['label']} row with the same {keys}.",
-            # A correlated subquery is outside the portable Ossie subset, so it is a dialect variant.
-            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": text}]},
-            "datatype": read.get("datatype"), "value_mapping": read.get("value_mapping")}.items() if v is not None}
-        self.model.put("dataset", home, normalize("dataset", {**h, "fields": [*h["fields"], added]}))
-        self.use(f"dataset:{home}/fields/{name}")
-        return name
+        h = self.model.dataset(home)
+        name, added = looked_up(h, self.model.dataset(parent), pairs, field)
+        if added:
+            self.model.put("dataset", home, normalize("dataset", {**h, "fields": [*h["fields"], added]}))
+        return self.use(f"dataset:{home}/fields/{name}").rsplit("/", 1)[1]
 
     def metric(self, label: str, home: str, expression: str, question: str) -> str:
+
         for m in self.model.all("metric"):
             if m["domain"] == self.domain and m["dataset"] == home and m["expression"].get("sql") == expression:
                 return self.use(f"metric:{m['name']}")
@@ -290,8 +263,7 @@ class Lowering:
 
     def keyed(self, dataset: str, fields: list[str]) -> bool:
         """Whether `fields` are a declared key of the dataset: at most one of its rows holds given values of them."""
-        ds = self.c.model.dataset(dataset)
-        return bool(fields) and any(set(fields) == set(key) for key in [ds["primary_key"], *ds["unique_keys"]] if key)
+        return keyed(self.c.model.dataset(dataset), fields)
 
     def told_from(self, base: str, joins: list[Join]) -> tuple[str, str | None, Join | None]:
         """(home, parent, the join between them): the dataset the typed query starts from, and the dataset another

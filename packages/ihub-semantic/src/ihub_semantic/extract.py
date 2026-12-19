@@ -19,7 +19,9 @@ from .config import CONNECTION
 from .sources import active_source, read_tree
 from .db import QueryRejected, catalog_transaction, run_source_query, source_foreign_keys, source_table
 from .diff import diff, item_key
+from .lookups import keyed, looked_up
 from .model import Model, field_column, is_raw, value_groups
+from .models import normalize
 from .studio.analysis import fingerprint
 from .technical import dataset_match_stats, datatype
 from .upgrade import column_expression
@@ -476,6 +478,7 @@ class Extractor:
 
     # ------------------------------------------------------------ joins -> relationships
     def joins(self, select: exp.Select) -> None:
+        linked: dict[tuple[str, str], list[tuple[str, str]]] = {}  # equal columns of two tables joined so far
         for j in select.args.get("joins") or []:
             if not isinstance(j.this, exp.Table):
                 continue
@@ -503,15 +506,117 @@ class Extractor:
                 involved |= self.top_aliases(c)
             if len(involved) > 2 or complex_parts:
                 self.composite = True
+                told = None if complex_parts or technical or len(pairs) != 2 else \
+                    self.lookup_finding(right, pairs, linked, join_type, effective, on)
+                if told is True:
+                    continue
                 names = ", ".join(self.label_of(a) for a in sorted(involved))
                 self.add("relationship", f"Join of {self.label_of(right)} depends on {len(involved)} tables",
                          node=on, severity="warning",
                          detail=f"The conditions involve {names} together. A pairwise relationship would lose a "
-                                "condition, and conditions must match the same row. Recommended: save this query as "
-                                "a verified query (see “Save this query”).")
+                                f"condition, and conditions must match the same row. {told or ''}Recommended: save "
+                                "this query as a verified query (see “Save this query”).")
                 continue
             for left, plist in pairs.items():
+                if not technical:
+                    linked[left, right] = [(mine, theirs) for mine, theirs, _ in plist]
                 self.relationship_finding(left, right, plist, technical, join_type, effective, on)
+
+    def lookup_finding(self, right, pairs, linked, join_type, effective, on_node) -> bool | str | None:
+        """A join whose key comes from two tables already joined to each other, as one relationship: the table
+        between them (the home) reads the other's column through a looked-up field, which needs the other
+        (the parent) matched on a declared key. True when the finding was added, text naming the key to declare
+        when neither side has one, None when the shape does not apply."""
+        first, second = pairs
+        link = linked.get((first, second)) or [(b, a) for a, b in linked.get((second, first), [])]
+        target, datasets = self.ds_for(right), {alias: self.ds_for(alias) for alias in (first, second)}
+        if not link or not target or not all(datasets.values()):
+            return None
+        keys = {first: [self.field_for(first, a) for a, _ in link], second: [self.field_for(second, b) for _, b in link]}
+        if not all(keys[first]) or not all(keys[second]):
+            return None  # the finding for the join between them asks for these fields first
+
+        def named(fields: list[dict]) -> str:
+            return ", ".join(f["label"] for f in fields)
+
+        choice = next(((home, parent) for home, parent in ((first, second), (second, first))
+                       if keyed(datasets[parent], [f["name"] for f in keys[parent]])), None)
+        if not choice:
+            return (f"To model it, declare a key: {named(keys[second])} of {datasets[second]['label']}, or "
+                    f"{named(keys[first])} of {datasets[first]['label']}. The dataset matched on its key can then "
+                    "lend its column to the other as a looked-up field. ")
+        home, parent = choice
+        hds, pds = self.draft(datasets[home]), datasets[parent]
+        key = [(mine["name"], theirs["name"]) for mine, theirs in zip(keys[home], keys[parent])]
+        after, match, read = hds, [], []
+        for column, target_column, _ in pairs[home]:
+            mine, theirs = self.field_for(home, column), self.field_for(right, target_column)
+            if not mine or not theirs:
+                return None
+            match.append((mine["name"], theirs["name"]))
+        for column, target_column, _ in pairs[parent]:
+            lent, theirs = self.field_for(parent, column), self.field_for(right, target_column)
+            if not lent or not theirs:
+                return None
+            name, added = looked_up(after, pds, key, lent["name"])
+            if added:
+                after = normalize("dataset", {**after, "fields": [*after["fields"], added]})
+            read.append(f"{pds['label']} › {lent['label']}")
+            match.append((name, theirs["name"]))
+        title = f"Join of {target['label']} takes its key from {hds['label']} and {pds['label']}"
+        spans = [s for plist in pairs.values() for _, _, n in plist if (s := _span(n))]
+        existing = after is hds and self.model.relationship_joining(hds["name"], target["name"], match)
+        if existing:
+            self.add("relationship", title, spans=spans, targets=[f"relationship:{existing['name']}"],
+                     detail=f"Matches published “{existing['label']}”, which reads {' and '.join(read)} on {hds['label']}.")
+            return True
+        trial = self.model.copy()
+        trial.put("dataset", hds["name"], after)
+        stats, evidence = self.match_evidence(trial, hds, target, match)
+        evidence.insert(0, f"{pds['label']} is matched on its key ({named(keys[parent])}), so each {hds['label']} row "
+                           f"reads one value of {' and '.join(read)}.")
+        observed = stats["observed_cardinality"] if stats else "many_to_many"
+        if observed == "one_to_many":  # Ossie puts the many side in `from`
+            frm, to, columns, cardinality = target, hds, [(b, a) for a, b in match], "many_to_one"
+        else:
+            frm, to, columns, cardinality = hds, target, match, observed
+        rel_name = slug(f"{frm['name']}_to_{to['name']}")
+        while self.model.relationship(rel_name):
+            rel_name = f"{rel_name}_{next(self.ids)}"
+        body = {"name": rel_name, "domain": self.domain, "label": f"{frm['label']} to {to['label']}",
+                "from": frm["name"], "to": to["name"], "from_columns": [a for a, _ in columns],
+                "to_columns": [b for _, b in columns], "cardinality": cardinality}
+        suggested = "inner" if effective == "INNER" else "left_outer"
+        choices = sorted([("left_outer", "keep rows with no match when adding columns"),
+                          ("inner", "drop rows with no match when adding columns")], key=lambda c: c[0] != suggested)
+        field = [] if after is hds else [{"kind": "dataset", "element_id": hds["name"], "base": hds, "after": after}]
+        self.add("relationship", title, spans=spans, evidence=evidence, options=[{
+            "label": f"Read {' and '.join(read)} on {hds['label']} and create the relationship ({text})"
+                     + (" — suggested" if jt == suggested else ""),
+            "needs_confirmation_by": "reviewer",
+            "proposals": [*field, {"kind": "relationship", "element_id": rel_name, "base": None,
+                                   "after": {**body, "join_type": jt}}]} for jt, text in choices],
+            detail=f"From {join_type} JOIN. {hds['label']} reads {' and '.join(read)} as a looked-up field, so the "
+                   f"join is one relationship from {hds['label']} to {target['label']} and no condition is lost. "
+                   f"Ask the query from {hds['label']}: it reaches {pds['label']} and {target['label']} in one step each.")
+        return True
+
+    def match_evidence(self, model: Model, lds: dict, rds: dict, match: list[tuple[str, str]]) -> tuple[dict | None, list[str]]:
+        """How the rows of two datasets match on `match`, measured within the check limits, as evidence lines."""
+        try:
+            stats = dataset_match_stats(model, lds["name"], rds["name"], match)
+        except (QueryRejected, PlanError) as e:
+            self.add("warning", "Could not profile the join", detail=str(e), severity="warning")
+            return None, []
+        evidence = [
+            f"{stats['unmatched_left']} of {stats['left_rows']} {lds['label'].lower()} rows have no match "
+            f"({stats['unmatched_share']:.0%}); matches per row: min {stats['matches_per_left']['min']}, "
+            f"max {stats['matches_per_left']['max']}, avg {stats['matches_per_left']['avg']}",
+            f"Observed cardinality: {stats['observed_cardinality'].replace('_', ' ')}"]
+        if stats["left_truncated"] or stats["right_truncated"]:
+            evidence.append(f"Measured on the first {stats['rows_limit']:,} rows of each side; the rows after "
+                            "them were not read.")
+        return stats, evidence
 
     def relationship_finding(self, left, right, plist, technical, join_type, effective, on_node) -> None:
         lds, rds = self.ds_for(left), self.ds_for(right)
@@ -543,21 +648,7 @@ class Extractor:
                      detail=f"The join also requires {conditions}. A relationship matches equal fields only, so "
                             "this join is reviewed SQL: save the query as a verified query (see “Save this query”).")
             return
-        try:
-            stats = dataset_match_stats(self.model, lds["name"], rds["name"], match)
-        except (QueryRejected, PlanError) as e:
-            stats = None
-            self.add("warning", "Could not profile the join", detail=str(e), severity="warning")
-        evidence = []
-        if stats:
-            evidence.append(
-                f"{stats['unmatched_left']} of {stats['left_rows']} {lds['label'].lower()} rows have no match "
-                f"({stats['unmatched_share']:.0%}); matches per row: min {stats['matches_per_left']['min']}, "
-                f"max {stats['matches_per_left']['max']}, avg {stats['matches_per_left']['avg']}")
-            evidence.append(f"Observed cardinality: {stats['observed_cardinality'].replace('_', ' ')}")
-            if stats["left_truncated"] or stats["right_truncated"]:
-                evidence.append(f"Measured on the first {stats['rows_limit']:,} rows of each side; the rows after "
-                                "them were not read.")
+        stats, evidence = self.match_evidence(self.model, lds, rds, match)
         if effective != join_type:
             evidence.append("The WHERE clause filters on the LEFT-joined table, so it behaves like an INNER JOIN.")
         join_text = f"{join_type} JOIN" + (" (effectively INNER)" if effective != join_type else "")

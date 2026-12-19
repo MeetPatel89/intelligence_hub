@@ -59,8 +59,11 @@ Rules:
 - Prefer existing definitions. Before proposing a new element, search for one that already means the same thing.
 - Every proposal cites evidence: a tool result, a SQL span, a recorded decision, or the user's statement.
 - Objects follow Apache Ossie: fields have an `expression` ({sql: portable Ossie SQL}); relationships have
-  `from` (the many side), `to`, `from_columns` and `to_columns`. A dataset reads one table or view; logic that
-  needs several tables at once stays in a verified query (reviewed SQL).
+  `from` (the many side), `to`, `from_columns` and `to_columns`. A dataset reads one table or view.
+- A join whose key comes from two datasets (b.code = c.code AND a.state = c.state) is one relationship from the
+  dataset between them, which reads the other's column as a looked-up field. Take the option
+  parse_reference_query offers for it. Never split such a join into relationships on part of its key: each
+  would match rows the join does not. Other logic that needs several tables stays in a verified query.
 - Respect recorded decisions and rejections; if you think one should be revisited, say so and explain why.
 - To answer data questions use run_query with a typed semantic query; never write SQL. A related dataset can
   keep rows that have a match (related, exists: true), that have none (exists: false), or add its columns (include).

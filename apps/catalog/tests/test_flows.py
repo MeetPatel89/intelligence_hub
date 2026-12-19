@@ -1,7 +1,7 @@
 """End-to-end flows from the design doc, run against the seeded synthetic licensing data."""
 
 from ihub_semantic import assistant, store
-from ihub_semantic.extract import extract
+from ihub_semantic.extract import apply_option, extract
 from ihub_semantic.runtime import ask, impact, run_examples
 from ihub_semantic.validation import validate
 from ihub_semantic.yaml_io import parse_documents, to_yaml
@@ -91,6 +91,58 @@ def test_extraction_finds_conflict_with_published_relationship_and_holder_type()
     assert calc["severity"] == "conflict" and "Holder producer type" in calc["conflict"]
     assert {"literal": "A9906586", "field": "licenses.holder_key"} in res["parameters"]
     assert all(f["spans"] for f in res["findings"] if f["kind"] in ("filter", "calculated"))
+
+
+LOA_JOIN = """SELECT loa.PROMPT_BUS_CODE, m.ProductLine
+FROM PRODUCER_LICENSES l
+JOIN PRODUCER_LOA loa ON loa.AGENT_AGENCY_LIC_ID_C = l.AGENT_AGENCY_LIC_ID_C
+JOIN RegEd_LOA_Codes_Licenses m ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m.State = l.LIC_JURIS_ID_C"""
+
+
+def test_a_join_keyed_by_two_tables_offers_a_looked_up_field_and_one_relationship():
+    cs = store.create_change_set("Model LOAs", "j.doe")["id"]
+    for table in ("PRODUCER_LOA", "RegEd_LOA_Codes_Licenses"):
+        found = extract(f'SELECT * FROM "{table}"', store.get_model(cs))
+        apply_option(cs, next(f for f in found["findings"] if f["options"])["options"][0], ["Onboarding"], "j.doe")
+    model = store.get_model(cs)
+    loa, codes = (next(d["name"] for d in model.datasets() if d["source"] == table and not d.get("filter") and len(d["fields"]) > 2)
+                  for table in ("PRODUCER_LOA", "RegEd_LOA_Codes_Licenses"))
+    res = extract(LOA_JOIN, model, "tsql", "Product lines of each LOA", domain="producer_licensing")
+    finding = next(f for f in res["findings"] if "takes its key from" in f["title"])
+    assert finding["title"] == f"Join of {model.dataset(codes)['label']} takes its key from {model.dataset(loa)['label']} and Licenses"
+    assert "Licenses is matched on its key (License ID)" in finding["evidence"][0]
+    assert not any("depends on 3 tables" in f["title"] for f in res["findings"])
+    option = finding["options"][0]
+    assert option["needs_confirmation_by"] == "reviewer" and "Read Licenses › License state" in option["label"]
+    changed, added = option["proposals"]
+    field = changed["after"]["fields"][-1]
+    assert (changed["kind"], changed["element_id"]) == ("dataset", loa) and field["label"] == "Licenses › License state"
+    assert field["value_mapping"] == "us_states" and field["expression"]["dialects"] == [{
+        "dialect": "ANSI_SQL", "expression": '(SELECT x."LIC_JURIS_ID_C" FROM PRODUCER_LICENSES AS x '
+                                             'WHERE x."AGENT_AGENCY_LIC_ID_C" = t."AGENT_AGENCY_LIC_ID_C")'}]
+    relationship = added["after"]
+    assert {relationship["from"], relationship["to"]} == {loa, codes}
+    assert sorted(relationship["from_columns"] + relationship["to_columns"]) == sorted(
+        ["prompt_bus_code", field["name"], "reged_loa_codes", "state"])
+    # The assistant reads the same finding and stages its option: a changed dataset and one relationship.
+    ctx = assistant.Ctx(cs, {"name": "j.doe", "role": "developer"})
+    ctx.domain = "producer_licensing"
+    read = assistant.run_tool("parse_reference_query", {"sql": LOA_JOIN, "dialect": "tsql", "title": finding["title"]}, ctx)
+    staged = assistant.run_tool("apply_extraction_option", {
+        "finding_id": read["findings"][0]["id"], "title": finding["title"], "option_index": 0}, ctx)
+    assert len(staged["proposals"]) == 2
+    draft = store.get_model(cs)
+    assert not [i for i in validate(draft) if i["level"] == "error"]
+    # Read again, the join matches what is now in the draft.
+    again = extract(LOA_JOIN, draft, "tsql", "Product lines of each LOA", domain="producer_licensing")
+    matched = next(f for f in again["findings"] if "takes its key from" in f["title"])
+    assert matched["detail"].startswith("Matches published") and not matched["options"]
+    # Without a declared key on either side the join stays reviewed SQL, and the finding names the key to declare.
+    unkeyed = draft.copy()
+    unkeyed.put("dataset", "licenses", {**draft.dataset("licenses"), "primary_key": []})
+    refused = next(f for f in extract(LOA_JOIN, unkeyed, "tsql", "", domain="producer_licensing")["findings"]
+                   if "depends on 3 tables" in f["title"])
+    assert "To model it, declare a key: License ID of Licenses, or" in refused["detail"] and not refused["options"]
 
 
 def test_extraction_recognises_published_relationship_and_new_one():
