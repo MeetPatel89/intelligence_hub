@@ -533,6 +533,25 @@ source cannot be discovered.
   one option is staged together. Assistant options default to developer
   confirmation when the extractor specifies no role. Explain mode refuses
   this tool. Follow-up turns begin with fresh workbench context.
+  For a join whose key comes from two tables already in the query, the finding
+  offers the looked-up field and the one relationship of
+  [A join whose key comes from two datasets](#a-join-whose-key-comes-from-two-datasets)
+  as a single option when one of the two is matched on its declared key
+  (`extract.lookup_finding`, built by `ihub_semantic.lookups`, which Knowledge
+  Studio's lowering shares). Without a declared key the finding names the key
+  to declare. The assistant takes that option and never splits such a join into
+  relationships on part of its key.
+- `ask_owner` routes a question to a role with a brief for whoever answers:
+  `text` (the question in one sentence), `background` (what is being modelled,
+  what is proposed, what depends on the answer), `evidence` (measured facts
+  with figures), `options` as `{label, effect}` and `technical` (physical
+  names and join conditions). A question to a business owner with no
+  background, or with table or column names outside `technical`, is returned
+  to the model once per element and run with the labels to write instead
+  (`assistant.physical_names`); the second wording is kept, so a weak model
+  cannot dead-end. At the end of the turn `store.link_question` records the
+  turn's proposals and run on each question it asked. The brief is kept in the
+  question's `evidence` column, so an existing store needs no change.
 - `list_source_tables` searches source tables by part of a table or column
   name (`query`) and returns one page of at most `TABLES_PER_CALL` (50) with
   column and row counts, dataset mappings, `matched_columns` and the matching
@@ -861,7 +880,8 @@ dataset plus a `COUNT(*)` metric, an outer `WHERE EXISTS` a relationship used by
 two tables, or by a joined table, is told from the table between them
 (`Lowering.told_from`): the table that holds one row of the other, matched on
 the other's declared key, becomes the home of the typed query and reads the
-other's part of the key as a looked-up field (`Candidates.lookup_field`), as in
+other's part of the key as a looked-up field (`Candidates.lookup_field`, from
+`ihub_semantic.lookups`, which query extraction uses for the same join), as in
 [A join whose key comes from two datasets](#a-join-whose-key-comes-from-two-datasets).
 Without a declared key the query stays reviewed SQL and its issue names the key
 to declare. Validation pairs the compiled columns with the SQL's by table

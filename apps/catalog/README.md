@@ -375,14 +375,47 @@ build rejects hex colors, color functions such as `rgb()`, numeric font weights
 and pixel font sizes in other source stylesheets.
 Run the same check on its own with `npm --prefix apps/catalog/ui run check:styles`.
 
+### Questions for an owner
+
+A question routed to a role is shown as one card (`QuestionCard` in
+`ui/src/components.tsx`) on **Home** under **Needs your attention** and, more
+compactly, beside the element it is about. The card is written for a reader
+who did not see the conversation that raised it:
+
+| Part | Field of the question | Shown as |
+|---|---|---|
+| The question in one sentence | `text` | The card's heading |
+| Why it is asked and what depends on it | `background` | **Background** |
+| Measured facts, one per item | `evidence` | **What was found** |
+| The changes that wait on the answer | `proposal_ids`, `proposal_total`, `change_set_id` | **Proposed changes that wait on this answer**, each with **Accept** and **Reject…** for the role that confirms it |
+| The answers and what each leads to | `options`: text or `{label, effect}` | Buttons that fill **Your answer** |
+| Table and column names, join conditions | `technical` | **Technical detail**, closed until opened |
+
+`POST /api/questions` takes the same fields, with `proposals` (at most 20 IDs
+of the question's change set) for the changes that wait on it. The modeling
+assistant fills them through its `ask_owner` tool and links the proposals of
+the same turn itself. `GET /api/questions` returns the first 20 linked
+proposal IDs and their total with each question, never the proposals: the card
+reads them from the change set it already loads
+(`/api/changesets/{id}?full=false`). A question asked before briefs existed
+reads as before, with its old evidence list under **What was found**.
+
 ### Brand
 
 The UI follows MetLife's public web styling, measured from www.metlife.com.
 Text is navy `--text` on the warm off-white `--bg`. Use `--brand` for primary
 buttons, selected tabs and the active navigation marker. Use `--accent` for
 links only: links take a lighter blue so they stay distinct from navy body
-text. Default buttons are MetLife's secondary style, a navy outline that fills
-on hover. Header controls are pills. Keyboard focus shows a 3px `--focus` ring.
+text. The layout is a quiet workspace: colour marks a status or the primary
+action and nothing else. A default button is a 1px `--border-strong` line on
+white with navy text, and only the primary button is filled. Cards are a
+hairline without a shadow, a table's header row is unfilled, and an empty
+state is centred text with an optional icon and action (`EmptyState`). The
+header is one row: each control carries its label inside it ("Domain",
+"Change set"), the change set group is tinted while a draft is active, and
+the persona shows an avatar of initials. The sidebar marks the open page with
+a soft fill. Pages build from `StatTile`, `LinkCard`, `Avatar` and
+`Tabs segmented` in `ui/index.tsx`. Keyboard focus shows a 3px `--focus` ring.
 The conversation message box is the exception: it is focused whenever someone
 types, so it shows a 2px `--brand` edge instead. Conversations add
 `--radius-xl` for the message box and the user's bubble, `--shadow-sm` under
@@ -396,10 +429,13 @@ Place the brand team's SVG at `ui/src/assets/metlife-logo.svg` and rebuild: the
 header then shows the logo, a divider and the product name. Do not copy the
 raster logo from metlife.com.
 
-Four values deliberately depart from metlife.com:
+Six values deliberately depart from metlife.com:
 
 - Controls stay 32 pixels tall, where metlife.com uses 48, so dense tables
   still fit.
+- Controls have a 6 pixel radius and cards 10, where metlife.com uses pills.
+- Default buttons are a hairline, where metlife.com uses a 2 pixel navy
+  outline that fills on hover.
 - Input borders use `--border-control` because MetLife's light grey border
   falls below 3:1 contrast.
 - Success text uses a darker green that reaches 4.5:1 contrast on its tint.
