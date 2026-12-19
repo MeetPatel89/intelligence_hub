@@ -183,7 +183,7 @@
 @media (max-width: 75em) {
   .right { position: absolute; inset: 0 0 0 auto; width: min(var(--panel-width), 100%); z-index: 3; box-shadow: var(--shadow); }
   .shell-header { flex-wrap: wrap; }
-  .search { order: 6; flex-basis: 100%; max-width: none; }
+  .search { order: 6; flex: 1 1 var(--size-240); max-width: none; }
   .search-results { right: auto; left: 0; }
 }
 @media (max-width: 56.25em) {
@@ -205,7 +205,7 @@
   .sidebar.open { visibility: visible; }
 }
 @media (max-width: 32em) {
-  .header-control.domain-control, .change-set-control, .persona-control { flex-basis: 100%; }
+  .header-control.domain-control, .change-set-control, .persona-control, .search { flex-basis: 100%; }
   .persona { flex: 1; }
   .search-results { width: 100%; }
 }
