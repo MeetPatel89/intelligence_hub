@@ -211,3 +211,48 @@ test("opens mobile navigation and creates a draft with the keyboard", async ({ p
   await review.click();
   await expect(page.getByRole("main").getByLabel("Change set title")).toHaveValue("Draft from the header");
 });
+
+test("a business owner reads a routed question with its brief and accepts the change that waits on it", async ({ page, request }) => {
+  const owner = { "X-User": "a.patel", "X-Role": "business_owner" };
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Row meaning of a license" } }));
+  const domain = `owner_${randomUUID().slice(0, 8)}`;
+  await json(await request.post("/api/edit", { headers: developer,
+    data: { kind: "domain", cs_id: cs, element_id: domain, after: { name: domain, label: "Owner review" } } }));
+  const { dataset_id: id } = await json(await request.post("/api/technical/publish", { headers: developer,
+    data: { table: "PRODUCER_LICENSES", cs_id: cs, domain } }));
+  const dataset = (await json(await request.get(`/api/model/dataset/${id}`, { params: { cs } }))).body;
+  const meaning = `One license a producer holds in one state (${randomUUID().slice(0, 8)})`;
+  const { proposal } = await json(await request.post("/api/edit", { headers: developer, data: { kind: "dataset", cs_id: cs, element_id: id,
+    base: dataset, after: { ...dataset, row_meaning: meaning }, needs_confirmation_by: "business_owner" } }));
+  const text = `Does one row of ${dataset.label} stand for one license in one state? (${randomUUID().slice(0, 8)})`;
+  await json(await request.post("/api/questions", { headers: developer, data: { about: `dataset:${id}`, ask_role: "business_owner", text,
+    background: "The row meaning below was drafted from the data. It decides how licenses are counted.",
+    evidence: ["The license ID is different in every row."], technical: "PRODUCER_LICENSES.AGENT_AGENCY_LIC_ID_C",
+    options: [{ label: "Yes, one license in one state", effect: "The drafted row meaning can be accepted." }, "No"],
+    blocking: true, cs_id: cs, proposals: [proposal.id] } }));
+  await page.addInitScript(cs => localStorage.setItem("local.csId", cs), cs);
+
+  await page.goto("/#/home");
+  await page.getByRole("combobox", { name: "Persona", exact: true }).selectOption("a.patel");
+  const card = page.locator(".question-card").filter({ hasText: text });
+  await expect(card.getByRole("heading", { name: text })).toBeVisible();
+  await expect(card).toContainText("j.doe asked the business owner");
+  await expect(card).toContainText("Answer required");
+  await expect(card).toContainText("It decides how licenses are counted.");
+  await expect(card).toContainText("The license ID is different in every row.");
+  // Physical names stay behind the disclosure until it is opened.
+  await expect(card.getByText("PRODUCER_LICENSES.AGENT_AGENCY_LIC_ID_C")).toBeHidden();
+  await expect(card.locator(".proposal")).toContainText(meaning);
+  const results = await new AxeBuilder({ page }).include(".question-card").analyze();
+  expect(results.violations.map(v => `${v.id}: ${v.nodes[0]?.target}`)).toEqual([]);
+
+  await card.locator(".proposal").getByRole("button", { name: "Accept" }).click();
+  await expect.poll(async () => (await json(await request.get(`/api/changesets/${cs}`, { headers: owner, params: { full: false } })))
+    .proposals.find((p: any) => p.id === proposal.id).status).toBe("accepted");
+  await card.getByRole("button", { name: /^Yes, one license in one state/ }).click();
+  await expect(card.getByRole("textbox", { name: "Your answer" })).toHaveValue("Yes, one license in one state");
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  const asked = (await json(await request.get("/api/questions", { params: { about: `dataset:${id}`, status: "answered" } }))).items;
+  expect(asked.find((q: any) => q.text === text)).toMatchObject({ answer: "Yes, one license in one state", answered_by: "a.patel" });
+});
