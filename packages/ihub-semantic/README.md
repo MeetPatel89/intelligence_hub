@@ -213,6 +213,60 @@ valid, and writes a report beside the backup; `dry_run=True` reports without
 writing. YAML, v1 and Ossie imports apply the same rule to SELECT sources and
 reject SQL that cannot become a dataset.
 
+### A join whose key comes from two datasets
+
+A relationship matches fields of two datasets, and a typed query reaches the
+datasets one relationship from its home. A lookup keyed by fields of two tables
+fits both when the table between them carries the other's part of the key. Here
+a codebook is matched on the code of a line of authority (LOA) and the state of
+its license:
+
+```sql
+FROM PRODUCER_LICENSES a
+JOIN PRODUCER_LOA b ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C
+JOIN RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes AND a.LIC_JURIS_ID_C = c.State
+```
+
+An LOA has one license, so the LOA dataset reads the license's state as a field
+of its own, and the codebook is then one relationship from it:
+
+```yaml
+kind: dataset
+name: producer_loa
+source: PRODUCER_LOA
+fields:
+  - name: license_state
+    label: License state
+    expression:
+      dialects:
+        - dialect: ANSI_SQL
+          expression: >-
+            (SELECT x."LIC_JURIS_ID_C" FROM PRODUCER_LICENSES AS x
+            WHERE x."AGENT_AGENCY_LIC_ID_C" = t."AGENT_AGENCY_LIC_ID_C")
+---
+kind: relationship
+name: loa_in_codebook
+from: producer_loa
+to: reged_loa_codes_licenses
+from_columns: [prompt_bus_code, license_state]
+to_columns: [reged_loa_codes, state]
+cardinality: many_to_many
+```
+
+The join is a `RowsQuery` on `producer_loa` that includes the license and the
+codebook, each through its relationship. The subquery must yield one value, so
+its match has to be a key of the table it reads (here the license ID): declare
+it as that dataset's `primary_key` or one of its `unique_keys`, which the data
+checks test. Where the match is not a key, or the lookup needs more than
+equalities, keep the SQL as a verified query or read a database view.
+
+SQL Server leaves a looked-up field that a query does not use out of its plan.
+One that is used costs a seek into the looked-up table for each row read, so
+that table needs an index on the matched key, and a filter on the looked-up
+field is applied after the lookup: filter the license through its relationship
+instead (`include` or `related` with `where`). See D-25 in
+[Designing for production scale](../../docs/scale.md).
+
 ### Apache Ossie export and import
 
 `ossie.py` writes one strict Ossie document per domain (`export_domain`) and
@@ -803,7 +857,15 @@ proposal store. Each reviewed query becomes a `VerifiedQuery`, and lowering
 relationships for joins, metrics for counts (a column count becomes
 `COUNT(x) FILTER (WHERE ...)`, a distinct-tuple count over one table a distinct
 dataset plus a `COUNT(*)` metric, an outer `WHERE EXISTS` a relationship used by
-`related`) and a `semantic_query` for the verified query. Approved
+`related`) and a `semantic_query` for the verified query. A join keyed by
+two tables, or by a joined table, is told from the table between them
+(`Lowering.told_from`): the table that holds one row of the other, matched on
+the other's declared key, becomes the home of the typed query and reads the
+other's part of the key as a looked-up field (`Candidates.lookup_field`), as in
+[A join whose key comes from two datasets](#a-join-whose-key-comes-from-two-datasets).
+Without a declared key the query stays reviewed SQL and its issue names the key
+to declare. Validation pairs the compiled columns with the SQL's by table
+column, since such a query lists its home's columns first. Approved
 literal inputs become `:name` parameters whose reviewed value is the default.
 Generated names describe what an object contains. Selective staging uses an
 ordinary change set and records the generated bodies and proposal IDs owned by

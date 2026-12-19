@@ -116,6 +116,22 @@ on a separate draft. Unsupported lowering discards its partial objects. Query mo
 are fully modeled, verified SQL-backed, and evidence only. Source grants and
 the execution admission policy apply to both executable modes.
 
+A typed query reaches the datasets one relationship from its home, and a
+relationship matches two datasets. A join whose key comes from two tables
+(`ON b.code = c.code AND a.state = c.state`), or from a joined table, is
+therefore told from the table between them. That table must hold one row of the
+other, matched on the other's declared primary or unique key. It becomes the
+home of the typed query and gains a looked-up field for the other's part of the
+key, so every join is one relationship away. The field is a finding of its own,
+and staging the query brings the changed dataset with it. The query stays
+verified SQL-backed when no such key is declared (the limitation names the key
+to declare, after which analysis models the join), when the table in FROM is
+left-joined to the one that would take its place, when a column is shown twice,
+or when no column of the new home is shown. A two-column match raises the
+decision about repeated lookup matches as before. Validation compares the
+compiled columns with the reviewed SQL's by table column, because the typed
+query lists its home's columns first.
+
 Inference uses the injected JSON-capable ChatModel. A tool-free request receives
 the submitted question, SQL, verified schema, proposed bindings, domain-scoped
 catalog context, earlier decisions and any submitted documentation. Its output
