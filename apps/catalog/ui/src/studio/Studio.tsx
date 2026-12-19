@@ -1,5 +1,5 @@
-import { ArrowRight } from "../ui/icons";
-import { Card, EmptyState, Link, ListRow, LoadState, Metric, Page, PageHeader, Pager, Toolbar } from "../ui";
+import { BookOpen, Database, FileCode, FlaskConical, GitBranch, HardDrive, Layers, Network, Sigma } from "../ui/icons";
+import { Alert, Card, EmptyState, Link, LinkCard, ListRow, LoadState, Page, PageHeader, Pager, StatTile, Tabs, Toolbar } from "../ui";
 import { useState } from "react";
 import { api, qs } from "../api";
 import { selectionFromRef, useApp, useLoad, useStudioFocus } from "../state";
@@ -44,41 +44,55 @@ function Inbox() {
         <Status value={d.status}/></ListRow>) : <EmptyState>All decisions have been resolved.</EmptyState>}</Card>
       <Pager offset={offset} total={data.total} set={setOffset}/></>}</Page>;
 }
+const FILTERS = { "In progress": "active", "Needs attention": "attention", "All": "all" } as const;
+const HEADLINES: [string, string, string, typeof Database][] = [
+  ["dataset", "Datasets", "datasets", Database], ["concept", "Business concepts", "domain", Layers],
+  ["metric", "Metrics", "metrics", Sigma], ["query", "Queries", "queries", FileCode]];
+const EXPLORE: [string, string, string, typeof Database][] = [
+  ["studio/library", "Query library and catalog", "Search every definition and reviewed query.", FileCode],
+  ["technical", "Source metadata", "Tables, columns and keys of the source.", HardDrive],
+  ["model", "Dataset relationships", "The model as a diagram.", Network],
+  ["verify", "Verify and ask", "Ask a question and inspect its answer.", FlaskConical],
+  ["changesets", "Publication history", "Change sets and published versions.", GitBranch]];
+
 function Landing() {
   const { user, domain, model, csId } = useApp();
   const [data, reload, , error] = useLoad<Overview>(() => api.get("/api/studio"+qs({domain, cs_id: csId})), [domain, csId]);
-  const [offset,setOffset] = useState(0), [filter,setFilter] = useState("active");
+  const [offset,setOffset] = useState(0), [filter,setFilter] = useState<keyof typeof FILTERS>("In progress");
   if (error || !data) return <Page className="studio"><LoadState error={error} retry={reload}/></Page>;
-  const sessions = data.sessions.filter(s => filter === "all" || (filter === "attention" ? s.open || s.state === "failed" || s.state === "repair_required" :
+  const view = FILTERS[filter];
+  const sessions = data.sessions.filter(s => view === "all" || (view === "attention" ? s.open || s.state === "failed" || s.state === "repair_required" :
     !["published","cancelled"].includes(s.state)));
-  const LABELS = {dataset:["dataset","datasets"],concept:["business concept","business concepts"],metric:["metric","metrics"],query:["query","queries"]};
-  const pending = Object.entries(data.pending || {}).filter(([,n]) => n > 0)
-    .map(([k,n]) => `${n} ${LABELS[k as keyof typeof LABELS][n === 1 ? 0 : 1]}`);
+  const pending = Object.values(data.pending || {}).some(n => n > 0);
   const outstanding = data.sessions.filter(s => !["cancelled","published"].includes(s.state) && (s.open || s.error || s.state === "ready"));
+  const author = ["developer","reviewer"].includes(user.role);
   return <Page className="studio"><PageHeader title="Knowledge Studio"
-    meta={model.elements.domain[domain]?.label}
-    actions={["developer","reviewer"].includes(user.role) && <>
+    meta={[model.elements.domain[domain]?.label, `Catalog v${data.version}`].filter(Boolean).join(" · ")}
+    actions={author && <>
       <Link path="studio/import" variant="primary">Add queries</Link>
       <Link path="studio/create" variant="default">Create object</Link>
       <Link path="studio/compare" variant="default">Compare variants</Link>
     </>} />
-    <Card><div className="section-heading"><h2>Published knowledge</h2><small>Catalog v{data.version}</small></div>
-      <div className="metrics">{Object.entries({dataset:"Datasets",concept:"Business concepts",metric:"Metrics",query:"Queries"}).map(([k,l]) =>
-        <Metric key={k} label={l}>{data.counts[k]}</Metric>)}</div>
-      {pending.length > 0 && <p className="muted small">{csId} adds {pending.join(", ")} that will count once it is merged.{" "}
-        <Link path={`changesets/${csId}`}>Review change set</Link></p>}</Card>
-    <section><div className="section-heading"><h2>Modeling sessions</h2><select aria-label="Filter sessions" value={filter} onChange={e => {setFilter(e.target.value);setOffset(0);}}>
-      <option value="active">In progress</option><option value="attention">Needs attention</option><option value="all">All sessions</option></select></div>
-      {sessions.length ? <Card as="div" className="flush">{sessions.slice(offset,offset+30).map(s => <ListRow key={s.id}>
-        <div><Link path={`studio/${s.id}/${s.open ? "review" : s.state === "ready" || s.state === "approved" ? "publish" : "queries"}`}>{s.title}</Link>
-          <small>{s.total} {s.total === 1 ? "query" : "queries"} · Updated {date(s.updated_at)}</small></div><Status value={s.state}/></ListRow>)}</Card> :
-        <EmptyState>{data.sessions.length ? "No sessions in this view." : "Your first modeling session starts with a business question and its SQL."}</EmptyState>}
+    <section aria-labelledby="studio-published"><div className="section-heading"><h2 id="studio-published">Published knowledge</h2>
+      {pending && <Link className="small" path={`changesets/${csId}`}>Review change set {csId}</Link>}</div>
+      <div className="stat-tiles">{HEADLINES.map(([key, label, path, Icon]) =>
+        <StatTile key={key} icon={Icon} value={(data.counts[key] ?? 0).toLocaleString()} label={label} path={path}
+          hint={(data.pending?.[key] ?? 0) > 0 ? `+${data.pending![key]} in ${csId}, counted once it is merged` : undefined} />)}</div></section>
+    {outstanding.length > 0 && <Alert className="cluster between">
+      <span>{outstanding.length} {outstanding.length === 1 ? "session needs" : "sessions need"} attention: decisions to review, an analysis to repair or a final review.</span>
+      <Link path="studio/inbox">Open decision inbox</Link></Alert>}
+    <section aria-labelledby="studio-sessions"><div className="section-heading"><h2 id="studio-sessions">Modeling sessions</h2>
+      <Tabs segmented label="Filter sessions" tabs={Object.keys(FILTERS)} active={filter} onChange={tab => {setFilter(tab as keyof typeof FILTERS);setOffset(0);}}/></div>
+      <Card as="div" className="flush">{sessions.length ? sessions.slice(offset,offset+30).map(s => <ListRow key={s.id}>
+        <span className="row-title"><Link path={`studio/${s.id}/${s.open ? "review" : s.state === "ready" || s.state === "approved" ? "publish" : "queries"}`}>{s.title}</Link>
+          <small>{s.total} {s.total === 1 ? "query" : "queries"} · Updated {date(s.updated_at)}{s.error ? " · Analysis needs attention" : s.open ? ` · ${s.open} ${s.open === 1 ? "decision" : "decisions"} to review` : ""}</small></span>
+        <Status value={s.state}/></ListRow>) :
+        <EmptyState icon={BookOpen} title={data.sessions.length ? "No sessions in this view" : "No modeling sessions yet"}
+          action={author && !data.sessions.length && <Link path="studio/import" variant="default" size="small">Start a session</Link>}>
+          {data.sessions.length ? "Choose another filter to see the rest." : "A session starts with a business question and its SQL."}</EmptyState>}</Card>
       <Pager offset={offset} total={sessions.length} set={setOffset}/></section>
-    {outstanding.length > 0 && <section><div className="section-heading"><h2>Needs attention</h2><Link path="studio/inbox">Open decision inbox</Link></div><Card as="div" className="flush">{outstanding.slice(0,10).map(s =>
-      <ListRow key={s.id}><Link path={`studio/${s.id}/${s.open ? "review" : s.error ? "queries" : "publish"}`}>{s.title}</Link>
-        <small>{s.error ? "Analysis needs attention" : s.open ? `${s.open} decisions to review` : "Ready for final review"}</small></ListRow>)}</Card></section>}
-    <section><h2>Explore knowledge</h2><div className="cluster">{[["studio/library","Query library and catalog"],["technical","Source metadata"],["model","Dataset relationships"],
-      ["verify","Verify and ask"],["changesets","Publication history"]].map(([url,title]) => <Link key={url} path={url} className="cluster">{title}<ArrowRight className="inline-icon" aria-hidden="true" /></Link>)}</div></section></Page>;
+    <section aria-labelledby="studio-explore"><div className="section-heading"><h2 id="studio-explore">Explore knowledge</h2></div>
+      <div className="link-cards">{EXPLORE.map(([path, title, text, Icon]) => <LinkCard key={path} path={path} icon={Icon} title={title}>{text}</LinkCard>)}</div></section></Page>;
 }
 export function Studio() {
   const { route } = useApp();
