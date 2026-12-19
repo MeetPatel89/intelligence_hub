@@ -395,10 +395,14 @@ who did not see the conversation that raised it:
 of the question's change set) for the changes that wait on it. The modeling
 assistant fills them through its `ask_owner` tool and links the proposals of
 the same turn itself. `GET /api/questions` returns the first 20 linked
-proposal IDs and their total with each question, never the proposals: the card
-reads them from the change set it already loads
-(`/api/changesets/{id}?full=false`). A question asked before briefs existed
-reads as before, with its old evidence list under **What was found**.
+proposal IDs and their total with each question, never the proposals. A card
+reads its own from `GET /api/questions/{id}/proposals`: those 20 as review
+words them, without the bodies they change, each with whether its change set
+is still `open`. Only the first three cards of a list read them at once; the
+rest read theirs when opened, so a long list never loads a change set. Inside
+a card a proposal's evidence is folded, and a role that cannot accept it reads
+who decides instead of a disabled button. A question asked before briefs
+existed reads as before, with its old evidence list under **What was found**.
 
 ### Brand
 
