@@ -1070,13 +1070,24 @@ def certification_status(model: Model, kind: str | None = None, eid: str | None 
 ANSWER_TARGETS = {None: ("row_meaning", "description"), "fields": ("description",)}
 
 
+LINKED_PROPOSALS = 20  # proposals named with one question; `proposal_total` says how many it has in all
+
+
 def create_question(about: str, asked_by: str, ask_role: str, text: str, options=None, evidence=None,
-                    blocking: bool = False, change_set_id: str | None = None, action: dict | None = None) -> dict:
-    """action says what an answer turns into: {"path": "row_meaning"} sets that attribute of the element the
+                    blocking: bool = False, change_set_id: str | None = None, action: dict | None = None, *,
+                    background: str = "", technical: str = "") -> dict:
+    """`text` is the question in one sentence. Its brief is what the person asked needs to answer without having
+    seen where it came from: `background` (why it is asked and what depends on it), `evidence` (what was found,
+    one fact per item) and `technical` (physical names and conditions, for developers). An option is a string or
+    {"label", "effect"}, the effect saying what that answer leads to.
+    action says what an answer turns into: {"path": "row_meaning"} sets that attribute of the element the
     question is about; {"type": "value_mapping"} reads "CODE = Business name" pairs into a value mapping."""
+    options = [_option(o) for o in options or []]
     q = {
         "id": new_id("Q"), "about": about, "asked_by": asked_by, "ask_role": ask_role, "text": text,
-        "options": _j(options or []), "evidence": _j(evidence or []), "blocking": int(blocking),
+        "options": _j(options), "blocking": int(blocking),
+        "evidence": _j({"background": background or "", "evidence": [str(e) for e in evidence or []],
+                        "technical": technical or "", "proposals": [], "run": None}),
         "status": "open", "answer": None, "answered_by": None, "change_set_id": change_set_id, "created_at": now(),
         "action": _j(action),
     }
@@ -1085,14 +1096,44 @@ def create_question(about: str, asked_by: str, ask_role: str, text: str, options
     return get_question(q["id"])
 
 
+def _option(option):
+    if isinstance(option, str):
+        return option
+    if not isinstance(option, dict) or not isinstance(option.get("label"), str) or not option["label"].strip():
+        raise ValueError("An option is text or {label, effect}")
+    return {"label": option["label"], "effect": str(option.get("effect") or "")}
+
+
 def _question(row) -> dict:
+    """The brief is kept in the `evidence` column; a question written before briefs holds a list there.
+    `proposal_ids` are the first proposals drafted with the question, in its change set."""
     d = {k: row[k] for k in row.keys() if k != "_position"}
-    d["options"], d["evidence"], d["blocking"] = _uj(d["options"]), _uj(d["evidence"]), bool(d["blocking"])
-    d["action"] = _uj(d["action"])
+    kept = _uj(d["evidence"]) or []
+    brief = kept if isinstance(kept, dict) else {"evidence": kept}
+    d["options"], d["blocking"], d["action"] = _uj(d["options"]), bool(d["blocking"]), _uj(d["action"])
+    d["evidence"] = brief.get("evidence") or []
+    d["background"], d["technical"] = brief.get("background") or "", brief.get("technical") or ""
+    drafted = brief.get("proposals") or []
+    d["proposal_ids"], d["proposal_total"], d["run_id"] = drafted[:LINKED_PROPOSALS], len(drafted), brief.get("run")
     return d
 
 
+def link_question(qid: str, proposals: list[str], run_id: str | None = None, change_set_id: str | None = None) -> None:
+    """Record the proposals drafted with a question and the run that asked it, so whoever answers sees what
+    the answer decides. A question asked before its turn had a change set joins the one the proposals are in."""
+    with catalog_conn() as c:
+        row = c.one(sa.select(T.questions.c.evidence, T.questions.c.change_set_id).where(T.questions.c.id == qid))
+        if not row:
+            return
+        kept = _uj(row["evidence"]) or []
+        brief = kept if isinstance(kept, dict) else {"evidence": kept}
+        brief.update(proposals=list(dict.fromkeys([*(brief.get("proposals") or []), *proposals])), run=run_id)
+        c.execute(T.questions.update().where(T.questions.c.id == qid).values(
+            evidence=_j(brief), change_set_id=row["change_set_id"] or change_set_id))
+
+
 def get_question(qid: str) -> dict | None:
+
     with catalog_conn() as c:
         r = c.one(sa.select(*T.columns(T.questions)).where(T.questions.c.id == qid))
     return _question(r) if r else None

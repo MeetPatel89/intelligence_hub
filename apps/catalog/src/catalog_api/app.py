@@ -679,11 +679,19 @@ def history(kind: str, eid: str, limit: int = Limit, cursor: str | None = None):
 
 # ---------------------------------------------------------------- questions ("needs input from")
 
+class QuestionOption(BaseModel):
+    label: str
+    effect: str = ""
+
+
 class QuestionIn(BaseModel):
     about: str
     text: str
     ask_role: str
-    options: list[str] = []
+    options: list[str | QuestionOption] = []
+    background: str = ""
+    evidence: list[str] = []
+    technical: str = ""
     blocking: bool = False
     cs_id: str | None = None
     action: dict | None = None
@@ -711,14 +719,17 @@ def close_question(qid: str, body: CloseQuestionIn, user=Depends(editor)):
 @app.get("/api/questions")
 def questions(status: str | None = None, role: str | None = None, about: str | None = None, limit: int = Limit,
               cursor: str | None = None):
-    """A page of questions, newest first. `about` keeps one element's and those of what is nested under it."""
+    """A page of questions, newest first, each with its brief and the ids of the first proposals drafted with
+    it. `about` keeps one element's and those of what is nested under it."""
     return store.page_questions(status, role, about, limit, cursor)
 
 
 @app.post("/api/questions")
 def create_question(body: QuestionIn, user=Depends(current_user)):
-    return store.create_question(body.about, user["name"], body.ask_role, body.text, body.options,
-                                 blocking=body.blocking, change_set_id=body.cs_id, action=body.action)
+    options = [o if isinstance(o, str) else o.model_dump() for o in body.options]
+    return store.create_question(body.about, user["name"], body.ask_role, body.text, options, body.evidence,
+                                 blocking=body.blocking, change_set_id=body.cs_id, action=body.action,
+                                 background=body.background, technical=body.technical)
 
 
 @app.post("/api/questions/{qid}/answer")

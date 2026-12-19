@@ -368,6 +368,81 @@ def test_embedding_client_uses_configured_endpoint_and_validates_response_order(
     transport.close()
 
 
+def test_a_question_to_a_business_owner_is_written_for_its_reader_and_linked_to_the_turns_proposals():
+    about = "relationship:licenses_held_by"
+    brief = {"about": about, "ask_role": "business_owner", "blocking": True,
+             "text": "Can one license be held by more than one producer?",
+             "background": "A developer is modelling who holds each license. I drafted the link from Licenses to "
+                           "Producers as many licenses to one producer; counts per producer depend on it.",
+             "evidence": ["64 of 136 licenses are active", "Every license matched exactly one producer"],
+             "options": [{"label": "No, exactly one", "effect": "The link stays many licenses to one producer."},
+                         "Yes, several"],
+             "technical": "licenses.holder_key = producers.holder_key"}
+    terse = {"about": about, "ask_role": "business_owner",
+             "text": "Is licenses.holder_key = PRODUCER_USERID_C unique per producers row (no_such_name)?"}
+    calls = [ToolCall("draft", "propose_change", json.dumps({
+                 "kind": "dataset", "element_id": "licenses",
+                 "edits": [{"op": "set", "path": "row_meaning", "value": "One producer license line"}],
+                 "evidence": ["The user defined one row."], "needs_confirmation_by": "business_owner"})),
+             ToolCall("terse", "ask_owner", json.dumps(terse)), ToolCall("brief", "ask_owner", json.dumps(brief))]
+    fake = FakeChatModel([ChatResponse(Message("assistant", tool_calls=(call,)), Usage(1000, 100)) for call in calls]
+                         + [ChatResponse(Message.from_text("assistant", "Asked the owner."), Usage(1200, 50))])
+    with ai.use(ai.Services(chat=fake)):
+        out = assistant.chat([{"role": "user", "content": "Model who holds a license."}],
+                             {"kind": "relationship", "id": "licenses_held_by"}, None, DEV)
+    refused = out["tool_log"][1]["result"]["error"]
+    assert "Add background" in refused and "Physical names go in technical" in refused
+    assert "holder_key → “Holder profile key of Licenses”" in refused
+    assert "PRODUCER_USERID_C → “Holder profile key of Licenses”" in refused and "no_such_name" in refused
+    assert "licenses → “Licenses”" in refused
+    [question] = out["questions"]
+    assert question["text"] == brief["text"] and question["background"] == brief["background"]
+    assert question["evidence"] == brief["evidence"] and question["technical"] == brief["technical"]
+    assert question["options"] == [brief["options"][0], "Yes, several"]
+    kept = store.get_question(question["id"])
+    # The question was asked before the turn had a change set: it joins the one its proposals are in.
+    assert kept["proposal_ids"] == [out["proposals"][0]["id"]] and kept["run_id"] == out["run_id"]
+    assert kept["proposal_total"] == 1 and kept["change_set_id"] == out["proposals"][0]["change_set_id"]
+    listed = TestClient(app).get("/api/questions", params={"role": "business_owner", "about": about}).json()
+    assert listed["items"] == [kept]
+
+
+def test_a_second_wording_of_a_question_is_kept_and_other_roles_are_not_held_to_a_brief():
+    about = "dataset:licenses/fields/status"
+    terse = {"about": about, "ask_role": "business_owner", "text": "What does LIC_STATUS mean?"}
+    calls = [ToolCall("one", "ask_owner", json.dumps(terse)), ToolCall("two", "ask_owner", json.dumps(terse)),
+             ToolCall("dev", "ask_owner", json.dumps({"about": "dataset:producers", "ask_role": "developer",
+                                                      "text": "Is PRODUCER_USERID_C indexed?"}))]
+    fake = FakeChatModel([ChatResponse(Message("assistant", tool_calls=(call,)), Usage(1000, 100)) for call in calls]
+                         + [ChatResponse(Message.from_text("assistant", "Asked."), Usage(1200, 50))])
+    with ai.use(ai.Services(chat=fake)):
+        out = assistant.chat([{"role": "user", "content": "Ask about status."}], STATUS, None, DEV)
+    assert "LIC_STATUS → “Status of Licenses”" in out["tool_log"][0]["result"]["error"]
+    assert [q["ask_role"] for q in out["questions"]] == ["business_owner", "developer"]
+    # The offline interview writes its own questions: each carries a background, none is refused.
+    with ai.use(ai.Services()):
+        offline = assistant.chat([{"role": "user", "content": "interview"}],
+                                 {"kind": "dataset", "id": "contracts"}, None, DEV, mode="interview")
+    assert offline["questions"] and all(q["background"] for q in offline["questions"])
+
+
+def test_a_question_written_before_briefs_still_reads():
+    with store.catalog_conn() as c:
+        c.execute(sa.insert(store.T.questions).values(
+            id="Q-old", about="dataset:licenses", asked_by="j.doe", ask_role="business_owner", text="Old question",
+            options='["Yes", "No"]', evidence='["Seen in the data"]', blocking=0, status="open",
+            created_at=store.now(), action=None))
+    old = store.get_question("Q-old")
+    assert old["evidence"] == ["Seen in the data"] and old["background"] == "" and old["proposal_ids"] == []
+    store.link_question("Q-old", ["P-1", "P-1", "P-2"], "RUN-1")
+    assert store.get_question("Q-old")["proposal_ids"] == ["P-1", "P-2"]
+    store.link_question("Q-old", [f"P-{n}" for n in range(40)], "RUN-2", "CS-1")
+    old = store.get_question("Q-old")
+    assert len(old["proposal_ids"]) == store.LINKED_PROPOSALS and old["proposal_total"] == 40
+    assert old["change_set_id"] == "CS-1" and old["run_id"] == "RUN-2"
+    assert store.answer_question("Q-old", "Yes", "a.patel")["status"] == "answered"
+
+
 def test_question_metrics_distinguish_answered_open_and_abandoned():
     questions = [store.create_question("dataset:licenses", "assistant (for j.doe)", "business_owner", text)
                  for text in ("Answer this", "Leave open", "No longer needed")]

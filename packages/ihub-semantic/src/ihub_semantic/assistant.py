@@ -53,6 +53,9 @@ Rules:
 - Grain, primary keys, relationships, expected cardinality, and business definitions require confirmation
   by the owning role. Propose them with evidence and set needs_confirmation_by.
 - When a decision belongs to a business owner and the current user is not one, use ask_owner instead of guessing.
+- A question to an owner is read later by someone who has not seen this conversation. Ask one thing in one
+  sentence. Give the background, what you measured with its figures, and what each answer leads to. Name
+  datasets and fields by their labels; table and column names go in `technical`.
 - Prefer existing definitions. Before proposing a new element, search for one that already means the same thing.
 - Every proposal cites evidence: a tool result, a SQL span, a recorded decision, or the user's statement.
 - Objects follow Apache Ossie: fields have an `expression` ({sql: portable Ossie SQL}); relationships have
@@ -133,11 +136,24 @@ TOOL_SPECS = tuple(ToolSpec(**spec) for spec in [
          "evidence": {"type": "array", "items": {"type": "string"}},
          "needs_confirmation_by": {"type": "string", "enum": ["business_owner", "developer", "reviewer"]}},
          "required": ["kind", "element_id", "edits", "evidence", "needs_confirmation_by"]}},
-    {"name": "ask_owner", "description": "Route a question to a role's inbox instead of guessing.",
+    {"name": "ask_owner", "description": "Route a question to a role's inbox instead of guessing. Its reader has "
+                                         "not seen this conversation, and a business owner reads labels, not "
+                                         "table or column names.",
      "parameters": {"type": "object", "properties": {
          "about": {"type": "string", "description": "element ref like dataset:licenses/fields/status"},
-         "text": {"type": "string"}, "ask_role": {"type": "string", "enum": ["business_owner", "developer", "reviewer"]},
-         "options": {"type": "array", "items": {"type": "string"}}, "blocking": {"type": "boolean"},
+         "text": {"type": "string", "description": "The question, in one sentence."},
+         "background": {"type": "string", "description": "Why you ask: what is being modelled, what you propose "
+                        "and what depends on the answer, in two to five plain sentences."},
+         "evidence": {"type": "array", "items": {"type": "string"},
+                      "description": "What you measured, one fact per item, with its figures."},
+         "ask_role": {"type": "string", "enum": ["business_owner", "developer", "reviewer"]},
+         "options": {"type": "array", "description": "Answers to choose from. effect says what happens to the "
+                     "model when that answer is chosen.",
+                     "items": {"type": "object", "properties": {"label": {"type": "string"},
+                                                                "effect": {"type": "string"}}, "required": ["label"]}},
+         "technical": {"type": "string", "description": "Table and column names, join conditions or SQL, for a "
+                       "developer. Shown apart from the question."},
+         "blocking": {"type": "boolean"},
          "action": {"type": "object", "description":
                     'What the answer becomes: {"path": "row_meaning"} sets that attribute of the element the '
                     'question is about; {"type": "value_mapping"} turns "CODE = Name" pairs into a value mapping.'}},
@@ -187,6 +203,8 @@ class Ctx:
         self.domain: str | None = None
         self.proposals: list[str] = []
         self.questions: list[str] = []
+        self.briefed = False  # the model writes the questions, so each needs a brief a business reader can follow
+        self.reworded: set[str] = set()
         self.log: list[dict] = []
         self.account = account or accounting.TokenAccountant("assistant", author=user["name"])
         self.limits = self.account.limits
@@ -321,6 +339,58 @@ def _apply_finding(args: dict, ctx: Ctx, model: Model) -> dict:
     return {"change_set_id": ctx.cs_id, "proposals": ids}
 
 
+_UNDERSCORED = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b")
+_DOTTED = re.compile(r"\b([A-Za-z_]\w*)\.([A-Za-z_]\w*)\b")
+
+
+def physical_names(text: str, model: Model, about: str) -> dict[str, str | None]:
+    """Table and column names written in `text`, each with the label to write instead (None when the catalog
+    has none). A name is a word joined by underscores, or `a.b` where a part names a table, dataset, column or
+    field of what the question is about."""
+    kind, eid, _, _ = refs.parse(about) if ":" in about else (None, None, None, None)
+    body = model.get(kind, eid) if kind else None
+    names = [eid] if kind == "dataset" else [body["from"], body["to"]] if kind == "relationship" and body else []
+    known: dict[str, str] = {}
+    for ds in filter(None, (model.dataset(name) for name in names)):
+        known.update({ds["name"].casefold(): ds["label"], ds["source"].split(".")[-1].casefold(): ds["label"]})
+        for f in ds["fields"]:
+            label = f"{f['label']} of {ds['label']}"
+            known.setdefault(f["name"].casefold(), label)
+            if column := field_column(f):
+                known.setdefault(column.casefold(), label)
+    found: dict[str, str | None] = {}
+    for match in _DOTTED.finditer(text):
+        parts = [p for p in match.groups() if p.casefold() in known or "_" in p]
+        for part in parts:
+            found[part] = known.get(part.casefold())
+    for match in _UNDERSCORED.finditer(text):
+        found.setdefault(match.group(), known.get(match.group().casefold()))
+    return found
+
+
+def _unclear(args: dict, model: Model, ctx: Ctx) -> str | None:
+    """Why a question the model wrote for a business owner should be written again, once: it has no
+    background, or it names tables and columns. The second attempt about the same element is kept as it is."""
+    about = args["about"]
+    if about in ctx.reworded:
+        return None
+    options = [o if isinstance(o, str) else f"{o.get('label', '')} {o.get('effect', '')}" for o in args.get("options") or []
+               if isinstance(o, (str, dict))]
+    written = "\n".join([args["text"], args.get("background") or "", *(args.get("evidence") or []), *options])
+    # A question whose answer becomes a value mapping quotes codes as they are stored.
+    physical = {} if args.get("action") else physical_names(written, model, about)
+    problems = []
+    if not (args.get("background") or "").strip():
+        problems.append("Add background: what is being modelled, what you propose and what depends on the answer, "
+                        "for a reader who has not seen this conversation.")
+    if physical:
+        named = "; ".join(f"{name} → “{label}”" if label else name for name, label in list(physical.items())[:12])
+        problems.append(f"Write labels instead of table and column names ({named}). Physical names go in technical.")
+    if problems:
+        ctx.reworded.add(about)
+    return " ".join(problems) or None
+
+
 def call_tool(name: str, args: dict, ctx: Ctx, call_id: str | None = None) -> tuple[dict, dict]:
     """Run a tool as a step, so a person watching sees which tool is working and on what, and the run's
     record keeps what it was given and what it returned. Returns the result and the result as logged for the
@@ -417,9 +487,13 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
                 return {"proposal": p["id"], "summary": p["summary"]}
             return {"proposal": None, "note": "No change compared with the draft"}
         if name == "ask_owner":
+            if ctx.briefed and args["ask_role"] == "business_owner" and (problem := _unclear(args, m, ctx)):
+                return {"error": problem}
             qn = store.create_question(args["about"], f"assistant (for {ctx.user['name']})", args["ask_role"],
-                                       args["text"], args.get("options"), blocking=args.get("blocking", False),
-                                       change_set_id=ctx.cs_id, action=args.get("action"))
+                                       args["text"], args.get("options"), args.get("evidence"),
+                                       blocking=args.get("blocking", False), change_set_id=ctx.cs_id,
+                                       action=args.get("action"), background=args.get("background") or "",
+                                       technical=args.get("technical") or "")
             ctx.questions.append(qn["id"])
             return {"question": qn["id"]}
         if name == "get_memory":
@@ -538,6 +612,8 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
         run_id = store.record_assistant_run(run_id=account.run_id, cs_id=ctx.cs_id, author=user["name"],
             domain=ctx.domain, mode=mode, selection=selection, model=chat_model.model_id if use_tools else "offline",
             prompt_digest=refs.digest(SYSTEM_PROMPT), proposals=ctx.proposals, questions=ctx.questions, budget=budget)
+        for asked in ctx.questions:  # whoever answers sees the changes drafted in the same turn
+            store.link_question(asked, ctx.proposals, run_id, ctx.cs_id)
         run.finish(runlog.status_of(account.stop_reason),
                    {"reply": reply, "proposals": ctx.proposals, "questions": ctx.questions},
                    mode=mode, domain=ctx.domain, change_set=ctx.cs_id, llm=bool(use_tools),
@@ -554,6 +630,7 @@ def _llm_loop(account, built, ctx, mode):
         raise BudgetStop("context", "The required SQL, catalog definitions and current message exceed the context budget. "
                          "Shorten the SQL or select a smaller catalog element.")
     window = AssistantWindow(account, built, ctx, TOOL_SPECS)
+    ctx.briefed = True
     while True:
         progress.check()
         with tracing.span("Thinking", kind="model"):
@@ -661,6 +738,9 @@ def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
         elif ref not in open_qs:
             _tool(ctx, "ask_owner", {"about": ref, "ask_role": "business_owner", "blocking": True,
                                      "action": {"path": "row_meaning"},
+                                     "background": f"{ds['label']} is being added to the catalog. Its row meaning "
+                                                   "tells everyone who asks about it what one line stands for, and "
+                                                   "counts and totals are read against it.",
                                      "text": f"What does one row of {ds['label']} represent?"})
             lines.append("1. Row meaning — not set; asked the business owner.")
         else:
@@ -698,6 +778,9 @@ def _interview(ds: dict, ctx: Ctx, model: Model) -> str:
                 vals = [str(x["value"]) for x in p["top_values"]]
                 _tool(ctx, "ask_owner", {"about": about, "ask_role": "business_owner", "options": vals,
                                          "action": {"type": "value_mapping"},
+                                         "background": f"{f['label']} of {ds['label']} holds a few short codes. "
+                                                       "With a business name for each, people can ask by name and "
+                                                       "answers show the name instead of the code.",
                                          "text": f"What do the {f['label']} values {', '.join(vals)} mean in business "
                                                  f"terms? Answer like “{vals[0]} = name, {vals[-1]} = name”."})
                 asked += 1

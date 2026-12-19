@@ -851,10 +851,16 @@ def main():
             # Lists that grow with use: 450 of each, read through the API a page at a time.
             name = model.datasets(sf.DOMAIN)[0]["name"]
             with db.catalog_transaction():
+                # Every question carries a brief and more linked proposals than a page shows of them.
+                linked = store.create_change_set("Scale linked", "j.doe")["id"]
+                drafted = [store.add_proposal(linked, "dataset", ds["name"], after={**ds, "label": ds["label"] + " (asked)"},
+                                              author="j.doe")["id"] for ds in model.datasets(sf.DOMAIN)[:30]]
                 for n in range(450):
                     store.create_change_set(f"Scale {n}", "j.doe")
                     store.add_decision(f"dataset:{name}", "note", f"Decision {n}")
-                    store.create_question(f"dataset:{name}", "j.doe", "business_owner", f"Question {n}")
+                    asked = store.create_question(f"dataset:{name}", "j.doe", "business_owner", f"Question {n}",
+                                                  background="Why this is asked. " * 20, evidence=["A fact"] * 5)
+                    store.link_question(asked["id"], drafted, "RUN-scale")
                     store.create_correction("j.doe", f"Report {n}", {"steps": [{"text": "Read"}], "rows": [[0]] * 500},
                                             0, f"dataset:{name}", "wrong_result", "saw", "expected")
             paths = {"/api/changesets": {}, "/api/decisions": {"element": f"dataset:{name}"},
@@ -867,7 +873,10 @@ def main():
                                "bytes": len(last.content), "then": len(last.json()["items"])}
             history = client.get(f"/api/history/dataset/{name}").json()
             refused = client.get("/api/decisions", params={"limit": store.PAGE_MAX + 1}).status_code
-            ok = all(f["items"] == store.PAGE_SIZE and f["total"] >= 450 and f["next"] and f["then"] == store.PAGE_MAX
+            asked = client.get("/api/questions", params={"status": "open", "limit": 1}).json()["items"][0]
+            found["/api/questions"]["linked"] = [len(asked["proposal_ids"]), asked["proposal_total"]]
+            store.abandon_change_set(linked, "j.doe", "developer")
+            ok = found["/api/questions"]["linked"] == [store.LINKED_PROPOSALS, 30] and all(f["items"] == store.PAGE_SIZE and f["total"] >= 450 and f["next"] and f["then"] == store.PAGE_MAX
                      and f["bytes"] <= 512 * 1024 for f in found.values())
             return ok and refused == 422 and set(history) == {"items", "next", "total"}, {**found, "refused": refused}
 
