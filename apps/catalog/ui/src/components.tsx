@@ -39,7 +39,8 @@ export function refLabel(model: any, ref: string | null | undefined): string {
   const [kind, rest = ""] = ref.split(":");
   const [id, section, subId] = rest.split("/");
   const el = model?.elements?.[kind]?.[id];
-  if (!el) return ref;
+  // Not in the model this page holds (it may live in another change set): its name in words, not its reference.
+  if (!el) return id ? `${kind.replaceAll("_", " ")} “${[id, subId].filter(Boolean).join(" › ").replaceAll("_", " ")}”` : ref;
   const base = el.label || el.question || el.text || id;
   if (section && subId) {
     const sub = (el[section] || []).find((x: any) => String(x.name ?? x.value ?? x.id) === subId);
@@ -254,13 +255,29 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   );
 }
 
+/** The proposals that wait on a question's answer: the first of them by ID, never a whole change set. */
+function LinkedProposals({ q }: { q: any }) {
+  const [linked, reload] = useLoad(() => api.get(`/api/questions/${q.id}/proposals`), [q.id]);
+  if (!linked) return <div className="muted small" role="status">Loading…</div>;
+  return <>
+    {linked.items.map((p: any) => <ProposalCard key={p.id} p={p} compact quiet readOnly={!p.open} onChange={reload} />)}
+    {linked.total > linked.items.length && q.change_set_id && <Link className="small" path={`changesets/${q.change_set_id}`}>
+      All {linked.total} proposed changes in {q.change_set_id}</Link>}
+  </>;
+}
+
 /** A question routed to a role, written for whoever answers it: the question, why it is asked, what was found,
  *  the changes that wait on it and the answers to choose from. Physical names stay behind "Technical detail". */
-export function QuestionCard({ q, onDone, compact }: { q: any; onDone?: () => void; compact?: boolean }) {
-  const { model, user } = useApp();
+export function QuestionCard({ q, onDone, compact, expanded = true }: {
+  q: any; onDone?: () => void; compact?: boolean;
+  /** Whether the proposals that wait on the answer are read and shown at once. A long list opens only its first cards. */
+  expanded?: boolean;
+}) {
+  const { model, user, csId } = useApp();
   const assistant = /^assistant \(for (.+)\)$/.exec(q.asked_by);
   const asker = assistant ? `Modeling assistant, for ${assistant[1]}` : q.asked_by;
-  const proposals = (q.proposal_ids || []).map((id: string) => ({ id, change_set_id: q.change_set_id }));
+  const waiting = q.proposal_total || 0;
+  const elsewhere = q.change_set_id && q.change_set_id !== csId;
   const open = q.status === "open";
   const mine = user.role === q.ask_role || user.role === "reviewer";
   return (
@@ -271,6 +288,7 @@ export function QuestionCard({ q, onDone, compact }: { q: any; onDone?: () => vo
             <span>{asker} asked the {ROLE_LABEL[q.ask_role]}</span>
             {q.created_at && <span>{new Date(q.created_at).toLocaleDateString(undefined, { dateStyle: "medium" })}</span>}
             <span>About <RefLink targetRef={q.about} title={q.about}>{refLabel(model, q.about)}</RefLink></span>
+            {elsewhere && <span>In <Link path={`changesets/${q.change_set_id}`}>{q.change_set_id}</Link></span>}
           </span>
           {open ? q.blocking && <Badge kind="warn" title="This question cannot be closed without an answer">Answer required</Badge>
             : <Badge kind={q.status === "answered" ? "ok" : "neutral"}>{q.status}</Badge>}
@@ -280,10 +298,10 @@ export function QuestionCard({ q, onDone, compact }: { q: any; onDone?: () => vo
       {q.background && <section><h4>Background</h4><RichText text={q.background} /></section>}
       {q.evidence?.length > 0 && <section><h4>What was found</h4>
         <ul className="question-found">{q.evidence.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul></section>}
-      {proposals.length > 0 && <section><h4>Proposed changes that wait on this answer</h4>
-        <ProposalCards proposals={proposals} compact />
-        {q.proposal_total > proposals.length && <Link className="small" path={`changesets/${q.change_set_id}`}>
-          All {q.proposal_total} proposed changes in {q.change_set_id}</Link>}</section>}
+      {waiting > 0 && (expanded
+        ? <section><h4>Proposed changes that wait on this answer</h4><LinkedProposals q={q} /></section>
+        : <Disclosure title={<span className="small">{waiting} proposed {waiting === 1 ? "change waits" : "changes wait"} on this answer</span>}>
+          <LinkedProposals q={q} /></Disclosure>)}
       {q.technical && <Disclosure title={<span className="small">Technical detail</span>}><pre className="code-block">{q.technical}</pre></Disclosure>}
       {open ? mine && <AnswerForm q={q} onDone={onDone} />
         : <div className="question-answer"><span className="muted small">{q.status === "answered" ? "Answered" : "Closed"} by {q.answered_by}</span><div>{q.answer}</div></div>}
@@ -331,7 +349,11 @@ export function ProposalCards({ proposals, compact }: { proposals: any[]; compac
   })}</>;
 }
 
-export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: any; onChange?: () => void; compact?: boolean; readOnly?: boolean }) {
+export function ProposalCard({ p, onChange, compact, readOnly = false, quiet = false }: {
+  p: any; onChange?: () => void; compact?: boolean; readOnly?: boolean;
+  /** Beside a question: evidence stays folded, and a role that cannot accept sees who decides instead of buttons. */
+  quiet?: boolean;
+}) {
   const { toast, refreshAll, domain, model, setCsId, csId, user } = useApp();
   const [busy, setBusy] = useState(false);
   const { prompt } = useDialogs();
@@ -388,7 +410,10 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
         ))}
       </ul>
       {p.status === "conflict" && <ConflictView pid={p.id} items={[p.conflict]} onChange={onChange} resolvable={!readOnly && user.role !== "viewer" && p.conflict.resolvable !== false} />}
-      {p.evidence?.length > 0 && (
+      {p.evidence?.length > 0 && quiet && <Disclosure title={<span className="small">Evidence ({p.evidence.length})</span>}>
+        <ul className="evidence small">{p.evidence.map((e: any, i: number) => <li key={i}>{typeof e === "string" ? e : JSON.stringify(e)}</li>)}</ul>
+      </Disclosure>}
+      {p.evidence?.length > 0 && !quiet && (
         <div className={`evidence ${compact ? "small" : ""}`}>
           <b>Evidence</b>
           <ul>
@@ -399,7 +424,9 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
         </div>
       )}
       {p.reason && <div className="muted small">Reason: {p.reason}</div>}
-      {p.status !== "conflict" && !readOnly && user.role !== "viewer" && (
+      {quiet && !readOnly && p.status === "pending" && !canAccept && user.role !== "viewer" &&
+        <div className="muted small">A {ROLE_LABEL[p.needs_confirmation_by]} decides this change. Your answer is what they wait for.</div>}
+      {p.status !== "conflict" && !readOnly && user.role !== "viewer" && !(quiet && p.status === "pending" && !canAccept) && (
         <div className="row gap">
           {p.status === "pending" ? (
             <>

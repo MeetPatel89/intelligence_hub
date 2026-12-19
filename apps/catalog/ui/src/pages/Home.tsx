@@ -78,7 +78,7 @@ export function Home() {
   return (
     <Page>
       <PageHeader title="My work" meta={[user.name, ROLE_LABEL[user.role], domainLabel].filter(Boolean).join(" · ")} />
-      {noDomain && (
+      {noDomain && ["developer", "reviewer"].includes(user.role) && (
         <Card as="div" className="stack">
           <h2>Get started</h2>
           <div className="steps-card">
@@ -122,7 +122,7 @@ export function Home() {
             <span>{decisions.total.toLocaleString()} modeling {decisions.total === 1 ? "decision is" : "decisions are"} open in Knowledge Studio.</span>
             <Link path="studio/inbox">Open decision inbox</Link>
           </Alert>}
-          {mine.map((q: any) => <QuestionCard key={q.id} q={q} onDone={reloadQ} />)}
+          {mine.map((q: any, i: number) => <QuestionCard key={q.id} q={q} onDone={reloadQ} expanded={i < 3} />)}
           {quiet && !questions.loading && <Card as="div"><EmptyState icon={Check} title="You’re all caught up">No questions are waiting for your input.</EmptyState></Card>}
           <ShowMore list={questions} noun="questions" />
         </section>

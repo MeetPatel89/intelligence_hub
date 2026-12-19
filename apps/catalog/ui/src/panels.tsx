@@ -261,7 +261,7 @@ function Inspector() {
       {selection.sub && <div className="muted tiny">Certified separately from the rest of {refLabel(model, ref)}.</div>}
       <h5>Questions</h5>
       {questions.items.length === 0 && <div className="muted small">None.</div>}
-      <div className="stack">{questions.items.map((q: any) => <QuestionCard key={q.id} q={q} onDone={reloadQ} compact />)}</div>
+      <div className="stack">{questions.items.map((q: any, i: number) => <QuestionCard key={q.id} q={q} onDone={reloadQ} compact expanded={i < 3} />)}</div>
       <ShowMore list={questions} noun="questions" />
       <div className="row gap wrap">
         <input className="grow" aria-label="Question for a catalog owner" value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ask someone about this…" />
