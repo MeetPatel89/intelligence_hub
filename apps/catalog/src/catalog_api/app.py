@@ -695,6 +695,8 @@ class QuestionIn(BaseModel):
     blocking: bool = False
     cs_id: str | None = None
     action: dict | None = None
+    proposals: list[str] = Field(default_factory=list, max_length=store.LINKED_PROPOSALS,
+                                 description="Proposals of the question's change set that wait on its answer.")
 
 
 class AnswerIn(BaseModel):
@@ -727,9 +729,14 @@ def questions(status: str | None = None, role: str | None = None, about: str | N
 @app.post("/api/questions")
 def create_question(body: QuestionIn, user=Depends(current_user)):
     options = [o if isinstance(o, str) else o.model_dump() for o in body.options]
-    return store.create_question(body.about, user["name"], body.ask_role, body.text, options, body.evidence,
-                                 blocking=body.blocking, change_set_id=body.cs_id, action=body.action,
-                                 background=body.background, technical=body.technical)
+    with catalog_transaction():
+        asked = store.create_question(body.about, user["name"], body.ask_role, body.text, options, body.evidence,
+                                      blocking=body.blocking, change_set_id=body.cs_id, action=body.action,
+                                      background=body.background, technical=body.technical)
+        if body.proposals:
+            store.link_question(asked["id"], body.proposals, change_set_id=body.cs_id)
+            asked = store.get_question(asked["id"])
+    return asked
 
 
 @app.post("/api/questions/{qid}/answer")

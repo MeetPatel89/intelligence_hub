@@ -443,6 +443,25 @@ def test_a_question_written_before_briefs_still_reads():
     assert store.answer_question("Q-old", "Yes", "a.patel")["status"] == "answered"
 
 
+def test_a_person_asks_an_owner_with_a_brief_and_the_proposals_that_wait_on_the_answer():
+    cs = store.create_change_set("Row meaning", "j.doe")["id"]
+    licenses = store.get_model(cs).dataset("licenses")
+    drafted = store.add_proposal(cs, "dataset", "licenses", after={**licenses, "row_meaning": "One license in one state"},
+                                 author="j.doe", needs_confirmation_by="business_owner")
+    brief = {"about": "dataset:licenses", "ask_role": "business_owner", "text": "Is a license held in one state only?",
+             "background": "The row meaning is drafted from the data.", "evidence": ["License ID is unique in 136 of 136 rows"],
+             "options": [{"label": "Yes", "effect": "The drafted row meaning is accepted."}, "No"],
+             "technical": "PRODUCER_LICENSES.AGENT_AGENCY_LIC_ID_C", "cs_id": cs}
+    with TestClient(app) as client:
+        asked = client.post("/api/questions", headers={"X-User": "j.doe", "X-Role": "developer"},
+                            json={**brief, "proposals": [drafted["id"]]}).json()
+        assert asked["proposal_ids"] == [drafted["id"]] and asked["change_set_id"] == cs
+        assert asked["options"] == [{"label": "Yes", "effect": "The drafted row meaning is accepted."}, "No"]
+        assert [asked["background"], asked["evidence"], asked["technical"]] == [brief["background"], brief["evidence"], brief["technical"]]
+        too_many = client.post("/api/questions", json={**brief, "proposals": [f"P-{n}" for n in range(store.LINKED_PROPOSALS + 1)]})
+        assert too_many.status_code == 422
+
+
 def test_question_metrics_distinguish_answered_open_and_abandoned():
     questions = [store.create_question("dataset:licenses", "assistant (for j.doe)", "business_owner", text)
                  for text in ("Answer this", "Leave open", "No longer needed")]
