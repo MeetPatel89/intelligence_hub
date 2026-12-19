@@ -5,6 +5,7 @@ import pytest
 
 from catalog_api.app import app
 from ihub_semantic import ossie, store
+from ihub_semantic.checks import data_issues
 from ihub_semantic.compiler import PlanError, compile_metric, compile_query, compile_total
 from ihub_semantic.db import run_source_query
 from ihub_semantic.models import normalize
@@ -13,6 +14,7 @@ from ihub_semantic.yaml_io import element_doc
 from ihub_semantic.runtime import execute_query
 from ihub_semantic.semantic_query import MetricQuery, RowsQuery
 from ihub_semantic.sources import active_source
+from ihub_semantic.technical import dataset_match_stats
 
 
 def run(**query):
@@ -132,6 +134,85 @@ JOIN RegEd_LOA_Codes_Licenses m ON m.RegEd_LOA_Codes = loa.PROMPT_BUS_CODE AND m
     rows = run(dataset="license_product_lines", limit=50_000)
     assert sorted(map(tuple, rows["rows"])) == sorted(map(tuple, joined))
     assert store.published_model().dataset_for_table("PRODUCER_LOA", raw=True) is None
+
+
+def _loas(model):
+    """PRODUCER_LOA and the RegEd codebook as datasets of their own. The codebook is matched on the LOA's code
+    and its license's state, so the LOA carries that state as a looked-up field and both relationships stay
+    between two datasets."""
+    dom = model.dataset("licenses")["domain"]
+    state = ('(SELECT x."LIC_JURIS_ID_C" FROM PRODUCER_LICENSES AS x '
+             'WHERE x."AGENT_AGENCY_LIC_ID_C" = t."AGENT_AGENCY_LIC_ID_C")')
+    for kind, body in [
+        ("dataset", {"name": "loas", "label": "Lines of authority", "domain": dom, "source": "PRODUCER_LOA",
+                     "row_meaning": "One line of authority of a license", "primary_key": ["loa_id"],
+                     "fields": [{"name": "loa_id", "label": "LOA ID", "expression": {"sql": "LOA_ID"}},
+                                {"name": "license_id", "label": "License ID", "expression": {"sql": "AGENT_AGENCY_LIC_ID_C"}},
+                                {"name": "loa_code", "label": "LOA code", "expression": {"sql": "PROMPT_BUS_CODE"}},
+                                {"name": "license_state", "label": "License state", "datatype": "String",
+                                 "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": state}]}}]}),
+        ("dataset", {"name": "loa_codes", "label": "LOA codebook", "domain": dom, "source": "RegEd_LOA_Codes_Licenses",
+                     "row_meaning": "One product line of a code in a state for a producer type",
+                     "fields": [{"name": "code", "label": "Code", "expression": {"sql": "RegEd_LOA_Codes"}},
+                                {"name": "state", "label": "State", "expression": {"sql": "State"}},
+                                {"name": "producer_type", "label": "Producer type", "expression": {"sql": "Producer_Type"}},
+                                {"name": "product_line", "label": "Product line", "expression": {"sql": "ProductLine"}}]}),
+        ("relationship", {"name": "loa_of_license", "label": "LOA of license", "domain": dom, "from": "loas",
+                          "to": "licenses", "from_columns": ["license_id"], "to_columns": ["license_id"],
+                          "cardinality": "many_to_one", "join_type": "inner"}),
+        ("relationship", {"name": "loa_in_codebook", "label": "LOA in the codebook", "domain": dom, "from": "loas",
+                          "to": "loa_codes", "from_columns": ["loa_code", "license_state"],
+                          "to_columns": ["code", "state"], "cardinality": "many_to_many", "join_type": "inner"}),
+    ]:
+        model.put(kind, body["name"], normalize(kind, body))
+    return model
+
+
+LOA_JOIN = RowsQuery(dataset="loas", columns=["loa_id", "loa_code"], limit=50_000, include=[
+    {"relationship": "loa_of_license", "columns": ["license_number"]},
+    {"relationship": "loa_in_codebook", "columns": ["producer_type", "product_line"]}])
+
+
+def test_a_join_keyed_by_two_datasets_is_two_relationships_from_the_one_between_them():
+    """licenses JOIN loa JOIN codebook ON loa.code = codebook.code AND licenses.state = codebook.state."""
+    model = _loas(store.published_model().copy())
+    joined = active_source().query("""SELECT b.LOA_ID, b.PROMPT_BUS_CODE, a.LICENSE_NUMBER, c.Producer_Type, c.ProductLine
+FROM PRODUCER_LICENSES a
+JOIN PRODUCER_LOA b ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C
+JOIN RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes AND a.LIC_JURIS_ID_C = c.State""",
+                                   max_rows=50_000)["rows"]
+    rows = execute_query(LOA_JOIN, model)
+    assert joined and sorted(map(tuple, rows["rows"])) == sorted(map(tuple, joined))
+    assert [s["use"] for s in rows["steps"] if s["kind"] == "relationship"] == ["enrich", "expand"]
+    # A filter on the looked-up state is a filter on the LOA.
+    ohio = execute_query(RowsQuery(dataset="loas", filters=[{"field": "license_state", "values": ["OH"]}], count={}), model)
+    direct = run_source_query("SELECT COUNT(*) FROM PRODUCER_LOA b JOIN PRODUCER_LICENSES a "
+                              "ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C WHERE a.LIC_JURIS_ID_C = 'OH'")
+    assert ohio["rows"][0][0] == direct["rows"][0][0] > 0
+
+
+@pytest.mark.parametrize(("dialect", "lookup", "match"), [
+    ("tsql", "(SELECT x.[LIC_JURIS_ID_C] FROM PRODUCER_LICENSES AS x WHERE x.[AGENT_AGENCY_LIC_ID_C] = "
+             "t.[AGENT_AGENCY_LIC_ID_C]) AS [license_state]",
+     "r2.[code] = b.[loa_code] AND r2.[state] = b.[license_state]"),
+    ("postgres", '(SELECT x."LIC_JURIS_ID_C" FROM PRODUCER_LICENSES AS x WHERE x."AGENT_AGENCY_LIC_ID_C" = '
+                 't."AGENT_AGENCY_LIC_ID_C") AS "license_state"',
+     'r2."code" = b."loa_code" AND r2."state" = b."license_state"')])
+def test_a_looked_up_join_key_is_written_for_each_database(dialect, lookup, match):
+    sql = compile_query(LOA_JOIN, _loas(store.published_model().copy()), dialect)["sql"]
+    assert lookup in sql and match in sql, sql
+
+
+def test_checks_read_a_relationship_on_a_looked_up_field():
+    model = _loas(store.published_model().copy())
+    assert not [i for i in data_issues(model, only={"loas"}) if i["level"] == "error"]
+    stats = dataset_match_stats(model, "loas", "loa_codes", [("loa_code", "code"), ("license_state", "state")])
+    assert stats["observed_cardinality"] == "many_to_many" and stats["matches_per_left"]["max"] == 2
+    # Declared many-to-one, the codebook's two producer types per code and state contradict it.
+    wrong = normalize("relationship", {**model.relationship("loa_in_codebook"), "cardinality": "many_to_one"})
+    model.put("relationship", "loa_in_codebook", wrong)
+    found = [i for i in data_issues(model, only={"loa_codes"}) if i["element"] == "relationship:loa_in_codebook"]
+    assert found and "several rows per key" in found[0]["message"]
 
 
 def test_tsql_rendering_translates_portable_expressions_and_boolean_fields():
