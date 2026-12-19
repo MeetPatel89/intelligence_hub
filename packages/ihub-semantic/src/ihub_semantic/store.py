@@ -1132,6 +1132,30 @@ def link_question(qid: str, proposals: list[str], run_id: str | None = None, cha
             evidence=_j(brief), change_set_id=row["change_set_id"] or change_set_id))
 
 
+PROPOSAL_HEAD = ("id", "change_set_id", "kind", "element_id", "status", "channel", "author", "summary", "evidence",
+                 "needs_confirmation_by", "reason", "conflict", "descriptions", "refs")
+
+
+def question_proposals(qid: str) -> dict | None:
+    """What a question's card shows of the proposals that wait on its answer: the first LINKED_PROPOSALS of
+    them in the order they were drafted, worded as in review and without their bodies, each with whether its
+    change set is still open. Two statements, however large the change sets are."""
+    question = get_question(qid)
+    if not question:
+        return None
+    ids, rows, open_sets = question["proposal_ids"], [], set()
+    if ids:
+        with catalog_conn() as c:
+            rows = c.all(sa.select(T.proposals).where(T.proposals.c.id.in_(ids)).order_by(T.proposals.c.seq))
+            sets = sorted({r["change_set_id"] for r in rows})
+            if sets:
+                open_sets = {r["id"] for r in c.all(sa.select(T.change_sets.c.id).where(
+                    T.change_sets.c.id.in_(sets), T.change_sets.c.status == "open").order_by(T.change_sets.c.id))}
+    heads = [{**{k: p.get(k) for k in PROPOSAL_HEAD}, "open": p["change_set_id"] in open_sets}
+             for p in (_describe_proposal(_load_proposal(r)) for r in rows)]
+    return {"items": heads, "total": question["proposal_total"]}
+
+
 def get_question(qid: str) -> dict | None:
 
     with catalog_conn() as c:

@@ -460,6 +460,15 @@ def test_a_person_asks_an_owner_with_a_brief_and_the_proposals_that_wait_on_the_
         assert [asked["background"], asked["evidence"], asked["technical"]] == [brief["background"], brief["evidence"], brief["technical"]]
         too_many = client.post("/api/questions", json={**brief, "proposals": [f"P-{n}" for n in range(store.LINKED_PROPOSALS + 1)]})
         assert too_many.status_code == 422
+        # The card reads the linked proposals as review words them, without the bodies they change.
+        shown = client.get(f"/api/questions/{asked['id']}/proposals").json()
+        assert shown["total"] == 1 and [p["id"] for p in shown["items"]] == [drafted["id"]]
+        head = shown["items"][0]
+        assert head["open"] and head["needs_confirmation_by"] == "business_owner" and "before" not in head and "after" not in head
+        assert head["descriptions"] == ['Dataset "Licenses": row meaning "One published license record" → "One license in one state"']
+        store.abandon_change_set(cs, "j.doe", "developer")
+        assert client.get(f"/api/questions/{asked['id']}/proposals").json()["items"][0]["open"] is False
+        assert client.get("/api/questions/Q-none/proposals").status_code == 404
 
 
 def test_question_metrics_distinguish_answered_open_and_abandoned():

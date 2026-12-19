@@ -726,6 +726,16 @@ def questions(status: str | None = None, role: str | None = None, about: str | N
     return store.page_questions(status, role, about, limit, cursor)
 
 
+@app.get("/api/questions/{qid}/proposals")
+def question_proposals(qid: str):
+    """The proposals that wait on a question's answer, for its card: the first 20 as they read in review,
+    without their bodies, and how many there are."""
+    found = store.question_proposals(qid)
+    if found is None:
+        raise HTTPException(404, "Question not found")
+    return found
+
+
 @app.post("/api/questions")
 def create_question(body: QuestionIn, user=Depends(current_user)):
     options = [o if isinstance(o, str) else o.model_dump() for o in body.options]

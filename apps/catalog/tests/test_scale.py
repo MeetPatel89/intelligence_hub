@@ -875,10 +875,14 @@ def main():
             refused = client.get("/api/decisions", params={"limit": store.PAGE_MAX + 1}).status_code
             asked = client.get("/api/questions", params={"status": "open", "limit": 1}).json()["items"][0]
             found["/api/questions"]["linked"] = [len(asked["proposal_ids"]), asked["proposal_total"]]
+            # A card reads its question's proposals by ID: the first of them, without the dataset bodies.
+            card = client.get(f"/api/questions/{asked['id']}/proposals")
+            shown = {"items": len(card.json()["items"]), "total": card.json()["total"], "bytes": len(card.content)}
             store.abandon_change_set(linked, "j.doe", "developer")
-            ok = found["/api/questions"]["linked"] == [store.LINKED_PROPOSALS, 30] and all(f["items"] == store.PAGE_SIZE and f["total"] >= 450 and f["next"] and f["then"] == store.PAGE_MAX
+            ok = found["/api/questions"]["linked"] == [store.LINKED_PROPOSALS, 30] and shown["items"] == store.LINKED_PROPOSALS \
+                and shown["total"] == 30 and shown["bytes"] <= 64 * 1024 and all(f["items"] == store.PAGE_SIZE and f["total"] >= 450 and f["next"] and f["then"] == store.PAGE_MAX
                      and f["bytes"] <= 512 * 1024 for f in found.values())
-            return ok and refused == 422 and set(history) == {"items", "next", "total"}, {**found, "refused": refused}
+            return ok and refused == 422 and set(history) == {"items", "next", "total"}, {**found, "card": shown, "refused": refused}
 
         @check("D-9 model bytes", limit=0)
         def _():
