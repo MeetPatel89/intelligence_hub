@@ -8,8 +8,8 @@ html {
 * { box-sizing: border-box; }
 body { margin: 0; }
 h1, h2, h3 { font-weight: var(--weight-semibold); }
-h2 { margin: 0 0 var(--space-2); font-size: var(--text-xl); }
-h3 { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-lg); }
+h2 { margin: 0 0 var(--space-2); font-size: var(--text-lg); line-height: 1.35; }
+h3 { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-md); }
 h4 { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-semibold); }
 a { color: var(--accent); cursor: pointer; text-decoration: none; }
 a:hover { text-decoration: underline; }
@@ -18,7 +18,7 @@ input, select, textarea {
 }
 textarea { resize: vertical; width: 100%; }
 
-h1 { margin: 0; font-size: var(--text-2xl); line-height: 1.2; }
+h1 { margin: 0; font-size: var(--text-xl); line-height: 1.25; letter-spacing: -0.01em; }
 button { font: inherit; }
 :focus-visible { outline: var(--line-marker) solid var(--focus); outline-offset: var(--line-strong); }
 

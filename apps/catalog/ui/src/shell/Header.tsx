@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { ROLE_LABEL } from "../components";
 import { useApp, useLoad, usePaged } from "../state";
-import { Badge, Button, IconButton, Link } from "../ui";
+import { Avatar, Badge, Button, IconButton, Link } from "../ui";
 import { useDialogs } from "../ui/Dialog";
 import { Menu, MessageSquare, Plus } from "../ui/icons";
 import { Brand } from "./Brand";
@@ -77,11 +77,14 @@ export function Header({ navigationOpen, onToggleNavigation }: {
         <MessageSquare aria-hidden="true" />Assistant
       </Button>}
       {user.role === "viewer" && <Badge tone="warning" title="Viewers can ask questions and report issues; they cannot change the model">read-only</Badge>}
-      <select className="user-select" disabled={!!status.identity} aria-label="Persona" value={user.name}
-        onChange={event => setUser(users.find(u => u.name === event.target.value)!)}
-        title="Switch persona to see role-based behavior">
-        {users.map(u => <option key={u.name} value={u.name}>{u.name} — {ROLE_LABEL[u.role]}</option>)}
-      </select>
+      <div className="persona">
+        <Avatar name={user.name} />
+        <select className="user-select" disabled={!!status.identity} aria-label="Persona" value={user.name}
+          onChange={event => setUser(users.find(u => u.name === event.target.value)!)}
+          title="Switch persona to see role-based behavior">
+          {users.map(u => <option key={u.name} value={u.name}>{u.name} — {ROLE_LABEL[u.role]}</option>)}
+        </select>
+      </div>
     </div>
   </header>;
 }

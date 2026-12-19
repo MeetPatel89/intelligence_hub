@@ -1,5 +1,5 @@
 import {
-  useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode,
+  useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ComponentType, type ReactNode, type SVGProps,
 } from "react";
 import { ArrowLeft, Check, ChevronDown, ChevronRight, Copy } from "./icons";
 
@@ -62,6 +62,31 @@ export function ListRow({ className, ...props }: DivProps) {
   return <div {...props} className={classes("list-row", className)} />;
 }
 
+type IconType = ComponentType<SVGProps<SVGSVGElement>>;
+
+/** One figure with what it counts. `path` makes the tile a link to where the figure is worked on. */
+export function StatTile({ icon: Icon, value, label, hint, path, tone }: {
+  icon: IconType; value: ReactNode; label: ReactNode; hint?: ReactNode; path?: string; tone?: Tone;
+}) {
+  const body = <><span className="stat-icon"><Icon aria-hidden="true" /></span>
+    <span className="stat-text"><strong className="stat-value">{value}</strong><span className="stat-label">{label}</span>
+      {hint && <span className="stat-hint">{hint}</span>}</span></>;
+  return path === undefined ? <div className={classes("stat-tile", tone)}>{body}</div>
+    : <Link path={path} className={classes("stat-tile", tone)}>{body}</Link>;
+}
+
+/** A link shown as a card: where it leads and, in one line, what is there. */
+export function LinkCard({ icon: Icon, title, children, path }: { icon: IconType; title: ReactNode; children?: ReactNode; path: string }) {
+  return <Link path={path} className="link-card"><span className="link-card-icon"><Icon aria-hidden="true" /></span>
+    <span className="link-card-text"><strong>{title}</strong>{children && <span>{children}</span>}</span></Link>;
+}
+
+/** A person's initials: "j.doe" is JD. */
+export function Avatar({ name }: { name: string }) {
+  const parts = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return <span className="avatar" aria-hidden="true">{(parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : name.slice(0, 2))}</span>;
+}
+
 export function Metric({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <div className="metric"><strong>{children}</strong><span>{label}</span></div>;
 }
@@ -82,10 +107,10 @@ export function PageHeader({ title, meta, actions, back, heading: Heading = "h1"
   </header>;
 }
 
-export function Tabs({ tabs, active, onChange, label }: {
-  tabs: string[]; active: string; onChange: (tab: string) => void; label?: string;
+export function Tabs({ tabs, active, onChange, label, segmented }: {
+  tabs: string[]; active: string; onChange: (tab: string) => void; label?: string; segmented?: boolean;
 }) {
-  return <div className="tabs" role="group" aria-label={label}>
+  return <div className={classes("tabs", segmented && "segmented")} role="group" aria-label={label}>
     {tabs.map(tab => <button type="button" key={tab} className="tab" aria-pressed={tab === active}
       onClick={() => onChange(tab)}>{tab}</button>)}
   </div>;
@@ -170,8 +195,15 @@ export function Alert({ tone = "warning", className, role, ...props }: DivProps 
   return <div {...props} role={role ?? (tone === "danger" ? "alert" : undefined)} className={classes("alert", tone, className)} />;
 }
 
-export function EmptyState({ className, ...props }: DivProps) {
-  return <div {...props} className={classes("empty-state", className)} />;
+/** Nothing to show: an optional icon and title, a line saying why or what to do, and the action that fills it. */
+export function EmptyState({ icon: Icon, title, action, children, className, ...props }:
+  Omit<DivProps, "title"> & { icon?: IconType; title?: ReactNode; action?: ReactNode }) {
+  return <div {...props} className={classes("empty-state", className)}>
+    {Icon && <span className="empty-icon"><Icon aria-hidden="true" /></span>}
+    {title && <strong>{title}</strong>}
+    {children && <span>{children}</span>}
+    {action}
+  </div>;
 }
 
 export function LoadState({ error, retry, label = "Loading…" }: { error?: string | null; retry?: () => void; label?: string }) {

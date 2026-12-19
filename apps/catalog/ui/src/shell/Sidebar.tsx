@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { api } from "../api";
 import { useApp, useDomainDatasets, usePaged } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
-import { Activity, BookOpen, CircleAlert, Database, FileCode, FlaskConical, GitBranch, HardDrive, Home, Layers, Link2, ListTree, Network, Sigma, Tags, X } from "../ui/icons";
+import { BookOpen, CircleAlert, Database, FileCode, FlaskConical, GitBranch, HardDrive, Home, Layers, Link2, ListTree, Network, Sigma, Tags, X } from "../ui/icons";
 import type { ComponentType, SVGProps } from "react";
 import { refOf } from "../model";
 
@@ -107,8 +107,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         </div>)}
       </nav>
       <footer className="sidebar-footer" title="Set IHUB_CHAT_MODEL or configure LLM_BASE_URL and LLM_MODEL">
-        <Activity aria-hidden="true" /><span>LLM</span>
-        <Badge tone={status?.llm?.configured ? "success" : "neutral"}>{status?.llm?.configured ? status.llm.model : "off (rules)"}</Badge>
+        <span className={`status-dot ${status?.llm?.configured ? "on" : ""}`} aria-hidden="true" /><span>Model</span>
+        <span>{status?.llm?.configured ? status.llm.model : "off (rules)"}</span>
       </footer>
     </aside>
   </>;
