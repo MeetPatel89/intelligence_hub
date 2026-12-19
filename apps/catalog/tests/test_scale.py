@@ -64,6 +64,7 @@ CHECKS = {
     "D-14 studio contracts": None,
     "D-15 conversation history": None,
     "D-24 answer summary": None,
+    "D-25 looked-up join key": None,
 }
 
 
@@ -268,6 +269,41 @@ def main():
                 infer(item, analysis, metadata, {"infer": True, "scope": None, "documentation": ""}, [], [], {})
             sent = len(fake.requests[0].messages[1].text.encode()) if fake.requests else 0
             return 0 < sent <= 32 * 1024, {"payload_bytes": sent}
+
+        @check("D-25 looked-up join key", limit=None)
+        def _():
+            # A reviewed join keyed by two tables: the hub is matched on a field of the child and one of its parent.
+            # Lowering tells it from the child, which gains a looked-up field, without reading the source;
+            # validation sends the reviewed SQL and the compiled query once each; and the data checks of the child
+            # still read a bounded prefix, so the lookups they do are bounded with it.
+            from ihub_semantic.models import normalize
+            from ihub_semantic.studio.modeling import Candidates, lower
+            from ihub_semantic.studio.verification import verify
+            sql = (f'SELECT c.CHILD_ID, p.CODE, h.PARTY_NAME FROM "{sf.PARENT}" p '
+                   f'JOIN "{sf.CHILD}" c ON p.PARENT_ID = c.PARENT_ID '
+                   f'JOIN "{sf.HUB}" h ON c.STATUS = h.PARTY_TYPE AND p.CODE = h.PARTY_NAME WHERE c.CHILD_ID = 1')
+            metadata = source.metadata({sf.PARENT, sf.CHILD, sf.HUB})
+            analysis = inspect_query(sql, "sqlite", source, metadata)
+            meter.reset()
+            candidates = Candidates(model.copy(), child["domain"])
+            mode, semantic, _, issues = lower(candidates, analysis, sql, "Which rows?", metadata)
+            lowering = len(meter.statements)
+            looked_up = [f["name"] for f in candidates.model.dataset(child["name"])["fields"] if not f["expression"]["sql"]]
+            query = normalize("verified_query", {"name": "scale_join", "domain": child["domain"], "question": "Which rows?",
+                                                 "sql": sql, "dialect": "sqlite", "connection": config.CONNECTION,
+                                                 "semantic_query": semantic})
+            report = verify(query, candidates.model, source) if semantic else {}
+            reads = [s for s in meter.statements if s.lstrip().lower().startswith(("select", "with"))]
+            meter.reset()
+            validation.validate_data(candidates.model, only={child["name"]})
+            checks_sql = [s.lower() for s in meter.statements]
+            bounded = all(" limit " in s or " top " in s for s in checks_sql)
+            detail = {"mode": mode, "issues": issues, "home": (semantic or {}).get("dataset"), "looked_up": looked_up,
+                      "lowering_statements": lowering, "validation_reads": len(reads),
+                      "equivalence": report.get("equivalence"), "check_statements": len(checks_sql), "bounded": bounded}
+            return (mode == "fully_modeled" and semantic["dataset"] == child["name"] and len(looked_up) == 1
+                    and lowering == 0 and len(reads) == 2 and report["equivalence"] == "passed"
+                    and 0 < len(checks_sql) <= 20 and bounded), detail
 
         @check("D-14 studio contracts")
         def _():
