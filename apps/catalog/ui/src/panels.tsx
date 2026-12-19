@@ -4,7 +4,7 @@ import { relationshipsOf } from "./model";
 import { api, qs } from "./api";
 import { Activity, useActivity, type ActivityRun } from "./activity";
 import { selectionFromRef, useApp, usePaged, type Selection } from "./state";
-import { AnswerForm, CertBadges, ProposalCards, ROLE_LABEL, ShowMore, refLabel } from "./components";
+import { CertBadges, ProposalCards, QuestionCard, ROLE_LABEL, ShowMore, refLabel } from "./components";
 import { AssistantTurn, ChatError, Composer, RichText, Thread, UserTurn, Welcome } from "./chat";
 
 import { Badge, Button, CopyButton, Disclosure, IconButton, Tabs } from "./ui";
@@ -261,22 +261,7 @@ function Inspector() {
       {selection.sub && <div className="muted tiny">Certified separately from the rest of {refLabel(model, ref)}.</div>}
       <h5>Questions</h5>
       {questions.items.length === 0 && <div className="muted small">None.</div>}
-      {questions.items.map((q: any) => (
-        <div key={q.id} className="question">
-          <div>
-            <Badge kind={q.status === "open" ? "warn" : "ok"}>{q.status}</Badge> for {ROLE_LABEL[q.ask_role]}
-            {q.blocking && <Badge kind="err">blocking</Badge>}
-          </div>
-          <div>{q.text}</div>
-          {q.status === "open" ? (
-            (user.role === q.ask_role || user.role === "reviewer") && <AnswerForm q={q} onDone={reloadQ} />
-          ) : (
-            <div className="muted small">
-              {q.answered_by}: {q.answer}
-            </div>
-          )}
-        </div>
-      ))}
+      <div className="stack">{questions.items.map((q: any) => <QuestionCard key={q.id} q={q} onDone={reloadQ} compact />)}</div>
       <ShowMore list={questions} noun="questions" />
       <div className="row gap wrap">
         <input className="grow" aria-label="Question for a catalog owner" value={askText} onChange={(e) => setAskText(e.target.value)} placeholder="Ask someone about this…" />

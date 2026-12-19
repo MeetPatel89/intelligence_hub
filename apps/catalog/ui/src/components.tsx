@@ -1,7 +1,7 @@
 import { Check, CircleAlert, RefreshCw, X } from "./ui/icons";
 import { useDialogs } from "./ui/Dialog";
 import { useEffect, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
-import { Badge, Button, Card, DataTable, Field, Link, isPlainClick } from "./ui";
+import { Badge, Button, Card, DataTable, Disclosure, Field, Link, isPlainClick } from "./ui";
 import { api, qs } from "./api";
 import { withAi } from "./model";
 import { useApp, useLoad, type Paged } from "./state";
@@ -58,7 +58,8 @@ export function RefLink({ targetRef, tab, onClick, ...props }: ComponentPropsWit
   }} />;
 }
 
-export { RichText } from "./chat/RichText";
+import { RichText } from "./chat/RichText";
+export { RichText };
 
 export function DomainNotice({ action }: { action: string }) {
   const { model, domain, user, createDomain } = useApp();
@@ -187,13 +188,18 @@ export function ConflictView({ pid, items, onChange, resolvable = true }: { pid:
 export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
   const { toast, refreshAll, setCsId, csId, user } = useApp();
   const { prompt } = useDialogs();
+  const [answer, setAnswer] = useState("");
   const section = (q.about.split(":")[1] || "").split("/")[1];
   const targets: [string, string][] = !q.about.includes(":") || user.role === "viewer" ? []
     : section ? [["description", "the description"]]
     : q.about.startsWith("dataset:") ? [["row_meaning", "the row meaning"], ["description", "the description"]]
     : [];
-  const becomes = ["value_set", "value_mapping"].includes(q.action?.type) ? "a value mapping (write: CODE = business name, CODE = business name)"
+  const mapping = ["value_set", "value_mapping"].includes(q.action?.type);
+  const becomes = mapping ? "a value mapping (write: CODE = business name, CODE = business name)"
     : q.action?.path ? `the ${q.action.path.replaceAll("_", " ")}` : null;
+  // An option is text or {label, effect}. For a value mapping the options are the stored codes, not answers.
+  const offered: { label: string; effect?: string }[] = (q.options || []).map((o: any) => typeof o === "string" ? { label: o } : o);
+  const choices = mapping ? [] : offered;
   const close = async () => {
     const reason = await prompt({ title: "Close question", label: "Why is this question no longer needed?", multiline: true, action: "Close question" });
     if (!reason?.trim()) return;
@@ -208,7 +214,7 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
     e.preventDefault();
     const fd = new FormData(e.target);
     try {
-      const res = await api.post(`/api/questions/${q.id}/answer`, { answer: fd.get("a"), apply_as: fd.get("as") || null });
+      const res = await api.post(`/api/questions/${q.id}/answer`, { answer, apply_as: fd.get("as") || null });
       if (res.proposals?.length) {
         if (res.change_set_id !== csId) setCsId(res.change_set_id);
         toast(`Answer recorded and proposed in ${res.change_set_id}: ${res.proposals.map((p: any) => p.summary).join("; ")}`);
@@ -220,27 +226,68 @@ export function AnswerForm({ q, onDone }: { q: any; onDone?: () => void }) {
     }
   };
   return (
-    <form className="answer" onSubmit={submit}>
-      <div className="row gap">
-        <input name="a" className="grow" list={`o-${q.id}`} placeholder="Answer…" required />
-        <datalist id={`o-${q.id}`}>
-          {q.options.map((o: string) => <option key={o} value={o} />)}
-        </datalist>
-        <Button type="submit" size="small">Answer</Button>
+    <form className="question-form" onSubmit={submit}>
+      <h4>Your answer</h4>
+      {choices.length > 0 && <div className="question-options" role="group" aria-label="Suggested answers">
+        {choices.map(o => <button type="button" key={o.label} className="question-option" aria-pressed={answer === o.label}
+          onClick={() => setAnswer(o.label)}><strong>{o.label}</strong>{o.effect && <span>{o.effect}</span>}</button>)}
+      </div>}
+      {mapping && offered.length > 0 && <div className="muted small">Stored values: {offered.map(o => o.label).join(", ")}</div>}
+      <textarea name="a" rows={choices.length ? 1 : 2} aria-label="Your answer" required value={answer} onChange={e => setAnswer(e.target.value)}
+        placeholder={choices.length ? "Choose an answer above or write your own…" : "Answer…"} />
+      <div className="question-actions">
+        {becomes ? (
+          <span className="muted tiny grow">Your answer is proposed as {becomes} in the change set, for review.</span>
+        ) : targets.length > 0 ? (
+          <label className="check tiny muted grow">
+            Also propose my answer as
+            <select name="as" defaultValue="">
+              <option value="">nothing (decision log only)</option>
+              {targets.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          </label>
+        ) : <span className="grow" />}
         {!q.blocking && user.role !== "viewer" && <Button size="small" type="button" onClick={close}>Close without answer…</Button>}
+        <Button type="submit" variant="primary" size="small">Answer</Button>
       </div>
-      {becomes ? (
-        <span className="muted tiny">Your answer is proposed as {becomes} in the change set, for review.</span>
-      ) : targets.length > 0 && (
-        <label className="check tiny muted">
-          Also propose my answer as
-          <select name="as" defaultValue="">
-            <option value="">nothing (decision log only)</option>
-            {targets.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
-        </label>
-      )}
     </form>
+  );
+}
+
+/** A question routed to a role, written for whoever answers it: the question, why it is asked, what was found,
+ *  the changes that wait on it and the answers to choose from. Physical names stay behind "Technical detail". */
+export function QuestionCard({ q, onDone, compact }: { q: any; onDone?: () => void; compact?: boolean }) {
+  const { model, user } = useApp();
+  const assistant = /^assistant \(for (.+)\)$/.exec(q.asked_by);
+  const asker = assistant ? `Modeling assistant, for ${assistant[1]}` : q.asked_by;
+  const proposals = (q.proposal_ids || []).map((id: string) => ({ id, change_set_id: q.change_set_id }));
+  const open = q.status === "open";
+  const mine = user.role === q.ask_role || user.role === "reviewer";
+  return (
+    <article className={`question-card ${q.blocking && open ? "blocking" : ""} ${compact ? "compact" : ""}`}>
+      <header>
+        <div className="question-meta">
+          <span className="question-by">
+            <span>{asker} asked the {ROLE_LABEL[q.ask_role]}</span>
+            {q.created_at && <span>{new Date(q.created_at).toLocaleDateString(undefined, { dateStyle: "medium" })}</span>}
+            <span>About <RefLink targetRef={q.about} title={q.about}>{refLabel(model, q.about)}</RefLink></span>
+          </span>
+          {open ? q.blocking && <Badge kind="warn" title="This question cannot be closed without an answer">Answer required</Badge>
+            : <Badge kind={q.status === "answered" ? "ok" : "neutral"}>{q.status}</Badge>}
+        </div>
+        <h3 className="question-title">{q.text}</h3>
+      </header>
+      {q.background && <section><h4>Background</h4><RichText text={q.background} /></section>}
+      {q.evidence?.length > 0 && <section><h4>What was found</h4>
+        <ul className="question-found">{q.evidence.map((e: string, i: number) => <li key={i}>{e}</li>)}</ul></section>}
+      {proposals.length > 0 && <section><h4>Proposed changes that wait on this answer</h4>
+        <ProposalCards proposals={proposals} compact />
+        {q.proposal_total > proposals.length && <Link className="small" path={`changesets/${q.change_set_id}`}>
+          All {q.proposal_total} proposed changes in {q.change_set_id}</Link>}</section>}
+      {q.technical && <Disclosure title={<span className="small">Technical detail</span>}><pre className="code-block">{q.technical}</pre></Disclosure>}
+      {open ? mine && <AnswerForm q={q} onDone={onDone} />
+        : <div className="question-answer"><span className="muted small">{q.status === "answered" ? "Answered" : "Closed"} by {q.answered_by}</span><div>{q.answer}</div></div>}
+    </article>
   );
 }
 
@@ -279,6 +326,7 @@ export function ProposalCards({ proposals, compact }: { proposals: any[]; compac
   return <>{proposals.filter(Boolean).map((original) => {
     const review = reviews?.[original.change_set_id];
     const p = review?.proposals.find((current: any) => current.id === original.id) || original;
+    if (!p.descriptions) return null;  // named by id only, and its change set has not loaded yet
     return <ProposalCard key={p.id} p={p} compact={compact} readOnly={!review || review.change_set.status !== "open"} />;
   })}</>;
 }
@@ -330,7 +378,7 @@ export function ProposalCard({ p, onChange, compact, readOnly = false }: { p: an
       <div className="proposal-head">
         <Badge kind={kind}>{p.status}</Badge>
         <span className="muted small">
-          {p.channel} · {p.author}
+          {/^assistant \(for (.+)\)$/.test(p.author) ? p.author.replace(/^assistant \(for (.+)\)$/, "Modeling assistant, for $1") : `${p.channel} · ${p.author}`}
         </span>
         {p.needs_confirmation_by && <Badge kind="warn">needs {ROLE_LABEL[p.needs_confirmation_by]}</Badge>}
       </div>
