@@ -34,6 +34,12 @@ LEFT JOIN dbo.RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Code
   AND c.Producer_Type = CASE WHEN d.PRODUCER_IND_ID='1001' THEN 'Agent'
                              WHEN d.PRODUCER_IND_ID='1002' THEN 'Agency' END
 WHERE c.ProductLine IN ('AH') AND a.LIC_JURIS_ID_C='GA' AND a.PRODUCER_USERID_C='A3225170'"""
+# The codebook is matched on the LOA's code and its license's state: a join keyed by two tables.
+COMPOUND = """SELECT a.PRODUCER_USERID_C, b.PROMPT_BUS_CODE, c.Classification
+FROM dbo.PRODUCER_LICENSES a
+JOIN dbo.PRODUCER_LOA b ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C
+{kind} dbo.RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes AND a.LIC_JURIS_ID_C = c.[State]
+WHERE a.LIC_JURIS_ID_C = 'GA'"""
 LICENSE = ("A3225170", "GA", "7010", None, "2024", "2023", "L1", "audit")
 
 
@@ -159,6 +165,104 @@ def test_contextual_lookup_stays_reviewed_sql_with_parameters(source):
     with pytest.raises(PlanError):
         bind_parameters(broken["sql"] + " AND x = :missing", "tsql", {"jurisdiction": "GA"})
     assert verify(broken, candidates.model, source, reference=DETAIL)["equivalence"] == "failed"
+
+
+TABLES = {"producer_licenses", "producer_key", "producer_loa", "reged_loa_codes_licenses"}
+
+
+def bound(source, **keys):
+    """Candidates with a dataset per table, declaring the given primary keys."""
+    candidates = Candidates(Model(), "licensing")
+    for table in source.metadata(TABLES):
+        candidates.dataset(table)
+    for name, key in keys.items():
+        candidates.model.dataset(name)["primary_key"] = key
+    return candidates
+
+
+def codebook_rows(source):
+    with sqlite3.connect(source.path) as db:
+        db.executemany("INSERT INTO PRODUCER_LICENSES VALUES(?,?,?,?,?,?,?,?)",
+                       [LICENSE, ("B1", "FL", *LICENSE[2:6], "L2", "audit"), ("C1", "GA", *LICENSE[2:6], "L3", "audit")])
+        db.executemany("INSERT INTO PRODUCER_LOA VALUES(?,?)",
+                       [("L1", "42"), ("L1", "missing"), ("L2", "42"), ("no-license", "42"), ("L3", None)])
+        db.executemany("INSERT INTO RegEd_LOA_Codes_Licenses VALUES('42',?,?,'AH',?)",
+                       [("GA", "Agent", "ga-one"), ("GA", "Agent", "ga-one"), ("GA", "Agency", "ga-two"),
+                        ("FL", "Agent", "fl-one"), (None, "Agent", "no-state")])
+
+
+@pytest.mark.parametrize(("kind", "rows"), [("JOIN", 3), ("LEFT JOIN", 5)])
+def test_a_join_keyed_by_two_tables_is_told_from_the_table_between_them(source, kind, rows):
+    candidates, query = model_query(source, COMPOUND.format(kind=kind), bound(source, producer_licenses=["agent_agency_lic_id_c"]))
+    model, semantic = candidates.model, query["semantic_query"]
+    # The LOA holds one license, so the query starts there and reads the license's state as a field of the LOA.
+    state = model.field("producer_loa", "producer_licenses_lic_juris_id_c")
+    assert state["label"] == "Producer Licenses › Lic juris id" and state["expression"]["dialects"] == [{
+        "dialect": "ANSI_SQL", "expression": '(SELECT x."LIC_JURIS_ID_C" FROM PRODUCER_LICENSES AS x '
+                                             'WHERE x."AGENT_AGENCY_LIC_ID_C" = t."AGENT_AGENCY_LIC_ID_C")'}]
+    license_of, in_codebook = (model.relationship(step["relationship"]) for step in semantic["include"])
+    assert {license_of["from"], license_of["to"]} == {"producer_licenses", "producer_loa"}
+    assert (in_codebook["from"], in_codebook["to"]) == ("producer_loa", "reged_loa_codes_licenses")
+    assert in_codebook["from_columns"] == ["prompt_bus_code", "producer_licenses_lic_juris_id_c"]
+    assert in_codebook["to_columns"] == ["reged_loa_codes", "state"]
+    assert semantic == {"type": "rows", "dataset": "producer_loa", "columns": ["prompt_bus_code"], "distinct": False,
+                        "filters": [], "include": [
+        {"relationship": license_of["name"], "columns": ["producer_userid_c"], "keep_unmatched": False,
+         "where": [{"field": "lic_juris_id_c", "op": "eq", "values": ["GA"]}]},
+        {"relationship": in_codebook["name"], "columns": ["classification"], "keep_unmatched": kind == "LEFT JOIN"}]}
+    assert [s.ref for s in query["_sites"]] == ["dataset:producer_licenses/fields/lic_juris_id_c"]
+    assert "dataset:producer_loa/fields/producer_licenses_lic_juris_id_c" in candidates.used
+    codebook_rows(source)
+    report = verify(query, model, source)
+    # Repeated codebook rows, LOAs without a code, a codebook match or a license, and the filter on the license.
+    assert report["equivalence"] == "passed" and report["rows"] == rows, report
+    # The same query again proposes nothing new.
+    fields, relationships = len(model.dataset("producer_loa")["fields"]), len(model.all("relationship"))
+    again, repeated = model_query(source, COMPOUND.format(kind=kind), candidates)
+    assert repeated["semantic_query"] == semantic
+    assert (len(again.model.dataset("producer_loa")["fields"]), len(again.model.all("relationship"))) == (fields, relationships)
+
+
+def test_a_join_keyed_by_two_tables_needs_a_declared_key_of_the_one_matched_once(source):
+    sql = COMPOUND.format(kind="JOIN")
+    candidates, query = model_query(source, sql, bound(source), expected_mode="verified_sql_backed")
+    assert query["_issues"] == [
+        "A lookup that depends on several datasets is kept in the reviewed SQL. To model it, declare a key: "
+        "Agent agency lic id of Producer Loa, or Agent agency lic id of Producer Licenses"]
+    # Nothing of the attempt stays: no looked-up field, no relationship.
+    assert all(f["expression"]["sql"] for ds in candidates.model.datasets() for f in ds["fields"])
+    assert not candidates.model.all("relationship")
+    # A license that may have no LOA cannot hand the query to the LOA: its rows would be lost.
+    keyed = bound(source, producer_licenses=["agent_agency_lic_id_c"])
+    model_query(source, sql.replace("JOIN dbo.PRODUCER_LOA", "LEFT JOIN dbo.PRODUCER_LOA"), keyed,
+                expected_mode="verified_sql_backed")
+    # The compiled columns are paired with the SQL's by table column, so each is shown once, one of them the LOA's.
+    for shown in ("a.PRODUCER_USERID_C, c.Classification", "b.PROMPT_BUS_CODE, b.PROMPT_BUS_CODE, a.PRODUCER_USERID_C, c.Classification"):
+        _, kept = model_query(source, sql.replace("a.PRODUCER_USERID_C, b.PROMPT_BUS_CODE, c.Classification", shown), keyed,
+                              expected_mode="verified_sql_backed")
+        assert kept["semantic_query"] is None
+    assert not keyed.model.all("relationship")
+
+
+@pytest.mark.parametrize(("sql", "home", "looked_up"), [
+    # The FROM table already holds one license: it keeps the query and looks the state up.
+    ("""SELECT b.PROMPT_BUS_CODE, a.PRODUCER_USERID_C, c.Classification FROM dbo.PRODUCER_LOA b
+        LEFT JOIN dbo.PRODUCER_LICENSES a ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C
+        LEFT JOIN dbo.RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes AND a.LIC_JURIS_ID_C = c.[State]""",
+     "producer_loa", True),
+    # A join keyed by a joined table alone needs no looked-up field, only the other starting point.
+    ("""SELECT c.Classification, a.PRODUCER_USERID_C, b.PROMPT_BUS_CODE FROM dbo.PRODUCER_LICENSES a
+        JOIN dbo.PRODUCER_LOA b ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C
+        JOIN dbo.RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes""",
+     "producer_loa", False),
+], ids=["from-the-table-between", "through-a-joined-table"])
+def test_joins_reached_through_another_table_compare_equal(source, sql, home, looked_up):
+    candidates, query = model_query(source, sql, bound(source, producer_licenses=["agent_agency_lic_id_c"]))
+    assert query["semantic_query"]["dataset"] == home
+    assert any(not f["expression"]["sql"] for f in candidates.model.dataset(home)["fields"]) == looked_up
+    codebook_rows(source)
+    report = verify(query, candidates.model, source)
+    assert report["equivalence"] == "passed" and report["rows"] > 3, report
 
 
 @pytest.mark.parametrize("sql", ["SELECT a.unknown FROM PRODUCER_LICENSES a", "DELETE FROM PRODUCER_KEY",

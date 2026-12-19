@@ -401,6 +401,48 @@ def test_two_studio_sessions_sharing_a_change_set_approve_the_same_snapshot():
     assert detail(b)["state"] == "published"
 
 
+LOA_Q = dict(Q, question="List the product lines of a producer's lines of authority", sql="""SELECT a.LICENSE_NUMBER, b.PROMPT_BUS_CODE, c.ProductLine
+FROM dbo.PRODUCER_LICENSES a
+JOIN dbo.PRODUCER_LOA b ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C
+JOIN dbo.RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes AND a.LIC_JURIS_ID_C = c.State
+WHERE a.PRODUCER_USERID_C = 'A9906586'""")
+
+
+def test_a_join_keyed_by_two_tables_adds_a_looked_up_field_to_the_published_dataset_between_them():
+    # The LOA table is published as a dataset first, so the join changes a dataset that others already use.
+    listing = dict(Q, question="List the LOA codes of a license",
+                   sql="SELECT b.PROMPT_BUS_CODE FROM dbo.PRODUCER_LOA b WHERE b.AGENT_AGENCY_LIC_ID_C = 'L-100231'")
+    action(action(ready(resolve(analyze(create([listing], key="loa")))), "approve", REVIEWER), "publish", REVIEWER)
+    before = store.published_model().dataset("producer_loa")
+    assert all(f["expression"]["sql"] for f in before["fields"])
+    s = analyze(create([LOA_Q], key="codebook", staging="selective"))
+    found = {f["ref"]: f["action"] for f in s["findings"]}
+    state = "dataset:producer_loa/fields/licenses_state"
+    assert found["dataset:producer_loa"] == "update" and found[state] == "create" and found["dataset:licenses"] == "reuse"
+    # A two-column match into the codebook: the reviewer decides about its repeated rows.
+    assert "How should multiple lookup matches be handled?" in [d["title"] for d in s["decisions"]]
+    query = next(f["ref"] for f in s["findings"] if f["type"] == "verified_query")
+    s = post(f"/api/studio/sessions/{s['id']}/stage",
+             {"refs": [query], "revision": s["revision"], "draft_revision": s["draft_revision"]})
+    # Staging the query alone brings the datasets and relationships it is told with, the changed one included.
+    assert {query, "dataset:producer_loa", "dataset:reged_loa_codes_licenses"} <= set(s["staged"])
+    assert store.get_model(s["cs_id"]).field("producer_loa", "licenses_state")
+    s = ready(resolve(analyze(s)))
+    report = s["report"]["queries"][0]
+    assert (report["mode"], report["equivalence"]) == ("fully_modeled", "passed") and report["rows"] > 3
+    action(action(s, "approve", REVIEWER), "publish", REVIEWER)
+    model = store.published_model()
+    published = model.get("verified_query", query.split(":", 1)[1])
+    looked_up = model.field("producer_loa", "licenses_state")
+    assert published["status"] == "verified" and published["semantic_query"]["dataset"] == "producer_loa"
+    assert looked_up["label"] == "Licenses › License state" and looked_up["value_mapping"] == "us_states"
+    assert looked_up["expression"]["dialects"][0]["expression"] == (
+        '(SELECT x."LIC_JURIS_ID_C" FROM PRODUCER_LICENSES AS x WHERE x."AGENT_AGENCY_LIC_ID_C" = t."AGENT_AGENCY_LIC_ID_C")')
+    codebook = next(r for r in model.all("relationship") if r["to"] == "reged_loa_codes_licenses")
+    assert (codebook["from"], codebook["from_columns"]) == ("producer_loa", ["prompt_bus_code", "licenses_state"])
+    assert model.dataset("producer_loa")["fields"][:len(before["fields"])] == before["fields"]
+
+
 def published_georgia_query():
     s = resolve(analyze(create(key="guidance")), lambda d: "input" if "input" in d["options"] else "confirm")
     action(action(ready(s), "approve", REVIEWER), "publish", REVIEWER)

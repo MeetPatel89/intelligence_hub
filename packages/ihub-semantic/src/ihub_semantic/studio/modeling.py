@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+from typing import NamedTuple
 
 from sqlglot import exp
 
@@ -93,6 +94,17 @@ class Site:
         return self.operator == "equals" and len(self.members) == 1 and (is_string or text.isdigit()) and bool(self.spans)
 
 
+class Join(NamedTuple):
+    """An equi-join of the reviewed SQL onto `target`: each term is (owner dataset, its field, target field)."""
+    target: str
+    left: bool
+    terms: list[tuple[str, str, str]]
+
+    @property
+    def owners(self) -> set[str]:
+        return {owner for owner, _, _ in self.terms}
+
+
 class Candidates:
     """One evolving proposal model shared by all queries in a reconciliation pass."""
 
@@ -154,6 +166,37 @@ class Candidates:
             "name": name, "domain": self.domain, "label": f"{o['label']} to {t['label']}",
             "from": owner, "to": target, "from_columns": [a for a, _ in pairs], "to_columns": [b for _, b in pairs],
             "cardinality": "many_to_many", "join_type": "left_outer" if left else "inner"})
+
+    def lookup_field(self, home: str, parent: str, pairs: list[tuple[str, str]], field: str) -> str:
+        """The name of a field of `home` that reads `field` of its `parent` row, the one matching `pairs`
+        [(home field, parent field)]. The parent fields are a declared key of the parent, so the subquery yields
+        one value. Reuses a field of `home` with the same expression."""
+        h, p, read = self.model.dataset(home), self.model.dataset(parent), self.model.field(parent, field)
+
+        def column(dataset: str, name: str, row: str) -> exp.Column:
+            source_column = field_column(self.model.field(dataset, name))
+            return exp.Column(this=exp.to_identifier(source_column, quoted=True), table=exp.to_identifier(row))
+
+        match = exp.and_(*[column(parent, theirs, "x").eq(column(home, mine, "t")) for mine, theirs in pairs])
+        text = "(" + exp.select(column(parent, field, "x")).from_(exp.to_table(p["source"]).as_("x")).where(match).sql() + ")"
+        for f in h["fields"]:
+            if any(v["dialect"].upper() == "ANSI_SQL" and v["expression"] == text
+                   for v in f["expression"].get("dialects") or []):
+                return self.use(f"dataset:{home}/fields/{f['name']}").rsplit("/", 1)[1]
+        taken = {f["name"] for f in h["fields"]}
+        name, n = slug(f"{parent}_{field}"), 2
+        while name in taken:
+            name, n = f"{slug(f'{parent}_{field}')}_{n}", n + 1
+        keys = ", ".join(self.model.field(parent, theirs)["label"] for _, theirs in pairs)
+        added = {k: v for k, v in {
+            "name": name, "label": f"{p['label']} › {read['label']}",
+            "description": f"{read['label']} of the {p['label']} row with the same {keys}.",
+            # A correlated subquery is outside the portable Ossie subset, so it is a dialect variant.
+            "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": text}]},
+            "datatype": read.get("datatype"), "value_mapping": read.get("value_mapping")}.items() if v is not None}
+        self.model.put("dataset", home, normalize("dataset", {**h, "fields": [*h["fields"], added]}))
+        self.use(f"dataset:{home}/fields/{name}")
+        return name
 
     def metric(self, label: str, home: str, expression: str, question: str) -> str:
         for m in self.model.all("metric"):
@@ -229,9 +272,10 @@ class Lowering:
         spans = tuple((v.meta["start"], v.meta["end"] + 1) for v in right if "start" in v.meta)
         return Site(dataset, field, op, tuple((v.this, v.is_string) for v in right), spans)
 
-    def join(self, target: str, terms, left: bool) -> str:
-        pairs, owners = [], set()
-        for term in terms:
+    def terms(self, target: str, conditions) -> list[tuple[str, str, str]]:
+        """[(owner dataset, its field, target field)] of the equalities that join `target`."""
+        found = []
+        for term in conditions:
             if not isinstance(term, exp.EQ):
                 raise Unsupported("The relationship includes a non-equality condition")
             a, b = self.column(term.left), self.column(term.right)
@@ -239,13 +283,44 @@ class Lowering:
                 a, b = b, a
             if a[0] == target or b[0] != target:
                 raise Unsupported("The relationship cannot bind both sides of its comparison")
-            owners.add(a[0])
-            pairs.append((a[1], b[1]))
-        if not pairs:
+            found.append((a[0], a[1], b[1]))
+        if not found:
             raise Unsupported("A relationship requires an explicit matching condition")
-        if len(owners) != 1:
-            raise Unsupported("A lookup that depends on several datasets is kept in the reviewed SQL")
-        return self.c.relationship(owners.pop(), target, pairs, left)
+        return found
+
+    def keyed(self, dataset: str, fields: list[str]) -> bool:
+        """Whether `fields` are a declared key of the dataset: at most one of its rows holds given values of them."""
+        ds = self.c.model.dataset(dataset)
+        return bool(fields) and any(set(fields) == set(key) for key in [ds["primary_key"], *ds["unique_keys"]] if key)
+
+    def told_from(self, base: str, joins: list[Join]) -> tuple[str, str | None, Join | None]:
+        """(home, parent, the join between them): the dataset the typed query starts from, and the dataset another
+        join takes part of its key from.
+
+        A typed query reaches one relationship from its home. A join keyed by two datasets (a lookup by a code of
+        one and a state of the other), or by a joined dataset, is therefore told from the dataset that holds one
+        row of the other, its parent, matched on the parent's declared key: the home then reads the parent's part
+        of the key as a looked-up field, and every join is one relationship away. Without a parent the query is
+        told from its FROM table, as written."""
+        if all(j.owners <= {base} for j in joins):
+            return base, None, None
+        undeclared = []
+        for link in joins:
+            if link.owners != {base}:
+                continue
+            # The FROM table keeps the query, or hands it to the table it is joined to when no row is lost by it.
+            for home, parent, key in ((base, link.target, [t for _, _, t in link.terms]),
+                                      (link.target, base, [o for _, o, _ in link.terms])):
+                if (home != base and link.left) or any(not j.owners <= {home, parent} for j in joins if j is not link):
+                    continue
+                if self.keyed(parent, key):
+                    return home, parent, link
+                p = self.c.model.dataset(parent)
+                undeclared.append(f"{', '.join(self.c.model.field(parent, f)['label'] for f in key)} of {p['label']}")
+        reason = "A lookup that depends on several datasets is kept in the reviewed SQL"
+        if undeclared:
+            reason += ". To model it, declare a key: " + ", or ".join(dict.fromkeys(undeclared))
+        raise Unsupported(reason)
 
     def metric(self, tree, question, dialect):
         only(tree, "expressions", "from_", "where")
@@ -352,38 +427,67 @@ class Lowering:
         if tree.args.get("distinct") and any(tree.args["distinct"].args.values()):
             raise Unsupported("DISTINCT ON requires SQL-backed evaluation")
         base = self.source(tree.args["from_"].this)
-        include: list[dict] = []
-        by_target: dict[str, dict] = {}
+        joins: list[Join] = []
         for join in tree.args.get("joins", []):
             only(join, "this", "side", "kind", "on")
             if join.side not in ("", "LEFT") or join.kind not in ("", "OUTER", "INNER"):
                 raise Unsupported("This join type requires a SQL-backed recipe")
             target = self.source(join.this)
-            rel = self.join(target, _conjuncts(join.args.get("on")), join.side == "LEFT")
-            step = {"relationship": rel.split(":", 1)[1], "columns": [], "keep_unmatched": join.side == "LEFT"}
+            joins.append(Join(target, join.side == "LEFT", self.terms(target, _conjuncts(join.args.get("on")))))
+        home, parent, link = self.told_from(base, joins)
+        include: list[dict] = []
+        by_dataset: dict[str, dict] = {}
+        for join in joins:
+            if join is link:
+                # The relationship between home and parent, as the SQL wrote it; the step adds the parent's columns.
+                rel = self.c.relationship(base, join.target, [(a, b) for _, a, b in join.terms], join.left)
+                other = parent
+            else:
+                through = [(mine, theirs) if home == base else (theirs, mine) for _, mine, theirs in link.terms] if link else []
+                pairs = [(field if owner == home else self.c.lookup_field(home, parent, through, field), theirs)
+                         for owner, field, theirs in join.terms]
+                rel = self.c.relationship(home, join.target, pairs, join.left)
+                other = join.target
+            step = {"relationship": rel.split(":", 1)[1], "columns": [], "keep_unmatched": join.left}
             include.append(step)
-            by_target[target] = step
-        columns, order = [], []
+            by_dataset[other] = step
+        columns, order, shown = [], [], []
         for output in tree.expressions:
             value = output.unalias()
             if value.is_star:
                 raise Unsupported("SELECT * is kept in the reviewed SQL")
             dataset, field = self.column(value)
-            if dataset == base:
+            shown.append((dataset, field))
+            if dataset == home:
                 columns.append(field)
                 order.append(-1)
             else:
-                by_target[dataset]["columns"].append(field)
-                order.append(include.index(by_target[dataset]))
-        if order != sorted(order):
+                by_dataset[dataset]["columns"].append(field)
+                order.append(include.index(by_dataset[dataset]))
+        if home == base and order != sorted(order):
             raise Unsupported("Columns of joined datasets are interleaved with the base columns")
+        if home != base:
+            # Told from another table than FROM, the typed query lists its columns in another order than the SQL.
+            # Validation pairs them by table column, which needs each shown once and one of the home's own.
+            if len(set(shown)) != len(shown):
+                raise Unsupported("A column shown twice is kept in the reviewed SQL")
+            if not columns:
+                raise Unsupported(f"The query shows no column of {self.c.model.dataset(home)['label']}, "
+                                  "the dataset its rows come from")
         if any(not step["columns"] for step in include):
             raise Unsupported("A join that only filters rows is kept in the reviewed SQL")
         sites = [self.site(t) for t in parts(tree.args.get("where"))]
-        if any(s.dataset != base for s in sites):
-            raise Unsupported("A filter on a joined dataset is kept in the reviewed SQL")
-        query = {"type": "rows", "dataset": base, "columns": columns, "distinct": bool(tree.args.get("distinct")),
-                 "filters": [s.filter() for s in sites], "include": include}
+        filters = []
+        for site in sites:
+            if site.dataset == home:
+                filters.append(site.filter())
+            elif site.dataset == parent and not link.left:
+                # An inner join keeps the rows whose parent passes the filter, as the WHERE clause does.
+                by_dataset[parent].setdefault("where", []).append(site.filter())
+            else:
+                raise Unsupported("A filter on a joined dataset is kept in the reviewed SQL")
+        query = {"type": "rows", "dataset": home, "columns": columns, "distinct": bool(tree.args.get("distinct")),
+                 "filters": filters, "include": include}
         return query, sites
 
 

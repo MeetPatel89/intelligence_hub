@@ -3,7 +3,8 @@
 The reference is the reviewed SQL as written (parameters at their reviewed values). When a verified query
 has a typed semantic query, that query is compiled from the catalog and must return the same rows: this
 is what makes the catalog objects it uses trustworthy. Column headings differ by design (catalog field
-names versus SQL column names), so columns are compared by position.
+names versus SQL column names), so columns are compared by position, after the compiled columns of a listing
+are put in the order the reviewed SQL shows the same table columns in.
 """
 from __future__ import annotations
 
@@ -26,6 +27,45 @@ def _typed(rows):
     return [tuple((type(v).__name__, v) for v in row) for row in rows]
 
 
+def _positions(tree, semantic, model, columns) -> list[int] | None:
+    """For each column of the reviewed SQL, the position of the same table column in the compiled rows, or None
+    when the two do not pair off one to one (the comparison is then by position).
+
+    A typed query lists the columns of its home dataset first. Lowering starts a query at another table than the
+    SQL's FROM when a join takes its key from two tables, so the same columns can come in another order."""
+    if getattr(semantic, "type", None) != "rows" or semantic.count or not isinstance(tree, exp.Select):
+        return None
+    sources = [tree.args["from_"].this, *(j.this for j in tree.args.get("joins") or [])] if tree.args.get("from_") else []
+    if not sources or not all(isinstance(s, exp.Table) for s in sources):
+        return None
+    tables = {s.alias_or_name.casefold(): s.name.casefold() for s in sources}
+    steps = [*semantic.related, *semantic.include]  # the compiler names their rows r1, r2, ... in this order
+    compiled = []
+    for column in columns:
+        alias, _, name = column["key"].rpartition(".")
+        ds = model.dataset(semantic.dataset)
+        if alias:
+            rel = model.relationship(steps[int(alias[1:]) - 1].relationship)
+            ds = model.dataset(rel["to"] if rel["from"] == ds["name"] else rel["from"])
+        read = field_column(model.field(ds["name"], name))
+        if not read:
+            return None
+        compiled.append((ds["source"].split(".")[-1].casefold(), read.casefold()))
+    reviewed = []
+    for output in tree.expressions:
+        value = output.unalias()
+        if not isinstance(value, exp.Column) or value.is_star:
+            return None
+        name = value.name.casefold()
+        owners = [tables.get(value.table.casefold())] if value.table else [t for t, c in compiled if c == name]
+        if len(owners) != 1:
+            return None
+        reviewed.append((owners[0], name))
+    if len(set(compiled)) != len(compiled) or sorted(compiled) != sorted(reviewed):
+        return None
+    return [compiled.index(key) for key in reviewed]
+
+
 def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=None, reference: str | None = None):
     """`reference` is the reviewed input SQL; by default the verified SQL at its parameter defaults."""
     mode = query_mode(query)
@@ -40,6 +80,7 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
     ordered = bool(tree.args.get("order"))
     semantic = parse_query(query["semantic_query"]) if query.get("semantic_query") else None
     is_metric = getattr(semantic, "type", None) == "metric"
+    order = None
     checks = [("reference", reviewed, (), query["dialect"], True)]
     if query["parameters"] or query["sql"] != reviewed:
         defaults = {p["name"]: p["default"] for p in query["parameters"]}
@@ -54,6 +95,7 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
             return report
         report["compiled_sql"] = compiled["sql"]
         checks.append(("compiled", compiled["sql"], tuple(compiled["params"]), compiled["dialect"], False))
+        order = _positions(tree, semantic, model, compiled["columns"])
     with source.reader.connect() as conn:
         source.prepare_read(conn, DEFAULT_TIMEOUT_S)
         if source.dialect == "sqlite":
@@ -92,6 +134,8 @@ def verify(query, model, source: SqlSource, *, limit=DEFAULT_MAX_ROWS, expected=
                     report.update(equivalence="inconclusive", reference="inconclusive",
                                   limitation=f"Result exceeded the {limit}-row comparison limit")
                     return report
+                if role == "compiled" and order:
+                    rows = [tuple(row[i] for i in order) for row in rows]
                 typed = _typed(rows)
                 results.append((role, len(columns), typed if ordered else Counter(typed)))
                 if role == "reference":
