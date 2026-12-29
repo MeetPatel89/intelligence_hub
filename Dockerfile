@@ -113,26 +113,30 @@ RUN found="$(uv --version 2>/dev/null | cut -d ' ' -f 2)"; \
         exit 1; \
     fi
 ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
 WORKDIR /src
 
-# Third-party packages first, so a change to the code does not install them again. uv.lock records where the
-# public index keeps each file, so the lock is exported as exact versions with their hashes and installed
-# from whichever index the build is given: the same files, wherever they come from. The app's project file
-# comes with the lock, because a newer uv exports for a package only where it finds that package's project.
+# Sync third-party packages before copying source so code changes reuse this layer. Frozen sync downloads
+# from the URLs in uv.lock even when given another index. Only a build with PYTHON_INDEX needs to export
+# the locked versions and hashes so uv can fetch the same files by name from that index.
 COPY pyproject.toml uv.lock ./
 COPY apps/catalog/pyproject.toml apps/catalog/
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=secret,id=netrc,target=/root/.netrc \
     --mount=type=secret,id=ca,target=/run/secrets/ca \
     if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi && \
-    if [ -n "${PYTHON_INDEX}" ]; then export UV_DEFAULT_INDEX="${PYTHON_INDEX}"; fi && \
     if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi && \
-    uv export --quiet --frozen --no-dev --no-emit-workspace --package catalog-app ${driver:-} \
-        --output-file /tmp/locked.txt && \
     uv venv --python "$(command -v python3)" /opt/venv && \
-    uv pip install --python /opt/venv/bin/python --require-hashes --no-deps --requirement /tmp/locked.txt
+    if [ -z "${PYTHON_INDEX}" ]; then \
+        uv sync --frozen --no-dev --no-install-workspace --package catalog-app ${driver:-}; \
+    else \
+        export UV_DEFAULT_INDEX="${PYTHON_INDEX}" && \
+        uv export --quiet --frozen --no-dev --no-emit-workspace --package catalog-app ${driver:-} \
+            --output-file /tmp/locked.txt && \
+        uv pip install --python /opt/venv/bin/python --require-hashes --no-deps --requirement /tmp/locked.txt; \
+    fi
 
 # Then the workspace's own packages, as wheels and not as links into /src. The app's wheel carries the UI.
 COPY packages packages
@@ -144,9 +148,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=secret,id=ca,target=/run/secrets/ca \
     if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi && \
     if [ -n "${PYTHON_INDEX}" ]; then export UV_DEFAULT_INDEX="${PYTHON_INDEX}"; fi && \
-    uv export --quiet --frozen --no-dev --no-editable --no-hashes --package catalog-app \
-        | grep '^\./' > /tmp/members.txt && \
-    uv pip install --python /opt/venv/bin/python --no-deps --requirement /tmp/members.txt && \
+    if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi && \
+    uv sync --frozen --no-dev --no-editable --package catalog-app ${driver:-} && \
     uv pip check --python /opt/venv/bin/python
 
 # Provider plug-ins of this machine's own: whatever its plugins folder holds, which git ignores, each a

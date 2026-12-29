@@ -1285,10 +1285,14 @@ IHUB_BUILD_SECRETS=netrc=~/build/netrc ca=~/build/ca.pem apt=~/build/apt.sources
   for its host as that token, the way repository managers that proxy Hugging
   Face document it (`HF_TOKEN` with one of their own tokens). The client
   sends it to that host alone.
-- The lockfiles stay the public ones: `uv.lock` is exported as exact versions
-  with hashes and installed from the index the build is given, and npm fetches
-  the files of `package-lock.json` from the registry it is given, so a proxy
-  must serve the same files.
+- The build uses `uv sync --frozen --no-install-workspace` to cache third-party
+  packages before copying source. With `PYTHON_INDEX` set, this step uses
+  `uv export` and `uv pip install --require-hashes` because frozen sync fetches
+  the public URLs in `uv.lock` even when given another index. In both cases,
+  `uv sync --frozen --no-editable` then installs the workspace packages as
+  wheels. [Local plug-ins](#plug-ins-of-your-own) are installed last because
+  they are outside the lock. npm fetches the files of `package-lock.json`
+  from the registry it is given. Both proxies must serve the locked files.
 - `docker build` and `docker compose up --build` do not read the file, and
   build from the public sources. Behind a proxy, build with
   `uv run tools/image.py` first: `docker compose up` then runs the image that

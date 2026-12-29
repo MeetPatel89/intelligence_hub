@@ -244,13 +244,20 @@ def test_each_step_finds_the_builds_credentials_in_its_own_home():
     assert ("/tmp/.netrc", "/tmp/.netrc") in looked  # the Copilot runtime's step, which is given a home
 
 
-def test_the_lock_is_exported_from_the_files_copied_before_that_step(tmp_path):
-    # Third-party packages are installed before the source is copied, from the lock alone. A newer uv than
-    # the pinned one exports for a package only where it finds that package's project file, so the app's
-    # is copied with the lock, and nothing else of the source is.
+def test_the_build_syncs_dependencies_before_source_and_exports_only_for_another_index(tmp_path):
     steps = stages(DOCKERFILE)["build"]
-    export = next(index for index, step in enumerate(steps) if "uv export" in step)
-    copied = [step for step in steps[:export] if step.startswith("COPY ") and "--from=" not in step]
+    dependencies, workspace = [step for step in steps if "uv sync" in step]
+    assert "UV_PROJECT_ENVIRONMENT=/opt/venv" in DOCKERFILE
+    assert steps.index(dependencies) < steps.index("COPY packages packages") < steps.index(workspace)
+    assert steps.index(workspace) < steps.index("COPY plugins plugins")
+    default, alternate = " ".join(dependencies.split()).split(" else ")
+    assert 'if [ -z "${PYTHON_INDEX}" ]; then uv sync' in default
+    assert "uv sync --frozen --no-dev --no-install-workspace --package catalog-app ${driver:-}" in default
+    assert 'export UV_DEFAULT_INDEX="${PYTHON_INDEX}"' in alternate
+    assert alternate.index("uv export") < alternate.index("uv pip install")
+    assert "--require-hashes --no-deps --requirement /tmp/locked.txt" in alternate
+    assert "uv sync --frozen --no-dev --no-editable --package catalog-app ${driver:-}" in workspace
+    copied = [step for step in steps[:steps.index(dependencies)] if step.startswith("COPY ") and "--from=" not in step]
     assert copied == ["COPY pyproject.toml uv.lock ./", "COPY apps/catalog/pyproject.toml apps/catalog/"]
     uv = shutil.which("uv")
     if uv is None:
@@ -258,6 +265,12 @@ def test_the_lock_is_exported_from_the_files_copied_before_that_step(tmp_path):
     for name in ("pyproject.toml", "uv.lock", "apps/catalog/pyproject.toml"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_bytes((ROOT / name).read_bytes())
+
+    # Both commands must work with just these three files, before any library project is present.
+    run = subprocess.run([uv, "sync", "--frozen", "--no-dev", "--no-install-workspace", "--package", "catalog-app",
+                          "--extra", "odbc-driver", "--offline", "--dry-run", "--python", sys.executable],
+                         cwd=tmp_path, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
 
     def pins(folder):
         run = subprocess.run([uv, "export", "--quiet", "--frozen", "--no-dev", "--no-emit-workspace", "--package",
@@ -523,7 +536,10 @@ def test_a_driver_from_the_python_index_is_registered_under_the_name_microsofts_
     (pinned,) = extras["odbc-driver"]
     assert re.fullmatch(r"mssql-python-odbc==[\d.]+", pinned)
     assert f'name = "mssql-python-odbc"\nversion = "{pinned.split("==")[1]}"\n' in (ROOT / "uv.lock").read_text()
-    assert 'if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi' in DOCKERFILE
+    # An exact sync would remove the extra if the second step forgot to select it.
+    for step in stages(DOCKERFILE)["build"]:
+        if "uv sync" in step:
+            assert 'if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi' in step
     assert ("--no-emit-workspace --package catalog-app ${driver:-} --output-file /tmp/locked.txt"
             in " ".join(" ".join(instructions(DOCKERFILE)).split()))
     assert image.WORDS["MICROSOFT_PACKAGES"] == ("index", "none")
