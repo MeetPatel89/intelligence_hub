@@ -1175,7 +1175,7 @@ IHUB_BUILD_SECRETS=netrc=~/build/netrc ca=~/build/ca.pem apt=~/build/apt.sources
 | `PYTHON_IMAGE` | `docker.io/library/python:3.14-slim-trixie` | the image the app is built on and runs on |
 | `NODE_IMAGE` | `docker.io/library/node:26-trixie-slim` | the image the UI is built on |
 | `UV_IMAGE` | `ghcr.io/astral-sh/uv:0.10.8` | uv, which installs the Python packages |
-| `UV_FROM` | `image` | nothing: `base` takes the uv that `PYTHON_IMAGE` holds, and `UV_IMAGE` is then never pulled |
+| `UV_FROM` | `image` | nothing. `base` takes the uv that `PYTHON_IMAGE` holds, or installs it from `PYTHON_INDEX` where that image holds none, and `UV_IMAGE` is then never pulled |
 | `NPM_REGISTRY` | `https://registry.npmjs.org/` | the UI's packages |
 | `PYTHON_INDEX` | `https://pypi.org/simple` | the locked Python packages and the build backend |
 | `DEBIAN_MIRROR` | `http://deb.debian.org` | Debian's packages, under `/debian` and `/debian-security` |
@@ -1203,6 +1203,20 @@ IHUB_BUILD_SECRETS=netrc=~/build/netrc ca=~/build/ca.pem apt=~/build/apt.sources
   10001 when it runs. It may set `NODE_ENV=production`: the UI's build tools
   are installed all the same. And it may hold uv already: `UV_FROM=base`
   uses that one, and the build then pulls two images and no third.
+- `UV_FROM=base` also builds on a Python image that holds no uv, as the
+  public one does not. The build then installs uv itself, with that image's
+  pip, from `PYTHON_INDEX` or from the index pip uses by itself. It installs
+  the version `tools/container/uv.txt` pins and accepts only a file whose
+  hash is written there. That happens in a stage the image that runs is not
+  made from, so the image holds no uv that its Python image did not bring.
+  An image with an older uv than the pinned one is given the pinned one the
+  same way, and the build says which of the three it found. An image with
+  neither uv nor pip stops the build, which names `UV_FROM=image` as the way
+  out. A new version of uv is a change to that file, to the default of
+  `UV_IMAGE` and to `tools/ci.sh` together. This way was built on the public
+  Python image from pip's own index, and from an index behind a login and an
+  authority of its own, given as `netrc` and `ca`: the image that runs held
+  no uv, and the stage that installed it kept neither secret.
 - The next seven are build arguments without a default. Left out, npm, uv,
   apt, tiktoken, Hugging Face's client and the Copilot SDK each use their own
   public source, the one the table shows. A proxy stands in for that address

@@ -25,8 +25,8 @@
 ARG PYTHON_IMAGE=docker.io/library/python:3.14-slim-trixie
 ARG NODE_IMAGE=docker.io/library/node:26-trixie-slim
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.10.8
-# Where uv comes from: "image" is UV_IMAGE, and "base" is the uv that PYTHON_IMAGE holds already, for a
-# machine whose Python image carries one. UV_IMAGE is then not pulled.
+# Where uv comes from: "image" is UV_IMAGE. "base" is PYTHON_IMAGE: the uv it holds already, or, when it
+# holds none, the same version installed by its pip from the Python index. UV_IMAGE is then not pulled.
 ARG UV_FROM=image
 
 
@@ -49,14 +49,18 @@ RUN set -eu; \
 # ---------------------------------------------------------------- uv, which installs the Python packages
 FROM ${UV_IMAGE} AS uv_image
 
+# The uv of the Python image, when it holds one that is new enough. Otherwise the pinned version, which the
+# image's pip installs from the Python index and checks against the hashes in tools/container/uv.txt. It is
+# installed in this stage, which the image that runs is not made from.
 FROM base AS uv_base
 USER 0:0
-RUN found="$(command -v uv || true)"; \
-    if [ -z "${found}" ]; then \
-        echo "UV_FROM=base takes uv from PYTHON_IMAGE, which has none on its PATH." >&2; \
-        exit 1; \
-    fi; \
-    cp "${found}" /uv
+ENV HOME=/root
+ARG PYTHON_INDEX
+RUN --mount=type=bind,source=tools/container/uv_from_base.sh,target=/tmp/uv_from_base.sh \
+    --mount=type=bind,source=tools/container/uv.txt,target=/tmp/uv.txt \
+    --mount=type=secret,id=netrc,target=/root/.netrc \
+    --mount=type=secret,id=ca,target=/run/secrets/ca \
+    PYTHON_INDEX="${PYTHON_INDEX}" sh /tmp/uv_from_base.sh /tmp/uv.txt /uv
 
 # The one of the two that UV_FROM names. An engine builds only the stages the image is made from, so the
 # image of the other is never pulled.

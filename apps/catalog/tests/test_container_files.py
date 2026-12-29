@@ -321,8 +321,7 @@ def test_each_image_a_build_starts_from_is_an_argument_and_the_build_says_what_i
     # uv is the one of its own image, or the one a machine's Python image holds already. The stage that is not
     # picked is not built, so a machine that takes uv from its Python image never pulls another.
     assert built["uv_image"] == [] and built["uv"] == []
-    assert "UV_FROM=base takes uv from PYTHON_IMAGE, which has none on its PATH." in built["uv_base"][1]
-    assert 'cp "${found}" /uv' in built["uv_base"][1]
+    assert built["uv_base"][-1].endswith('PYTHON_INDEX="${PYTHON_INDEX}" sh /tmp/uv_from_base.sh /tmp/uv.txt /uv')
     own = {"PYTHON_IMAGE": "registry.example.test/approved/python:3.14-slim", "UV_FROM": "base"}
     assert image.bases(own) == {"base": own["PYTHON_IMAGE"], "ui": ARGUMENTS["NODE_IMAGE"]}
     assert image.bases({"UV_IMAGE": "registry.example.test/tools/uv:0.10.8"})["uv_image"] == "registry.example.test/tools/uv:0.10.8"
@@ -333,6 +332,90 @@ def test_each_image_a_build_starts_from_is_an_argument_and_the_build_says_what_i
         assert all(reference in text for reference in BASES.values()), told.name
         assert {tag.split("-")[0] for tag in re.findall(r"\bpython:(\d[\w.-]*)", text)} == {python}, told.name
         assert {tag.split("-")[0] for tag in re.findall(r"\bnode:(\d[\w.-]*)", text)} == {node}, told.name
+
+
+def test_uv_from_the_python_image_is_the_one_it_holds_or_the_pinned_one_from_the_index(tmp_path):
+    # A machine that takes uv from its Python image pulls no image of uv. Where that image holds none, or an
+    # older one than the build is written for, its own pip installs that version from the Python index.
+    steps = stages(DOCKERFILE)["uv_base"]
+    assert steps[:3] == ["USER 0:0", "ENV HOME=/root", "ARG PYTHON_INDEX"] and len(steps) == 4
+    for mounted in ("--mount=type=bind,source=tools/container/uv_from_base.sh,target=/tmp/uv_from_base.sh",
+                    "--mount=type=bind,source=tools/container/uv.txt,target=/tmp/uv.txt",
+                    "--mount=type=secret,id=netrc,target=/root/.netrc",
+                    "--mount=type=secret,id=ca,target=/run/secrets/ca"):
+        assert mounted in steps[3]
+    # It is installed in a stage of its own: the image that runs starts from the Python image as it came.
+    assert [name for name, lines in stages(DOCKERFILE).items() if any("uv_from_base.sh" in line for line in lines)] == ["uv_base"]
+    # The version is the one of uv's own image, written with the hash of every file of it, so the file that
+    # is installed is the one published, whichever index served it.
+    version = BASES["uv_image"].rsplit(":", 1)[1]
+    pinned = ROOT / "tools/container/uv.txt"
+    requirement = [line for line in pinned.read_text().splitlines() if not line.startswith("#")]
+    assert requirement[0] == f"uv=={version} \\" and len(requirement) > 2
+    assert all(re.fullmatch(r"    --hash=sha256:[0-9a-f]{64}", line.removesuffix(" \\")) for line in requirement[1:])
+    script = ROOT / "tools/container/uv_from_base.sh"
+    text = script.read_text()
+    assert subprocess.run(["sh", "-n", str(script)]).returncode == 0
+    assert 'if [ -s /run/secrets/ca ]; then export PIP_CERT=/run/secrets/ca; fi' in text
+
+    # The script, run here with stand-ins for uv and for the image's Python, and with no other program of
+    # this machine than the few it calls.
+    tools, log = tmp_path / "bin", tmp_path / "pip.log"
+    tools.mkdir()
+    for name in ("sh", "sed", "cut", "sort", "head", "cp", "rm", "mktemp", "mkdir"):
+        (tools / name).symlink_to(shutil.which(name))
+
+    def program(path, body):
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    program(tmp_path / "installed", f'echo "uv {version}"')
+    python = (f'echo "${{PIP_INDEX_URL:-}}|$*" >> {log}\n'
+              'if [ "$3" = --version ]; then exit "${PIP_MISSING:-0}"; fi\n'
+              'if [ -n "${INDEX_REFUSES:-}" ]; then exit 1; fi\n'
+              'while [ $# -gt 1 ]; do\n'
+              f'    if [ "$1" = --target ]; then mkdir "$2/bin"; cp {tmp_path / "installed"} "$2/bin/uv"; fi\n'
+              '    shift\n'
+              'done')
+    program(tools / "python3", python)
+
+    def run(held, **settings):
+        (tools / "uv").unlink(missing_ok=True)
+        if held:
+            program(tools / "uv", f'echo "uv {held} (0123abc 2026-01-01)"')
+        log.unlink(missing_ok=True)
+        target = tmp_path / "uv"
+        target.unlink(missing_ok=True)
+        ran = subprocess.run(["sh", str(script), str(pinned), str(target)], capture_output=True, text=True,
+                             env={"PATH": str(tools), **settings})
+        got = subprocess.run([str(target)], capture_output=True, text=True).stdout.split()[1] if target.exists() else None
+        return ran, got, log.read_text().splitlines() if log.exists() else []
+
+    # The one it holds is used when it is that version or a newer one, and pip is not asked.
+    for held in (version, "0.14.0", "1.2.0"):
+        ran, got, asked = run(held)
+        assert (ran.returncode, got, asked) == (0, held, []), ran.stderr
+        assert ran.stdout == f"The Python image holds uv {held}, which the build uses.\n"
+    # An older one, compared as a version and not as text, or none: the pinned one is installed, from pip's
+    # own index when the build names none, with nothing accepted that is not written in the file.
+    install = "-m pip install --quiet --no-input --no-deps --require-hashes --only-binary :all: --target "
+    for held, said in (("0.9.5", f"holds uv 0.9.5, and the build needs {version} or newer."), (None, "holds no uv.")):
+        ran, got, asked = run(held)
+        assert (ran.returncode, got) == (0, version), ran.stderr
+        assert ran.stdout.splitlines() == [f"The Python image {said}", f"Installing uv {version} from the Python index.",
+                                           f"uv {version}"]
+        assert asked[0] == "|-m pip --version" and asked[1].startswith(f"|{install}") and len(asked) == 2
+        assert asked[1].endswith(f" --requirement {pinned}")
+    ran, got, asked = run(None, PYTHON_INDEX="https://packages.example.test/pypi/simple")
+    assert got == version and asked[1].startswith(f"https://packages.example.test/pypi/simple|{install}")
+    # An index that refuses, as one behind a login does without it, stops the build with what to check.
+    ran, got, asked = run(None, INDEX_REFUSES="1")
+    assert ran.returncode == 1 and got is None and len(asked) == 2
+    assert "check PYTHON_INDEX and the secrets it is reached with: netrc for its login, ca for its authority." in ran.stderr
+    # An image with neither uv nor pip stops the build, which says what to give it instead.
+    ran, got, asked = run(None, PIP_MISSING="1")
+    assert ran.returncode == 1 and got is None and asked == ["|-m pip --version"]
+    assert "which has none. Give the build an image of uv instead: UV_FROM=image, with UV_IMAGE." in ran.stderr
 
 
 def test_the_build_file_keeps_to_what_docker_and_podman_both_do():

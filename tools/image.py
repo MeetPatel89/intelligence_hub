@@ -137,8 +137,8 @@ def machine(given: Path | None = None) -> dict[str, str]:
             raise SystemExit(f"{path}: {name} is {value!r}. Give an address that starts with https:// or "
                              f"http://{words}.")
     if lines.get("UV_FROM") == "base" and "UV_IMAGE" in lines:
-        raise SystemExit(f"{path}: UV_FROM=base takes uv from PYTHON_IMAGE, and UV_IMAGE is then never pulled. "
-                         "Keep one of the two lines.")
+        raise SystemExit(f"{path}: UV_FROM=base takes uv from PYTHON_IMAGE or from the Python index, and UV_IMAGE "
+                         "is then never pulled. Keep one of the two lines.")
     return lines
 
 
