@@ -1,0 +1,28 @@
+# Nothing reaches an image build unless it is named here, so a secret or a catalog in the checkout
+# (.env, data/, a key someone left beside the code) cannot be copied into an image by any COPY line.
+*
+
+# What the build reads: the lockfile and workspace definition, the packages, the app, the build helpers and
+# this machine's own plug-ins, when it has any.
+!pyproject.toml
+!uv.lock
+!packages
+!apps
+!plugins
+!tools
+tools/*
+!tools/container
+
+# And within those, what no build needs.
+**/.git
+**/tests
+**/__pycache__
+**/*.py[oc]
+**/.venv
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+apps/catalog/ui/e2e
+apps/catalog/ui/playwright.config.ts

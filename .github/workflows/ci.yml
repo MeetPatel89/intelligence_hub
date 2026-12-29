@@ -1,0 +1,100 @@
+# Continuous integration on GitHub Actions.
+#
+# Every check is a stage of tools/check.py and runs the same on a laptop: `uv run tools/check.py --list`.
+# This file says only when the stages run and on what machine. azure-pipelines.yml says the same for Azure
+# Pipelines, and apps/catalog/tests/test_pipelines.py fails when the two files and the script disagree.
+#
+# No secret is used, and the token can only read the code, so a pull request from a fork runs with nothing
+# private. Each action is pinned to a commit; the comment names its release.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Every push and pull request, and on demand.
+  fast:
+    name: ${{ matrix.stages }}
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        stages:
+          - lint private contracts packages
+          - app
+          - ui image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: sh tools/ci.sh --setup ${{ matrix.stages }}
+
+  # A night with nothing new has nothing to check. This asks which commit the last scheduled run that
+  # passed was of, and is the one step in this file that is not a stage: only GitHub knows the answer.
+  last:
+    name: last scheduled run
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      commit: ${{ steps.passed.outputs.commit }}
+    steps:
+      - id: passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          echo "commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event schedule
+          --status success --limit 1 --json headSha --jq '.[0].headSha // empty')" >> "$GITHUB_OUTPUT"
+
+  # Every night that has a new commit, and on demand. If the question above fails, they run.
+  slow:
+    name: ${{ matrix.stages }}
+    needs: last
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && needs.last.outputs.commit != github.sha))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        stages:
+          - suite
+          - stores-postgresql
+          - stores-sqlserver:1/2
+          - stores-sqlserver:2/2
+          - browser-image
+          - production-like
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: sh tools/ci.sh --setup ${{ matrix.stages }}

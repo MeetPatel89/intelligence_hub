@@ -1,0 +1,29 @@
+[project]
+name = "ihub-providers"
+version = "0.1.0"
+description = "HTTP adapter kit for OpenAI Responses, embeddings and Anthropic"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "ihub-core==0.1.0",
+    "httpx>=0.27,<1",
+    "tiktoken>=0.9,<1",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project.entry-points."ihub.chat_models"]
+openai = "ihub_providers.openai:chat_model"
+anthropic = "ihub_providers.anthropic:chat_model"
+
+[project.entry-points."ihub.embedders"]
+openai = "ihub_providers.openai:embedder"
+
+[project.entry-points."ihub.provider_names"]
+openai = "ihub_providers.names:OPENAI"
+anthropic = "ihub_providers.names:ANTHROPIC"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

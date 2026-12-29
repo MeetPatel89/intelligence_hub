@@ -1,0 +1,53 @@
+# The catalog application on its offline sample, for a look around on this machine.
+#
+#     docker compose up              (or: podman compose up)
+#     open http://127.0.0.1:8080
+#     docker compose down            stop it; add -v to forget the sample catalog as well
+#
+# The first run builds the image from this checkout. After changing code, build again with
+# `uv run tools/image.py` (which also labels the image with its commit) or `docker compose up --build`.
+# Compose builds from the public registries and package indexes. Where those are reached through the proxies
+# of a private network, build with `uv run tools/image.py` before the first run: it reads this machine's .env.build.
+#
+# This file has no ${...} placeholders, on purpose. Compose fills placeholders from a .env beside the file,
+# and the .env beside this one holds a developer's real settings and keys: with none to fill, nothing of it
+# can reach the container. Run the app on your own database with deploy/compose.workspace.yaml instead.
+name: ihub-sample
+
+services:
+  app:
+    image: ihub-catalog:local
+    build: .
+    environment:
+      # The synthetic licensing sample: a SQLite source, no model, nothing outside the container.
+      CATALOG_PROFILE: licensing
+      CATALOG_SOURCE: sqlite
+      # Persona sign-in: whoever reaches the port picks a role. That is why the port below is published to
+      # this machine only. The image's own default refuses every API request (trusted_proxy).
+      CATALOG_IDENTITY_MODE: demo
+      # With persona sign-in a person's own GitHub Copilot is the sign-in of the machine the app runs on, and
+      # this container has none.
+      CATALOG_COPILOT: "off"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - catalog:/data
+    # The app writes under /data and nowhere else, so everything else can be read-only.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "__import__('urllib.request').request.urlopen('http://127.0.0.1:8080/readyz',timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  catalog:

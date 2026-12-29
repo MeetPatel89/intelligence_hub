@@ -1,0 +1,4 @@
+# A service principal's certificate and private key go in this folder, which deploy/compose.workspace.yaml
+# gives the container as /certs, read-only. The repository is public: nothing here is ever committed.
+*
+!.gitignore

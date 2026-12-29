@@ -1,0 +1,6 @@
+# Provider plug-ins of this machine's own go in this folder, each as a project folder or a wheel: an image
+# build installs what it finds here, and a checkout installs one with
+# `uv pip install --no-deps -e plugins/<name>` (docs/workspace.md, "Plug-ins of your own"). Git keeps
+# nothing here but this file.
+*
+!.gitignore

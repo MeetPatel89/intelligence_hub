@@ -1,0 +1,72 @@
+# Your own workspace in a container: the blank profile on your Azure SQL database, signed in as a service
+# principal, with your models. Settings and keys come from .env.container at the repository root, a file
+# you make from .env.container.example and that git ignores. A service principal that proves itself by a
+# certificate reads it from certs/ at the repository root, which git ignores too.
+#
+#     cp .env.container.example .env.container         then fill it in
+#     [ -f model-profiles.json ] || echo '{}' > model-profiles.json
+#     docker compose -f deploy/compose.workspace.yaml up
+#     open http://127.0.0.1:8083
+#
+# The catalog you build is kept in a volume (ihub-workspace_workspace), apart from data/ in the checkout,
+# so `uv run catalog serve` and this container never write the same files. docs/workspace.md says how to
+# start from a copy of an existing data/blank.
+#
+# Like the other compose files this one has no placeholders: it reads .env.container because it names it,
+# and never the developer's .env.
+name: ihub-workspace
+
+services:
+  app:
+    image: ihub-catalog:local
+    build: ..
+    env_file:
+      - ../.env.container
+    # What this file decides, whatever .env.container says.
+    environment:
+      CATALOG_PROFILE: blank
+      CATALOG_SOURCE: azure-sql
+      # How the app signs in to the database is .env.container's to say (CATALOG_AZURE_AUTH): as a service
+      # principal here. A container has no Azure CLI and no browser, so nobody can sign in to it as a person.
+      # Persona sign-in, so the port below is published to this machine only.
+      CATALOG_IDENTITY_MODE: demo
+      # A container has no Copilot sign-in. People connect their own GitHub account instead, once
+      # .env.container holds a GitHub App's settings (COPILOT_APP_* and COPILOT_TOKEN_KEY).
+      CATALOG_COPILOT: connect
+      IHUB_MODEL_PROFILES_FILE: /config/model-profiles.json
+    ports:
+      - "127.0.0.1:8083:8080"
+    volumes:
+      - workspace:/data
+      # A certificate and its private key, for a service principal that signs in by one. Empty otherwise.
+      - type: bind
+        source: ../certs
+        target: /certs
+        read_only: true
+        bind:
+          create_host_path: false
+      # Token windows and prices of your models. An empty object, {}, when you have none to state.
+      - type: bind
+        source: ../model-profiles.json
+        target: /config/model-profiles.json
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "python", "-c", "__import__('urllib.request').request.urlopen('http://127.0.0.1:8080/readyz',timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  workspace:

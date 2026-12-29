@@ -1,0 +1,36 @@
+{
+  "publisher": "NCBI ClinVar",
+  "release": "2026-10",
+  "source_url": "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/xml/RCV_release/ClinVarRCVRelease_2026-10.xml.gz",
+  "source_md5": "e91106b1356a3b915ef2d1e3a47a0b96",
+  "variation_ids": [
+    7199,
+    35839,
+    48688,
+    92731,
+    92741,
+    120283
+  ],
+  "tables": {
+    "variants": {
+      "rows": 6,
+      "sha256": "c983cda0e22e2e58f8b8541bbdadfba01ca519f545748b781095b7419ef9624d"
+    },
+    "conditions": {
+      "rows": 15,
+      "sha256": "da5b19fed3f48bcfbf34840a887ebe720abbe6e1856687deace72f2e712cb2ce"
+    },
+    "interpretations": {
+      "rows": 31,
+      "sha256": "ddb06e58a498cb08b25e2b751aa53088420a18f8960dd9c660275458c84b0252"
+    },
+    "interpretation_conditions": {
+      "rows": 36,
+      "sha256": "744b240f38427450a756386b5022aeef713335842b9c064134e007f4e14ef24e"
+    },
+    "submissions": {
+      "rows": 133,
+      "sha256": "093e89901e091ccf0bd32a0ba26c3d5910e33fa09bda145686692230ec5d9255"
+    }
+  }
+}

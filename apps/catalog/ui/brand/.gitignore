@@ -1,0 +1,5 @@
+# A logo of this deployment's own goes in this folder: logo.svg, and name.txt with what the logo stands for
+# (apps/catalog/README.md, "Theme"). The UI build reads both when they are there. Git keeps nothing here but
+# this file.
+*
+!.gitignore

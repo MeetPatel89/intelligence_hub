@@ -1,0 +1,1 @@
+{"type":"message","role":"assistant","content":[{"type":"text","text":"Reading."},{"type":"tool_use","id":"t1","name":"look","input":{"id":1}}],"stop_reason":"tool_use","usage":{"input_tokens":6,"output_tokens":2}}

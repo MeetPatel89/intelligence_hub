@@ -1,0 +1,12 @@
+[
+  {
+    "question": "How many active agent licenses are there?",
+    "dialect": "tsql",
+    "sql": "SELECT COUNT(*)\nFROM (\n    SELECT DISTINCT a.PRODUCER_USERID_C, a.LIC_JURIS_ID_C, a.LIC_STATUS_C,\n        a.LIC_TERM_DATE_D, a.RENEWAL_DATE_D, a.TRAN_EFT_DATE_D\n    FROM dbo.PRODUCER_LICENSES a WHERE a.LIC_STATUS_C IN ('7010','7013')\n) AS subquery\nWHERE EXISTS (\n    SELECT * FROM dbo.PRODUCER_KEY b WHERE b.PRODUCER_IND_ID = '1001'\n      AND b.PRODUCER_USERID_C = subquery.PRODUCER_USERID_C\n);"
+  },
+  {
+    "question": "Show licensing and line-of-authority details for this producer",
+    "dialect": "tsql",
+    "sql": "SELECT a.PRODUCER_USERID_C, b.PROMPT_BUS_CODE, c.Classification\nFROM dbo.PRODUCER_LICENSES a\nJOIN dbo.PRODUCER_KEY d ON a.PRODUCER_USERID_C = d.PRODUCER_USERID_C\nJOIN dbo.PRODUCER_LOA b ON a.AGENT_AGENCY_LIC_ID_C = b.AGENT_AGENCY_LIC_ID_C\nLEFT JOIN dbo.RegEd_LOA_Codes_Licenses c ON b.PROMPT_BUS_CODE = c.RegEd_LOA_Codes\n  AND a.LIC_JURIS_ID_C = c.[State]\n  AND c.Producer_Type = CASE WHEN d.PRODUCER_IND_ID='1001' THEN 'Agent'\n                             WHEN d.PRODUCER_IND_ID='1002' THEN 'Agency' END\nWHERE c.ProductLine IN ('AH') AND a.LIC_JURIS_ID_C='GA' AND a.PRODUCER_USERID_C='A3225170'"
+  }
+]

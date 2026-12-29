@@ -1,0 +1,17 @@
+#!/bin/sh
+# Before a push: compare what it would send with this machine's list of private words.
+# tools/private_words.py says what is compared and where the list is kept.
+#
+# Turn it on once in a checkout:
+#
+#     git config core.hooksPath tools/hooks
+#
+# With no list on the machine it says so and lets the push through.
+root=$(git rev-parse --show-toplevel) || exit 1
+for python in python3 python py; do
+    if command -v "$python" >/dev/null 2>&1 && "$python" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+        exec "$python" "$root/tools/private_words.py" --pushing "$1"
+    fi
+done
+echo "pre-push: no Python 3 to run tools/private_words.py with, so nothing was compared and nothing is pushed." >&2
+exit 1

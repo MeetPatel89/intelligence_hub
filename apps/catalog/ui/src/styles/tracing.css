@@ -1,0 +1,170 @@
+/* The controls sit outside the scroller. Switching views keeps the same tree mounted. */
+.trace-explorer { container: explorer / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.trace-toolbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: none;
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5); gap: var(--space-2);
+  border-bottom: var(--line) solid var(--trace-border);
+}
+.trace-switch {
+  display: inline-flex; gap: var(--line-strong); padding: var(--line-strong); background: var(--trace-hover);
+  border-radius: calc(var(--radius-md) + var(--line-strong)); border: var(--line) solid var(--trace-border);
+}
+.trace-switch button {
+  display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--space-6);
+  padding: var(--line-strong) var(--space-2); border: 0; border-radius: var(--radius-md);
+  font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--trace-muted); background: transparent; cursor: pointer;
+}
+.trace-switch button:hover { color: var(--brand); background: var(--trace-layer); }
+.trace-switch button[aria-pressed="true"] { color: var(--on-brand); background: var(--brand); }
+.trace-switch svg { height: var(--text-md); width: var(--text-md); }
+.trace-scroll { overflow: auto; min-height: 0; }
+.trace-scroll:focus-visible { outline-offset: calc(-1 * var(--line-marker)); }
+
+/* Shared by the run timeline, the inline answer trace and live activity. */
+.step-icon {
+  display: inline-grid; place-items: center; flex: none; width: var(--space-5); height: var(--space-5);
+  border-radius: var(--radius-md); color: var(--brand); background: var(--trace-layer);
+}
+.step-icon.model { color: var(--draft-fg); background: var(--trace-model-soft); }
+.step-icon.tool { color: var(--warning-fg); background: var(--trace-tool-soft); }
+.step-icon.retrieval { color: var(--accent); background: var(--trace-search-soft); }
+.step-icon.sql { color: var(--trace-sql); background: var(--trace-sql-soft); }
+.step-icon.context { color: var(--trace-muted); background: var(--trace-hover); }
+.step-icon svg { height: var(--text-md); width: var(--text-md); }
+.trace-tree {
+  list-style: none; margin: 0; padding: var(--space-2); color: var(--text);
+  --row-indent: calc(var(--space-5) + var(--space-2));
+}
+.trace-entry { position: relative; scroll-margin-block: var(--space-2); }
+.trace-line {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; position: relative; align-items: start;
+  gap: var(--space-2); color: inherit; border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-8) var(--space-2) var(--space-3);
+}
+.trace-entry:has(a):hover .trace-line { background: var(--trace-hover); text-decoration: none; }
+.trace-entry .trace-line[aria-current="true"], .trace-entry:hover .trace-line[aria-current="true"] {
+  background: var(--trace-selected); color: var(--brand);
+}
+.trace-line .step-label {
+  --icon: var(--space-5);
+  --indent: var(--row-indent);
+  --node-center: calc(var(--space-2) + .75rem);
+}
+:is(.trace-line, .activity-timeline) .step-line::before,
+:is(.trace-line, .activity-timeline) .step-line::after,
+:is(.trace-line, .activity-timeline) .step-label.group .step-node::after { border-color: var(--trace-guide); }
+.trace-entry.folded .step-node::after { display: none; }
+.trace-line .step-title { font-weight: var(--weight-medium); }
+.trace-line[aria-current] .step-title { font-weight: var(--weight-semibold); }
+.trace-line .step-label > .muted { display: block; font-size: var(--text-xs); }
+.trace-numbers {
+  display: grid; justify-items: end; font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+  color: var(--trace-muted); white-space: nowrap; line-height: 1.6;
+}
+.trace-line[aria-current] .trace-numbers { color: var(--text); }
+.trace-numbers .tiny { color: var(--trace-muted); }
+:is(.trace-entry, .activity-step).error .step-icon { color: var(--danger-fg); background: var(--danger-soft); }
+.trace-entry.error .trace-numbers { color: var(--danger-fg); }
+.trace-fold.button {
+  position: absolute; right: 0; top: calc(var(--space-2) + .75rem - var(--control-h-sm) / 2); color: var(--trace-muted);
+}
+.trace-fold.button:hover { background: var(--trace-layer); color: var(--text); }
+.contains-current .trace-fold { color: var(--accent); background: var(--trace-selected); }
+
+/* The time axis and all timing tracks use the same inset regardless of nesting. */
+.waterfall { --track: 36%; --end: var(--space-8); }
+.waterfall .trace-line { grid-template-columns: minmax(0, 1fr) auto var(--track); }
+.trace-axis {
+  display: grid; grid-template-columns: 1fr var(--track); align-items: center; z-index: 1; position: sticky; top: 0;
+  padding: var(--space-2) calc(var(--end) + var(--space-2)) var(--space-2) var(--space-5);
+  background: var(--trace-hover); color: var(--trace-muted); font-size: var(--text-xs);
+}
+.waterfall .trace-entry { scroll-margin-top: var(--space-10); }
+.waterfall .time-axis { color: inherit; }
+.waterfall .time-track {
+  margin-block: calc(-1 * var(--space-2)); --border: var(--trace-border);
+}
+.waterfall .time-track.group .time-bar { border-radius: var(--radius-sm); }
+.waterfall .time-note { border-color: var(--trace-border); padding-inline: var(--space-5); }
+@container explorer (max-width: 37rem) {
+  .waterfall .trace-line { grid-template-columns: minmax(0, 1fr) auto; padding-right: var(--space-3); }
+  .waterfall .trace-numbers { margin-right: calc(var(--end) - var(--space-3)); }
+  .waterfall .time-track { grid-column: 1 / -1; height: var(--space-3); margin: 0 0 0 var(--space-10); }
+  .trace-axis { grid-template-columns: minmax(0, 1fr); padding-inline: calc(var(--space-5) + var(--space-10)) var(--space-5); }
+  .trace-axis > span:first-child { display: none; }
+}
+@container explorer (max-width: 26rem) {
+  .trace-tree { --row-indent: var(--space-6); }
+  .trace-toolbar { padding-inline: var(--space-3); }
+  .trace-line { font-size: var(--text-sm); }
+}
+
+/* Selected operation */
+.run-step-head { display: grid; gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: var(--line) solid var(--trace-border); }
+.step-path, .step-heading, .run-step-timing, .call-summary { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+.step-path, .step-path > span { font-size: var(--text-sm); color: var(--trace-muted); }
+.step-path > span { display: inline-flex; align-items: center; gap: var(--space-1); margin-inline-end: var(--space-1); }
+.step-path > span:last-child { color: var(--text); font-weight: var(--weight-medium); }
+.step-path svg, .run-step-timing svg, .call-summary svg { height: var(--text-md); width: var(--text-md); flex: none; }
+.step-heading { gap: var(--space-2); }
+.step-heading .step-icon { width: var(--space-6); height: var(--space-6); }
+.step-heading .step-icon svg { width: var(--icon); height: var(--icon); }
+.run-step-head .step-heading h2 { font-size: var(--text-xl); line-height: 1.35; }
+.step-heading h2 .muted { font-weight: var(--weight-regular); font-size: var(--text-md); }
+.run-step-timing, .call-summary {
+  color: var(--trace-muted); gap: var(--space-1) var(--space-4); font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+}
+.run-step-timing > span, .call-summary > span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.run-step-timing b { color: var(--text); }
+.call-summary .mono { color: var(--text); font-size: var(--text-xs); padding: var(--line-strong) var(--space-2); background: var(--trace-hover); border-radius: var(--radius-md); }
+.step-outcome p { margin-block: var(--space-1); }
+.step-section > .disclosure-toggle {
+  width: 100%; justify-content: start; color: var(--text); font-size: var(--text-lg); min-height: var(--control-h-sm);
+}
+.step-section > .disclosure-toggle:hover { text-decoration: none; }
+.step-section-note { margin-inline-start: var(--space-2); color: var(--trace-muted); font-size: var(--text-sm); font-weight: var(--weight-regular); }
+.step-section > .disclosure-body:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin-top: var(--space-2);
+  padding: var(--space-3) var(--space-4); border: var(--line) solid var(--trace-border); border-radius: calc(var(--radius-md) * 2);
+}
+.step-section.output > .disclosure-body { background: var(--trace-output); border-color: var(--trace-output-border); }
+.step-section.metadata { padding-top: var(--space-3); border-top: var(--line) solid var(--trace-border); }
+.step-section.metadata > .disclosure-toggle { color: var(--trace-muted); font-size: var(--text-md); }
+.step-section.metadata > .disclosure-body { border: 0; padding-block: 0; }
+.step-section .run-message { padding: 0; border: 0; }
+.step-section .run-message + .run-message { border-top: var(--line) solid var(--trace-border); border-radius: 0; padding-top: var(--space-2); }
+.step-section .run-transcript { max-height: clamp(var(--size-170), 31dvh, var(--size-360)); overflow: auto; padding: var(--space-1); }
+.step-section .run-body:not(.danger) .code-block, .step-section .run-statement pre.sql {
+  background: transparent; border: 0; padding: var(--space-1) 0; margin: 0;
+}
+.step-section .run-transcript .run-body .code-block { max-height: none; overflow: visible; }
+.step-section .run-prose { padding-block: var(--space-1); }
+.step-section .run-role { color: var(--trace-muted); }
+.step-section.output .run-role { color: var(--trace-sql); }
+.run-step-detail .json-key { color: var(--accent); font-weight: var(--weight-semibold); }
+.run-step-detail .json-string { color: var(--trace-sql); }
+.run-step-detail .json-literal { color: var(--draft-fg); }
+
+/* Answer traces have a second line for start times and the facts from each step. */
+.trace .trace-explorer {
+  background: var(--surface); border: var(--line) solid var(--trace-border); border-radius: var(--radius-lg);
+}
+.trace .trace-scroll { max-height: min(65dvh, var(--size-760)); }
+.trace .trace-line:hover { background: var(--trace-hover); }
+.trace-planner { color: var(--trace-muted); font-size: var(--text-sm); }
+.trace-planner b { color: var(--text); font-weight: var(--weight-medium); }
+.trace-facts { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); font-size: var(--text-xs); }
+.trace-facts .muted { color: var(--trace-muted); }
+@container explorer (max-width: 37rem) {
+  /* The description spans the width below both the step name and its timings. */
+  .trace .trace-line { row-gap: var(--line-strong); padding-inline-end: var(--space-3); }
+  .trace .trace-numbers { grid-area: 1 / 2; margin-inline-end: calc(var(--space-8) - var(--space-3)); }
+  .trace .step-label { display: contents; }
+  .trace .step-name, .trace .trace-facts { padding-inline-start: calc((var(--level) + 1) * var(--indent)); }
+  .trace .trace-facts { grid-column: 1 / -1; }
+  .trace .time-track { margin-top: var(--space-1); }
+}
+@container explorer (max-width: 24rem) {
+  .trace .trace-toolbar > .cluster { display: grid; gap: 0; }
+  .trace-planner { font-size: var(--text-xs); }
+}

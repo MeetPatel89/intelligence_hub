@@ -1,0 +1,14 @@
+[project]
+name = "ihub-observability"
+version = "0.1.0"
+description = "Local logging and recording telemetry sinks"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = ["ihub-core==0.1.0"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

@@ -1,0 +1,126 @@
+# The catalog application the way it runs in production, on this machine: a SQL Server as the source it
+# reads and as the store that holds its own state, reached through Microsoft's ODBC driver as Azure SQL is.
+#
+#     docker compose -f deploy/compose.production-like.yaml up
+#     open http://127.0.0.1:8081
+#     docker compose -f deploy/compose.production-like.yaml down -v
+#
+# The source is the public ClinVar sample, loaded by one login and read by another that can only read. The
+# store is a schema owned by a third. Add `--profile second` after the file name to start a second app on
+# port 8082 that shares the store with the first, as two replicas do.
+#
+# The SQL Server is on no port of this machine: only these containers reach it. The password below is for
+# that throwaway database and nothing else. It is written here, like every other value, so that the file
+# needs no placeholders and reads no .env; never use it for a database that anything else can reach.
+# The first run builds a SQL Server image with Full-Text Search (tools/sqlserver-fulltext), which the store's
+# word index needs and the official image leaves out; allow about 3 GB of memory for the server.
+name: ihub-production-like
+
+x-app: &app
+  image: ihub-catalog:local
+  build: ..
+  environment:
+    CATALOG_PROFILE: clinvar
+    CATALOG_SOURCE: azure-sql
+    CATALOG_AZURE_AUTH: dsn
+    # TrustServerCertificate=yes because this local server signs its own certificate. Azure SQL does not: there
+    # it is "no", and the sign-in is a managed identity or a service principal instead of a user and password.
+    CATALOG_SOURCE_DSN: "Driver={ODBC Driver 18 for SQL Server};Server=sqlserver,1433;Database=ihub;UID=catalog_reader;PWD=Local-only-2022;Encrypt=yes;TrustServerCertificate=yes"
+    CATALOG_STORE: azure-sql
+    CATALOG_STORE_SCHEMA: ihub
+    CATALOG_STORE_DSN: "Driver={ODBC Driver 18 for SQL Server};Server=sqlserver,1433;Database=ihub;UID=catalog_store;PWD=Local-only-2022;Encrypt=yes;TrustServerCertificate=yes"
+    # Persona sign-in, so the ports below are published to this machine only.
+    CATALOG_IDENTITY_MODE: demo
+    # With persona sign-in a person's own GitHub Copilot is the sign-in of the machine, and a container has none.
+    CATALOG_COPILOT: "off"
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  init: true
+  mem_limit: 2g
+  healthcheck:
+    test: ["CMD", "python", "-c", "__import__('urllib.request').request.urlopen('http://127.0.0.1:8080/readyz',timeout=5)"]
+    interval: 10s
+    timeout: 6s
+    retries: 3
+    start_period: 60s
+  depends_on:
+    sample:
+      condition: service_completed_successfully
+
+services:
+  sqlserver:
+    image: ihub-mssql-fts:2022
+    build: ../tools/sqlserver-fulltext
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: Local-only-2022
+      MSSQL_MEMORY_LIMIT_MB: "2048"
+    volumes:
+      - sqlserver:/var/opt/mssql
+    mem_limit: 3g
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "Local-only-2022", "-C", "-b", "-Q", "SELECT(1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Runs once: the database, its three logins and what each may do (deploy/production-like/setup.sql).
+  database:
+    image: ihub-mssql-fts:2022
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd"]
+    command: ["-S", "sqlserver", "-U", "sa", "-P", "Local-only-2022", "-C", "-b", "-i", "/setup/setup.sql"]
+    environment:
+      LOCAL_PASSWORD: Local-only-2022
+    volumes:
+      - ./production-like/setup.sql:/setup/setup.sql:ro,z
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+
+  # Runs once: loads the ClinVar sample as the loader. A second run verifies what is there.
+  sample:
+    image: ihub-catalog:local
+    build: ..
+    command: ["catalog", "load-sample"]
+    environment:
+      CATALOG_PROFILE: clinvar
+      CATALOG_SOURCE: azure-sql
+      CATALOG_AZURE_AUTH: dsn
+      CATALOG_LOAD_DSN: "Driver={ODBC Driver 18 for SQL Server};Server=sqlserver,1433;Database=ihub;UID=catalog_loader;PWD=Local-only-2022;Encrypt=yes;TrustServerCertificate=yes"
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      database:
+        condition: service_completed_successfully
+
+  # The app creates its store in the schema at its first start and publishes the sample's catalog into it,
+  # as it does with SQLite files. (A workspace of your own is different: there `catalog store init` creates
+  # the store as a release step, and nothing is seeded.)
+  app:
+    <<: *app
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - app:/data
+
+  # A second app on the same store, as a second replica is: what one writes, the other reads.
+  second:
+    <<: *app
+    profiles:
+      - second
+    ports:
+      - "127.0.0.1:8082:8080"
+    volumes:
+      - second:/data
+
+volumes:
+  sqlserver:
+  app:
+  second:

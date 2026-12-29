@@ -1,0 +1,38 @@
+{
+  "id": "resp_tools",
+  "object": "response",
+  "status": "completed",
+  "output": [
+    {
+      "type": "reasoning",
+      "id": "rs_1",
+      "summary": [],
+      "encrypted_content": "fixture-opaque-reasoning"
+    },
+    {
+      "type": "message",
+      "id": "msg_1",
+      "role": "assistant",
+      "status": "completed",
+      "phase": "commentary",
+      "content": [{"type": "output_text", "text": "I will look up both records.", "annotations": []}]
+    },
+    {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_1",
+      "name": "look",
+      "arguments": "{\"id\":1}",
+      "status": "completed"
+    },
+    {
+      "type": "function_call",
+      "id": "fc_2",
+      "call_id": "call_2",
+      "name": "look",
+      "arguments": "{\"id\":2}",
+      "status": "completed"
+    }
+  ],
+  "usage": {"input_tokens": 6, "output_tokens": 12}
+}

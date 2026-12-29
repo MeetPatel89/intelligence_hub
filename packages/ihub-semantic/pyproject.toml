@@ -1,0 +1,21 @@
+[project]
+name = "ihub-semantic"
+version = "0.1.0"
+description = "Semantic catalog models, authoring, SQL planning and evaluation"
+readme = "README.md"
+requires-python = ">=3.14"
+# polars analyses the rows of an answer for its summary (`frames`); it is imported only there.
+dependencies = ["sqlglot>=26", "sqlalchemy>=2.0,<3", "pyyaml>=6", "pydantic>=2.9", "python-dotenv>=1,<2", "polars>=1,<2",
+                "ihub-core==0.1.0", "ihub-retrieval==0.1.0"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project.optional-dependencies]
+azure-sql = ["pyodbc>=5.2,<6", "azure-identity>=1.23,<2"]
+# The driver for keeping the app's own state in PostgreSQL (CATALOG_STORE=postgresql).
+postgres = ["psycopg[binary]>=3.2,<4"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }, { file = "src/ihub_semantic/assets/**/*" }]

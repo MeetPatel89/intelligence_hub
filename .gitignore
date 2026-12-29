@@ -1,0 +1,44 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Prototype runtime data and frontend dependencies
+data/
+data_reference_artefacts/
+node_modules/
+*.tsbuildinfo
+
+# Local connection settings
+.env
+.env.*
+!.env.example
+!.env.container.example
+!.env.build.example
+# Token windows and prices of the models one deployment uses (deploy/compose.workspace.yaml mounts it)
+/model-profiles.json
+# Words that must never be in this repository, which tools/private_words.py compares it with
+/.private-words
+
+# What JupyterLab keeps beside a notebook it opens (docs/notebooks)
+.ipynb_checkpoints/
+
+# Local checks
+.pytest_cache/
+.ruff_cache/
+.import_linter_cache/
+
+
+# markdown files
+*.md
+
+# exceptions for specific files
+!README.md
+!AGENTS.md
+!docs/*.md

@@ -1,0 +1,22 @@
+[project]
+name = "ihub-fastembed"
+version = "0.1.0"
+description = "An embedding model inside the process for Intelligence Hub, run by fastembed"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "ihub-core==0.1.0",
+    "ihub-providers==0.1.0",
+    "fastembed==0.10.0",
+    "tokenizers>=0.20",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project.entry-points."ihub.embedders"]
+fastembed = "ihub_fastembed:embedder"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

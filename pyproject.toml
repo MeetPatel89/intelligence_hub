@@ -1,0 +1,84 @@
+[project]
+name = "intelligence-hub"
+version = "0.1.0"
+description = "Development workspace for Intelligence Hub"
+requires-python = ">=3.14"
+dependencies = ["catalog-app==0.1.0"]
+
+[dependency-groups]
+# nbclient, nbformat and ipykernel run the notebooks of docs/notebooks in the suite; scikit-learn fits the search
+# weights (tools/fit_search.py) and the notebooks' stand-in embedding model.
+dev = ["pytest>=8.2", "ruff>=0.14", "import-linter>=2.5,<3", "scikit-learn>=1.6",
+       "nbclient>=0.10", "nbformat>=5.10", "ipykernel>=6.29"]
+# To open the notebooks: uv run --group notebooks jupyter lab docs/notebooks
+notebooks = ["jupyterlab>=4.2"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/catalog"]
+
+[tool.uv.sources]
+catalog-app = { workspace = true }
+ihub-copilot = { workspace = true }
+ihub-core = { workspace = true }
+ihub-fastembed = { workspace = true }
+ihub-observability = { workspace = true }
+ihub-providers = { workspace = true }
+ihub-retrieval = { workspace = true }
+ihub-semantic = { workspace = true }
+ihub-vectorstore = { workspace = true }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["packages", "apps/catalog/tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+extend-exclude = ["apps/catalog/ui/dist", "apps/catalog/ui/node_modules"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.importlinter]
+root_packages = [
+    "catalog_api", "ihub_semantic", "ihub_core", "ihub_providers", "ihub_copilot",
+    "ihub_fastembed", "ihub_vectorstore", "ihub_observability", "ihub_retrieval",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only higher layers may use lower layers and sibling libraries are independent"
+type = "layers"
+layers = [
+    "catalog_api",
+    "ihub_semantic | ihub_copilot | ihub_fastembed",
+    "ihub_retrieval | ihub_providers | ihub_vectorstore | ihub_observability",
+    "ihub_core",
+]
+
+[[tool.importlinter.contracts]]
+name = "The semantic catalog receives concrete services by injection"
+type = "forbidden"
+source_modules = ["ihub_semantic"]
+forbidden_modules = ["ihub_providers", "ihub_vectorstore", "ihub_observability"]
+
+[[tool.importlinter.contracts]]
+name = "The Copilot adapter depends only on the provider kit and core"
+type = "forbidden"
+source_modules = ["ihub_copilot"]
+forbidden_modules = ["ihub_retrieval", "ihub_vectorstore", "ihub_observability"]
+
+[[tool.importlinter.contracts]]
+name = "The in-process embedder depends only on the provider kit and core"
+type = "forbidden"
+source_modules = ["ihub_fastembed"]
+forbidden_modules = ["ihub_retrieval", "ihub_vectorstore", "ihub_observability"]
+
+[[tool.importlinter.contracts]]
+name = "The application discovers embedders through entry points"
+type = "forbidden"
+source_modules = ["catalog_api"]
+forbidden_modules = ["ihub_fastembed"]

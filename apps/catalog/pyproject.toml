@@ -1,0 +1,54 @@
+[project]
+name = "catalog-app"
+version = "0.1.0"
+description = "FastAPI application and CLI for the Intelligence Hub semantic catalog"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "ihub-core==0.1.0",
+    "ihub-semantic[azure-sql,postgres]==0.1.0",
+    "ihub-providers==0.1.0",
+    "ihub-copilot==0.1.0",
+    "ihub-fastembed==0.1.0",
+    "ihub-retrieval[numpy]==0.1.0",
+    "ihub-vectorstore[numpy]==0.1.0",
+    "ihub-observability==0.1.0",
+    "sqlalchemy>=2.0,<3",
+    "httpx>=0.27,<1",
+    "cryptography>=44",
+    "pydantic>=2.9",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "python-multipart>=0.0.12",
+    "openpyxl>=3.1",
+]
+
+[project.optional-dependencies]
+# Compatibility alias for existing installation commands. Azure SQL is included by default.
+azure-sql = []
+# Microsoft ODBC Driver 18 for SQL Server as Microsoft's own wheel of its files, for an image built where
+# Microsoft's package repository cannot be reached (MICROSOFT_PACKAGES=index in .env.build.example). Nothing
+# imports it: the image registers the driver it holds with unixODBC. A checkout uses its host's driver.
+odbc-driver = ["mssql-python-odbc==18.7.2.1"]
+
+[project.entry-points."ihub.semantic_wiring"]
+catalog = "catalog_api.wiring:open_services"
+
+[project.scripts]
+catalog = "catalog_api.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "ui/dist", "README.md"]
+artifacts = ["ui/dist/**"]
+
+[tool.hatch.build.targets.wheel]
+only-include = ["src/catalog_api", "ui/dist"]
+artifacts = ["ui/dist/**"]
+sources = {"src" = "", "ui/dist" = "catalog_api/static"}
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }, { file = "ui/dist/**/*" }]

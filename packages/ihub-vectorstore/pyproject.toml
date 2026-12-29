@@ -1,0 +1,17 @@
+[project]
+name = "ihub-vectorstore"
+version = "0.1.0"
+description = "Exact in-memory and persistent NumPy vector collections"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = ["ihub-core==0.1.0"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project.optional-dependencies]
+numpy = ["numpy>=2.1"]
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

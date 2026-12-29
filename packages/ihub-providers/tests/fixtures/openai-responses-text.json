@@ -1,0 +1,18 @@
+{
+  "id": "resp_text",
+  "object": "response",
+  "status": "completed",
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_2",
+      "role": "assistant",
+      "status": "completed",
+      "content": [
+        {"type": "output_text", "text": "Found ", "annotations": []},
+        {"type": "output_text", "text": "both records.", "annotations": []}
+      ]
+    }
+  ],
+  "usage": {"input_tokens": 30, "output_tokens": 4}
+}

@@ -1,0 +1,8 @@
+# Microsoft's package repository for Debian 13, which ODBC Driver 18 for SQL Server is installed from. The
+# Dockerfile gives it to apt for the one step that installs the driver, pointed at a proxy when the build is
+# given one (MICROSOFT_PACKAGES), and the image does not keep it.
+Types: deb
+URIs: https://packages.microsoft.com/debian/13/prod
+Suites: trixie
+Components: main
+Signed-By: /usr/share/keyrings/microsoft-prod.asc

@@ -1,0 +1,117 @@
+# Continuous integration on Azure Pipelines.
+#
+# Every check is a stage of tools/check.py and runs the same on a laptop: `uv run tools/check.py --list`.
+# This file says only when the stages run and on what machine. .github/workflows/ci.yml says the same for
+# GitHub Actions, and apps/catalog/tests/test_pipelines.py fails when the two files and the script disagree.
+#
+# It uses no secret, variable group or service connection. What a private network needs (package proxies,
+# another container engine, images of its own registry) is set as pipeline variables: docs/workspace.md,
+# Pipelines.
+
+trigger:
+  branches:
+    include:
+      - main
+
+# For a repository on GitHub or Bitbucket. A repository in Azure Repos runs its pull requests through a
+# build validation policy on the branch, which names this pipeline; this block is then ignored.
+pr:
+  branches:
+    include:
+      - main
+
+# Once a week, and only when main has changed since the last scheduled run that passed.
+schedules:
+  - cron: "23 7 * * 0"
+    displayName: Weekly
+    branches:
+      include:
+        - main
+    always: false
+
+parameters:
+  - name: slow
+    displayName: Run the scheduled checks now
+    type: boolean
+    default: false
+
+# A Microsoft-hosted machine. For agents of your own, replace vmImage with `name: <agent pool>`.
+pool:
+  vmImage: ubuntu-24.04
+
+jobs:
+  # Every push and pull request, and every run started by hand.
+  - job: fast
+    displayName: Every change
+    condition: ne(variables['Build.Reason'], 'Schedule')
+    timeoutInMinutes: 60
+    strategy:
+      matrix:
+        code:
+          stages: lint private contracts packages
+        app:
+          stages: app
+        image:
+          stages: ui image
+    steps:
+      - checkout: self
+        fetchDepth: 1
+        persistCredentials: false
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: "3.14"
+      - task: NodeTool@0
+        inputs:
+          versionSpec: "26.x"
+      - script: sh tools/ci.sh --setup $(stages)
+        displayName: $(stages)
+        env:
+          IHUB_CHECK_REPORTS: $(Agent.TempDirectory)/reports
+      - task: PublishTestResults@2
+        displayName: Test reports
+        condition: succeededOrFailed()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: "*.xml"
+          searchFolder: $(Agent.TempDirectory)/reports
+
+  # On the schedule, and by hand with "Run the scheduled checks now" ticked.
+  - job: slow
+    displayName: Scheduled
+    condition: or(eq(variables['Build.Reason'], 'Schedule'), ${{ eq(parameters.slow, true) }})
+    timeoutInMinutes: 60
+    strategy:
+      matrix:
+        suite:
+          stages: suite
+        stores_postgresql:
+          stages: stores-postgresql
+        stores_sqlserver_1:
+          stages: stores-sqlserver:1/2
+        stores_sqlserver_2:
+          stages: stores-sqlserver:2/2
+        browser_image:
+          stages: browser-image
+        production_like:
+          stages: production-like
+    steps:
+      - checkout: self
+        fetchDepth: 1
+        persistCredentials: false
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: "3.14"
+      - task: NodeTool@0
+        inputs:
+          versionSpec: "26.x"
+      - script: sh tools/ci.sh --setup $(stages)
+        displayName: $(stages)
+        env:
+          IHUB_CHECK_REPORTS: $(Agent.TempDirectory)/reports
+      - task: PublishTestResults@2
+        displayName: Test reports
+        condition: succeededOrFailed()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: "*.xml"
+          searchFolder: $(Agent.TempDirectory)/reports
