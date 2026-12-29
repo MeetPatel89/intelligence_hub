@@ -200,7 +200,9 @@ have another name, tag or user than the public one: say what an image must
 hold as a check in the Dockerfile that stops the build with the reason, and
 say who each stage runs as. Write no address in the Dockerfile or in a helper
 of `tools/container`. `.dockerignore` admits
-only what the build reads, and credentials reach a build as secrets alone. Install a system package only in
+only what the build reads, and credentials reach a build as secrets alone. The image's ODBC driver is Microsoft's
+wheel of it, locked with the other Python packages (`ODBC_DRIVER`): give a build no package repository or signing
+key for it. Install a system package only in
 `tools/container/system_packages.sh`, which a machine points at sources of its own, upgrade nothing a base
 image holds, and trust no repository without its signature there. A container downloads nothing a build
 could bake: the image sets `TIKTOKEN_OFFLINE` and `COPILOT_SKIP_CLI_DOWNLOAD`, a source may be `none`, and the app

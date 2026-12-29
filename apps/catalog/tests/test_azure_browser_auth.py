@@ -64,7 +64,7 @@ def test_a_driver_module_that_cannot_load_says_which_part_is_missing(monkeypatch
     monkeypatch.setattr(builtins, "__import__", without(ImportError(library)))
     with pytest.raises(ValueError, match="built without the ODBC driver") as refused:
         azure_auth.cli_connection_string()
-    assert "MICROSOFT_PACKAGES=none" in str(refused.value) and "uv sync" not in str(refused.value)
+    assert "ODBC_DRIVER=none" in str(refused.value) and "uv sync" not in str(refused.value)
     assert library not in str(refused.value)  # what the system said is not repeated
 
 

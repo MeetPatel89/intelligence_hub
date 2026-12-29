@@ -17,7 +17,7 @@ What is checked:
   context       what a build is sent holds no .env, data, database, key or dependency folder of this checkout
   image         not root, labelled with its commit, nothing in it that only one engine reads
   driver        Microsoft's ODBC driver is there, with the library it fetches a Microsoft Entra token through;
-                an image built without it (MICROSOFT_PACKAGES=none) says so when Azure SQL is asked for
+                an image built without it (ODBC_DRIVER=none) says so when Azure SQL is asked for
   sign-in       a service principal's certificate and key are read from two files, as the user the image runs
                 as; with no network a sign-in says within seconds that Microsoft Entra is out of reach, and a
                 managed identity that no Azure resource is here
@@ -67,8 +67,7 @@ PRIVATE = re.compile(
     r"|(^|/)model-profiles[^/]*$"
     r"|(^|/)\.private-words$")                                  # the words this repository must never hold
 NEEDED = ("uv.lock", "pyproject.toml", "apps/catalog/src/catalog_api/app.py", "apps/catalog/ui/package-lock.json",
-          "tools/container/microsoft-2025.asc", "tools/container/microsoft-prod.sources",
-          "tools/container/system_packages.sh", "tools/container/odbc_driver.py")
+          "tools/container/system_packages.sh", "tools/container/odbc_driver.py", "tools/container/uv.txt")
 
 
 # What a build bakes into the image, by the source of each: "none" there builds an image without that part.
@@ -197,7 +196,7 @@ def check_driver(engine: str, tag: str, chosen: str = "") -> None:
     """Azure SQL takes a service principal's sign-in from the ODBC driver, which loads libcurl for it when it is
     asked to and hangs until its timeout when it cannot. No other check signs in that way: SQL Server in a
     container knows only passwords. `chosen` is what the image's build was told of the driver
-    (MICROSOFT_PACKAGES): an image built without one has to say so, and not that something should be synced."""
+    (ODBC_DRIVER): an image built without one has to say so, and not that something should be synced."""
     load = ("import ctypes, pyodbc\n"
             "ctypes.CDLL('libcurl.so.4')\n"
             "print([name for name in pyodbc.drivers() if name == 'ODBC Driver 18 for SQL Server'])")
@@ -208,9 +207,9 @@ def check_driver(engine: str, tag: str, chosen: str = "") -> None:
         ask = ("from ihub_semantic import azure_auth\n"
                "try:\n    azure_auth.odbc()\nexcept ValueError as refusal:\n    print('refused:', refusal)")
         said = sh(*alone, ask, check=False)
-        expect(said.returncode == 0 and "refused:" in said.stdout and "MICROSOFT_PACKAGES=none" in said.stdout,
+        expect(said.returncode == 0 and "refused:" in said.stdout and "ODBC_DRIVER=none" in said.stdout,
                f"An image built without the ODBC driver does not say so: {(said.stdout + said.stderr)[-400:]}")
-        passed("driver: left out of this image (MICROSOFT_PACKAGES=none), which says so when Azure SQL is asked for")
+        passed("driver: left out of this image (ODBC_DRIVER=none), which says so when Azure SQL is asked for")
         return
     expect(there, "The image lacks the ODBC driver or the library it signs in to Microsoft Entra through: "
                   f"{(told.stdout + told.stderr)[-400:]}")
@@ -535,16 +534,16 @@ def main(argv: list[str] | None = None) -> int:
     given = image.sources(args.sources)  # what the image's build is told, which is what it may leave out
     print(f"Checking {image.IMAGE} with {engine}", flush=True)
     try:
-        expect(args.scenario == "sample" or given.get("MICROSOFT_PACKAGES") != "none",
+        expect(args.scenario == "sample" or given.get("ODBC_DRIVER") != "none",
                "production-like reads SQL Server through the ODBC driver, and this image is built without it "
-               "(MICROSOFT_PACKAGES=none)")
+               "(ODBC_DRIVER=none)")
         if not args.no_build:
             arguments = [*(["--sources", str(args.sources)] if args.sources else []),
                          *(word for secret in args.secret for word in ("--secret", secret))]
             expect(image.main(arguments) == 0, "The image did not build")
         check_context(engine, image.bases(given)["base"])
         check_image(engine, image.IMAGE, built=not args.no_build)
-        check_driver(engine, image.IMAGE, given.get("MICROSOFT_PACKAGES", ""))
+        check_driver(engine, image.IMAGE, given.get("ODBC_DRIVER", ""))
         check_sign_in(engine, image.IMAGE)
         check_baked(engine, image.IMAGE, given)
         check_unconfigured(engine, image.IMAGE)

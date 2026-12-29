@@ -365,7 +365,8 @@ def microsoft_key(system, version):
 
 
 def setup_odbc():
-    """Microsoft ODBC Driver 18, which the tests reach SQL Server through, on Debian or Ubuntu."""
+    """Microsoft ODBC Driver 18, which the tests reach SQL Server through, on Debian or Ubuntu. This is the
+    driver of the machine that runs the tests, as Microsoft's system package: the image has its own, a wheel."""
     if shutil.which("odbcinst") and "ODBC Driver 18" in subprocess.run(["odbcinst", "-q", "-d"], capture_output=True,
                                                                          text=True).stdout:
         return
@@ -377,7 +378,7 @@ def setup_odbc():
     # A machine that already names this repository keeps its own entry: a second one with another key is
     # an error to apt, not a duplicate.
     if not any(repository in path.read_text(errors="ignore") for path in lists if path.is_file()):
-        sudo("install", "-m", "0644", ROOT / "tools/container" / microsoft_key(system, version),
+        sudo("install", "-m", "0644", ROOT / "tools/keys" / microsoft_key(system, version),
              "/usr/share/keyrings/microsoft-prod.asc")
         line = f"deb [signed-by=/usr/share/keyrings/microsoft-prod.asc] {repository} {codename} main"
         sudo("sh", "-c", f"echo '{line}' > /etc/apt/sources.list.d/microsoft-prod.list")

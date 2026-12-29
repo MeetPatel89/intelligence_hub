@@ -60,12 +60,12 @@ SECRETS = ("npmrc", "netrc", "ca", "apt")
 LABELS = ("REVISION", "VERSION", "CREATED")        # build arguments this script fills in itself
 OWN = ("CONTAINER_ENGINE", "IHUB_BUILD_SECRETS")   # lines for this script and the checks, not for the build
 IMAGES = ("PYTHON_IMAGE", "NODE_IMAGE", "UV_IMAGE")   # build arguments that each name an image, whole
-CHOICES = {"UV_FROM": ("image", "base")}              # build arguments that choose a way, and name no place
-# What a source may be in place of an address: another place the build knows, or nothing at all.
-WORDS = {"MICROSOFT_PACKAGES": ("index", "none"), "TOKENIZER_SOURCE": ("none",), "MODEL_SOURCE": ("none",),
-         "COPILOT_RUNTIME_SOURCE": ("none",)}
-# What an image is built without where a source is "none", and what that means for whoever runs it.
-WITHOUT = {"MICROSOFT_PACKAGES": "the ODBC driver: it reaches no Azure SQL or SQL Server",
+# Build arguments that choose a way, and name no place: the usual way first.
+CHOICES = {"UV_FROM": ("image", "base"), "ODBC_DRIVER": ("wheel", "none")}
+# What a source may be in place of an address: nothing at all.
+WORDS = {"TOKENIZER_SOURCE": ("none",), "MODEL_SOURCE": ("none",), "COPILOT_RUNTIME_SOURCE": ("none",)}
+# What an image is built without where a line says "none", and what that means for whoever runs it.
+WITHOUT = {"ODBC_DRIVER": "the ODBC driver: it reaches no Azure SQL or SQL Server",
            "TOKENIZER_SOURCE": "tokenizer files: token counts are estimates",
            "MODEL_SOURCE": "an embedding model: fastembed:default finds no files in it",
            "COPILOT_RUNTIME_SOURCE": "the Copilot runtime: nobody is offered their own Copilot"}
@@ -78,8 +78,11 @@ PLUGINS = "plugins"  # provider plug-ins of this machine's own, which git ignore
 def arguments() -> dict[str, str]:
     """The build arguments a machine may set, each with the Dockerfile's default: the public name of an
     image, the usual one of two ways, or nothing where a tool has a public source of its own."""
-    declared = re.findall(r"^ARG (\w+)(?:=(\S*))?$", (ROOT / "Dockerfile").read_text(), re.M)
-    return {name: default for name, default in declared if name not in LABELS}
+    declared, found = re.findall(r"^ARG (\w+)(?:=(\S*))?$", (ROOT / "Dockerfile").read_text(), re.M), {}
+    for name, default in declared:
+        if name not in LABELS:
+            found[name] = found.get(name) or default  # a stage that reads an argument names it again, bare
+    return found
 
 
 def read(path: Path) -> dict[str, str]:
@@ -244,14 +247,10 @@ def secrets(given: list[str], file: Path | None = None) -> dict[str, Path]:
 
 def command(tag: str, addresses: dict[str, str], files: dict[str, Path], no_cache: bool = False,
             given: Path | None = None) -> list[str]:
-    if "apt" in files:
+    if "apt" in files and addresses.get("DEBIAN_MIRROR"):
         # apt reads that file in place of every other source, so a line that names one would be passed over.
-        unread = [name for name in ("DEBIAN_MIRROR", "MICROSOFT_PACKAGES")
-                  if addresses.get(name, "") not in ("", *WORDS.get(name, ()))]
-        if unread:
-            raise SystemExit(f"The secret apt says where every system package is fetched from, so "
-                             f"{' and '.join(unread)} would not be read. Keep the secret or the "
-                             f"{'lines' if len(unread) > 1 else 'line'}.")
+        raise SystemExit("The secret apt says where every system package is fetched from, so DEBIAN_MIRROR "
+                         "would not be read. Keep the secret or the line.")
     build = [engine(given), "build", "--file", "Dockerfile", "--tag", tag]
     for name, value in {**addresses, "REVISION": revision(), "VERSION": version()}.items():
         build += ["--build-arg", f"{name}={value}"]

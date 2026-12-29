@@ -82,7 +82,7 @@ and the Entra authentication dependencies, including MSAL. The semantic library
 keeps its `azure-sql` extra optional for consumers that use SQLite. The app's
 empty `azure-sql` extra remains as a compatibility alias for older commands.
 Its `odbc-driver` extra is Microsoft's wheel of the ODBC driver's files, which
-an image build installs where Microsoft's package repository cannot be reached
+is how the image gets the driver
 ([Where a build fetches from](#where-a-build-fetches-from)). Nothing imports
 it, and a checkout uses the driver installed on its host.
 `ihub-semantic` requires Polars, which analyses an answer's rows for its
@@ -951,7 +951,7 @@ which reach every step as environment variables; none of them is a secret.
 | Packages a build of the workspace needs (hatchling) | `UV_DEFAULT_INDEX` | uv |
 | The UI's packages | `NPM_CONFIG_REGISTRY` | npm, which replaces the registry of `package-lock.json` with it |
 | Chromium, for the browser suite | `PLAYWRIGHT_DOWNLOAD_HOST` | Playwright |
-| ODBC Driver 18, on an agent without it | `MICROSOFT_PACKAGES` | `tools/check.py --setup` |
+| ODBC Driver 18 for the tests, on an agent without it | `MICROSOFT_PACKAGES` | `tools/check.py --setup`, which installs Microsoft's system package on the agent. The image takes its driver from the Python index instead |
 | Everything the image is built from | `IHUB_BUILD_SOURCES` | `tools/image.py`: the path of a file like a machine's `.env.build`, which names the proxies and the secret files ([Where a build fetches from](#where-a-build-fetches-from)) |
 | The test databases | `IHUB_TEST_POSTGRES_IMAGE`, `IHUB_TEST_MSSQL_IMAGE` | the `stores-` stages |
 | Podman in place of Docker | `CONTAINER_ENGINE=podman`, here or as a line of that file | every stage that starts a container |
@@ -1120,8 +1120,8 @@ What the image is, and what holds it to that
   `fastembed:default` finds no files, or nobody is offered their own Copilot.
 - It declares no `HEALTHCHECK`, which the OCI image format does not have:
   whatever runs a container asks `GET /readyz`.
-- Installing the ODBC driver, as Microsoft's package or as Microsoft's wheel,
-  accepts Microsoft's licence terms for it. Read them before publishing the
+- Installing the ODBC driver, which is Microsoft's wheel of it, accepts
+  Microsoft's licence terms for it. Read them before publishing the
   image anywhere.
 
 ### Where a build fetches from
@@ -1153,8 +1153,8 @@ IHUB_BUILD_SECRETS=netrc=~/.netrc npmrc=~/.npmrc ca=~/private-ca.pem
 
 A network that approves base images of its own, and proxies some sources and
 not others, says so in the same file. Here the Python image holds uv, system
-packages come from a repository that is no mirror of Debian's, the ODBC driver
-comes from the Python index, and nothing serves the tokenizer's files:
+packages come from a repository that is no mirror of Debian's, and nothing
+serves the tokenizer's files:
 
 ```text
 CONTAINER_ENGINE=podman
@@ -1163,7 +1163,6 @@ NODE_IMAGE=packages.example.test/base-images/node:26-slim
 UV_FROM=base
 PYTHON_INDEX=https://packages.example.test/pypi/simple
 NPM_REGISTRY=https://packages.example.test/npm/
-MICROSOFT_PACKAGES=index
 TOKENIZER_SOURCE=none
 MODEL_SOURCE=https://packages.example.test/models
 COPILOT_RUNTIME_SOURCE=https://packages.example.test/github/copilot-cli/releases/download
@@ -1176,10 +1175,10 @@ IHUB_BUILD_SECRETS=netrc=~/build/netrc ca=~/build/ca.pem apt=~/build/apt.sources
 | `NODE_IMAGE` | `docker.io/library/node:26-trixie-slim` | the image the UI is built on |
 | `UV_IMAGE` | `ghcr.io/astral-sh/uv:0.10.8` | uv, which installs the Python packages |
 | `UV_FROM` | `image` | nothing. `base` takes the uv that `PYTHON_IMAGE` holds, or installs it from `PYTHON_INDEX` where that image holds none, and `UV_IMAGE` is then never pulled |
+| `ODBC_DRIVER` | `wheel` | nothing of its own: ODBC Driver 18 is Microsoft's wheel of it and comes from `PYTHON_INDEX`. `none` leaves it out |
 | `NPM_REGISTRY` | `https://registry.npmjs.org/` | the UI's packages |
 | `PYTHON_INDEX` | `https://pypi.org/simple` | the locked Python packages and the build backend |
 | `DEBIAN_MIRROR` | `http://deb.debian.org` | Debian's packages, under `/debian` and `/debian-security` |
-| `MICROSOFT_PACKAGES` | `https://packages.microsoft.com` | ODBC Driver 18, under `/debian/13/prod`. `index` takes it from `PYTHON_INDEX` as a wheel, and `none` leaves it out |
 | `TOKENIZER_SOURCE` | `https://openaipublic.blob.core.windows.net` | tiktoken's encodings, under `/encodings`. `none` leaves them out |
 | `MODEL_SOURCE` | `https://huggingface.co` | the embedding model, by Hugging Face's client. `none` leaves it out |
 | `COPILOT_RUNTIME_SOURCE` | `https://github.com/github/copilot-cli/releases/download` | the Copilot runtime and its checksums. `none` leaves it out |
@@ -1217,30 +1216,29 @@ IHUB_BUILD_SECRETS=netrc=~/build/netrc ca=~/build/ca.pem apt=~/build/apt.sources
   Python image from pip's own index, and from an index behind a login and an
   authority of its own, given as `netrc` and `ca`: the image that runs held
   no uv, and the stage that installed it kept neither secret.
-- The next seven are build arguments without a default. Left out, npm, uv,
-  apt, tiktoken, Hugging Face's client and the Copilot SDK each use their own
-  public source, the one the table shows. A proxy stands in for that address
-  and serves the same paths under it. Microsoft's package repository is the
-  one address no tool knows by itself: it is written once, in
-  `tools/container/microsoft-prod.sources` beside the key its packages are
-  checked against, and a build stops when that file is for another Debian
-  release than the base image's.
-- The ODBC driver has two more sources than an address, because a private
-  network may proxy neither Microsoft's repository nor Debian's.
-  `MICROSOFT_PACKAGES=index` takes Microsoft's own wheel of the driver,
-  `mssql-python-odbc`, from the Python index. It is the app's `odbc-driver`
+- Six lines are build arguments without a default, from `NPM_REGISTRY` to
+  `COPILOT_RUNTIME_SOURCE`. Left out, npm, uv, apt, tiktoken, Hugging Face's
+  client and the Copilot SDK each use their own public source, the one the
+  table shows. A proxy stands in for that address and serves the same paths
+  under it.
+- The ODBC driver has no source of its own. It is Microsoft's own wheel of
+  the driver, `mssql-python-odbc`, and comes from the Python index with the
+  other packages: a build asks no package repository of Microsoft's and
+  holds no key of one. It is the app's `odbc-driver`
   extra, so its version and hashes are in `uv.lock` like every other package.
   The wheel is made for another package to load and registers nothing, so
   the build registers the library it holds with unixODBC as
-  `ODBC Driver 18 for SQL Server`, the name Microsoft's package gives it: a
-  connection string is the same however the driver came. Three system
+  `ODBC Driver 18 for SQL Server`, the name Microsoft's system package gives
+  it: a connection string is the same as on a host with that package. Three system
   libraries are still needed, the driver manager pyodbc is linked with
-  (`libodbc2`), Kerberos' (`libgssapi-krb5-2`) and `libcurl4`, and each is
-  installed only where the Python image has none. `MICROSOFT_PACKAGES=none`
-  installs no driver and no library: such an image serves a SQLite or
-  PostgreSQL source and store, and says that it was built without the
-  driver when Azure SQL is asked of it. Whichever way, the build loads the
-  driver once at its end and stops when a library is missing.
+  (`libodbc2`), Kerberos' (`libgssapi-krb5-2`) and `libcurl4`. They are
+  Debian's own packages, and each is installed only where the Python image
+  has none. `ODBC_DRIVER=none` installs no driver and no library: such an
+  image serves a SQLite or PostgreSQL source and store, and says that it was
+  built without the driver when Azure SQL is asked of it. It is also the
+  line for a Python image that holds the driver already, which a build does
+  not register a second time. A build that installs the driver loads it
+  once at its end and stops when a library is missing.
 - The last three sources are for what the image holds so that a container
   downloads nothing: tiktoken's encodings, the default embedding model and
   the Copilot runtime. A network may proxy none of them, so each may be
@@ -1259,7 +1257,7 @@ IHUB_BUILD_SECRETS=netrc=~/build/netrc ca=~/build/ca.pem apt=~/build/apt.sources
   that is no mirror of Debian's, give its sources file as the secret
   `apt=FILE`, in either format apt reads. apt then reads that file in place
   of every other source, so `tools/image.py` refuses it together with
-  `DEBIAN_MIRROR` or an address in `MICROSOFT_PACKAGES`. Whether that
+  `DEBIAN_MIRROR`. Whether that
   repository's packages are taken without a signature is for your file to
   say (`Trusted: yes`): nothing in this repository says it. The login for
   it is a line of `netrc`, and the image keeps neither file.
@@ -1330,10 +1328,12 @@ own was in `plugins/`.
   with nothing configured refusing API requests.
 
 Both images held the same 77 Python distributions, 110 system packages, model
-files and Copilot runtime. Beside a build from the public sources that is two
+files and Copilot runtime. Beside a build from the public sources of that
+day, which took the driver as Microsoft's system package, that is two
 distributions more, Microsoft's wheel of the driver and the plug-in, five
 system packages fewer, the driver's package and the unixODBC packages it
-brings, which the wheel does without, and no tokenizer file. No layer, history line or
+brings, which the wheel does without, and no tokenizer file. Every build
+takes the driver as the wheel now. No layer, history line or
 setting of either held the password. A proxy's address is in an image's
 history where a step of the last stage was given one, as every build
 argument is.
@@ -1510,7 +1510,7 @@ or Podman and needs the engine's `compose` command. It checks that:
   refuses unknown callers by default and declares no health check;
 - the image holds the ODBC driver and `libcurl`, which the driver loads to sign
   a service principal in to Microsoft Entra and does not declare as a
-  dependency. An image built with `MICROSOFT_PACKAGES=none` is checked for
+  dependency. An image built with `ODBC_DRIVER=none` is checked for
   saying so instead, and is not run on production-like. No check signs in to
   Entra itself: `catalog check-source` does, on your own database;
 - as the user the image runs as, the app reads a service principal's

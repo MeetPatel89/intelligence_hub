@@ -26,9 +26,9 @@ dependencies = [
 [project.optional-dependencies]
 # Compatibility alias for existing installation commands. Azure SQL is included by default.
 azure-sql = []
-# Microsoft ODBC Driver 18 for SQL Server as Microsoft's own wheel of its files, for an image built where
-# Microsoft's package repository cannot be reached (MICROSOFT_PACKAGES=index in .env.build.example). Nothing
-# imports it: the image registers the driver it holds with unixODBC. A checkout uses its host's driver.
+# Microsoft ODBC Driver 18 for SQL Server as Microsoft's own wheel of its files, which is how the image gets
+# the driver (ODBC_DRIVER in .env.build.example). Nothing imports it: the image registers the driver it holds
+# with unixODBC. A checkout uses its host's driver.
 odbc-driver = ["mssql-python-odbc==18.7.2.1"]
 
 [project.entry-points."ihub.semantic_wiring"]

@@ -128,7 +128,10 @@ def test_a_machine_is_given_the_key_microsoft_signs_its_packages_with():
     assert check.microsoft_key("debian", "12") == older and check.microsoft_key("debian", "13") == newer
     assert check.microsoft_key("linuxmint", "22") == older  # a system this does not know is given what it had
     for key in (older, newer):
-        assert "BEGIN PGP PUBLIC KEY BLOCK" in (ROOT / "tools/container" / key).read_text()
+        assert "BEGIN PGP PUBLIC KEY BLOCK" in (ROOT / "tools/keys" / key).read_text()
+    # The keys are for the machine that runs the tests. No image build is sent them: its driver is a wheel.
+    assert 'ROOT / "tools/keys" / microsoft_key(system, version)' in (ROOT / "tools/check.py").read_text()
+    assert not list((ROOT / "tools/container").glob("*.asc"))
 
 
 def test_a_bare_machine_is_given_the_library_node_needs_to_start(ran, monkeypatch):

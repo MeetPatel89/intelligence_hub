@@ -77,14 +77,14 @@ def stages(text):
 
 def test_the_build_file_names_no_address_and_a_machine_gives_each_by_a_listed_name():
     # What the image is built from is the Dockerfile's to say, and where that is fetched is a machine's. So
-    # nothing a build reads names an address, but the apt source of Microsoft's repository, which no tool
-    # knows by itself.
-    read = [ROOT / "Dockerfile", *sorted(path for path in (ROOT / "tools/container").iterdir()
-                                         if path.is_file() and path.suffix != ".asc")]
+    # nothing a build reads names an address: each tool knows its own public source.
+    read = [ROOT / "Dockerfile", *sorted(path for path in (ROOT / "tools/container").iterdir() if path.is_file())]
     named = {path.name: URL.findall(path.read_text()) for path in read}
-    assert {name: found for name, found in named.items() if found} == {
-        "microsoft-prod.sources": [f"{SHOWN['MICROSOFT_PACKAGES']}/debian/13/prod"]}
-    assert len(read) >= 7  # the build file, its helpers and the apt source are still what is looked at
+    assert {name: found for name, found in named.items() if found} == {}
+    assert len(read) >= 8  # the build file and its helpers are still what is looked at
+    # Nor does a build hold a key or a source of a package repository: the ODBC driver is a Python package.
+    assert not [path.name for path in read if path.suffix in (".asc", ".gpg", ".sources", ".list")]
+    assert "keyrings" not in DOCKERFILE and "packages.microsoft" not in DOCKERFILE + PACKAGES
     # An image the build starts from has its public name for a default, and a choice its usual way. Every
     # other source has none: left out, the tool that fetches from it uses its own.
     defaults = {name: default for name, default in ARGUMENTS.items() if default}
@@ -92,8 +92,7 @@ def test_the_build_file_names_no_address_and_a_machine_gives_each_by_a_listed_na
     assert [defaults[name].split("/")[0] for name in image.IMAGES] == ["docker.io", "docker.io", "ghcr.io"]
     assert all(defaults[name] == ways[0] for name, ways in image.CHOICES.items())
     assert {name for name, default in ARGUMENTS.items() if not default} == {
-        "NPM_REGISTRY", "PYTHON_INDEX", "DEBIAN_MIRROR", "MICROSOFT_PACKAGES", "TOKENIZER_SOURCE", "MODEL_SOURCE",
-        "COPILOT_RUNTIME_SOURCE"}
+        "NPM_REGISTRY", "PYTHON_INDEX", "DEBIAN_MIRROR", "TOKENIZER_SOURCE", "MODEL_SOURCE", "COPILOT_RUNTIME_SOURCE"}
     # The example lists each of them, and the two lines that are for the tools, with its public default.
     assert set(SHOWN) == set(ARGUMENTS) | set(image.OWN)
     assert all(SHOWN[name] == default for name, default in ARGUMENTS.items() if default)
@@ -206,7 +205,8 @@ def test_a_part_a_build_leaves_out_is_an_empty_folder_and_the_app_is_told_to_dow
     assert not any(word.startswith(("FASTEMBED_OFFLINE", "HF_HUB_OFFLINE")) for word in told)
 
     # The build says what its image is without, in the words of whoever will run it.
-    assert set(image.WITHOUT) == {name for name, words in image.WORDS.items() if "none" in words}
+    may_be_none = [*image.WORDS.items(), *image.CHOICES.items()]
+    assert set(image.WITHOUT) == {name for name, words in may_be_none if "none" in words}
     assert image.left_out({}) == image.left_out({"MODEL_SOURCE": "https://packages.example.test/models"}) == []
     assert image.left_out({"COPILOT_RUNTIME_SOURCE": "none", "TOKENIZER_SOURCE": "none", "UV_FROM": "base"}) == [
         "without tokenizer files: token counts are estimates (TOKENIZER_SOURCE=none)",
@@ -214,14 +214,14 @@ def test_a_part_a_build_leaves_out_is_an_empty_folder_and_the_app_is_told_to_dow
     monkeypatch.setenv("CONTAINER_ENGINE", "docker")
     monkeypatch.setattr(image.shutil, "which", lambda name: f"/usr/bin/{name}")
     mine = tmp_path / "build.env"
-    mine.write_text("MODEL_SOURCE=none\nMICROSOFT_PACKAGES=none\n")
+    mine.write_text("MODEL_SOURCE=none\nODBC_DRIVER=none\n")
     assert image.main(["--print", "--sources", str(mine)]) == 0
     printed = capsys.readouterr().out
     assert "--build-arg MODEL_SOURCE=none" in printed
     assert "  without an embedding model: fastembed:default finds no files in it (MODEL_SOURCE=none)\n" in printed
-    assert "  without the ODBC driver: it reaches no Azure SQL or SQL Server (MICROSOFT_PACKAGES=none)\n" in printed
+    assert "  without the ODBC driver: it reaches no Azure SQL or SQL Server (ODBC_DRIVER=none)\n" in printed
     # The check of an image is told the same lines, and expects of each part what the build was told.
-    assert set(check.BAKED) == set(image.WITHOUT) - {"MICROSOFT_PACKAGES"}
+    assert set(check.BAKED) == set(image.WITHOUT) - {"ODBC_DRIVER"}
 
 
 def test_each_step_finds_the_builds_credentials_in_its_own_home():
@@ -482,31 +482,32 @@ def test_system_packages_are_installed_by_one_step_that_a_machine_can_point_else
     assert not [line for line in instructions(DOCKERFILE) if "apt-get" in line]  # nowhere else
     assert subprocess.run(["sh", "-n", str(ROOT / "tools/container/system_packages.sh")]).returncode == 0
     for mounted in ("--mount=type=bind,source=tools/container/system_packages.sh,target=/tmp/system_packages.sh",
-                    "--mount=type=bind,source=tools/container/microsoft-prod.sources,target=/tmp/microsoft-prod.sources",
                     "--mount=type=secret,id=netrc,target=/etc/apt/auth.conf.d/build.conf",
                     "--mount=type=secret,id=apt,target=/run/secrets/apt",
                     "--mount=type=secret,id=ca,target=/run/secrets/ca"):
         assert mounted in step
-    assert step.endswith('MICROSOFT_PACKAGES="${MICROSOFT_PACKAGES}" DEBIAN_MIRROR="${DEBIAN_MIRROR}" sh /tmp/system_packages.sh')
+    assert step.endswith('ODBC_DRIVER="${ODBC_DRIVER}" DEBIAN_MIRROR="${DEBIAN_MIRROR}" sh /tmp/system_packages.sh')
     # A machine that keeps system packages in a repository of its own gives its sources file as a secret. apt
-    # reads a file by its name, and that file alone; the lines that name another place are refused with it.
+    # reads a file by its name, and that file alone; the line that names another place is refused with it.
     assert "grep -q '^Types:' /run/secrets/apt; then own=/tmp/build-apt.sources; else own=/tmp/build-apt.list; fi" in PACKAGES
     assert 'options="-o Dir::Etc::sourcelist=${own} -o Dir::Etc::sourceparts=-"' in PACKAGES
-    assert "Give it without DEBIAN_MIRROR and" in PACKAGES
+    assert "Give it without DEBIAN_MIRROR." in PACKAGES
+    # A mirror of Debian's takes the place of the address the base image names, and keeps the path under it.
+    assert ('sed -i -E "s|^(URIs:) [a-z]+://[^/]+|\\1 ${mirror%/}|" /etc/apt/sources.list.d/debian.sources') in PACKAGES
+    assert 'driver="${ODBC_DRIVER:-wheel}"' in PACKAGES and 'mirror="${DEBIAN_MIRROR:-}"' in PACKAGES
     # Whether its packages are trusted without a signature is for that file to say, and never for this one.
     for text in (PACKAGES, DOCKERFILE):
         assert not re.search(r"trusted=|unauthenticated|insecure", text, re.I)
     # Nothing the base image holds already is replaced, and nothing of the step stays in the image.
     assert "apt-get ${options} install -y --no-install-recommends --no-upgrade ${wanted}" in PACKAGES
     left = re.search(r"^rm -rf (.+\\\n.+)$", PACKAGES, re.M)[1].split()
-    assert {"/tmp/build-ca.pem", "/tmp/build-apt.sources", "/tmp/build-apt.list",
-            "/etc/apt/sources.list.d/microsoft-prod.sources", "/var/lib/apt/lists/*"} <= set(left)
+    assert {"/tmp/build-ca.pem", "/tmp/build-apt.sources", "/tmp/build-apt.list", "/var/lib/apt/lists/*"} <= set(left)
     assert "mv /tmp/debian.sources /etc/apt/sources.list.d/debian.sources" in PACKAGES
 
 
 def test_apt_is_given_a_copy_of_the_authority_that_it_can_read():
     # apt fetches as its own user, which cannot read a build secret. Pointed at the secret itself, a build
-    # behind a proxy with an authority of its own fails at the ODBC driver, and nowhere else.
+    # behind a proxy with an authority of its own fails at the system packages, and nowhere else.
     assert "CAInfo=/run/secrets/ca" not in PACKAGES
     assert "install -m 0644 /run/secrets/ca /tmp/build-ca.pem" in PACKAGES
     assert "Acquire::https::CAInfo=/tmp/build-ca.pem" in PACKAGES
@@ -514,24 +515,32 @@ def test_apt_is_given_a_copy_of_the_authority_that_it_can_read():
     assert 'install -m 0644 /run/secrets/apt "${own}"' in PACKAGES
 
 
-def test_the_odbc_driver_is_given_the_library_it_signs_in_to_entra_through():
-    # The driver's package does not depend on libcurl, and hangs without it when a service principal signs in.
-    assert 'wanted="msodbcsql18 libgssapi-krb5-2 libcurl4"' in PACKAGES
-    # Nor does Microsoft's wheel of the driver bring it, or the driver manager pyodbc is linked with: each is
-    # installed where the base image has none.
+def test_the_odbc_driver_is_given_the_libraries_it_is_loaded_with():
+    # Microsoft's wheel of the driver brings neither the driver manager pyodbc is linked with, nor Kerberos'
+    # library, nor libcurl, without which the driver hangs when a service principal signs in. Each is one of
+    # Debian's own packages, installed where the base image has none, and no other package is installed.
     assert "for needed in libodbc.so.2=libodbc2 libgssapi_krb5.so.2=libgssapi-krb5-2 libcurl.so.4=libcurl4; do" in PACKAGES
     assert 'ldconfig -p | grep -q "[[:space:]]${needed%%=*} " || wanted="${wanted} ${needed##*=}"' in PACKAGES
-    # However the driver came, a build stops when it or that library does not load on its base image.
+    assert "msodbcsql" not in PACKAGES and "ACCEPT_EULA" not in PACKAGES
+    # An image without the driver is given none of them, and a word the build does not know stops it.
+    assert re.search(r'none\)\n\s+echo "No ODBC driver is installed \(ODBC_DRIVER=none\)\."\n\s+exit 0 ;;', PACKAGES)
+    assert "Choose wheel or none." in PACKAGES
+    # A build stops when the driver or one of those libraries does not load on its base image.
     built = stages(DOCKERFILE)["runtime"]
     (checked,) = [line for line in built if line.startswith("RUN") and "odbc_driver.py" in line]
     assert built.index(checked) > built.index("COPY --from=build /opt/venv /opt/venv") > built.index(packages_step())
-    assert checked.endswith('MICROSOFT_PACKAGES="${MICROSOFT_PACKAGES}" /opt/venv/bin/python -B /tmp/odbc_driver.py')
+    assert checked.endswith('ODBC_DRIVER="${ODBC_DRIVER}" /opt/venv/bin/python -B /tmp/odbc_driver.py')
     assert 'for needed in (library, "libcurl.so.4"):' in (ROOT / "tools/container/odbc_driver.py").read_text()
 
 
-def test_a_driver_from_the_python_index_is_registered_under_the_name_microsofts_package_gives_it(tmp_path, monkeypatch, capsys):
-    # The wheel is an extra of the app, so its version and hashes are in the lockfile, and a build that is
-    # told "index" installs it with the other locked packages.
+def test_the_driver_comes_with_the_python_packages_and_is_registered_under_the_name_a_connection_asks_for(tmp_path, monkeypatch, capsys):
+    # The driver is Microsoft's wheel of it and comes from nowhere else. It is an extra of the app, so its
+    # version and hashes are in the lockfile, and a build installs it with the other locked packages unless
+    # it is told to build an image without a driver.
+    assert image.CHOICES["ODBC_DRIVER"] == ("wheel", "none") and ARGUMENTS["ODBC_DRIVER"] == "wheel"
+    declared = [line for line in instructions(DOCKERFILE) if line.startswith("ARG ODBC_DRIVER")]
+    assert declared == ["ARG ODBC_DRIVER=wheel", "ARG ODBC_DRIVER", "ARG ODBC_DRIVER"]  # said once, read by two stages
+    assert all("ARG ODBC_DRIVER" in stages(DOCKERFILE)[name] for name in ("build", "runtime"))
     extras = tomllib.loads((ROOT / "apps/catalog/pyproject.toml").read_text())["project"]["optional-dependencies"]
     (pinned,) = extras["odbc-driver"]
     assert re.fullmatch(r"mssql-python-odbc==[\d.]+", pinned)
@@ -539,10 +548,9 @@ def test_a_driver_from_the_python_index_is_registered_under_the_name_microsofts_
     # An exact sync would remove the extra if the second step forgot to select it.
     for step in stages(DOCKERFILE)["build"]:
         if "uv sync" in step:
-            assert 'if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi' in step
+            assert 'if [ "${ODBC_DRIVER}" = wheel ]; then driver="--extra odbc-driver"; fi' in step
     assert ("--no-emit-workspace --package catalog-app ${driver:-} --output-file /tmp/locked.txt"
             in " ".join(" ".join(instructions(DOCKERFILE)).split()))
-    assert image.WORDS["MICROSOFT_PACKAGES"] == ("index", "none")
 
     helper = load_helper("odbc_driver")
     monkeypatch.setattr(helper, "REGISTERED", tmp_path / "odbcinst.ini")
@@ -568,9 +576,7 @@ def test_a_driver_from_the_python_index_is_registered_under_the_name_microsofts_
     loaded = []
     monkeypatch.setattr(pyodbc, "drivers", lambda: [helper.NAME])
     monkeypatch.setattr(helper.ctypes, "CDLL", loaded.append)
-    monkeypatch.setenv("MICROSOFT_PACKAGES", "")  # the driver came as Microsoft's package, which registers itself
-    helper.main()
-    assert loaded == [str(library), "libcurl.so.4"] and f"loads from {library}" in capsys.readouterr().out
+    assert helper.check() == str(library) and loaded == [str(library), "libcurl.so.4"]
 
     def missing(name):
         raise OSError("libkrb5.so.3: cannot open shared object file: No such file or directory")
@@ -582,10 +588,22 @@ def test_a_driver_from_the_python_index_is_registered_under_the_name_microsofts_
     with pytest.raises(SystemExit, match="is not registered in"):
         helper.check()
 
-    # A base image that registers the driver itself is not given a second one under the same name.
-    monkeypatch.setenv("MICROSOFT_PACKAGES", "index")
-    with pytest.raises(SystemExit, match="registers ODBC Driver 18 for SQL Server already"):
+    # A base image that registers the driver itself is not given a second one under the same name. With
+    # nothing said the driver is the wheel, as it is for a build that was given no argument.
+    for said in ("wheel", ""):
+        monkeypatch.setenv("ODBC_DRIVER", said)
+        with pytest.raises(SystemExit, match="registers ODBC Driver 18 for SQL Server already. Build with ODBC_DRIVER=none"):
+            helper.main()
+    monkeypatch.setenv("ODBC_DRIVER", "index")
+    with pytest.raises(SystemExit, match="ODBC_DRIVER is 'index'. Choose wheel or none"):
         helper.main()
+    # On a base image without one, the build registers the wheel's and loads it.
+    helper.REGISTERED.unlink()
+    monkeypatch.setenv("ODBC_DRIVER", "wheel")
+    monkeypatch.setattr(pyodbc, "drivers", lambda: [helper.NAME])
+    monkeypatch.setattr(helper.ctypes, "CDLL", loaded.append)
+    helper.main()
+    assert loaded[-2:] == [str(library), "libcurl.so.4"] and f"loads from {library}" in capsys.readouterr().out
     # Its other drivers stay, whether or not the file's last line ends.
     helper.REGISTERED.write_text("[PostgreSQL]\nDriver=psqlodbcw.so")
     helper.register(library)
@@ -598,34 +616,10 @@ def test_a_driver_from_the_python_index_is_registered_under_the_name_microsofts_
     with pytest.raises(SystemExit, match="the app's odbc-driver extra"):
         helper.from_the_index()
     # An image built without a driver is not looked at, and says what it has.
-    monkeypatch.setenv("MICROSOFT_PACKAGES", "none")
+    monkeypatch.setenv("ODBC_DRIVER", "none")
     helper.REGISTERED.unlink()
     helper.main()
-    assert "installed no ODBC driver. This image has none." in capsys.readouterr().out
-
-
-def test_the_image_trusts_the_key_microsoft_signs_its_debian_release_with():
-    # The base image's Debian release decides which of Microsoft's repositories the driver comes from, and so
-    # which key its packages are checked against. A base on another release needs that release's source and key.
-    name = re.search(r"python:[\d.]+-slim-(\w+)$", BASES["base"])[1]
-    release = {"bookworm": "12", "trixie": "13"}[name]
-    source = (ROOT / "tools/container/microsoft-prod.sources").read_text()
-    assert f"\nURIs: {SHOWN['MICROSOFT_PACKAGES']}/debian/{release}/prod\nSuites: {name}\n" in source
-    # What a proxy of that repository has to serve is said where a machine's file is described.
-    told = (ROOT / image.EXAMPLE).read_text(), (ROOT / "docs/workspace.md").read_text()
-    assert all(f"/debian/{release}/prod" in text for text in told)
-    key = load_tool("check").microsoft_key("debian", release)
-    assert f"COPY tools/container/{key} /usr/share/keyrings/microsoft-prod.asc" in instructions(DOCKERFILE)
-    assert "\nSigned-By: /usr/share/keyrings/microsoft-prod.asc\n" in source and (ROOT / "tools/container" / key).is_file()
-    # A build stops, and says why, when the source is for another release than the base image's.
-    assert 'if ! grep -qx "Suites: ${VERSION_CODENAME}" /tmp/microsoft-prod.sources; then' in PACKAGES
-    # The image keeps no source of Microsoft's: the file is there for the one step that installs the driver.
-    assert "cp /tmp/microsoft-prod.sources /etc/apt/sources.list.d/microsoft-prod.sources" in PACKAGES
-    # A proxy of either repository takes the place of the address and keeps the path under it.
-    for given, file in (("mirror", "debian.sources"), ("microsoft", "microsoft-prod.sources")):
-        assert (f'sed -i -E "s|^(URIs:) [a-z]+://[^/]+|\\1 ${{{given}%/}}|" '
-                f"/etc/apt/sources.list.d/{file}") in PACKAGES
-    assert 'microsoft="${MICROSOFT_PACKAGES:-}"' in PACKAGES and 'mirror="${DEBIAN_MIRROR:-}"' in PACKAGES
+    assert "ODBC_DRIVER=none installed no ODBC driver. This image has none." in capsys.readouterr().out
 
 
 def test_nothing_private_can_enter_a_build():
@@ -760,13 +754,17 @@ def test_a_source_is_an_address_or_one_of_the_words_a_build_knows(tmp_path, monk
     mine, sources = tmp_path / ".env.build", tmp_path / "apt.sources"
     sources.write_text("Types: deb\nURIs: https://packages.example.test/debian\nSuites: trixie\nComponents: main\n")
     monkeypatch.setattr(image, "MACHINE", str(mine))
-    # The ODBC driver: from a proxy of Microsoft's repository, from the Python index as a wheel, or left out.
-    for told in ("https://packages.example.test/microsoft", "index", "none"):
-        mine.write_text(f"MICROSOFT_PACKAGES={told}\n")
-        assert image.sources() == {"MICROSOFT_PACKAGES": told}
-    mine.write_text("MICROSOFT_PACKAGES=pypi\n")
-    with pytest.raises(SystemExit, match="MICROSOFT_PACKAGES is 'pypi'. Give an address that starts with https:// or "
-                                         "http://, or index, or none\\."):
+    # The ODBC driver is Microsoft's wheel of it, or left out: there is no other place to name for it.
+    for told in ("wheel", "none"):
+        mine.write_text(f"ODBC_DRIVER={told}\n")
+        assert image.sources() == {"ODBC_DRIVER": told}
+    for told in ("index", "https://packages.example.test/microsoft"):
+        mine.write_text(f"ODBC_DRIVER={told}\n")
+        with pytest.raises(SystemExit, match=f"ODBC_DRIVER is '{told}'. Choose wheel or none"):
+            image.sources()
+    # The line of the builds that took the driver from a package repository is no line a build reads.
+    mine.write_text("MICROSOFT_PACKAGES=index\n")
+    with pytest.raises(SystemExit, match="MICROSOFT_PACKAGES, which no build reads"):
         image.sources()
     # A word is known for the source it is written for, and an address says how it is reached.
     for line in ("PYTHON_INDEX=index", "DEBIAN_MIRROR=none", "PYTHON_INDEX=packages.example.test/simple"):
@@ -783,20 +781,16 @@ def test_a_source_is_an_address_or_one_of_the_words_a_build_knows(tmp_path, monk
             image.sources()
 
     # A sources file of the machine's own is read by apt in place of every other source, so it goes with the
-    # driver from the index, with no driver, or with nothing said, and never with a line it would pass over.
+    # driver, with no driver, or with nothing said, and never with a line it would pass over.
     def build():
         return image.command("ihub-catalog:test", image.sources(), image.secrets([f"apt={sources}"]))
 
-    for line in ("", "MICROSOFT_PACKAGES=index\n", "MICROSOFT_PACKAGES=none\n"):
+    for line in ("", "ODBC_DRIVER=wheel\n", "ODBC_DRIVER=none\n"):
         mine.write_text(line + "PYTHON_INDEX=https://packages.example.test/simple\n")
         made = build()
         assert made[made.index("--secret") + 1] == f"id=apt,src={sources}"
     mine.write_text("DEBIAN_MIRROR=https://packages.example.test/debian\n")
     with pytest.raises(SystemExit, match="so DEBIAN_MIRROR would not be read. Keep the secret or the line"):
-        build()
-    mine.write_text("DEBIAN_MIRROR=https://packages.example.test/debian\n"
-                    "MICROSOFT_PACKAGES=https://packages.example.test/microsoft\n")
-    with pytest.raises(SystemExit, match="DEBIAN_MIRROR and MICROSOFT_PACKAGES would not be read. Keep the secret or the lines"):
         build()
 
 
@@ -988,7 +982,7 @@ def test_the_check_knows_what_must_never_be_sent_to_a_build():
                "data_reference_artefacts/producer_licensing_ddl.sql", "model-profiles.json", ".git/config",
                "apps/catalog/ui/node_modules/react/index.js", "apps/catalog/ui/dist/index.html", ".venv/bin/python",
                "packages/ihub-core/tests/test_tokens.py", "certs/root.pem", "packages/ihub-core/src/signing.key"]
-    built_from = ["uv.lock", "tools/container/microsoft-prod.sources", "apps/catalog/src/catalog_api/app.py",
+    built_from = ["uv.lock", "tools/container/system_packages.sh", "apps/catalog/src/catalog_api/app.py",
                   "packages/ihub-semantic/src/ihub_semantic/assets/clinvar/variants.csv",
                   "packages/ihub-semantic/src/ihub_semantic/storage/tables.py", "apps/catalog/ui/src/data/rows.ts"]
     assert check.private_paths(private + built_from) == sorted(private)

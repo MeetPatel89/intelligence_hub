@@ -1,11 +1,10 @@
-"""See that Microsoft ODBC Driver 18 for SQL Server is in the image and loads there, and register it first
-when it came with the Python packages.
+"""Register Microsoft ODBC Driver 18 for SQL Server, which came with the image's Python packages, and see that
+it loads there.
 
-Microsoft's package of the driver registers it with unixODBC itself. A build that cannot reach Microsoft's
-package repository takes Microsoft's own wheel of the same driver from the Python index instead
-(MICROSOFT_PACKAGES=index). That wheel is made for another package to load and registers nothing, so this
-writes the entry pyodbc finds the driver by, under the name the package gives it: a connection string is the
-same whichever way the driver came.
+The image takes the driver as Microsoft's own wheel of it, mssql-python-odbc, from the Python index
+(ODBC_DRIVER=wheel). That wheel is made for another package to load and registers nothing, so this writes
+the entry pyodbc finds the driver by, under the name Microsoft's system package gives it: a connection
+string is the same as on a host where that package is installed.
 
 Then the build stops here, and says why, when the driver or a library it is loaded with is missing. A
 container would otherwise say so at someone's first request, as a file not found that is there.
@@ -33,7 +32,7 @@ def from_the_index() -> Path:
     try:
         import mssql_python_odbc
     except ImportError as failure:
-        raise SystemExit("MICROSOFT_PACKAGES=index, and the Python packages hold no mssql-python-odbc: the "
+        raise SystemExit("ODBC_DRIVER=wheel, and the Python packages hold no mssql-python-odbc: the "
                          "build installs it as the app's odbc-driver extra.") from failure
     kept = Path(mssql_python_odbc.__file__).parent / "libs" / "linux" / "debian_ubuntu"
     found = sorted(kept.glob("*/lib/libmsodbcsql-18.*.so.*"))
@@ -46,7 +45,7 @@ def from_the_index() -> Path:
 
 def register(library: Path) -> None:
     if NAME in registered():
-        raise SystemExit(f"The base image registers {NAME} already. Build with MICROSOFT_PACKAGES=none to "
+        raise SystemExit(f"The base image registers {NAME} already. Build with ODBC_DRIVER=none to "
                          "use the driver it holds.")
     before = REGISTERED.read_text() if REGISTERED.is_file() else ""
     if before and not before.endswith("\n"):
@@ -73,13 +72,14 @@ def check() -> str:
 
 
 def main() -> None:
-    chosen = os.environ.get("MICROSOFT_PACKAGES", "")
+    chosen = os.environ.get("ODBC_DRIVER", "") or "wheel"
     if chosen == "none":
         has = f"its base image's own {NAME}" if NAME in registered() else "none"
-        print(f"MICROSOFT_PACKAGES=none installed no ODBC driver. This image has {has}.", flush=True)
+        print(f"ODBC_DRIVER=none installed no ODBC driver. This image has {has}.", flush=True)
         return
-    if chosen == "index":
-        register(from_the_index())
+    if chosen != "wheel":
+        raise SystemExit(f"ODBC_DRIVER is {chosen!r}. Choose wheel or none.")
+    register(from_the_index())
     print(f"{NAME} loads from {check()}", flush=True)
 
 

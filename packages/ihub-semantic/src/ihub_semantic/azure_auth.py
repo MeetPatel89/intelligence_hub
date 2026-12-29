@@ -488,7 +488,7 @@ def odbc():
     except ImportError as exc:
         raise ValueError("pyodbc is installed and cannot load unixODBC, the driver manager it is linked with. "
                          "Install unixODBC and Microsoft ODBC Driver 18 for SQL Server on this host. An image "
-                         "built without the ODBC driver (MICROSOFT_PACKAGES=none) reaches no Azure SQL or SQL "
+                         "built without the ODBC driver (ODBC_DRIVER=none) reaches no Azure SQL or SQL "
                          "Server: run one that was built with it.") from exc
     return pyodbc
 

@@ -28,6 +28,11 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.10.8
 # Where uv comes from: "image" is UV_IMAGE. "base" is PYTHON_IMAGE: the uv it holds already, or, when it
 # holds none, the same version installed by its pip from the Python index. UV_IMAGE is then not pulled.
 ARG UV_FROM=image
+# Microsoft ODBC Driver 18 for SQL Server, which Azure SQL and SQL Server are reached through. "wheel" is
+# Microsoft's own wheel of the driver, which comes from the Python index with the other locked packages, so
+# no package repository of Microsoft's is asked. "none" builds an image without a driver, for a deployment
+# whose source and store are SQLite or PostgreSQL.
+ARG ODBC_DRIVER=wheel
 
 
 # ---------------------------------------------------------------- Python, for the build and for what runs
@@ -103,8 +108,8 @@ ARG PYTHON_INDEX
 ARG TOKENIZER_SOURCE
 ARG MODEL_SOURCE
 ARG COPILOT_RUNTIME_SOURCE
-# "index" when the ODBC driver is the wheel of it that the Python index holds (see the last stage).
-ARG MICROSOFT_PACKAGES
+# Whether the ODBC driver is installed with the Python packages, as the top of this file says.
+ARG ODBC_DRIVER
 COPY --from=uv /uv /usr/local/bin/uv
 # The lockfile is read as the uv that wrote it reads it, or a newer one.
 RUN found="$(uv --version 2>/dev/null | cut -d ' ' -f 2)"; \
@@ -127,7 +132,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=secret,id=netrc,target=/root/.netrc \
     --mount=type=secret,id=ca,target=/run/secrets/ca \
     if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi && \
-    if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi && \
+    if [ "${ODBC_DRIVER}" = wheel ]; then driver="--extra odbc-driver"; fi && \
     uv venv --python "$(command -v python3)" /opt/venv && \
     if [ -z "${PYTHON_INDEX}" ]; then \
         uv sync --frozen --no-dev --no-install-workspace --package catalog-app ${driver:-}; \
@@ -148,7 +153,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=secret,id=ca,target=/run/secrets/ca \
     if [ -s /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi && \
     if [ -n "${PYTHON_INDEX}" ]; then export UV_DEFAULT_INDEX="${PYTHON_INDEX}"; fi && \
-    if [ "${MICROSOFT_PACKAGES}" = index ]; then driver="--extra odbc-driver"; fi && \
+    if [ "${ODBC_DRIVER}" = wheel ]; then driver="--extra odbc-driver"; fi && \
     uv sync --frozen --no-dev --no-editable --package catalog-app ${driver:-} && \
     uv pip check --python /opt/venv/bin/python
 
@@ -211,37 +216,32 @@ RUN --mount=type=secret,id=netrc,target=/tmp/.netrc \
 # ---------------------------------------------------------------- what runs
 FROM base AS runtime
 USER 0:0
-# A mirror of Debian's packages, when the public ones cannot be reached, and where Microsoft's ODBC driver
-# comes from when not from Microsoft's package repository: the address of a proxy of that repository,
-# "index" for Microsoft's wheel of the driver, which the Python index holds, or "none" for no driver.
+# A mirror of Debian's packages, when the public ones cannot be reached, and whether the image holds the
+# ODBC driver, as the top of this file says.
 ARG DEBIAN_MIRROR
-ARG MICROSOFT_PACKAGES
+ARG ODBC_DRIVER
 
-# Microsoft ODBC Driver 18 for SQL Server, which Azure SQL and SQL Server are reached through. Its packages
-# are checked against Microsoft's signing key, kept beside this file instead of downloaded with them: the key
-# of the repositories Microsoft has created since April 2025, of which Debian 13's is one. Where that
-# repository is, which no tool knows by itself, is written in the apt source file kept beside the key.
-# tools/container/system_packages.sh says what is installed in each case, and why libcurl is. A machine that
-# keeps system packages in a repository of its own gives its sources file as the secret "apt", and apt
-# reads that file alone. Installing the driver, from either place, accepts Microsoft's licence terms for
-# it. The image is left with the package sources its base came with, whatever it was built from.
-COPY tools/container/microsoft-2025.asc /usr/share/keyrings/microsoft-prod.asc
+# The ODBC driver came with the Python packages. It is loaded with three system libraries, which are Debian's
+# own packages: tools/container/system_packages.sh names them, installs each only where the base image has
+# none, and installs nothing for an image without the driver. A machine that keeps system packages in a
+# repository of its own gives its sources file as the secret "apt", and apt reads that file alone. The image
+# is left with the package sources its base came with, whatever it was built from.
 RUN --mount=type=bind,source=tools/container/system_packages.sh,target=/tmp/system_packages.sh \
-    --mount=type=bind,source=tools/container/microsoft-prod.sources,target=/tmp/microsoft-prod.sources \
     --mount=type=secret,id=netrc,target=/etc/apt/auth.conf.d/build.conf \
     --mount=type=secret,id=apt,target=/run/secrets/apt \
     --mount=type=secret,id=ca,target=/run/secrets/ca \
-    MICROSOFT_PACKAGES="${MICROSOFT_PACKAGES}" DEBIAN_MIRROR="${DEBIAN_MIRROR}" sh /tmp/system_packages.sh
+    ODBC_DRIVER="${ODBC_DRIVER}" DEBIAN_MIRROR="${DEBIAN_MIRROR}" sh /tmp/system_packages.sh
 
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build /opt/tiktoken /opt/tiktoken
 COPY --from=build /opt/fastembed /opt/fastembed
 COPY --from=build /opt/copilot /opt/copilot
 
-# The driver loads here, or the build stops and says what is missing. One that came as a wheel is registered
-# first, under the name Microsoft's package gives it.
+# The wheel is made for another package to load and registers nothing, so the driver is registered here,
+# under the name a connection string asks for. Then it is loaded once, and the build stops and says what is
+# missing when it does not load. Installing the driver accepts Microsoft's licence terms for it.
 RUN --mount=type=bind,source=tools/container/odbc_driver.py,target=/tmp/odbc_driver.py \
-    MICROSOFT_PACKAGES="${MICROSOFT_PACKAGES}" /opt/venv/bin/python -B /tmp/odbc_driver.py
+    ODBC_DRIVER="${ODBC_DRIVER}" /opt/venv/bin/python -B /tmp/odbc_driver.py
 
 # The app writes under /data and nowhere else (a container can run with a read-only root filesystem and a
 # writable /tmp). It runs as a user that is not root; /data also belongs to group 0, so it stays writable
