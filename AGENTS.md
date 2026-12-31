@@ -89,6 +89,28 @@ budget. No SQL or code from the model runs over a frame. A summary never
 changes or fails its answer, and what it wrote goes to the run record, not to
 a conversation turn. See [Answer summaries](apps/catalog/README.md#answer-summaries).
 
+An investigation (`ihub_semantic.investigation`, `catalog_api.investigations`)
+answers a question about one published definition with an agent and skills a team
+keeps in Git for GitHub Copilot. What a repository holds is data: `ihub_assets`
+reads it by Copilot's rules and knows nothing of the catalog, no script of it
+runs, no server it names is contacted, and that server's address, command,
+headers and environment are never kept, shown or logged. Read GitHub only in
+`catalog_api.github`, and of a repository only the branch that is listed for it
+in the file `IHUB_REPOSITORIES_FILE` names. Ask `repositories.open_to` at each
+request who may use a repository: that the app can fetch a file is no leave to
+show it. A file asks for a read of the catalog and never grants one: decide what
+a run may read in `investigation.tools` alone, and check it again at each call.
+Plan only through `plan.make`, which the preview and the run both call, so that
+its `fingerprint` stands for all that is sent. Give a run published definitions
+and what kept check results leave open, never a draft, a row or a query of the
+source. Say a rule an answer is checked against in `plan.RULES` too. A person
+reads only their own investigations, and what one used and answered is withheld
+once its repository is closed to them. A test uses a stand-in for GitHub
+(`catalog_api.testing.GitHub`) and a scripted chat model. After a change to what
+a run is told, run `python -m ihub_semantic.evaluate_investigations --llm`. See
+[Investigations](docs/investigations.md) and D-41 to D-43 in
+[Designing for production scale](docs/scale.md).
+
 A field has an `expression` over its own source columns, or a `lookup` that
 reads a field of a related dataset through one to three relationships that each
 keep one row (`ihub_semantic.lookups`). Only `compiler.source_tree` writes a

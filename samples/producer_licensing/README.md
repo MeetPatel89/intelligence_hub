@@ -85,6 +85,16 @@ Smoke uses 24 individuals and 10 agencies. Set `--individuals` and `--agencies` 
 
 The reference pack gives the license and contract domains and the Alabama examples `LTP_AL_B` and `LOA_AL_A`. The generator uses 12 license statuses and all nine contract statuses in the baseline. Contract ID strings are a fixture storage choice. The firm status binding, header join, global uniqueness of license-line IDs, other state codes and distributions are fixture assumptions. LOA appointment IDs are NULL because the schema has no appointment parent. The manifest records each code's origin and the assumptions. [Codes and assumptions](baseline/manifest.json)
 
+## Ask with a team's agent
+
+[investigation_demo.py](investigation_demo.py) starts the licensing sample with an agent, two skills and instructions as a team keeps them in Git. A folder stands in for the repository on GitHub, and a file changed there is a new commit:
+
+```bash
+uv run python samples/producer_licensing/investigation_demo.py
+```
+
+[Five steps, from a sync to a cited answer](../../apps/catalog/README.md#try-it-in-five-minutes-without-a-github-server)
+
 ## Start a catalog from the data dictionary
 
 [data_dictionary.csv](data_dictionary.csv) describes the seven tables in business words, one row for each object: the domain, the seven tables, 51 of their 92 columns, three joins the database does not declare and two questions with their SQL. It leaves out each table's surrogate ID and audit columns and a few contract columns, and gives `LIC_NOTES` and `Producer_Type` a label and no description, so an import shows what a file covers and what it does not. Import it on **Data dictionary** in a workspace whose source has the seven tables, or check it from a terminal with `uv run catalog dictionary check samples/producer_licensing/data_dictionary.csv`.

@@ -88,6 +88,23 @@ With no file at all, tick the tables in **Technical catalog** and choose
 unreviewed mark, with every name taken from the source and, when a chat model
 is configured, a model writing the labels and descriptions afterwards.
 
+## Ask with an agent your team keeps in Git
+
+Teams keep agents and skills for GitHub Copilot in their repositories. The app
+reads those files and answers a question about a published metric or dataset
+with them. The chat model chooses which definitions to read next. The app
+decides what it may read, links each statement to the definitions it cites, and
+lists what nobody has explained yet.
+
+```bash
+uv run python samples/producer_licensing/investigation_demo.py
+```
+
+This starts the licensing sample, with a folder in the place of a repository on
+GitHub. [Try it in five minutes](apps/catalog/README.md#try-it-in-five-minutes-without-a-github-server) ·
+[Set it up for your repositories](apps/catalog/README.md#agents-and-skills-from-git) ·
+[How it works, and what was decided](docs/investigations.md)
+
 ## Producer licensing reference fixture
 
 The seven-table producer fixture is synthetic licensing data for a `dbo` schema on SQL Server or Azure SQL. It includes loadable SQL, per-table CSVs and 17 agent evaluation questions with expected counts. The baseline covers 1,100 producer keys across eight jurisdictions. Use its dedicated SQL script to load an empty test copy of the seven tables. [Load instructions, data and evaluation examples](samples/producer_licensing/README.md)

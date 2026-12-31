@@ -12,11 +12,12 @@ import sqlalchemy as sa
 from catalog_api import github, repositories
 from catalog_api.app import app
 from catalog_api.testing import TOKEN, GitHub
-from ihub_assets import SourceError
-from ihub_assets.testing import Repository
+from ihub_assets import SourceError, read
+from ihub_assets.testing import Folder, Repository
 from ihub_semantic import asset_store, progress, store
 from ihub_semantic.db import catalog_conn
 from ihub_semantic.storage import tables as T
+from samples.producer_licensing import investigation_demo as demo
 
 ONE, TWO = "https://github.example.com/data/agent-files", "https://github.example.com/data/more"
 SKILL = ".github/skills/explain-metric/SKILL.md"
@@ -488,3 +489,14 @@ def test_a_person_who_reads_the_catalog_sees_no_list_of_assets(setup):
         assert http.get("/api/assets", headers=who).status_code == 403
         assert http.get(f"/api/assets/{key}", params={"repository": repository}, headers=who).status_code == 403
     assert http.get(f"/api/assets/{key}", params={"repository": setup.repository(TWO).id}, headers=DEVELOPER).status_code == 404
+
+
+def test_the_demonstration_has_files_that_can_be_used_and_keeps_what_was_changed(tmp_path):
+    team = Folder(demo.prepare(tmp_path))
+    found = read(team, team.resolve("main")).assets
+    assert {(one.kind, one.state) for one in found} == {("agent", "ready"), ("skill", "ready"), ("instruction", "ready"), ("mcp_server", "listed")}
+    listed, = repositories.parse(json.dumps({f"https://github.example.com/data/{demo.NAME}": demo.ENTRY}).encode())
+    assert listed.branch == "main" and set(listed.tools.values()) == {"definition", "lineage"}
+    changed = tmp_path / demo.NAME / found[0].path
+    changed.write_text("changed", encoding="utf-8")
+    assert demo.prepare(tmp_path) == team.folder and changed.read_text(encoding="utf-8") == "changed"

@@ -1833,21 +1833,56 @@ rest. Investigations are kept with [conversations](#conversations): in
 `conversations.db` or the configured store, for `IHUB_CONVERSATION_RETENTION_DAYS`
 after they were started.
 
-### Try it without a GitHub server
+### Try it in five minutes, without a GitHub server
 
 The app has been tried on a stand-in for GitHub's API
-(`catalog_api.testing.GitHub`), not yet on a GitHub server. To look at the page
-without one, give the demonstration server a folder that holds repositories:
+(`catalog_api.testing.GitHub`), not yet on a GitHub server. This starts the
+licensing sample beside such a stand-in: the team's repository is a folder on
+your machine, and a file changed there is a new commit. The catalog is made for
+the demonstration and goes with it.
 
 ```bash
-mkdir -p /tmp/agents/agent-files/.github/skills/explain-metric
-printf -- '---\nname: explain-metric\ndescription: Explain the grain of a metric.\n---\nStart with the unit being counted.\n' \
-  > /tmp/agents/agent-files/.github/skills/explain-metric/SKILL.md
-uv run python samples/producer_licensing/studio_demo.py --agent-files /tmp/agents
+npm --prefix apps/catalog/ui run build   # once
+uv run python samples/producer_licensing/investigation_demo.py
 ```
 
-The page then lists the folders `agent-files` and `drafts` of that folder as two
-repositories. A file changed there is a new commit, which the next sync reads.
+The answers come from the chat model your settings name (`IHUB_CHAT_MODEL`), or
+from your GitHub Copilot, chosen under [Your model](#a-persons-own-model) at the
+foot of the sidebar. Without either, everything but **Run** works.
+
+1. As `j.doe`, a developer, open **Agent assets** and press **Sync now**. The
+   agent *Data Steward* and two skills are ready to use. The MCP server is
+   listed, and nothing contacts it.
+2. In the header become `m.chen`, a viewer. Open **Metrics**, then *Active
+   licenses*, and press **Investigate**.
+3. Ask "What counts as an active license?" and pick the skill *explain-metric*.
+   **What the run would use** says how many files and definitions the run gets
+   and what it may read. **Review context** has the commit, the reason for each
+   file, and what is open already: code S appears in the data, and *License
+   status* does not explain it.
+4. Press **Run**. Each statement links to the definitions it cites. **Ask the
+   business owner** sends the open point, with a note if you add one, to that
+   person's questions on **Issues**.
+5. Press **Change and run again** and leave the form open. Add a line to the
+   skill in the folder the server printed, `.github/skills/explain-metric/SKILL.md`.
+   In a second tab, as `j.doe`, sync again. In the first tab **Run** now says
+   that the team's files have changed since the preview, and runs nothing. Press
+   it again to run with the new file. Under **Investigations**, the first answer
+   still names the commit it used.
+
+`--folder` keeps the repository in a folder of your own between starts.
+`samples/producer_licensing/studio_demo.py --agent-files FOLDER` lists the
+folders `agent-files` and `drafts` of a folder beside an empty catalog, which
+is what the browser suite runs on.
+
+Whether the answers of a chat model are good is measured on the same files:
+
+```bash
+uv run python -m ihub_semantic.evaluate_investigations --llm --output report.json
+```
+
+It asks seven questions and checks what each answer cites, says and does not
+say ([what it checks](../../packages/ihub-semantic/README.md#embedding-the-catalog-in-another-application)).
 
 ## Additional providers and retrieval
 

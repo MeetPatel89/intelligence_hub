@@ -165,4 +165,9 @@ chat model. It asserts that a changed skill changes the request sent to the mode
 names the earlier commit. Beside it, each part has tests of its own: Copilot's rules on files in memory, the client
 against a stand-in that truncates, redirects, delays and refuses, concurrent and interrupted syncs, tool grants,
 stale previews, revoked access, fabricated citations, and the pages in a browser. A scripted model cannot show
-whether answers are good, so a small evaluation asks the configured model on request.
+whether answers are good, so a small evaluation asks the configured model on request
+(`python -m ihub_semantic.evaluate_investigations --llm`). `apps/catalog/tests/test_scale.py` holds the bounds of a
+sync, of a run and of a person's list at the reference scale (D-41 to D-43 in [scale.md](scale.md)).
+
+[Try it in five minutes](../apps/catalog/README.md#try-it-in-five-minutes-without-a-github-server) starts the licensing
+sample with a team's files and no GitHub server.
