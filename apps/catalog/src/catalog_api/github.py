@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from urllib.parse import quote, urlsplit
 
@@ -128,9 +129,10 @@ def sign_in(host: str) -> SignIn:
                       f"GitHub did not accept {TOKEN}. It may have expired: put a new one in its place.")
     if os.environ.get("CATALOG_IDENTITY_MODE", "demo") != "demo":
         raise SourceError("no_sign_in", f"This server has no sign-in for GitHub: {TOKEN} is not set.")
-    again = f"Run `gh auth login --hostname {host}` on the machine that runs this app"
-    held = _checked((_gh or _ask_gh)(host), f"Nobody is signed in to {host} there. {again}, or set {TOKEN}.")
-    return SignIn(held, f"GitHub did not accept the sign-in of this machine. {again}.")
+    again = f"Run `gh auth login --hostname {host}` there"
+    held = _checked((_gh or _ask_gh)(host), f"The machine that runs this app is not signed in to {host}, or its sign-in has expired. "
+                                            f"{again}, or set {TOKEN}.")
+    return SignIn(held, f"GitHub did not accept the sign-in of the machine that runs this app. {again}.")
 
 
 def _checked(token: str, missing: str) -> str:
@@ -140,19 +142,27 @@ def _checked(token: str, missing: str) -> str:
 
 
 def _ask_gh(host: str) -> str:
-    """The token `gh` keeps for a server, or "" when nobody is signed in to it."""
+    """The token `gh` keeps for a server, or "" when nobody is signed in to it.
+
+    `gh` renews a sign-in that is about to expire before it answers, and one that is killed halfway loses it. So a `gh`
+    that takes too long is no longer waited for, and is left to finish."""
     if scratch.testing():
         raise SourceError("no_sign_in", "A test asks a stand-in for the sign-in (github.use_gh), never this machine's own.")
     program = shutil.which("gh")
     if program is None:
         raise SourceError("no_sign_in", "GitHub's command-line tool `gh` is not installed on the machine that runs this app. "
                           f"Install it and run `gh auth login --hostname {host}`, or set {TOKEN}.")
+    late = "GitHub's command-line tool `gh` did not answer"
     try:
-        done = subprocess.run([program, "auth", "token", "--hostname", host], stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, timeout=REQUEST_S, check=False)
+        asked = subprocess.Popen([program, "auth", "token", "--hostname", host], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True)
+        said, _ = asked.communicate(timeout=REQUEST_S)
+    except subprocess.TimeoutExpired:
+        threading.Thread(target=asked.communicate, name="gh", daemon=True).start()
+        raise SourceError("no_sign_in", f"{late} in time. It may be renewing the sign-in: sync again in a few minutes.") from None
     except (OSError, ValueError, subprocess.SubprocessError):
-        raise SourceError("no_sign_in", "GitHub's command-line tool `gh` did not answer on the machine that runs this app.") from None
-    return done.stdout.strip() if done.returncode == 0 else ""
+        raise SourceError("no_sign_in", f"{late} on the machine that runs this app.") from None
+    return said.strip() if asked.returncode == 0 else ""
 
 
 # ---------------------------------------------------------------- reading

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import json
 import socket
 import ssl
-import subprocess
+import sys
 import threading
 import time
 
@@ -102,32 +102,52 @@ def test_a_shared_server_never_uses_the_sign_in_of_its_own_account(hub, monkeypa
         github.sign_in("github.example.com")
 
 
-def test_gh_is_asked_without_a_shell_and_its_words_are_not_repeated(monkeypatch):
-    seen = []
-
-    def run(command, **options):
-        seen.append((command, options.get("shell", False), options["stdin"]))
-        return subprocess.CompletedProcess(command, *result)
+@pytest.fixture
+def gh(tmp_path, monkeypatch):
+    """Puts a program of this test in the place of `gh`, given what it does. Its arguments are `sys.argv[1:]`."""
+    def made(does: str) -> None:
+        program = tmp_path / "gh"
+        program.write_text(f"#!{sys.executable}\nimport pathlib, sys, time\nhere = pathlib.Path({str(tmp_path)!r})\n{does}\n", encoding="utf-8")
+        program.chmod(0o755)
+        monkeypatch.setattr(github.shutil, "which", lambda name: str(program) if name == "gh" else None)
 
     monkeypatch.setattr(github.scratch, "testing", lambda: False)
-    monkeypatch.setattr(github.shutil, "which", lambda name: "/usr/bin/gh")
-    monkeypatch.setattr(github.subprocess, "run", run)
-    result = 0, "gho_fixture\n", ""
+    return made
+
+
+def test_gh_is_asked_for_the_sign_in_of_one_server_and_its_words_are_not_repeated(gh, tmp_path, monkeypatch):
+    gh("(here / 'asked').write_text(repr((sys.argv[1:], sys.stdin.read())))\nprint('gho_fixture')\nprint('This token will expire', file=sys.stderr)")
     assert github._ask_gh("github.example.com") == "gho_fixture"
-    assert seen == [(["/usr/bin/gh", "auth", "token", "--hostname", "github.example.com"], False, subprocess.DEVNULL)]
-    result = 1, "s3cret", "s3cret"
+    assert (tmp_path / "asked").read_text() == repr((["auth", "token", "--hostname", "github.example.com"], ""))
+    gh("print('s3cret'); print('s3cret', file=sys.stderr); sys.exit(1)")
     assert github._ask_gh("github.example.com") == ""
-    monkeypatch.setattr(github.subprocess, "run", lambda *_, **__: (_ for _ in ()).throw(subprocess.TimeoutExpired("gh", 1, output="s3cret")))
+    gh("sys.stdout.buffer.write(b's3cret\\xff')")
     with pytest.raises(SourceError, match="did not answer") as refused:
         github._ask_gh("github.example.com")
     assert "s3cret" not in str(refused.value)
+    monkeypatch.setattr(github.shutil, "which", lambda name: "/nowhere/gh")
+    with pytest.raises(SourceError, match="did not answer"):
+        github._ask_gh("github.example.com")
     monkeypatch.setattr(github.shutil, "which", lambda name: None)
     with pytest.raises(SourceError, match="is not installed"):
         github._ask_gh("github.example.com")
 
 
+def test_a_gh_that_takes_too_long_is_left_to_finish(gh, tmp_path, monkeypatch):
+    """It may be renewing the sign-in, and one that is stopped halfway through that loses it."""
+    monkeypatch.setattr(github, "REQUEST_S", 0.3)
+    gh("(here / 'started').touch(); time.sleep(1); (here / 'renewed').touch(); print('gho_fixture')")
+    with pytest.raises(SourceError, match="did not answer in time") as late:
+        github._ask_gh("github.example.com")
+    assert late.value.kind == "no_sign_in" and not (tmp_path / "renewed").exists()
+    until = time.monotonic() + 20
+    while not (tmp_path / "renewed").exists() and time.monotonic() < until:
+        time.sleep(0.05)
+    assert (tmp_path / "renewed").exists()
+
+
 def test_a_test_asks_neither_this_machine_s_sign_in_nor_github(monkeypatch):
-    monkeypatch.setattr(github.subprocess, "run", lambda *_, **__: pytest.fail("ran gh"))
+    monkeypatch.setattr(github.subprocess, "Popen", lambda *_, **__: pytest.fail("ran gh"))
     monkeypatch.setenv(github.TOKEN, "")
     with pytest.raises(SourceError, match="A test asks a stand-in"):
         github.sign_in("github.example.com")

@@ -1642,20 +1642,27 @@ and the page and `GET /api/repositories` say which entry is wrong.
 
 ### Signing in to GitHub
 
-The app only reads, and only what its sign-in may read.
+The app sends requests to GitHub's REST API itself. It only reads, and only what
+its sign-in may read.
 
 - **On your own machine**, install GitHub's command-line tool and run
   `gh auth login --hostname github.example.com` once. It opens the browser, and
   you sign in as you always do, single sign-on included. At each sync the app
-  asks `gh` for that sign-in and keeps no copy.
-- **In a container on your own machine** there is no `gh`. Run
-  `gh auth token --hostname github.example.com` on the machine and put what it
-  prints in `.env.container` as `CATALOG_GITHUB_TOKEN`. Put the file that lists
-  the repositories in `certs/`, which the container sees as `/certs`.
+  asks `gh` for that sign-in (`gh auth token`) and keeps no copy. It uses `gh`
+  for nothing else.
+- **In a container on your own machine** there is no `gh`. Make a token that can
+  only read the listed repositories: on GitHub under **Settings**, **Developer
+  settings**, **Personal access tokens**, **Fine-grained tokens**, with **Only
+  select repositories** and the permission **Contents** as read-only. An owner
+  of the organization may have to approve it. Put it in `.env.container` as
+  `CATALOG_GITHUB_TOKEN`, and the file that lists the repositories in `certs/`,
+  which the container sees as `/certs`. A copy of what `gh auth token` prints is
+  no substitute: on github.com, and on GitHub Enterprise Server from version
+  3.23, the sign-in that `gh` makes expires, and a copy of it stops working when
+  `gh` renews it.
 - **On a server that people share** (`CATALOG_IDENTITY_MODE=trusted_proxy`) the
   app uses `CATALOG_GITHUB_TOKEN` alone and never the sign-in of the account it
-  runs as. Give it a token that can read the contents of the listed
-  repositories and nothing else.
+  runs as. Give it such a token too.
 
 `CATALOG_GITHUB_TOKEN` comes before `gh` wherever it is set. It is a sign-in to
 one server, so with it the file can list repositories of one server only. The
