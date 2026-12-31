@@ -189,6 +189,15 @@ def test_text_bytes_and_reserved_names_are_stored_as_written(db):
         assert bytes(run["meta"]) == blob and run["model_calls"] == 0 and run["duration_ms"] is None
 
 
+def test_an_error_does_not_repeat_what_was_being_written(db):
+    catalog(db)
+    written = T.elements.insert().values(element("a", body="s3cret"))
+    with pytest.raises(sa.exc.IntegrityError) as refused, db.connect() as c:
+        c.execute(written)
+        c.execute(written)
+    assert "INSERT" in str(refused.value) and "s3cret" not in str(refused.value)
+
+
 def test_a_row_that_may_exist_is_written_in_place(db):
     catalog(db)
     with db.connect() as c:

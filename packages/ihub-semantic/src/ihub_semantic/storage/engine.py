@@ -652,7 +652,8 @@ def sqlite_engine(path: Path | str, *, timeout_s: float = 5.0, wal: bool = False
     """An engine on one SQLite file, a new connection each time as the stores always opened one.
 
     The driver keeps its own transaction handling: a transaction begins before the first write, so a block of
-    reads holds no lock between its statements. `wal` keeps readers and the writer out of each other's way."""
+    reads holds no lock between its statements. `wal` keeps readers and the writer out of each other's way. An
+    error names its statement and never the parameters, which a log would repeat."""
     path = Path(path)
     scratch.require_test_path(path, "the store file")
 
@@ -665,7 +666,7 @@ def sqlite_engine(path: Path | str, *, timeout_s: float = 5.0, wal: bool = False
             conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
-    return sa.create_engine("sqlite://", creator=connect, poolclass=NullPool)
+    return sa.create_engine("sqlite://", creator=connect, poolclass=NullPool, hide_parameters=True)
 
 
 def server_engine(settings: StoreSettings) -> sa.Engine:
