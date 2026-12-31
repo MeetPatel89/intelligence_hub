@@ -183,6 +183,10 @@ Follow a query from SQL evidence to two reviewable proposals in
    changed since the editor opened it gets a 409 naming the field, who changed
    it and when. Each committed change is reported through `db.on_change`, which
    the indexer follows.
+   A proposal is accepted by itself (`store.decide_proposal`), or with all the
+   others the page showed (`store.accept_proposals`, **Accept all**), by the
+   same rule of who may. The draft holds a proposal from the moment it is made,
+   so Ask answers from it before anything is accepted.
    A direct review link uses `#/changesets/{cs_id}?proposal={pid}`.
    **Find by proposal ID** calls `GET /api/proposals/{pid}/location` for the
    `id` and `change_set_id` (404 for an unknown ID). Business view uses the
@@ -709,7 +713,7 @@ The Technical catalog checks (`technical.spec.ts`) tick tables one at a time,
 as a range and with **Select all that match**, read what the dialog says
 before publishing, publish them at once and find them marked unreviewed, and
 add them as drafts to a change set, both as someone who may not publish at once
-and into a domain that is itself a draft.
+and into a domain that is itself a draft, where they accept them all in one step.
 The Model view checks seed a synthetic 120-dataset domain and cover the default
 layout, card detail, focus, find, quiet edges and a viewport that survives an
 edit. The catalog README describes how to seed the same domain into a running

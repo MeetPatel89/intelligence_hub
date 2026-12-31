@@ -303,6 +303,7 @@ The page keeps one draft and one save bar for the object; tabs only change the v
 ```
 
 - The **business view** groups proposals by element and renders each as a before/after sentence. The **YAML diff** is a normal text diff for developers. **Impact** lists verified examples and dependent elements affected, with re-run results.
+- **Accept all** decides every pending proposal the page shows that the person's role may accept, after saying what they cover. It is there for a change set of many alike, such as one dataset for each of 200 tables. A proposal that asks for another role's confirmation stays pending, and nothing is published by it.
 - Publishing requires: validation passing (or explicitly waived with reason), required certifications for changed aspects, and approvals per domain policy. Publishing produces a new model version; rollback is "publish previous version" through the same path.
 - Deleting an object or a whole domain is a set of proposals in the change set, reviewed and published like any edit. Nothing is purged: the history keeps every version, and the Change sets page lists published deletions with **Restore**, which proposes them again.
 - An open change set can be abandoned with a reason. It is kept, hidden from the lists unless asked for, and can be reopened. Published change sets are versions and stay.

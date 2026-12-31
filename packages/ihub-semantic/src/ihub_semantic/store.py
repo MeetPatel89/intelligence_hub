@@ -931,6 +931,11 @@ def proposal_counts(cs_id: str, elements: int = 20) -> dict:
             "elements": [{"ref": element_ref(r["kind"], r["element_id"]), "proposals": r["n"]} for r in most]}
 
 
+def _may_accept(need: str | None, role: str) -> bool:
+    """Whether this role may accept a proposal that asks for confirmation by `need`."""
+    return not need or role in (need, "reviewer")
+
+
 def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str = "") -> dict:
     p = get_proposal(pid)
     if not p:
@@ -944,7 +949,7 @@ def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str =
     if p["status"] == "conflict":
         raise ValueError("Resolve the conflict first (use the proposed value or keep the current one)")
     need = p["needs_confirmation_by"]
-    if decision == "accept" and need and role not in (need, "reviewer"):
+    if decision == "accept" and not _may_accept(need, role):
         raise PermissionDenied(f"This proposal needs confirmation by a {need.replace('_', ' ')}")
     status = {"accept": "accepted", "reject": "rejected", "reopen": "pending"}[decision]
     draft = get_model(p["change_set_id"]).get(p["kind"], p["element_id"])
@@ -960,6 +965,46 @@ def decide_proposal(pid: str, decision: str, user: str, role: str, reason: str =
             add_decision(ref, "rejected", f"Rejected proposal: {p['summary']}" + (f" — reason: {reason}" if reason else ""),
                          ref=pid, author=user)
     return get_proposal(pid)
+
+
+def accept_proposals(cs_id: str, named: Iterable[str], user: str, role: str) -> dict:
+    """Accept many proposals of an open change set in one step: those of `named`, the ones the person was
+    shown, that are pending and that their role may accept, each as `decide_proposal` accepts one. A proposal
+    drafted since is not among them, and one that somebody decided meanwhile stays as decided.
+
+    Returns {"accepted": how many, "waiting": {role: how many of `named` need that role's confirmation}}. The
+    draft is read once and the decisions are written in statements that name `NAMED` proposals, so accepting
+    500 takes about twenty statements and not ten for each (docs/scale.md, D-40)."""
+    wanted, stamp = set(named), now()
+    with catalog_transaction():
+        studio_store.guard(cs_id)
+        cs = get_change_set(cs_id)
+        if not cs or cs["status"] != "open":
+            raise ValueError("Only proposals in an open change set can be reviewed")
+        elements = _draft(cs_id)[0]["value"]["elements"]  # shared: read, never changed
+        outcomes, waiting = [], {}
+        p = T.proposals.c
+        with catalog_conn() as c:
+            for row in c.all(sa.select(p.id, p.kind, p.element_id, p.changes, p.needs_confirmation_by)
+                             .where(p.change_set_id == cs_id, p.status == "pending").order_by(p.seq)):
+                if row["id"] not in wanted:
+                    continue
+                need = row["needs_confirmation_by"]
+                if not _may_accept(need, role):
+                    waiting[need] = waiting.get(need, 0) + 1
+                    continue
+                draft = elements.get(row["kind"], {}).get(row["element_id"])
+                edited = any(get_at(draft, ch["path"]) != ch["after"] for ch in _uj(row["changes"]))
+                outcomes.append({"proposal_id": row["id"], "decision": "accept", "edited": int(edited),
+                                 "reason": None, "decided_at": stamp})
+            for start in range(0, len(outcomes), NAMED):
+                ids = [outcome["proposal_id"] for outcome in outcomes[start:start + NAMED]]
+                c.execute(T.proposals.update().where(p.id.in_(ids)).values(
+                    status="accepted", reason=None, decided_by=user))
+            c.upsert(T.proposal_outcomes, outcomes)
+        if outcomes:
+            changed(change_set=cs_id)
+    return {"accepted": len(outcomes), "waiting": waiting}
 
 
 def record_assistant_run(*, cs_id: str | None, author: str, domain: str | None, mode: str, selection: dict | None,

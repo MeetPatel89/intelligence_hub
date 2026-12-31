@@ -296,6 +296,7 @@ def test_a_pick_needs_a_table_and_a_domain_the_catalog_has():
 
 DEVELOPER = {"X-User": "j.doe", "X-Role": "developer"}
 OWNER = {"X-User": "a.patel", "X-Role": "business_owner"}
+REVIEWER = {"X-User": "r.kim", "X-Role": "reviewer"}
 VIEWER = {"X-User": "m.chen", "X-Role": "viewer"}
 STREAM = {"Accept": "text/event-stream"}
 
@@ -439,6 +440,29 @@ def test_tables_picked_into_a_domain_that_is_a_draft_join_it_as_drafts(http):
     report = post(http, "/check", **more, cs_id=changing).json()
     assert report["publish_now"] == {"allowed": True, "reason": None} and report["options"]["publish"] is True
     assert post(http, **more, cs_id=changing, token=report["token"]).json()["version"] == 3
+
+
+def test_drafts_of_a_draft_domain_answer_in_ask_and_are_accepted_together(http):
+    """Nothing is published until the reviewer's last step, and nobody has to be to try the tables."""
+    working = store.create_change_set("Appointments", "j.doe")["id"]
+    store.add_proposal(working, "domain", "appointments", after={"name": "appointments", "label": "Appointments"},
+                       channel="ui", author="j.doe")
+    asked = {"tables": ["PRODUCERS", "PRODUCER_LOA"], "domain": "appointments", "cs_id": working, "publish": "review"}
+    token = post(http, "/check", **asked).json()["token"]
+    assert post(http, **asked, token=token).json()["datasets"] == ["producers", "producer_loa"]
+    question = {"question": "How many producers are there?", "domain": "appointments", "cs_id": working}
+    answer = http.post("/api/ask", headers=DEVELOPER, json=question).json()
+    assert (answer["query"]["dataset"], len(answer["rows"])) == ("producers", 1) and store.published_version() == 1
+    # What the page showed is accepted in one step by whoever may accept, and published by a reviewer as before.
+    path, shown = f"/api/changesets/{working}", [p["id"] for p in store.list_proposals(working)]
+    assert http.post(f"{path}/accept", headers=VIEWER, json={"proposals": shown}).status_code == 403
+    assert http.post(f"{path}/accept", headers=DEVELOPER, json={"proposals": []}).status_code == 422
+    assert http.post("/api/changesets/CS-NONE/accept", headers=DEVELOPER, json={"proposals": shown}).status_code == 404
+    done = http.post(f"{path}/accept", headers=DEVELOPER, json={"proposals": shown})
+    assert (done.status_code, done.json()) == (200, {"accepted": 3, "waiting": {}})
+    assert http.post(f"{path}/publish", headers=DEVELOPER, json={}).status_code == 403
+    assert http.post(f"{path}/publish", headers=REVIEWER, json={"waiver": "Trying it"}).json() == {"version": 2}
+    assert store.unreviewed() == {} and set(store.published_model().elements["dataset"]) == {"producers", "producer_loa"}
 
 
 def test_what_cannot_be_published_is_refused_with_what_to_do(http, monkeypatch):

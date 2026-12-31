@@ -2,10 +2,11 @@
 import json
 
 import pytest
+import sqlalchemy as sa
 
 from ihub_semantic import refs, storage, store
 from ihub_semantic.db import catalog_conn, catalog_database, catalog_transaction
-from ihub_semantic.storage.tables import elements
+from ihub_semantic.storage.tables import elements, proposal_outcomes
 
 # The plans read below are SQLite's. On PostgreSQL and SQL Server the same indexes exist (`storage.tables`).
 sqlite_plans = pytest.mark.skipif(storage.settings().kind != "sqlite", reason="reads SQLite query plans")
@@ -110,6 +111,57 @@ def test_proposals_about_elements_are_read_newest_within_a_limit_and_the_rest_co
         {"ref": "dataset:producers", "proposals": 1}]}
     assert store.proposal_counts(cs, elements=1)["elements"] == [{"ref": "dataset:licenses", "proposals": 3}]
     assert store.proposal_counts("CS-NONE") == {"total": 0, "by_status": {}, "elements": []}
+
+
+def outcomes(*pids):
+    with catalog_conn() as c:
+        found = {row["proposal_id"]: (row["decision"], row["edited"]) for row in c.all(sa.select(proposal_outcomes))}
+    return [found.get(pid) for pid in pids]
+
+
+def test_accepting_many_proposals_together_decides_what_was_shown_and_the_role_may_accept():
+    cs, other = (store.create_change_set(name, "j.doe")["id"] for name in ("Labels", "Elsewhere"))
+    first, second, third = (edit(cs, name, label=label)["id"] for name, label in (
+        ("licenses", "Licences"), ("producers", "Agents"), ("licenses", "Licences held")))
+    producers = store.get_model(cs).dataset("producers")
+    owned = store.add_proposal(cs, "dataset", "producers", after={**producers, "description": "What a producer is"},
+                               author="j.doe", needs_confirmation_by="business_owner")["id"]
+    refused = edit(cs, "license_product_lines", label="Lines")["id"]
+    shown = [first, second, third, owned, refused, edit(other, "producers", label="Not this set")["id"], "P-unknown"]
+    # Decided and drafted after the page was read: neither is what the person was shown as waiting.
+    store.decide_proposal(refused, "reject", "a.patel", "business_owner", "Keep the name")
+    later = edit(cs, "license_product_lines", description="Drafted since")["id"]
+    assert store.accept_proposals(cs, shown, "j.doe", "developer") == {"accepted": 3, "waiting": {"business_owner": 1}}
+    found = {p["id"]: (p["status"], p["decided_by"]) for p in store.list_proposals(cs)}
+    assert found == {first: ("accepted", "j.doe"), second: ("accepted", "j.doe"), third: ("accepted", "j.doe"),
+                     owned: ("pending", None), refused: ("rejected", "a.patel"), later: ("pending", None)}
+    assert store.proposal_counts(other)["by_status"] == {"pending": 1}
+    # Recorded as one accepted by itself is: the first label was edited in the draft before it was accepted.
+    assert outcomes(first, second, third, owned, later) == [("accept", 1), ("accept", 0), ("accept", 0), None, None]
+    assert store.accept_proposals(cs, shown, "r.kim", "reviewer") == {"accepted": 1, "waiting": {}}
+    assert store.accept_proposals(cs, shown, "r.kim", "reviewer") == {"accepted": 0, "waiting": {}}
+    store.abandon_change_set(cs, "j.doe", "developer")
+    with pytest.raises(ValueError, match="open change set"):
+        store.accept_proposals(cs, [later], "r.kim", "reviewer")
+
+
+def test_accepting_many_proposals_takes_a_bounded_number_of_statements():
+    cs = store.create_change_set("Many", "j.doe")["id"]
+    names = [f"made_{n}" for n in range(900)]
+    store.stage(cs, [{"kind": "domain", "id": name, "after": {"name": name, "label": name}} for name in names],
+                channel="ui", author="j.doe")
+    shown, sent = [p["id"] for p in store.list_proposals(cs)], []
+
+    def count(conn, cursor, statement, parameters, *_):
+        sent.append(len(parameters))
+    engine = catalog_database().engine
+    sa.event.listen(engine, "before_cursor_execute", count)
+    try:
+        assert store.accept_proposals(cs, shown, "r.kim", "reviewer")["accepted"] == 900
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", count)
+    assert len(sent) <= 30 and max(sent) <= 500, sent
+    assert store.proposal_counts(cs)["by_status"] == {"accepted": 900}
 
 
 def test_change_set_pages_filter_by_status_and_count_proposals():

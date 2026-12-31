@@ -1054,9 +1054,17 @@ def main():
                 found["decide"] = statements(lambda: client.post(f"/api/proposals/{proposal}/decide", headers=reviewer,
                                                                  json={"decision": "accept"}))
                 store.abandon_change_set(draft, "j.doe", "developer")
+                # Every dataset of the catalog changed in one change set, and accepted together (D-40).
+                bulk = store.create_change_set("Scale accept", "j.doe")["id"]
+                store.stage(bulk, [{"kind": "dataset", "id": d["name"], "after": {**d, "description": "Counted"}}
+                                   for d in store.published_model().datasets()], channel="ui", author="j.doe")
+                shown = [p["id"] for p in store.list_proposals(bulk)]
+                found["accept_all"] = statements(lambda: client.post(f"/api/changesets/{bulk}/accept", headers=reviewer,
+                                                                     json={"proposals": shown}))
+                store.abandon_change_set(bulk, "j.doe", "developer")
             finally:
                 sa.event.remove(engine, "before_cursor_execute", count)
-            limits = {"index": 4, "dataset": 4, "search": 4, "ask": 4, "edit": 12, "changesets": 4, "locate": 1, "decide": 12}
+            limits = {"accept_all": 25, "index": 4, "dataset": 4, "search": 4, "ask": 4, "edit": 12, "changesets": 4, "locate": 1, "decide": 12}
             return all(found[name] <= limit for name, limit in limits.items()), found
 
         @check("D-21 word index", limit=0)

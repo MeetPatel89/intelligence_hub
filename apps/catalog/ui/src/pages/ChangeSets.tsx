@@ -6,7 +6,9 @@ import { useDialogs } from "../ui/Dialog";
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, qs } from "../api";
 import { useApp, useLoad, usePaged } from "../state";
-import { CheckedIssues, ChecksSummary, ConflictView, Issues, ProposalCard, RefLink, ROLE_LABEL, RunChecks, ShowMore, proposalPath, refLabel } from "../components";
+import { CheckedIssues, ChecksSummary, ConflictView, Issues, ProposalCard, RefLink, ROLE_LABEL, RunChecks, ShowMore, mayAccept, proposalPath, refLabel } from "../components";
+import { count } from "./dataset/shared";
+import { kindsText } from "./dictionary/shared";
 
 /** Change sets set aside (abandoned here, or superseded and cancelled by Knowledge Studio) are kept, but listed only on
  *  request. */
@@ -140,6 +142,47 @@ export function ChangeSets() {
   );
 }
 
+/** Accept what waits on this page in one step, where more than one proposal does. It accepts what the person was
+ *  shown and their role may accept, as each card's own button would, and says so before it does. */
+function AcceptAll({ cs, pending, loading }: { cs: string; pending: any[]; loading: boolean }) {
+  const { user, toast, refreshAll } = useApp();
+  const { confirm } = useDialogs();
+  const [busy, setBusy] = useState(false);
+  const mine = pending.filter(p => mayAccept(p, user.role));
+  if (user.role === "viewer" || mine.length < 2) return null;
+  const others = pending.length - mine.length;
+  const accept = async () => {
+    const objects: Record<string, number> = {};
+    for (const ref of new Set<string>(mine.map(p => `${p.kind}:${p.element_id}`))) {
+      const kind = ref.split(":")[0];
+      objects[kind] = (objects[kind] || 0) + 1;
+    }
+    const deleted = mine.filter(p => p.after === null).length;
+    const confirmed = mine.filter(p => p.needs_confirmation_by).length;
+    if (!await confirm({ title: `Accept ${count(mine.length, "proposal")}?`, action: `Accept ${mine.length.toLocaleString()}`,
+      message: [`They cover ${kindsText(objects)}.`,
+        deleted && `${deleted.toLocaleString()} of them ${deleted === 1 ? "deletes" : "delete"} something.`,
+        confirmed && `${confirmed.toLocaleString()} of them ${confirmed === 1 ? "asks" : "ask"} for a confirmation, which you give by accepting.`,
+        others && `${others.toLocaleString()} more ${others === 1 ? "needs" : "need"} the confirmation of another role and ${others === 1 ? "stays" : "stay"} pending.`,
+        "Accepting publishes nothing, and each can be reopened until the change set is published."].filter(Boolean).join(" ") })) return;
+    setBusy(true);
+    try {
+      const done = await api.post(`/api/changesets/${encodeURIComponent(cs)}/accept`, { proposals: mine.map(p => p.id) });
+      toast(`Accepted ${count(done.accepted, "proposal")}`);
+      refreshAll();
+    } catch (e: any) {
+      toast(e.message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="row between">
+    <span className="muted">{count(pending.length, "proposal")} to decide</span>
+    <Button variant="primary" disabled={busy || loading} onClick={accept}>
+      {busy ? "Accepting…" : `Accept ${others ? "" : "all "}${mine.length.toLocaleString()}…`}</Button>
+  </div>;
+}
+
 export function ChangeSetReview({ id }: { id: string }) {
   const { prompt } = useDialogs();
   const { user, toast, refreshAll, csId, setCsId, go, model: draftModel, route } = useApp();
@@ -153,7 +196,8 @@ export function ChangeSetReview({ id }: { id: string }) {
     {proposal && <ProposalSource cs={id} id={proposal} showExcerpt={!!error} />}
     <LoadState error={error} retry={reload} /></Page>;
   const cs = data.change_set;
-  const pending = data.proposals.filter((p: any) => p.status === "pending").length;
+  const waiting: any[] = data.proposals.filter((p: any) => p.status === "pending");
+  const pending = waiting.length;
   const unresolved = data.proposals.filter((p: any) => p.status === "conflict").length + (data.conflicts || []).length;
   const log: any[] = cs.reviews || [];
   const reviews = log.filter((r: any) => r.decision === "approve" || r.decision === "request_changes");
@@ -327,6 +371,7 @@ export function ChangeSetReview({ id }: { id: string }) {
                 items={c.conflicts.map((x: any) => ({ path: x.path, base: x.before, theirs: x.after, current: x.current, base_version: cs.base_version }))} />
             </Alert>
           ))}
+          {cs.status === "open" && <AcceptAll cs={id} pending={waiting} loading={loading} />}
           {[...groups].map(([key, items]) => (
             <Card key={key}>
               <div className="row between">

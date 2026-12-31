@@ -368,6 +368,9 @@ export function proposalPath(cs: string, id: string, source?: ProposalOrigin) {
   return `changesets/${encodeURIComponent(cs)}${qs({ proposal: id, ...source })}`;
 }
 
+/** Whether this role may accept the proposal, which can ask for another role's confirmation. */
+export const mayAccept = (p: any, role: string) => !p.needs_confirmation_by || [p.needs_confirmation_by, "reviewer"].includes(role);
+
 export function ProposalCard({ p, onChange, compact, readOnly = false, quiet = false, selected, children }: {
   p: any; onChange?: () => void; compact?: boolean; readOnly?: boolean; selected?: boolean;
   children?: ReactNode;
@@ -384,7 +387,7 @@ export function ProposalCard({ p, onChange, compact, readOnly = false, quiet = f
     card.current?.focus({ preventScroll: true });
     card.current?.scrollIntoView({ block: "start" });
   }, [selected, p.id]);
-  const canAccept = !p.needs_confirmation_by || [p.needs_confirmation_by, "reviewer"].includes(user.role);
+  const canAccept = mayAccept(p, user.role);
   const decide = async (decision: string) => {
     let reason = "";
     if (decision === "reject") {

@@ -27,6 +27,27 @@ async function selected(page: Page, id: string) {
   return card;
 }
 
+test("accepting all leaves what needs another role's confirmation, and says so first", async ({ page, request }) => {
+  const { cs, last } = await proposals(request);
+  const name = last.element_id;
+  const held = (await post(request, "/api/edit", { cs_id: cs, kind: "domain", element_id: name,
+    after: { name, label: "Producer licensing", description: "Who may sell what" }, needs_confirmation_by: "business_owner" })).proposal;
+  const main = page.getByRole("main");
+  await page.goto("/#/changesets/" + cs);
+  await expect(main.getByText("3 proposals to decide")).toBeVisible();
+  await main.getByRole("button", { name: "Accept 2…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Accept 2 proposals?" });
+  await expect(dialog).toContainText("They cover 1 domain. 1 more needs the confirmation of another role and stays pending.");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(main.getByRole("button", { name: "Reopen" })).toHaveCount(0);
+  await main.getByRole("button", { name: "Accept 2…" }).click();
+  await dialog.getByRole("button", { name: "Accept 2" }).click();
+  await expect(main.getByRole("button", { name: "Reopen" })).toHaveCount(2);
+  // One is left, for its own card to decide.
+  await expect(main.getByText("proposals to decide")).toHaveCount(0);
+  await expect(main.getByRole("group", { name: "Proposal " + held.id, exact: true }).getByRole("button", { name: "Accept" })).toBeDisabled();
+});
+
 test("open, copy and locate a proposal in a hidden change set without switching the active draft", async ({ page, request, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const { cs, first, last } = await proposals(request);

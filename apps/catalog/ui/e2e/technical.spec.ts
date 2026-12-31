@@ -212,9 +212,20 @@ test("tables are added together as drafts to a domain that is itself a draft", a
   expect(proposals.map((p: any) => [p.kind, p.status, p.author])).toEqual([
     ["domain", "pending", "j.doe"], ["dataset", "pending", "j.doe"], ["dataset", "pending", "j.doe"]]);
 
+  // They are accepted in one step, once the page has said what that covers. It publishes nothing.
+  const main = page.getByRole("main");
+  await expect(main.getByText("3 proposals to decide")).toBeVisible();
+  await shot(page, "accept-all");
+  await main.getByRole("button", { name: "Accept all 3…" }).click();
+  const accepting = page.getByRole("dialog", { name: "Accept 3 proposals?" });
+  await expect(accepting).toContainText("They cover 1 domain and 2 datasets. Accepting publishes nothing");
+  await shot(page, "accept-all-dialog");
+  await accessible(page, "dialog");
+  await accepting.getByRole("button", { name: "Accept 3" }).click();
+  await expect(main.getByRole("button", { name: "Reopen" })).toHaveCount(3);
+  await expect(main.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
+
   // Once a reviewer published them, the domain takes tables at once.
-  for (const { id } of proposals)
-    await json(await request.post(`/api/proposals/${id}/decide`, { headers: reviewer, data: { decision: "accept" } }));
   await json(await request.post(`/api/changesets/${cs}/publish`, { headers: reviewer, data: { waiver: "Checked by the browser suite" } }));
   await page.reload();
   await expect(domains.locator("option:checked")).toHaveText(label);

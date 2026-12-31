@@ -172,6 +172,13 @@ The catalog holds at most `CATALOG_DICTIONARY_MAX_DATASETS` datasets (500)
 afterwards: over that the check says how many it would be and asks for fewer
 tables ([D-34](../../docs/scale.md#register-of-known-violations)).
 
+**Accept all** is on the page of any change set where more than one proposal
+waits. It says first what it covers, then accepts the pending proposals the page
+showed that the person's role may accept
+(`POST /api/changesets/{id}/accept` with their IDs as `proposals`). One that
+needs another role's confirmation, one drafted since and a conflict stay as they
+are. It publishes nothing: a reviewer does that afterwards.
+
 **Create draft dataset**, on the table that is open, stages that one table as
 a draft in the change set in use and opens its editor
 (`POST /api/technical/publish`).

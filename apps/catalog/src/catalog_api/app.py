@@ -567,6 +567,20 @@ def decide(pid: str, body: DecideIn, user=Depends(editor)):
     return store.decide_proposal(pid, body.decision, user["name"], user["role"], body.reason)
 
 
+class AcceptIn(BaseModel):
+    proposals: list[str] = Field(min_length=1, max_length=10_000,
+                                 description="The IDs of the proposals the person was shown.")
+
+
+@app.post("/api/changesets/{cs_id}/accept")
+def accept_all(cs_id: str, body: AcceptIn, user=Depends(editor)):
+    """Accept these proposals of a change set together: the pending ones that this person's role may accept.
+    `accepted` says how many that were, and `waiting` how many of them need the confirmation of another role."""
+    if not store.get_change_set(cs_id):
+        raise HTTPException(404, "Change set not found")
+    return store.accept_proposals(cs_id, body.proposals, user["name"], user["role"])
+
+
 class ResolveIn(BaseModel):
     choice: str
 
