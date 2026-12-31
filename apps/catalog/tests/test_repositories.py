@@ -135,7 +135,7 @@ def test_a_sync_reads_one_commit_and_says_what_changed(setup):
     assert {name: first.changes[name] for name in ("added", "changed", "removed")} == {"added": 3, "changed": 0, "removed": 0}
     asked = len(setup.hub.asked)
     again, made = setup.sync()
-    assert not made and again == first and setup.hub.asked[asked:] == ["commits/heads/main"]
+    assert not made and again == first and setup.hub.asked[asked:] == ["git/ref/heads/main"]
     # Renaming a skill removes one and adds another: nothing says that they are the same.
     moved = SKILL.replace("explain-metric", "explain-measure")
     changed = {path: text for path, text in FILES.items() if path != SKILL} | {
@@ -165,7 +165,7 @@ def test_an_asset_made_unusable_by_another_file_has_changed(setup):
 
 
 @pytest.mark.parametrize("path, answer, kind", [
-    ("commits/", httpx.Response(401), "unauthorized"), ("git/trees/", httpx.Response(403), "forbidden"),
+    ("git/ref/", httpx.Response(401), "unauthorized"), ("git/trees/", httpx.Response(403), "forbidden"),
     ("git/blobs/", httpx.Response(404), "not_found"), ("git/blobs/", httpx.ReadTimeout("s3cret"), "timeout")])
 def test_a_sync_that_fails_leaves_what_was_in_use(setup, path, answer, kind):
     before, _ = setup.sync()

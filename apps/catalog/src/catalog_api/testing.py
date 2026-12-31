@@ -52,9 +52,11 @@ class GitHub:
         kind, _, digest = asked.rpartition("/")
         if held is None:
             return httpx.Response(404, json={"message": "Not Found"})
-        if asked.startswith("commits/heads/"):
-            commit = held.head(unquote(asked.removeprefix("commits/heads/")))
-            return httpx.Response(200, text=commit) if commit else httpx.Response(422, json={"message": "No commit found"})
+        if asked.startswith("git/ref/heads/"):
+            branch = unquote(asked.removeprefix("git/ref/heads/"))
+            commit = held.head(branch)
+            return httpx.Response(200, json={"ref": f"refs/heads/{branch}", "object": {"type": "commit", "sha": commit}}) if commit else (
+                httpx.Response(404, json={"message": "Not Found"}))
         if kind == "git/trees" and (digest in held.commits or digest in self._folders):
             files = held.commits[digest] if digest in held.commits else self._folders[digest]
             return self._tree(digest, files, "recursive" in request.url.params)

@@ -190,14 +190,16 @@ class Client:
         self._http.close()
 
     def resolve(self, branch: str) -> str:
-        """The commit the branch is at now. Only a branch is asked for: never a tag, a pull request or a commit."""
-        found = self._get(f"/commits/{quote('heads/' + branch)}", 1_000, accept="application/vnd.github.sha",
-                          missing=f"GitHub shows no branch `{branch}` of this repository to the sign-in the app uses. "
-                                  "Check both in the repositories file, and that the sign-in may read the repository.")
-        commit = found.decode("ascii", "replace").strip()
-        if not _SHA.fullmatch(commit):
+        """The commit the branch is at now. The branch is asked for by its whole name, and the answer has to be about
+        that one: never a tag, a pull request, or another branch that a shorter name could also mean."""
+        found = self._json(f"/git/ref/{quote('heads/' + branch)}", 100_000,
+                           missing=f"GitHub shows no branch `{branch}` of this repository to the sign-in the app uses. "
+                                   "Check both in the repositories file, and that the sign-in may read the repository.")
+        at = found.get("object")
+        if (found.get("ref") != f"refs/heads/{branch}" or not isinstance(at, dict) or at.get("type") != "commit" or
+                not isinstance(at.get("sha"), str) or not _SHA.fullmatch(at["sha"])):
             raise _unknown()
-        return commit
+        return at["sha"]
 
     def tree(self, commit: str) -> Iterator[Entry]:
         """Every file of the commit. GitHub shortens a long answer and says so. That folder is then asked for its
@@ -245,9 +247,9 @@ class Client:
                 raise _unknown()
         return items, not shortened
 
-    def _json(self, path: str, limit: int, params: dict | None = None) -> dict:
+    def _json(self, path: str, limit: int, params: dict | None = None, **asked) -> dict:
         try:
-            found = json.loads(self._get(path, limit, params=params))
+            found = json.loads(self._get(path, limit, params=params, **asked))
         except (ValueError, RecursionError):
             raise _unknown() from None
         if not isinstance(found, dict):
@@ -265,9 +267,9 @@ class Client:
                 _sleep(wait)
         return self._once(path, limit, **asked)
 
-    def _once(self, path: str, limit: int, *, accept: str = "application/vnd.github+json", params: dict | None = None,
+    def _once(self, path: str, limit: int, *, params: dict | None = None,
               missing: str = "GitHub no longer shows a part of this commit. Sync again.") -> bytes:
-        headers = {"Accept": accept, "Authorization": f"Bearer {self._sign_in.token}"}
+        headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {self._sign_in.token}"}
         try:
             with self._http.stream("GET", self.address.api + path, params=params, headers=headers,
                                    timeout=min(REQUEST_S, self._left())) as answer:

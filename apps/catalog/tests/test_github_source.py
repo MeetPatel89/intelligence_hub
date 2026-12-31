@@ -144,7 +144,7 @@ def test_a_repository_is_read_from_one_commit(hub):
     assert {asset.path: (asset.body, asset.state) for asset in inventory.assets if "/" not in asset.path} == {
         "AGENTS.md": ("Root.", "ready"), "CLAUDE.md": ("", "incompatible")}
     # Only what was needed: the tree once, and one blob for each file that is read.
-    assert hub.asked[:2] == ["commits/heads/main", f"git/trees/{first}"]
+    assert hub.asked[:2] == ["git/ref/heads/main", f"git/trees/{first}"]
     assert len([path for path in hub.asked if path.startswith("git/blobs/")]) == 4
 
 
@@ -155,6 +155,18 @@ def test_a_branch_with_a_folder_in_its_name(hub):
         with pytest.raises(SourceError, match="no branch `gone`") as missing:
             client.resolve("gone")
     assert missing.value.kind == "not_found"
+
+
+@pytest.mark.parametrize("answer", [
+    # A shorter name can also be that of another branch, whose own name starts with `heads/`, or of a tag.
+    {"ref": "refs/heads/heads/main", "object": {"type": "commit", "sha": "a" * 40}}, {"ref": "refs/tags/main", "object": {"type": "commit", "sha": "a" * 40}},
+    {"ref": "refs/heads/main", "object": {"type": "tag", "sha": "a" * 40}}, {"ref": "refs/heads/main", "object": {"type": "commit", "sha": "../x"}},
+    {"ref": "refs/heads/main", "object": {"type": "commit"}}, {"ref": "refs/heads/main"}, {"ref": "refs/heads/main", "object": []}, {}, []])
+def test_only_the_branch_asked_for_is_taken(hub, answer):
+    answering(hub, httpx.Response(200, json=answer))
+    with github.Client(ADDRESS) as client, pytest.raises(SourceError) as refused:
+        client.resolve("main")
+    assert refused.value.kind == "bad_answer"
 
 
 @pytest.mark.parametrize("shorten", [1, 4, 9])
