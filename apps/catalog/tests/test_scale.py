@@ -68,6 +68,9 @@ CHECKS = {
     "D-14 studio contracts": None,
     "D-15 conversation history": None,
     "D-39 a person's conversations": None,
+    "D-41 agent files": None,
+    "D-42 an investigation": None,
+    "D-43 a person's investigations": None,
     "D-24 answer summary": None,
     "D-25 lookup join key": None,
     "D-27 lookup fields": None,
@@ -145,6 +148,30 @@ def checker(meter: Meter, results: dict):
             results[name] = {"ok": bool(ok), "detail": detail, "statements": sent}
         return run
     return check
+
+
+def agent_files() -> dict[str, str]:
+    """A repository at the limits of a sync (`ihub_assets.Limits`): 1,000 files for a coding assistant, about 6 MB of
+    them, among 20,000 others."""
+    def prose(path: str, characters: int) -> str:
+        line = f"{path}: say which rule is documented and which nobody has written down.\n"
+        return line * (characters // len(line))
+
+    files = {name: prose(name, 2_000) for name in ("AGENTS.md", ".github/copilot-instructions.md")}
+    files[".mcp.json"] = json.dumps({"mcpServers": {"catalog": {"type": "http", "url": "https://catalog.invalid/mcp"}}})
+    for n in range(297):
+        path = f".github/agents/steward-{n:03d}.agent.md"
+        files[path] = (f"---\nname: Steward {n:03d}\ndescription: Explains what team {n} publishes.\n"
+                       f'tools: ["catalog/get_metric", "catalog/get_lineage", "read"]\n---\n{prose(path, 4_000)}')
+    for n in range(200):
+        path = f".github/instructions/area-{n:03d}.instructions.md"
+        files[path] = f'---\napplyTo: "area-{n:03d}/**/*.sql"\n---\n{prose(path, 2_000)}'
+    for n in range(125):
+        folder = f".github/skills/explain-{n:03d}"
+        files[f"{folder}/SKILL.md"] = (f"---\nname: explain-{n:03d}\ndescription: Explains a definition, way {n}.\n---\n{prose(folder, 5_000)}"
+                                       + "".join(f"Read [part {part}](references/{part}.md).\n" for part in "abc"))
+        files |= {f"{folder}/references/{part}.md": prose(folder + part, 10_000) for part in "abc"}
+    return files | {f"area-{n % 200:03d}/reports/query_{n:05d}.sql": "SELECT 1" for n in range(20_000)}
 
 
 def main():
@@ -933,6 +960,178 @@ def main():
                     and listed["one"]["title"] == "Question 1 of s.lee" and listed["someone else's"] == 404
                     and all(listed[name]["bytes"] <= most for name, most in sizes.items())
                     and all(listed[name]["statements"] <= most for name, most in statements.items())), listed
+
+        # The three checks after this share a deployment that lists as many repositories as it may, each as large as a
+        # sync reads, and count the same: statements to the app's stores, the most bind parameters of one, requests
+        # to GitHub, and bytes. None of them asks the source anything.
+        import dataclasses
+        import httpx
+        from catalog_api import github, repositories
+        from catalog_api.testing import TOKEN, GitHub
+        from ihub_assets import Limits, read as read_files
+        from ihub_assets.testing import Repository
+        from ihub_semantic import accounting, asset_store, schema_store, storage as stores
+        from ihub_semantic.investigation import evidence, history, plan as planning, run as running
+        listed = [f"github.example.com/data/files-{n:02d}" for n in range(repositories.MOST)]
+        listing = config.DATA_DIR / "repositories.json"
+        listing.write_text(json.dumps({f"https://{name}": {"branch": "main", "tools": {
+            "catalog/get_metric": "definition", "catalog/get_lineage": "lineage"}} for name in listed}), encoding="utf-8")
+        os.environ.update({repositories.FILE: str(listing), github.TOKEN: TOKEN})
+        files = agent_files()
+        team = Repository(files)
+        git = GitHub({listed[0]: team})
+        github.use_transport(httpx.MockTransport(git))
+        analyst = {"X-User": "s.lee", "X-Role": "viewer"}
+        about, agent, skills = f"dataset:{hub['name']}", ".github/agents/steward-000.agent.md", [
+            f".github/skills/explain-{n:03d}/SKILL.md" for n in range(planning.SKILLS)]
+        # The catalog, conversations, runs, and the saved schema with the results of data checks.
+        engines = {database.engine for database in (
+            db.catalog_database(), stores.database("conversations", config.CONVERSATIONS_DB),
+            stores.database("runs", config.RUNS_DB), stores.database("snapshot", config.DATA_DIR / schema_store.FILE))}
+        binds: list[int] = []
+
+        def counting(conn, cursor, statement, parameters, context, executemany):
+            binds.append(max((len(row) for row in (parameters if executemany else [parameters])), default=0))
+
+        def measured(call):
+            """What a request answers with, and what it took."""
+            del binds[:], git.asked[:]
+            for engine in engines:
+                sa.event.listen(engine, "before_cursor_execute", counting)
+            began = time.perf_counter()
+            try:
+                response = call()
+            finally:
+                for engine in engines:
+                    sa.event.remove(engine, "before_cursor_execute", counting)
+            assert response.status_code == 200, response.text[:300]
+            return response.json(), {"statements": len(binds), "binds": max(binds, default=0), "asked": len(git.asked),
+                                     "bytes": len(response.content), "ms": round((time.perf_counter() - began) * 1000)}
+
+        def within(took, **limits) -> bool:
+            """Whether each request took no more statements and KB than this, and no statement too many parameters."""
+            return took.keys() == limits.keys() and all(
+                took[name]["statements"] <= statements and took[name]["bytes"] <= kb * 1024 and took[name]["binds"] <= 500
+                for name, (statements, kb) in limits.items())
+
+        @check("D-41 agent files", limit=0)
+        def _():
+            # A sync asks GitHub for the branch, the tree and each file once, or for the branch alone when nothing
+            # moved, and writes many files to a statement. Pages and what a person can pick are bounded whatever the
+            # repositories hold.
+            def synced():
+                return measured(lambda: client.post("/api/repositories/sync", json={"repository": listed[0]}, headers=editor))
+
+            def get(path, headers=editor, **params):
+                return measured(lambda: client.get(path, params=params, headers=headers))
+            took = {}
+            first, took["sync"] = synced()
+            same, took["same"] = synced()
+            files[skills[0]] += "End with what is not known.\n"
+            team.commit(files)
+            later, took["changed"] = synced()
+            # The other repositories hold as much.
+            whole = read_files(team, team.resolve("main"), Limits())
+            for name in listed[1:]:
+                asset_store.publish(name, asset_store.begin(name, "j.doe"), branch="main", by="j.doe", inventory=whole)
+            stand, took["repositories"] = get("/api/repositories")
+            page, took["page"] = get("/api/assets")
+            for _ in range(3):
+                page, took["deep"] = get("/api/assets", cursor=page["next"], limit=200)
+            searched, took["searched"] = get("/api/assets", q="EXPLAIN-00", by="state")
+            key = asset_store.key_of("skill", skills[0])
+            opened, took["opened"] = get(f"/api/assets/{key}", repository=listed[0])
+            offered, took["choices"] = get("/api/investigations/choices", analyst, ref=about)
+            found = {"changes": [list(one["changes"].values()) for one in (first, same, later)], "github": [took[name]["asked"] for name in took],
+                     "repositories": [len(stand["items"]), len(stand["items"][1]["snapshot"]["changed"])],
+                     "deep": len(page["items"]), "total": page["total"], "searched": searched["total"], "opened": opened["related_total"],
+                     "choices": [len(offered["agents"]), offered["agents_total"], len(offered["skills"]), offered["skills_total"]]}
+            ok = (found["changes"] == [[1000, 0, 0], [0, 0, 0], [0, 1, 0]] and found["github"] == [1002, 1, 1002] + [0] * 6
+                  and found["repositories"] == [repositories.MOST, asset_store.LISTED_CHANGES]
+                  # What a skill brings in is shown with it and not in lists.
+                  and found["deep"] == 200 and found["total"] == 625 * repositories.MOST and found["searched"] == 10 * repositories.MOST
+                  and found["opened"] == 3 and found["choices"] == [100, 297 * repositories.MOST, 100, 125 * repositories.MOST]
+                  and within(took, sync=(45, 16), same=(6, 1), changed=(45, 16), repositories=(4, 256), page=(4, 32), deep=(4, 128),
+                             searched=(4, 32), opened=(4, 16), choices=(10, 64)))
+            return ok, {"took": took, "found": found}
+
+        @check("D-42 an investigation", limit=0)
+        def _():
+            # The dataset with 200 relationships, asked about with a skill, its references and the instructions of 8
+            # folders. The definitions shrink to the room these leave, and what the model asks for beyond its reads is
+            # refused. With more skills than fit, nothing is cut: the run is refused.
+            wide = max(model.datasets(), key=lambda d: len(d["fields"]))
+            near = [f"relationship:{rel['name']}" for rel, _ in model.relationships_of(hub["name"])]
+            asked = {"ref": about, "repository": listed[0], "agent": agent, "skills": skills[:1],
+                     "targets": [f"area-{n:03d}/reports/query.sql" for n in range(8)]}
+            reads = [("read_definition", f"dataset:{wide['name']}"), ("read_lineage", about), ("read_definition", near[-1]), ("read_definition", near[-2])]
+            fake = FakeChatModel([
+                ChatResponse(Message("assistant", tool_calls=tuple(ToolCall(f"r{n}", tool, json.dumps({"id": ref})) for n, (tool, ref) in enumerate(reads)))),
+                ChatResponse(Message.from_text("assistant", json.dumps({"statements": [
+                    {"text": "One row is one party.", "cites": [about, evidence.LINEAGE + about]}], "open_points": []})))])
+            took, http = {}, TestClient(app)
+            with ai.use(dataclasses.replace(ai.current(), chat=fake)):
+                plan, took["preview"] = measured(lambda: http.post("/api/investigations/preview", json=asked, headers=analyst))
+                run, took["run"] = measured(lambda: http.post("/api/investigations", headers=analyst, json=asked | {
+                    "question": "What does one row stand for?", "fingerprint": plan["fingerprint"], "key": "scale"}))
+                meter = accounting.TokenAccountant("investigation")
+                capacity, sent = meter.limits.capacity(meter.profile, tools=True), [meter.estimate(request).tokens for request in fake.requests]
+                more, took["more"] = measured(lambda: http.post("/api/investigations/preview", headers=analyst, json=asked | {"skills": skills}))
+                refused = http.post("/api/investigations", headers=analyst, json=asked | {
+                    "skills": skills, "question": "What does one row stand for?", "fingerprint": more["fingerprint"], "key": "more"})
+            told = fake.requests[0].messages[0].text
+            found = {"blocking": plan["blocking"], "files": len(plan["files"]),
+                     "whole": all(files[one["path"]].rpartition("---\n")[2] in told for one in plan["files"]),
+                     "excluded": [len(plan["excluded"]), plan["excluded_total"]], "evidence": len(plan["evidence"]), "links": [len(plan["links"]), plan["links_total"]],
+                     "requests": sent, "capacity": capacity, "results": [len(message.text.encode()) for message in fake.requests[-1].messages if message.role == "tool"],
+                     "most": meter.limits.tool_result_bytes, "status": run["status"], "reads": [one["status"] for one in run["reads"]],
+                     "verified": [one["verified"] for one in run["statements"]],
+                     "more": [[one["code"] for one in more["blocking"]], len(more["files"]), more["size"]["tokens"], refused.status_code, refused.json()["kind"]]}
+            ok = (not found["blocking"] and found["files"] == 15 and found["whole"] and found["excluded"] == [planning.EXCLUDED, 192]
+                  and found["evidence"] == evidence.SUPPLIED and found["links"][0] == evidence.LINKED and found["links"][1] > 200
+                  and len(sent) == 2 and max(sent) <= capacity and max(found["results"]) <= found["most"]
+                  and found["status"] == "ok" and found["reads"] == ["read"] * 3 + ["refused"] and found["verified"] == [True]
+                  and found["more"][0] == ["too_large"] and found["more"][1] == 31 and found["more"][2] > capacity and found["more"][3:] == [409, "blocked"]
+                  and within(took, preview=(25, 48), run=(60, 32), more=(25, 48)))
+            return ok, {"took": took, "found": found}
+
+        @check("D-43 a person's investigations", limit=0)
+        def _():
+            # One person with hundreds of them beside someone else's, and one at its longest whose open points all
+            # went to their owners. A list is a page read by position, without what the runs used or answered.
+            with ai.use(dataclasses.replace(ai.current(), chat=FakeChatModel())):
+                plan = planning.make(model, planning.Asked(about, listed[0], agent, tuple(skills[:1])),
+                                     planning.Files(asset_store.standing(listed[:1])[listed[0]].snapshot, {"catalog/get_metric": "definition"}))
+            had, before = 250, client.get("/api/investigations", headers=analyst).json()["total"]
+            for person, name, many in (("s.lee", "lee", had), ("a.other", "other", 25)):
+                for n in range(many):
+                    history.begin(person, f"had-{n}", "asked", f"RUN-{name}-{n}", plan=plan, model=model, question=f"Question {n} of {name}")
+                    history.finish(person, f"RUN-{name}-{n}", "ok", {})
+            cited = [one.id for one in plan.evidence]
+            question = [store.create_question(about, "s.lee", "business_owner", f"Open point {n}")["id"] for n in range(planning.GAPS + running.POINTS)]
+            history.begin("s.lee", "long", "asked", "RUN-long", plan=plan, model=model, question="as long as a question may be " * 68)
+            history.finish("s.lee", "RUN-long", "ok", {
+                "statements": [{"text": "s" * running.STATEMENT_CHARS, "cites": cited, "missing": [], "verified": True}] * running.STATEMENTS,
+                "open_points": [{"text": "o" * running.POINT_CHARS, "about": about, "label": hub["label"], "kind": "model", "role": "business_owner",
+                                 "question": one} for one in question]})
+
+            def get(path="/api/investigations", **params):
+                return measured(lambda: client.get(path, params=params, headers=analyst))
+            took = {}
+            first, took["first"] = get()
+            page = first
+            for _ in range(2):
+                page, took["deep"] = get(cursor=page["next"], limit=100)
+            narrowed, took["narrowed"] = get(q="QUESTION 24", ref=about)
+            whole, took["opened"] = get("/api/investigations/RUN-long")
+            found = {"first": [len(first["items"]), first["total"] - before, first["items"][0]["id"]], "deep": len(page["items"]),
+                     "narrowed": narrowed["total"], "opened": [len(whole["statements"]), sum(bool(one["question"]) for one in whole["open_points"]), len(whole["names"])],
+                     "someone else's": client.get("/api/investigations/RUN-other-1", headers=analyst).status_code}
+            ok = (found["first"] == [history.PAGE_SIZE, had + 1, "RUN-long"] and found["deep"] == 100
+                  # "Question 24", and "Question 240" to "Question 249", of this person alone.
+                  and found["narrowed"] == 11 and found["opened"] == [running.STATEMENTS, len(question), len(cited)] and found["someone else's"] == 404
+                  and within(took, first=(4, 16), deep=(4, 48), narrowed=(4, 16), opened=(8, 256)))
+            return ok, {"took": took, "found": found}
 
         @check("D-24 answer summary", limit=None)
         def _():

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 import json
 import logging
 import math
@@ -244,8 +245,9 @@ class _Exchange:
         of it fits. What is read can always be sent with the question once more (`_afresh`), so a run that has read
         can answer."""
         room = limit = min(self.meter.limits.tool_result_bytes, int(self._free(self._afresh()) / MARGIN * 3))
+        told_in = evidence.lineage if read == "lineage" else partial(evidence.definition, states={})
         while True:
-            item = (evidence.lineage if read == "lineage" else evidence.definition)(self.model, ref, room)
+            item = told_in(self.model, ref, room)
             opened = [gap for gap in gaps.found(self.model, [item]) if gap not in self.gaps]
             told = self._result(read, item, opened)
             size = len(told.encode("utf-8"))

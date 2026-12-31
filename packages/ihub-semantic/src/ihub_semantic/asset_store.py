@@ -37,8 +37,8 @@ KEPT = 5
 # (`ihub_assets.Limits.seconds`).
 LEASE_S = 300
 PAGE_SIZE, PAGE_MAX = 50, 200
-# Changes a snapshot lists by name. All of them are counted.
-LISTED_CHANGES = 200
+# Changes a snapshot lists by name: a page of repositories brings those of each. All of them are counted.
+LISTED_CHANGES = 20
 # Texts that another asset brings in are shown with that asset and not in lists.
 LISTED_KINDS = tuple(kind for kind in KINDS if kind != "file")
 

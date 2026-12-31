@@ -235,9 +235,11 @@ def _told(run: history.Whole, user: dict) -> dict:
     # One that was given in part and then read whole is one definition, as it was read.
     had = {one["id"]: one for one in body["evidence"] + body.get("read", [])}
 
+    asked = store.get_questions(one["question"] for one in body.get("open_points", []) if one.get("question"))
+
     def point(one: dict) -> dict:
-        asked = store.get_question(one["question"]) if one.get("question") else None
-        return one | {"question": {key: asked[key] for key in ("id", "status", "answer")} if asked else None}
+        question = asked.get(one.get("question"))
+        return one | {"question": {key: question[key] for key in ("id", "status", "answer")} if question else None}
 
     # What people call each definition a statement cites, for those the catalog publishes now.
     cited = {ref for one in body.get("statements", []) for ref in one["cites"]}

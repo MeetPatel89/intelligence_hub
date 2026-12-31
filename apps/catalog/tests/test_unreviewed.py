@@ -66,6 +66,10 @@ def test_what_an_import_publishes_at_once_is_unreviewed_and_says_where_it_came_f
     # One element's state is read from its own rows, and is the same.
     assert store.certification_status(store.published_model(), "dataset", "licenses_copy") == \
         {ref: s for ref, s in found.items() if ref.split("/")[0] == COPY}
+    # Several of a kind are read together, a statement for many of them, and each is the same.
+    names = ["licenses", *(f"gone_{n}" for n in range(store.RANGES)), "licenses_copy", "licenses"]
+    assert store.certification_status(store.published_model(), "dataset", names) == \
+        {ref: s for ref, s in found.items() if ref.split("/")[0] in ("dataset:licenses", COPY)}
     assert store.unreviewed_counts() == [
         {"kind": "dataset", "element": "licenses_copy", "origin": "dictionary", "count": fields + 1}]
     # The publication is an ordinary version: its change set, its history and its decision are there.

@@ -567,6 +567,7 @@ def _extend_draft(cs_id: str, entry: dict, key: tuple | None, inserted: int, kin
 # that hold whole objects are also bounded in size, so a statement of many wide datasets stays a few megabytes.
 STATEMENT_CHARS = 2_000_000
 NAMED = 400  # ids one statement names, under the 500-parameter rule
+RANGES = 150  # elements one statement asks for with what is nested in each (`_under`), under the same rule
 
 
 def _runs(rows: list[dict], text: tuple[str, ...]) -> Iterator[list[dict]]:
@@ -1321,15 +1322,18 @@ def certify(kind: str, element_id: str, aspect: str, user: str, role: str) -> No
     add_decision(ref, "certified", f"{aspect.title()} certified by {user}", author=user)
 
 
-def certifications(kind: str | None = None, eid: str | None = None) -> dict[str, dict]:
-    """{ref: {aspect: {by, at, deps}}}, of everything or of one element and what is nested in it (a range of
-    the primary key)."""
+def certifications(kind: str | None = None, eid: str | Sequence[str] | None = None) -> dict[str, dict]:
+    """{ref: {aspect: {by, at, deps}}}, of everything, or of one element or several of one kind and what is nested
+    in each (a range of the primary key)."""
     certified = T.certifications
-    asked = sa.select(certified)
-    if kind:
-        asked = asked.where(certified.c.kind == kind, _under(certified.c.element_id, eid))
+    asked = sa.select(certified).order_by(certified.c.kind, certified.c.element_id, certified.c.aspect)
     with catalog_conn() as c:
-        rows = c.all(asked.order_by(certified.c.kind, certified.c.element_id, certified.c.aspect))
+        if kind is None:
+            rows = c.all(asked)
+        else:
+            names = [eid] if isinstance(eid, str) else sorted(set(eid))
+            rows = [row for start in range(0, len(names), RANGES) for row in c.all(asked.where(
+                certified.c.kind == kind, sa.or_(*(_under(certified.c.element_id, name) for name in names[start:start + RANGES]))))]
     out: dict[str, dict] = {}
     for r in rows:
         out.setdefault(f"{r['kind']}:{r['element_id']}", {})[r["aspect"]] = {
@@ -1337,18 +1341,18 @@ def certifications(kind: str | None = None, eid: str | None = None) -> dict[str,
     return out
 
 
-def certification_status(model: Model, kind: str | None = None, eid: str | None = None) -> dict[str, dict]:
+def certification_status(model: Model, kind: str | None = None, eid: str | Sequence[str] | None = None) -> dict[str, dict]:
     """Per reference: each applicable aspect (None, or who/when plus what went stale) and an overall state.
-    A dataset also counts the state of its `parts`. With `kind` and `eid`: of that element and what is nested
-    in it, reading its certifications only.
+    A dataset also counts the state of its `parts`. With `kind` and `eid`: of that element, or of several of the
+    kind read together, and what is nested in each, reading their certifications only.
 
     A reference published without a review (`unreviewed`) has the state "unreviewed", the step below
     "uncertified", and says where it came from under `unreviewed`."""
     certs = certifications(kind, eid)
     marks = unreviewed(kind, eid)
     if kind:
-        body = model.get(kind, eid)
-        listed = refs.element_refs(kind, eid, body) if body is not None else []
+        listed = [ref for name in ([eid] if isinstance(eid, str) else dict.fromkeys(eid)) if (body := model.get(kind, name)) is not None
+                  for ref in refs.element_refs(kind, name, body)]
     else:
         listed = refs.all_refs(model)
     out = {}
@@ -1603,10 +1607,14 @@ def question_proposals(qid: str) -> dict | None:
 
 
 def get_question(qid: str) -> dict | None:
+    return get_questions([qid]).get(qid)
 
+
+def get_questions(ids: Iterable[str]) -> dict[str, dict]:
+    """Those of these questions that there are, by id."""
     with catalog_conn() as c:
-        r = c.one(sa.select(*T.columns(T.questions)).where(T.questions.c.id == qid))
-    return _question(r) if r else None
+        return {row["id"]: _question(row) for _, named in _named({"question": list(ids)})
+                for row in c.all(sa.select(*T.columns(T.questions)).where(T.questions.c.id.in_(named)))}
 
 
 def page_questions(status: str | None = None, role: str | None = None, about: str | None = None,

@@ -97,12 +97,25 @@ def _clipped(value, chars: int):
     return [_clipped(v, chars) for v in value[:20]] if isinstance(value, list) else value
 
 
-def definition(model: Model, ref: str, room: int, *, only: Collection[str] | None = None) -> Item:
+def reviewed(model: Model, wanted: Iterable[str], states: dict[str, dict]) -> dict[str, dict]:
+    """How far these definitions and what is nested in them have been reviewed (`store.certification_status`). They
+    are read together and added to `states`, which holds those that were read before."""
+    missing: dict[str, dict[str, None]] = {}
+    for kind, eid, _, _ in map(refs.parse, wanted):
+        if refs.make(kind, eid) not in states:
+            missing.setdefault(kind, {})[eid] = None
+    for kind, names in missing.items():
+        states.update(store.certification_status(model, kind, list(names)))
+    return states
+
+
+def definition(model: Model, ref: str, room: int, *, only: Collection[str] | None = None, states: dict[str, dict] | None = None) -> Item:
     """One published definition in about `room` characters, and never in fewer than `SMALLEST`. With `only`, these
-    parts of it are told in full and the others by name. Fields of the key come first where not all of them fit."""
+    parts of it are told in full and the others by name. Fields of the key come first where not all of them fit.
+    `states` is what `reviewed` found so far, for a caller that tells several or tells one again."""
     kind, eid, sub, _ = refs.parse(ref)
     body, room = refs.body_of(model, ref), max(room, SMALLEST)
-    states = store.certification_status(model, kind, eid)
+    states = reviewed(model, [ref], {} if states is None else states)
     head = {"id": ref, "review": REVIEW[states[ref]["state"]],
             **_said({k: v for k, v in body.items() if k not in _LEFT_OUT})}
     covers, partly = [ref], ""
@@ -148,14 +161,17 @@ def _fitted(parts: list[dict], name: str, room: int, only: Collection[str] | Non
     return [part for at, part in enumerate(parts) if at in whole], names, len(parts) - len(whole) - len(names)
 
 
-def supplied(model: Model, ref: str, room: int) -> tuple[list[Item], list[str]]:
+def supplied(model: Model, ref: str, room: int, states: dict[str, dict] | None = None) -> tuple[list[Item], list[str]]:
     """What a run about `ref` is given from the start, in `room` characters: the definition itself, then what it
-    directly rests on. Also the references of what did not fit."""
-    items = [definition(model, ref, room * 2 // 3)]
+    directly rests on. Also the references of what did not fit. `states` is as `definition` takes it."""
+    states = {} if states is None else states
+    items = [definition(model, ref, room * 2 // 3, states=states)]
     left, waiting = room - len(items[0].text), []
-    for other, only in _beneath(model, ref, items[0]):
+    beneath = list(_beneath(model, ref, items[0]))
+    reviewed(model, [other for other, _ in beneath], states)
+    for other, only in beneath:
         if len(items) < SUPPLIED and left >= SMALLEST:
-            item = definition(model, other, left, only=only)
+            item = definition(model, other, left, only=only, states=states)
             if len(item.text) <= left:
                 items.append(item)
                 left -= len(item.text)

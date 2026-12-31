@@ -179,9 +179,9 @@ def make(model: Model, asked: Asked, files: Files, *, whose: str = "deployment")
     # that has less room than that reads less (`run`).
     asking = QUESTION_CHARS // 3
     later = asking + (budget.reads * (meter.limits.tool_result_bytes // 3 + 200) if specs else 0)
-    room = EVIDENCE_CHARS
+    room, states = EVIDENCE_CHARS, {}
     while True:
-        items, waiting = evidence.supplied(model, asked.ref, room)
+        items, waiting = evidence.supplied(model, asked.ref, room, states)
         links, total = evidence.linked(model, items, waiting)
         opened = gaps.found(model, items)
         material = _material(evidence.label(model, asked.ref), asked.ref, items, links if readable else [], opened, services.answer_summary)
