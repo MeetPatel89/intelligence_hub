@@ -1,4 +1,5 @@
 """The file that lists repositories, a sync of one, and the snapshots it keeps. GitHub is a stand-in throughout."""
+import base64
 from datetime import timedelta
 import json
 import os
@@ -327,6 +328,10 @@ def test_a_list_is_read_a_page_at_a_time_and_by_what_it_holds(setup):
     for cursor in ("x", "é", "W10=", "eyJhIjogMX0="):
         with pytest.raises(ValueError, match="page cursor"):
             asset_store.page([snapshot.id], cursor=cursor)
+    # One that no page ended at, which a database may not even take.
+    for at in ([10 ** 40, "a", "b", "c"], [-1, "a", "b", "c"], [True, "a", "b", "c"], [0, "\ud800", "b", "c"], [0, "a\0", "b", "c"]):
+        cursor = base64.urlsafe_b64encode(json.dumps(at).encode()).decode()
+        assert TestClient(app).get("/api/assets", params={"by": "state", "cursor": cursor}, headers=DEVELOPER).status_code == 400
 
 
 def test_an_asset_comes_back_as_it_was_read(setup):

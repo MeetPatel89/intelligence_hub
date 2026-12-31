@@ -76,8 +76,9 @@ def test_pages_follow_one_another_without_gaps_or_repeats():
     assert [d["text"] for d in second["items"] + third["items"]][:4] == [f"decision {n}" for n in (3, 2, 1, 0)]
     assert bool(third["next"]) == bool(seeded) and second["total"] == seeded + 8
     assert store.decided("dataset:licenses", "note", None) is False
-    with pytest.raises(ValueError, match="cursor"):
-        store.page_decisions(cursor="not a cursor")
+    for odd in ("not a cursor", store._cursor(10 ** 40), store._cursor(-1)):
+        with pytest.raises(ValueError, match="cursor"):
+            store.page_decisions(cursor=odd)
     assert len(store.page_decisions(limit=10_000)["items"]) <= store.PAGE_MAX
 
 

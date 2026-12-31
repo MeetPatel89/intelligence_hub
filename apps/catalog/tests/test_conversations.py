@@ -9,7 +9,7 @@ from catalog_api.app import app
 from catalog_api.settings import Settings
 from ihub_core import ChatResponse, Message
 from ihub_core.testing import FakeChatModel
-from ihub_semantic import ai, assistant, config, conversation, progress, run_store, seed, store
+from ihub_semantic import ai, assistant, config, conversation, conversation_store, progress, run_store, seed, store
 from ihub_semantic.budgets import HistoryBudget
 from ihub_semantic.conversation import Unit
 from ihub_semantic.conversation_store import SqlConversationStore, Turn, current
@@ -171,8 +171,9 @@ def test_a_person_lists_their_own_conversations_a_page_at_a_time():
     # A question asked of an old conversation brings it back to the top.
     asked(kept, "3", "one more", session="c2")
     assert kept.listed("j.doe", "answering", limit=1)[0][0].id == "c2"
-    with pytest.raises(ValueError, match="Unknown page cursor"):
-        kept.listed("j.doe", "answering", limit=2, cursor="not-a-cursor")
+    for odd in ("not-a-cursor", conversation_store._cursor("2026", 10 ** 40), conversation_store._cursor("2026\0", 1)):
+        with pytest.raises(ValueError, match="Unknown page cursor"):
+            kept.listed("j.doe", "answering", limit=2, cursor=odd)
     # No more than a page's worth, whatever is asked for.
     assert len(kept.listed("j.doe", "answering", limit=10_000)[0]) == 5
 

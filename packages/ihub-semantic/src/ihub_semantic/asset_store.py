@@ -284,10 +284,13 @@ def _after(cursor: str | None, length: int) -> list | None:
         return None
     try:
         found = json.loads(base64.urlsafe_b64decode(cursor))
+        json.dumps(found, ensure_ascii=False).encode()
     except (ValueError, binascii.Error):
         found = None
     kinds = [int, str, str, str][-length:]
-    if not isinstance(found, list) or [type(part) for part in found] != kinds:
+    # A value no page ended at may be one that a database cannot take.
+    if not isinstance(found, list) or [type(part) for part in found] != kinds or any(
+            not 0 <= part < 1_000 if isinstance(part, int) else "\0" in part for part in found):
         raise ValueError("Unknown page cursor")
     return found
 

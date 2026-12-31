@@ -148,9 +148,12 @@ def _position(cursor: str | None) -> tuple[str, int] | None:
         return None
     try:
         updated_at, _, pk = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode().rpartition(" ")
-        return updated_at, int(pk)
+        position = int(pk)
     except (ValueError, binascii.Error):
-        raise ValueError("Unknown page cursor") from None
+        updated_at, position = "", -1
+    if not 0 <= position < 2 ** 63 or "\0" in updated_at:  # what a database counts to, and holds
+        raise ValueError("Unknown page cursor")
+    return updated_at, position
 
 
 class SqlConversationStore:

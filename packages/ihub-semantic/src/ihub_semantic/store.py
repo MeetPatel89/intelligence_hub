@@ -313,9 +313,12 @@ def _position(cursor: str | None) -> int | None:
     if not cursor:
         return None
     try:
-        return int(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
+        position = int(base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)))
     except (ValueError, binascii.Error):
-        raise ValueError("Unknown page cursor") from None
+        position = -1
+    if not 0 <= position < 2 ** 63:  # what a database counts to
+        raise ValueError("Unknown page cursor")
+    return position
 
 
 def page_rows(c, table: sa.Table, where: list, limit: int | None, cursor: str | None, *, key: str = "rowid",
