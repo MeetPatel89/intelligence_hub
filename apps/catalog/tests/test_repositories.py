@@ -151,7 +151,7 @@ def test_a_file_that_became_invalid_is_shown_and_its_old_text_is_not_used(setup)
     setup.first.commit(FILES | {SKILL: "---\nname: explain-metric\nname: twice\n---\nNew text."})
     snapshot, _ = setup.sync()
     assert [(item["change"], item["state"]) for item in snapshot.changes["items"]] == [("changed", "invalid")]
-    kept = asset_store.asset(snapshot.id, "skill", SKILL)
+    kept = asset_store.asset(snapshot.id, asset_store.key_of("skill", SKILL))
     assert kept.state == "invalid" and kept.body == ""
 
 
@@ -335,9 +335,9 @@ def test_an_asset_comes_back_as_it_was_read(setup):
     read_now = {asset.key: asset for asset in read(setup.first, snapshot.commit).assets}
     kept = asset_store.assets(snapshot.id)
     assert {asset.key for asset in kept} == read_now.keys() and all(asset.body == "" for asset in kept)
-    assert all(asset_store.asset(snapshot.id, *key) == asset for key, asset in read_now.items())
+    assert all(asset_store.asset(snapshot.id, asset_store.key_of(*key)) == asset for key, asset in read_now.items())
     assert asset_store.bodies(snapshot.id, kept) == {key: asset.body for key, asset in read_now.items()}
-    assert asset_store.asset(snapshot.id, "skill", "none") is None
+    assert asset_store.asset(snapshot.id, asset_store.key_of("skill", "none")) is None
     with catalog_conn() as c:
         assert "s3cret" not in str(c.all(sa.select(T.assets)))
 
@@ -386,3 +386,105 @@ def test_a_sync_shows_its_steps(setup):
                                 headers=DEVELOPER | {"Accept": "text/event-stream"}) as answer:
         events = [line.removeprefix("event: ") for line in answer.iter_lines() if line.startswith("event: ")]
     assert events[-1] == "result" and events.count("progress") == 6
+
+
+MANY = {".github/agents/steward.agent.md": "---\nname: Data Steward\ndescription: Explains definitions.\ntools: [catalog/get_metric, catalog/get_lineage, Bash]\n---\nCite IDs.",
+        ".github/agents/broken.agent.md": "No front matter", ".vscode/mcp.json": '{"servers": {"editor": {"command": "s3cret"}}}',
+        ".mcp.json": '{"mcpServers": {"catalog": {"url": "https://s3cret.invalid", "headers": {"Authorization": "s3cret"}}}}',
+        "AGENTS.md": "See @docs/terms.md", "docs/terms.md": "Terms.", SKILL: FILES[SKILL]}
+
+
+def test_the_list_of_assets_is_what_the_snapshots_in_use_hold(setup):
+    setup.first.commit(MANY)
+    setup.write({ONE: {"branch": "main", "tools": {"catalog/get_metric": "definition"}}, TWO: {"branch": "main"}})
+    http, one, two = TestClient(app), setup.repository(ONE).id, setup.repository(TWO).id
+
+    def listed(**asked):
+        return http.get("/api/assets", params=asked, headers=DEVELOPER).json()
+
+    def counts():
+        return {(one["id"], row["kind"], row["state"]): row["count"] for one in http.get("/api/repositories", headers=DEVELOPER).json()["items"]
+                for row in one["counts"]}
+
+    assert listed() == {"items": [], "next": None, "total": 0} and counts() == {}
+    for address in (ONE, TWO):
+        setup.sync(address)
+    everything = listed()
+    assert everything["total"] == 7 and [asset["name"] for asset in everything["items"]] == [
+        "broken", "Data Steward", "Data Steward", "AGENTS.md", "explain-metric", "catalog", "editor"]
+    assert counts() == {
+        (one, "agent", "invalid"): 1, (one, "agent", "ready"): 1, (one, "instruction", "ready"): 1, (one, "mcp_server", "listed"): 2,
+        (one, "skill", "ready"): 1, (two, "agent", "ready"): 1}
+    broken = everything["items"][0]
+    assert broken["state"] == "invalid" and "front matter" in broken["reason"] and everything["items"][1]["reason"] is None
+    assert broken["link"] == f"{ONE}/blob/{setup.first.branches['main']}/.github/agents/broken.agent.md"
+    narrowed = listed(repository=one, kind="agent", state="ready", q="steward")
+    assert [asset["repository"] for asset in narrowed["items"]] == [one] and narrowed["total"] == 1
+    assert http.get("/api/assets", params={"repository": "github.example.com/data/unlisted"}, headers=DEVELOPER).status_code == 404
+    assert http.get("/api/assets", params={"kind": "secret"}, headers=DEVELOPER).status_code == 422
+    assert http.get("/api/assets", params={"cursor": "x"}, headers=DEVELOPER).status_code == 400
+    # What was read of a branch that the file no longer names is not listed.
+    setup.write({ONE: {"branch": "next"}, TWO: {"branch": "main"}})
+    assert [asset["repository"] for asset in listed()["items"]] == [two] and counts() == {(two, "agent", "ready"): 1}
+
+
+@pytest.mark.parametrize("by, first", [
+    ("kind", ["agent", "agent", "agent", "instruction"]), ("repository", [ONE, ONE, ONE, ONE]), ("state", ["ready", "ready", "ready", "ready"])])
+def test_a_grouped_list_keeps_its_order_from_page_to_page(setup, by, first):
+    setup.first.commit(MANY)
+    for address in (ONE, TWO):
+        setup.sync(address)
+    http, seen, cursor = TestClient(app), [], None
+    while True:
+        page = http.get("/api/assets", params={"by": by, "limit": 2} | ({"cursor": cursor} if cursor else {}), headers=DEVELOPER).json()
+        seen += page["items"]
+        if (cursor := page["next"]) is None:
+            break
+    assert len({(asset["repository"], asset["key"]) for asset in seen}) == len(seen) == page["total"] == 7
+    groups = [f"https://{asset['repository']}" if by == "repository" else asset[by] for asset in seen]
+    assert groups[:4] == first and sum(groups[at] != groups[at - 1] for at in range(1, 7)) == len(set(groups)) - 1
+
+
+def test_an_asset_shows_its_text_what_goes_with_it_and_what_it_is_given(setup):
+    setup.first.commit(MANY)
+    setup.write({ONE: {"branch": "main", "tools": {"catalog/get_metric": "definition"}}, TWO: {"branch": "main", "access": "developers"}})
+    setup.sync()
+    http, repository = TestClient(app), setup.repository().id
+    items = http.get("/api/assets", params={"repository": repository}, headers=DEVELOPER).json()["items"]
+
+    def shown(name, headers=DEVELOPER):
+        key = next(asset["key"] for asset in items if asset["name"] == name)
+        return http.get(f"/api/assets/{key}", params={"repository": repository}, headers=headers)
+
+    steward = shown("Data Steward").json()
+    assert steward["body"] == "Cite IDs." and steward["commit"] == setup.first.branches["main"] and steward["facts"]["id"] == "steward"
+    assert steward["tools"]["mode"] == "list" and steward["tools"]["allowed"] == [
+        {"name": "read_definition", "label": "Read one published definition", "names": ["catalog/get_metric"]}]
+    assert [denied["selector"] for denied in steward["tools"]["denied"]] == ["catalog/get_lineage", "Bash"]
+    assert {(one["name"], one["how"]) for one in steward["related"]} == {
+        ("AGENTS.md", "It applies to the whole repository"), ("terms.md", "AGENTS.md includes it"),
+        ("catalog", "It declares a server whose tools the agent asks for")} and steward["related_total"] == 3
+    # A text that another brings in has a page of its own, though no list names it.
+    terms = next(one for one in steward["related"] if one["name"] == "terms.md")
+    opened = http.get(f"/api/assets/{terms['key']}", params={"repository": repository}, headers=DEVELOPER).json()
+    assert opened["body"] == "Terms." and opened["tools"] is None and [one["name"] for one in opened["related"]] == ["AGENTS.md"]
+    catalog = shown("catalog").json()
+    assert catalog["facts"]["transport"] == "http" and catalog["body"] == "" and "s3cret" not in json.dumps([items, catalog, steward])
+    # The key stays with the file, so a link to it holds after the next sync.
+    setup.first.commit(MANY | {".github/agents/steward.agent.md": MANY[".github/agents/steward.agent.md"].replace("Cite IDs.", "Cite object IDs.")})
+    setup.sync()
+    assert shown("Data Steward").json()["body"] == "Cite object IDs."
+    setup.first.commit({"AGENTS.md": "x"})
+    setup.sync()
+    assert shown("Data Steward").status_code == 404 and "moved or removed" in shown("Data Steward").json()["detail"]
+
+
+def test_a_person_who_reads_the_catalog_sees_no_list_of_assets(setup):
+    setup.sync()
+    http, repository = TestClient(app), setup.repository().id
+    key = asset_store.key_of("agent", ".github/agents/steward.agent.md")
+    for role in ("viewer", "business_owner"):
+        who = {"X-User": "m.chen", "X-Role": role}
+        assert http.get("/api/assets", headers=who).status_code == 403
+        assert http.get(f"/api/assets/{key}", params={"repository": repository}, headers=who).status_code == 403
+    assert http.get(f"/api/assets/{key}", params={"repository": setup.repository(TWO).id}, headers=DEVELOPER).status_code == 404

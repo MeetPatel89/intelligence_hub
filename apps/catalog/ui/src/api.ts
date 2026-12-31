@@ -9,6 +9,8 @@ export function setApiUser(u: User) {
 
 /** Recorded agent runs hold what other people asked and what the model was shown. */
 export const canObserve = (user: User) => user.role === "developer" || user.role === "reviewer";
+/** Whoever keeps the files agents are made of sees what a repository holds and syncs it. */
+export const canMaintain = canObserve;
 
 export class ApiError extends Error {
   status: number;

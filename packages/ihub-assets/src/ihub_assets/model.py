@@ -20,6 +20,7 @@ KINDS: tuple[Kind, ...] = ("agent", "instruction", "skill", "mcp_server", "promp
 # How usable an asset is, best first. `listed` is shown and takes no part in a run by its kind, `incompatible`
 # is well formed and meant for another client or use, `invalid` cannot be read as what it is.
 type State = Literal["ready", "listed", "incompatible", "invalid"]
+STATES: tuple[State, ...] = ("ready", "listed", "incompatible", "invalid")
 type Weight = Literal["note", "incompatible", "invalid"]
 
 

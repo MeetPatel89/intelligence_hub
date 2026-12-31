@@ -196,7 +196,7 @@ def includes_of(path: str, text: str, entries: Mapping[str, Entry]) -> tuple[Inc
                            if place is not None and place.kind != "instruction" else None)
                 out[written] = Include(written, found, problem)
             elif written.startswith(("./", "../")) or _suffix(written) in PROSE - {""}:
-                out[written] = Include(written, problem="The repository has no such file")
+                out[written] = Include(written, problem=f"There is no {found}")
             elif posixpath.basename(written).startswith(".") or _suffix(written) in _OTHER_FILES:
                 out[written] = Include(written, problem="It is not Markdown or plain text, so it is not read")
     return tuple(out.values())
@@ -769,3 +769,41 @@ def servers_in_effect(found: Sequence[Asset], directory: str = "", agent: Asset 
     for _, asset in sorted(nearest, key=lambda one: one[0]):
         out.setdefault(asset.item, asset)
     return out
+
+
+@dataclass(frozen=True)
+class Related:
+    """An asset that has to do with another, and how, in a sentence about this one."""
+    asset: Asset
+    how: str
+
+
+def related(found: Sequence[Asset], asset: Asset) -> list[Related]:
+    """What has to do with this asset in its repository. For an agent, the instructions it is given when no file or
+    folder is named, and the servers whose tools it asks for. For a server, the agents that ask. For a text, the
+    ones it brings in and the ones that bring it in."""
+    if asset.kind == "agent":
+        servers = servers_in_effect(found, "", asset)
+        return ([Related(one.asset, one.reason) for one in applicable(found)[0]] +
+                [Related(server, "It declares a server whose tools the agent asks for")
+                 for name, server in servers.items() if _asks(asset, name)])
+    if asset.kind == "mcp_server":
+        return [Related(agent, "It asks for tools of this server") for agent in found
+                if agent.kind == "agent" and asset.item and _asks(agent, asset.item)]
+    here = set(_leads_to(asset))
+    return ([Related(one, "It is brought in by this one") for one in found if one.path in here] +
+            [Related(one, "It brings this one in") for one in found if asset.path in _leads_to(one)])
+
+
+def _asks(agent: Asset, server: str) -> bool:
+    return any(asked.kind == "every" or asked.kind == "server" and asked.selector.partition("/")[0] == server
+               for asked in asked_for(agent.detail.tools))
+
+
+def _leads_to(asset: Asset) -> list[str]:
+    """The texts that are read with this one."""
+    if isinstance(asset.detail, Skill):
+        return [resource.path for resource in asset.detail.resources if resource.used]
+    if isinstance(asset.detail, Instruction | File):
+        return [include.path for include in asset.detail.includes if include.path and not include.problem]
+    return []

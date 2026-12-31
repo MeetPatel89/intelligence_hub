@@ -18,6 +18,7 @@ import { Technical } from "./pages/Technical";
 import { DomainPage } from "./pages/DomainPage";
 import { ObjectsPage } from "./pages/Objects";
 import { Runs } from "./pages/Runs";
+import { AssetsPage } from "./pages/Assets";
 import { DictionaryPage } from "./pages/dictionary/Import";
 
 function RoutePage() {
@@ -47,6 +48,8 @@ function RoutePage() {
     case "technical":
       // What tables published together made is an import's page, shown where the tables were picked.
       return route.parts[1] === "published" && route.parts[2] ? <DictionaryPage /> : <Technical />;
+    case "assets":
+      return <AssetsPage />;
     case "runs":
       return <Runs />;
     case "dictionary":

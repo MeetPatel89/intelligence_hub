@@ -11,12 +11,17 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable, Mapping
 import hashlib
+import json
+import os
+from pathlib import Path
 from urllib.parse import unquote
 
 import httpx
 
 from ihub_assets import SUBMODULE, Entry
-from ihub_assets.testing import Repository
+from ihub_assets.testing import Folder, Repository
+
+from . import github
 
 TOKEN = "github-token-fixture"
 
@@ -48,7 +53,7 @@ class GitHub:
         if held is None:
             return httpx.Response(404, json={"message": "Not Found"})
         if asked.startswith("commits/heads/"):
-            commit = held.branches.get(unquote(asked.removeprefix("commits/heads/")))
+            commit = held.head(unquote(asked.removeprefix("commits/heads/")))
             return httpx.Response(200, text=commit) if commit else httpx.Response(422, json={"message": "No commit found"})
         if kind == "git/trees" and (digest in held.commits or digest in self._folders):
             files = held.commits[digest] if digest in held.commits else self._folders[digest]
@@ -77,3 +82,14 @@ class GitHub:
             listed = [item for item in listed if "/" not in item["path"]]
         cut = recursive and self.shorten is not None and len(listed) > self.shorten
         return httpx.Response(200, json={"sha": digest, "tree": listed[:self.shorten] if cut else listed, "truncated": cut})
+
+
+def serve(folder: Path, listing: Path, entries: Mapping[str, Mapping]) -> None:
+    """Set this process up with repositories that are folders of this machine, in the place of GitHub, for
+    demonstrations. `entries` has what the file that lists repositories says of each (`catalog_api.repositories`), by
+    the name of its folder below `folder`. The file is written to `listing`."""
+    host = "https://github.example.com/data/"
+    listing.write_text(json.dumps({host + name: entry for name, entry in entries.items()}), encoding="utf-8")
+    os.environ.update({"IHUB_REPOSITORIES_FILE": str(listing), github.TOKEN: TOKEN})
+    hub = GitHub({github.address(host + name).id: Folder(folder / name) for name in entries})
+    github.use_transport(httpx.MockTransport(hub))

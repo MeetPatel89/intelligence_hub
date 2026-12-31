@@ -36,12 +36,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, help="Persist the synthetic source and authoring history here.")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--agent-files", type=Path, metavar="FOLDER", help="List two repositories of agents and skills, which are the "
+                        "folders agent-files and drafts of this one and not GitHub. A file changed there is a new commit.")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="studio-demo-") as temporary:
         directory = (args.directory or Path(temporary)).resolve()
         source = prepare(directory)
         os.environ.update(CATALOG_HOME=str(directory), CATALOG_DATA_DIR=str(directory / "catalog"),
                           CATALOG_PROFILE="local", CATALOG_SOURCE="sqlite", CATALOG_SQLITE_PATH=str(source))
+        if args.agent_files:
+            from catalog_api.testing import serve  # reads the settings above, so not before them
+            serve(args.agent_files.resolve(), directory / "repositories.json", {
+                "agent-files": {"branch": "main", "tools": {"catalog/get_metric": "definition"}},
+                "drafts": {"branch": "main", "access": "developers"}})
         print(f"Knowledge Studio: http://127.0.0.1:{args.port}/#/studio", flush=True)
         uvicorn.run("catalog_api.app:app", host="127.0.0.1", port=args.port)
 

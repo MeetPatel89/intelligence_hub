@@ -27,7 +27,8 @@ Three things are kept apart so that each can be replaced alone:
 
 - A **source** says where the bytes are: which commit a branch is at, the files of
   that commit, one file's content (`ihub_assets.Source`). The application brings a
-  client of its Git host. `ihub_assets.testing.Repository` is one in memory.
+  client of its Git host. For tests, `ihub_assets.testing.Repository` is one in
+  memory, and `Folder` one that is a folder of this machine.
 - A **profile** says what a file means: `ihub_assets.copilot`. `read` takes another
   module with the same functions as `profile=`.
 - What is done with the result belongs to the caller.
@@ -70,6 +71,10 @@ kept from an earlier reading is read again.
 
 Personal, organization, enterprise, editor and cloud settings are not in the
 repository. Nothing is known or claimed about them (`copilot.COVERAGE`).
+
+`copilot.related` names what goes with an asset: the instructions an agent is
+always given and the servers whose tools it asks for, the agents that ask for a
+server, the texts that one file brings in and the files that bring it in.
 
 Where Copilot's guides define nothing, the profile chooses, and `copilot.py` says so:
 the order instructions are given in, that a pattern in a folder's own

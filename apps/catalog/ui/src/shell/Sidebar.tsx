@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type MouseEventHandler, type SVGProps } from "react";
 import { useApp, useDomainDatasets, usePaged } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
-import { BookOpen, CircleAlert, Database, FileCode, FileSpreadsheet, GitBranch, HardDrive, Home, Layers, Link2, ListTree,
+import { BookOpen, Bot, CircleAlert, Database, FileCode, FileSpreadsheet, GitBranch, HardDrive, Home, Layers, Link2, ListTree,
   MessageSquare, Network, PanelLeftClose, PanelLeftOpen, Sigma, Tags, X } from "../ui/icons";
 import { refOf } from "../model";
 import { ChatModelDialog, takeReturned, type Returned } from "./ChatModel";
 
-type Entry = { page: string; label: string; Icon: ComponentType<SVGProps<SVGSVGElement>>; roles?: string[] };
+type Entry = { page: string; label: string; Icon: ComponentType<SVGProps<SVGSVGElement>>; roles?: string[]; needs?: string };
 // Grouped by the layer each object belongs to: business meaning, the logical model agents query, and physical sources.
-// An entry with `roles` is shown to those roles only.
+// An entry with `roles` is shown to those roles only, and one that `needs` a part of the app where /api/status has it.
 const groups: { label: string; entries: Entry[] }[] = [
   { label: "Workspace", entries: [
     { page: "home", label: "Home", Icon: Home },
@@ -29,6 +29,7 @@ const groups: { label: string; entries: Entry[] }[] = [
   ] },
   { label: "Technical", entries: [
     { page: "technical", label: "Technical catalog", Icon: HardDrive },
+    { page: "assets", label: "Agent assets", Icon: Bot, roles: ["developer", "reviewer"], needs: "repositories" },
   ] },
   { label: "Quality", entries: [
     { page: "changesets", label: "Change sets", Icon: GitBranch },
@@ -167,7 +168,8 @@ export function Sidebar({ open, onClose, collapsed, onToggle }: {
       <nav ref={nav} aria-label="Workspace navigation" className="sidebar-links">
         {groups.map(({ label, entries }, index) => <div key={label} className="nav-group">
           {!collapsed && index > 0 && <p>{label}</p>}
-          {entries.filter(entry => entry.roles ? entry.roles.includes(user.role) : entry.page !== "studio" || user.role !== "viewer").map(({ page, label: name, Icon }) => {
+          {entries.filter(entry => (entry.roles ? entry.roles.includes(user.role) : entry.page !== "studio" || user.role !== "viewer")
+            && (!entry.needs || status?.[entry.needs])).map(({ page, label: name, Icon }) => {
             const isDatasets = page === "datasets";
             const current = route.page === page && (collapsed || !isDatasets || !route.parts[1]);
             const issues = page === "issues" && openIssues > 0;

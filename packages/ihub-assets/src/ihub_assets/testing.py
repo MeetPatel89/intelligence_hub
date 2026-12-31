@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
+from pathlib import Path
 
 from .source import FILE, LINK, SUBMODULE, Entry, SourceError
 
@@ -46,10 +47,15 @@ class Repository:
         self.commits[commit], self.branches[branch] = tuple(entries), commit
         return commit
 
+    def head(self, branch: str) -> str | None:
+        """The commit a branch is at now, or None where there is no such branch."""
+        return self.branches.get(branch)
+
     def resolve(self, branch: str) -> str:
-        if branch not in self.branches:
+        commit = self.head(branch)
+        if commit is None:
             raise SourceError("not_found", "The repository has no such branch.")
-        return self.branches[branch]
+        return commit
 
     def tree(self, commit: str) -> tuple[Entry, ...]:
         return self.commits[commit]
@@ -57,3 +63,20 @@ class Repository:
     def read(self, entry: Entry, limit: int) -> bytes:
         self.read_paths.append(entry.path)
         return self.blobs[entry.digest]
+
+
+class Folder(Repository):
+    """A repository whose branch `main` is what a folder of this machine holds now, for demonstrations: a file changed
+    there is a new commit. Without the folder there is no branch."""
+
+    def __init__(self, folder: Path):
+        super().__init__()
+        self.folder = folder
+
+    def head(self, branch: str) -> str | None:
+        if self.folder.is_dir():
+            files = {path.relative_to(self.folder).as_posix(): path.read_bytes() for path in self.folder.rglob("*") if path.is_file()}
+            at = self.branches.get("main")
+            if at is None or files != {entry.path: self.blobs[entry.digest] for entry in self.commits[at]}:
+                self.commit(files)
+        return super().head(branch)

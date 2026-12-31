@@ -987,9 +987,15 @@ snapshot before it in use. The last five snapshots of a repository stay, and
 
 `standing` says how repositories stand, `page` and `counts` list what
 snapshots hold, `assets` reads a snapshot without its texts, `asset` and
-`bodies` read texts. The module is asked for snapshots by their id and knows
-nothing of people: who may see which repository is the application's to decide
-before it asks.
+`bodies` read texts. An asset is named by `key_of` its kind, path and item, which
+stays the same from one snapshot to the next. The module is asked for snapshots
+by their id and knows nothing of people: who may see which repository is the
+application's to decide before it asks.
+
+`ihub_semantic.investigation.tools` decides which reads of the catalog an agent
+is given. `grants(request, bindings)` takes what the agent's file asks for and
+which read of `READS` the deployment binds each name to, and returns what is
+given and what is not, each with its reason. Nothing else grants a read.
 
 ### The word index
 

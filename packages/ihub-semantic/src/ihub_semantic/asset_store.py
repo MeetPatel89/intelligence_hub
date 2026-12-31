@@ -21,11 +21,12 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from typing import Literal
 from uuid import uuid4
 
 import sqlalchemy as sa
 
-from ihub_assets import KINDS, Asset, Inventory, Problem, detail_from_json, detail_to_json
+from ihub_assets import KINDS, STATES, Asset, Inventory, Problem, detail_from_json, detail_to_json
 
 from .db import catalog_conn, catalog_database, catalog_transaction
 from .storage import tables as T
@@ -236,17 +237,20 @@ def bodies(snapshot: str, wanted: Iterable[Asset]) -> dict[tuple[str, str, str],
     return found
 
 
-def asset(snapshot: str, kind: str, path: str, item: str = "") -> Asset | None:
-    """One asset with its text."""
+def asset(snapshot: str, key: str) -> Asset | None:
+    """One asset with its text, by the key lists give (`key_of`). The key stays the same from one snapshot to the
+    next."""
     with catalog_conn() as c:
-        row = c.one(sa.select(A).where(A.c.snapshot == snapshot, A.c.key == key_of(kind, path, item)))
+        row = c.one(sa.select(A).where(A.c.snapshot == snapshot, A.c.key == key))
     return None if row is None else _asset(row, row["body"])
 
 
-def page(snapshots: Collection[str], *, kinds: Collection[str] = LISTED_KINDS, states: Collection[str] = (), q: str = "",
-         limit: int = PAGE_SIZE, cursor: str | None = None) -> tuple[list[tuple[str, Asset]], str | None, int]:
-    """One page of what these snapshots hold, with the snapshot of each: by kind, then name, then path. Returns the
-    page, the cursor of the next one or None, and how many match in all."""
+def page(snapshots: Sequence[str], *, kinds: Collection[str] = LISTED_KINDS, states: Collection[str] = (), q: str = "",
+         by: Literal["kind", "repository", "state"] = "kind", limit: int = PAGE_SIZE, cursor: str | None = None,
+         ) -> tuple[list[tuple[str, Asset]], str | None, int]:
+    """One page of what these snapshots hold, with the snapshot of each. It is grouped `by` kind, by snapshot in the
+    order given, or by state, and within that runs by kind, name and path. Returns the page, the cursor of the next
+    one or None, and how many match in all."""
     if not snapshots:
         return [], None, 0
     where = [A.c.snapshot.in_(snapshots), A.c.kind.in_(kinds)]
@@ -255,30 +259,35 @@ def page(snapshots: Collection[str], *, kinds: Collection[str] = LISTED_KINDS, s
     if q.strip():
         holding = catalog_database().holding
         where.append(sa.or_(*(holding(column, q.strip()) for column in (A.c.name, A.c.path, A.c.description))))
-    limit, after = max(1, min(limit, PAGE_MAX)), _after(cursor)
+    order = [A.c.place, A.c.key, A.c.snapshot]
+    if by != "kind":
+        column, values = (A.c.snapshot, snapshots) if by == "repository" else (A.c.state, STATES)
+        order.insert(0, sa.case({value: at for at, value in enumerate(values)}, value=column, else_=len(values)))
+    limit, after = max(1, min(limit, PAGE_MAX)), _after(cursor, len(order))
     with catalog_conn() as c:
         total = c.scalar(sa.select(sa.func.count()).select_from(A).where(*where))
         if after:
-            place, key, snapshot = after
-            where.append(sa.or_(A.c.place > place, sa.and_(A.c.place == place, sa.or_(
-                A.c.key > key, sa.and_(A.c.key == key, A.c.snapshot > snapshot)))))
-        rows = c.all(sa.select(*_WITHOUT_BODY).where(*where).order_by(A.c.place, A.c.key, A.c.snapshot).limit(limit + 1))
+            where.append(sa.or_(*(sa.and_(*(column == value for column, value in zip(order[:at], after)), order[at] > after[at])
+                                  for at in range(len(order)))))
+        columns = [*_WITHOUT_BODY, *(column.label("grouped") for column in order[:-3])]
+        rows = c.all(sa.select(*columns).where(*where).order_by(*order).limit(limit + 1))
     more, rows = len(rows) > limit, rows[:limit]
     following = None
     if more:
-        last = json.dumps([rows[-1][name] for name in ("place", "key", "snapshot")])
+        last = json.dumps([rows[-1][name] for name in ("grouped", "place", "key", "snapshot")[-len(order):]])
         following = base64.urlsafe_b64encode(last.encode()).decode()
     return [(row["snapshot"], _asset(row)) for row in rows], following, total
 
 
-def _after(cursor: str | None) -> list[str] | None:
+def _after(cursor: str | None, length: int) -> list | None:
     if not cursor:
         return None
     try:
         found = json.loads(base64.urlsafe_b64decode(cursor))
     except (ValueError, binascii.Error):
         found = None
-    if not isinstance(found, list) or len(found) != 3 or not all(isinstance(part, str) for part in found):
+    kinds = [int, str, str, str][-length:]
+    if not isinstance(found, list) or [type(part) for part in found] != kinds:
         raise ValueError("Unknown page cursor")
     return found
 

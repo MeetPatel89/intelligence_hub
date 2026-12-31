@@ -723,6 +723,11 @@ as a range and with **Select all that match**, read what the dialog says
 before publishing, publish them at once and find them marked unreviewed, and
 add them as drafts to a change set, both as someone who may not publish at once
 and into a domain that is itself a draft, where they accept them all in one step.
+The Agent assets checks (`assets.spec.ts`) sync repositories that are folders the
+suite writes, in the place of GitHub. They filter and group the list, open an
+agent with a script in its text, change a skill and sync again, and use the page
+at phone width and from the keyboard. A server the suite did not start has no
+such repositories, so there only the checks without them run.
 The Model view checks seed a synthetic 120-dataset domain and cover the default
 layout, card detail, focus, find, quiet edges and a viewport that survives an
 edit. The catalog README describes how to seed the same domain into a running

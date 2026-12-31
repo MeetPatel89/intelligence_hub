@@ -1680,13 +1680,48 @@ puts the whole reading in use at once and says what changed.
   minutes. It runs nothing it reads, follows no link and contacts no server that
   a file names.
 
+### The Agent assets page
+
+**Agent assets** (`#/assets`) is in the navigation of developers and reviewers
+where the file is set up. It lists the repositories with **Sync now**, and
+below them everything that was read, found by name, path or description and
+grouped by kind, repository or status.
+
+| Status | Meaning |
+| --- | --- |
+| Ready | An investigation can use it |
+| Listed only | An MCP server, a prompt file or something made for the editor. It is shown and takes no part in a run |
+| Incompatible | It is well formed and not for use here, such as an agent made for the editor, or two agents with one ID |
+| Invalid | It cannot be read as what it is, such as an agent without a `description` |
+
+A file opens beside the list with its text, its place in Git at the commit
+that was read, and what goes with it: the instructions an agent is always
+given, the texts a skill names, the files one brings in. For an agent, **Tools**
+says of each tool it asks for whether a run gives it. An agent that asks for
+`catalog/get_metric` and `Bash`, in a repository that binds the first to
+`definition`, gets "Read one published definition" and nothing for `Bash`. Its
+text is shown as text: HTML, scripts and images in it are not rendered.
+
 | Route | For developers and reviewers |
 | --- | --- |
-| `GET /api/repositories` | The repositories listed and how each stands: the commit in use, what the last sync changed, why one failed |
+| `GET /api/repositories` | The repositories listed and how each stands: the commit in use, how much of each kind and state it holds, what the last sync changed, why one failed |
 | `POST /api/repositories/sync` with `{"repository": "github.example.com/data/agent-files"}` | Syncs one. 409 while another sync of it runs, and 502 with the reason when GitHub cannot be read |
+| `GET /api/assets` | What the commits in use hold, a page at a time. Takes `repository`, `kind`, `state`, `q` and `by` (`kind`, `repository` or `state`) |
+| `GET /api/assets/KEY?repository=ID` | One of them with its text. The key names a file for as long as it keeps its place in Git |
 
 The app has been tried on a stand-in for GitHub's API
-(`catalog_api.testing.GitHub`), not yet on a GitHub server.
+(`catalog_api.testing.GitHub`), not yet on a GitHub server. To look at the page
+without one, give the demonstration server a folder that holds repositories:
+
+```bash
+mkdir -p /tmp/agents/agent-files/.github/skills/explain-metric
+printf -- '---\nname: explain-metric\ndescription: Explain the grain of a metric.\n---\nStart with the unit being counted.\n' \
+  > /tmp/agents/agent-files/.github/skills/explain-metric/SKILL.md
+uv run python samples/producer_licensing/studio_demo.py --agent-files /tmp/agents
+```
+
+The page then lists the folders `agent-files` and `drafts` of that folder as two
+repositories. A file changed there is a new commit, which the next sync reads.
 
 ## Additional providers and retrieval
 

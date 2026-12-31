@@ -221,7 +221,7 @@ def test_includes_come_from_the_same_commit_after_the_file_that_names_them():
 
 @pytest.mark.parametrize("written, why", [
     ("@../../etc/passwd.md", "outside the repository"), ("@/etc/passwd", "outside the repository"), ("@~/notes.md", "outside the repository"),
-    ("@docs/missing.md", "no such file"), ("@./missing", "no such file"), ("@package.json", "not Markdown or plain text"),
+    ("@docs/missing.md", "There is no docs/missing.md"), ("@./missing", "There is no missing"), ("@package.json", "not Markdown or plain text"),
     ("@.mcp.json", "not Markdown or plain text"), ("@.env", "not Markdown or plain text"), ("@linked.md", "link or a submodule"),
     ("@big.md", "larger than")])
 def test_an_include_that_is_not_read_is_said(written, why):
@@ -378,6 +378,34 @@ def test_the_nearest_declaration_is_the_one_in_effect():
     assert effect() == {"catalog": ".mcp.json", "root": ".mcp.json", "hub": ".github/mcp.json"}
     assert effect("apps/web") == {"catalog": "apps/.github/mcp.json", "root": ".mcp.json", "hub": ".github/mcp.json"}
     assert effect("", assets[".github/agents/a.agent.md"])["catalog"] == ".github/agents/a.agent.md"
+
+
+def test_what_goes_with_an_asset():
+    folder = ".github/skills/explain-metric"
+    servers = json.dumps({"mcpServers": {"catalog": {"url": "x"}, "tickets": {"url": "x"}}})
+    assets = found({".github/agents/steward.agent.md": STEWARD, ".github/agents/all.agent.md": "---\ndescription: d\n---\nText",
+                    ".github/agents/none.agent.md": "---\ndescription: d\ntools: []\n---\nText", ".mcp.json": servers,
+                    "AGENTS.md": f"See @docs/terms.md and @{folder}/other.md", "docs/terms.md": "Terms.", "apps/AGENTS.md": "Only for apps.",
+                    ".github/instructions/sql.instructions.md": "---\napplyTo: '**/*.sql'\n---\nJoins.",
+                    f"{folder}/SKILL.md": SKILL + "See grain.md.", f"{folder}/grain.md": "Grain.", f"{folder}/run.sh": "echo",
+                    f"{folder}/other.md": "The skill does not name this one."})
+
+    def related(name):
+        return {(one.asset.item or one.asset.path): one.how for one in copilot.related(list(assets.values()), assets[name])}
+
+    asks = "It declares a server whose tools the agent asks for"
+    given_always = {"AGENTS.md": "It applies to the whole repository", "docs/terms.md": "AGENTS.md includes it",
+                    f"{folder}/other.md": "AGENTS.md includes it"}
+    assert related(".github/agents/steward.agent.md") == given_always | {"catalog": asks}
+    assert related(".github/agents/all.agent.md") == given_always | {"catalog": asks, "tickets": asks}
+    assert related(".github/agents/none.agent.md") == given_always
+    assert list(related(".mcp.json#catalog")) == [".github/agents/all.agent.md", ".github/agents/steward.agent.md"]
+    assert list(related(".mcp.json#tickets")) == [".github/agents/all.agent.md"]
+    # A text and what it leads to know of each other, and a script leads nowhere.
+    assert related("AGENTS.md") == dict.fromkeys(["docs/terms.md", f"{folder}/other.md"], "It is brought in by this one")
+    assert related("docs/terms.md") == {"AGENTS.md": "It brings this one in"}
+    assert related(f"{folder}/SKILL.md") == {f"{folder}/grain.md": "It is brought in by this one"}
+    assert related(".github/instructions/sql.instructions.md") == {}
 
 
 def test_a_prompt_file_is_listed_only():

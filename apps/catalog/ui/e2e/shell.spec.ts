@@ -242,6 +242,7 @@ test.describe("catalog shell routes", () => {
         { name: "change-set-review", path: `changesets/${workspace.cs_id}`, heading: workspace.cs_id },
         { name: "issues", path: "issues", heading: "Issues and corrections" },
         { name: "technical", path: "technical", heading: "Technical catalog" },
+        { name: "assets", path: "assets", heading: "Agent assets" },
         { name: "import", path: "studio/import?resume=1", heading: "Add queries" },
         { name: "compare", path: "studio/compare", heading: "Compare variants" },
         { name: "evidence", path: "studio/evidence", heading: "SQL evidence" },

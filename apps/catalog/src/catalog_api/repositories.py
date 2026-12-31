@@ -21,7 +21,7 @@ it is corrected, since a part of it could grant more than was meant.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 import os
@@ -30,12 +30,11 @@ from typing import Literal
 
 from ihub_assets import Limits, SourceError, ToolRequest, copilot, read, safe
 from ihub_semantic import asset_store, progress
+from ihub_semantic.investigation.tools import READS
 
 from . import github
 
 FILE = "IHUB_REPOSITORIES_FILE"
-# What a tool name can be bound to: the reads of the catalog an investigation may be given.
-READS = {"definition": "Read one published definition", "lineage": "See what a published definition rests on and what uses it"}
 DEVELOPERS = ("developer", "reviewer")
 MOST = 50  # repositories one file may list
 FILE_BYTES = 1_000_000
@@ -150,6 +149,13 @@ def in_use(repository: Repository, standing: asset_store.Standing) -> asset_stor
     return found if found and (found.branch, found.profile) == (repository.branch, copilot.PROFILE) else None
 
 
+def read_of(repositories: Iterable[Repository]) -> dict[str, asset_store.Snapshot]:
+    """The snapshot a run may use of each of these repositories, by their id. One that has none is left out."""
+    by_id = {repository.id: repository for repository in repositories}
+    found = {name: in_use(by_id[name], standing) for name, standing in asset_store.standing(list(by_id)).items()}
+    return {name: snapshot for name, snapshot in found.items() if snapshot is not None}
+
+
 def sync(repository: Repository, by: str) -> tuple[asset_store.Snapshot, bool]:
     """Read the branch as it is now. Returns the snapshot in use afterwards, and whether this sync made it.
 
@@ -163,7 +169,7 @@ def sync(repository: Repository, by: str) -> tuple[asset_store.Snapshot, bool]:
         with github.Client(repository.address, seconds=LIMITS.seconds) as source:
             with progress.step("Asking GitHub where the branch is", repository.branch):
                 commit = source.resolve(repository.branch)
-            found = in_use(repository, asset_store.standing([repository.id])[repository.id])
+            found = read_of([repository]).get(repository.id)
             if found is not None and found.commit == commit:
                 asset_store.unchanged(repository.id, token)
                 return found, False
