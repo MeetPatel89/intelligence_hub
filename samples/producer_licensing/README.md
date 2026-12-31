@@ -93,7 +93,7 @@ The reference pack gives the license and contract domains and the Alabama exampl
 uv run python samples/producer_licensing/investigation_demo.py
 ```
 
-[Five steps, from a sync to a cited answer](../../apps/catalog/README.md#try-it-in-five-minutes-without-a-github-server)
+[Five steps, from a sync to a cited answer](../../apps/catalog/README.md#try-it-in-five-minutes-without-a-github-server). With `--repositories FILE` the files come from [a repository on GitHub](../../apps/catalog/README.md#try-it-on-a-repository-on-github) and no folder stands in for it.
 
 ## Start a catalog from the data dictionary
 

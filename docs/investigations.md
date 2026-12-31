@@ -55,6 +55,11 @@ skill in Git and the app syncs, the next run uses the new text and the old run s
    takes no part in a run.
 10. **The runtime is this app.** It is labelled "Application runtime · Copilot repository assets" wherever it shows,
     because reusing Copilot's files is not running Copilot.
+11. **The app reads GitHub's REST API itself.** A sync asks where the branch is, for the list of that commit's files,
+    and for the content of each file it needs. GitHub's command-line tool `gh` gives the sign-in on a person's own
+    machine and is used for nothing else, so a container and a server do without it. GitHub's GraphQL API could fetch
+    many files in one request, but lists one folder at a time and has no content for a file that is not text. It is
+    worth a second way of reading only when a sync takes too long: 17 files took two seconds.
 
 ## Modules, and who owns which data
 

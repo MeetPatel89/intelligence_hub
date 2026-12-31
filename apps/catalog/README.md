@@ -1851,11 +1851,10 @@ after they were started.
 
 ### Try it in five minutes, without a GitHub server
 
-The app has been tried on a stand-in for GitHub's API
-(`catalog_api.testing.GitHub`), not yet on a GitHub server. This starts the
-licensing sample beside such a stand-in: the team's repository is a folder on
-your machine, and a file changed there is a new commit. The catalog is made for
-the demonstration and goes with it.
+This starts the licensing sample beside a stand-in for GitHub's API
+(`catalog_api.testing.GitHub`): the team's repository is a folder on your
+machine, and a file changed there is a new commit. The catalog is made for the
+demonstration and goes with it.
 
 ```bash
 npm --prefix apps/catalog/ui run build   # once
@@ -1899,6 +1898,32 @@ uv run python -m ihub_semantic.evaluate_investigations --llm --output report.jso
 
 It asks seven questions and checks what each answer cites, says and does not
 say ([what it checks](../../packages/ihub-semantic/README.md#embedding-the-catalog-in-another-application)).
+
+### Try it on a repository on GitHub
+
+The same sample, with the files read from GitHub and nothing in its place:
+
+```bash
+uv run python samples/producer_licensing/investigation_demo.py --repositories repositories.json
+```
+
+1. [Sign in to GitHub](#signing-in-to-github).
+2. Write `repositories.json` at the root of the checkout, with the address and
+   the branch of a repository ([the fields](#which-repositories)). For one to try
+   with, start the demonstration once with `--folder FOLDER` and push
+   `FOLDER/agent-files` to a private repository of your own.
+3. Start the demonstration as above, open **Agent assets** as `j.doe` and press
+   **Sync now**. Where the sign-in, the address or the branch is wrong, the page
+   says so.
+4. Go on with step 2 of the five minutes. To see a change arrive, push one to
+   that branch and sync again.
+
+What has been tried on GitHub itself, by 31 December 2026: on github.com two
+public repositories read whole without a sign-in, the list of a third with
+60,913 files, which GitHub gives only in parts, a fourth that had moved, and a
+token that GitHub refuses, in a container too; and what the app asks of `gh`,
+with version 2.108. Not yet tried: a private repository, single sign-on, and
+GitHub Enterprise Server.
 
 ## Additional providers and retrieval
 

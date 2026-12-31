@@ -3,6 +3,9 @@ import base64
 from datetime import timedelta
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 import threading
 
 from fastapi.testclient import TestClient
@@ -20,6 +23,7 @@ from ihub_semantic.db import catalog_conn
 from ihub_semantic.storage import tables as T
 from samples.producer_licensing import investigation_demo as demo
 
+ROOT = Path(__file__).resolve().parents[3]
 ONE, TWO = "https://github.example.com/data/agent-files", "https://github.example.com/data/more"
 SKILL = ".github/skills/explain-metric/SKILL.md"
 AGENT = "---\nname: Data Steward\ndescription: Explains definitions.\ntools: [catalog/get_metric]\n---\nCite object IDs."
@@ -522,3 +526,30 @@ def test_the_demonstration_has_files_that_can_be_used_and_keeps_what_was_changed
     changed = tmp_path / demo.NAME / found[0].path
     changed.write_text("changed", encoding="utf-8")
     assert demo.prepare(tmp_path) == team.folder and changed.read_text(encoding="utf-8") == "changed"
+
+
+# The demonstration started with a list, in a process of its own because it changes settings. It serves nothing, and says
+# what it would read.
+WITH_A_LIST = """
+import uvicorn
+from samples.producer_licensing import investigation_demo as demo
+def serve(app, **options):
+    from catalog_api import github, repositories
+    print([one.id for one in repositories.listing().repositories], github._transport, github.has_token())
+uvicorn.run = serve
+demo.main()
+"""
+
+
+def test_the_demonstration_reads_github_itself_when_it_is_given_a_list(tmp_path):
+    def started(listed: dict) -> subprocess.CompletedProcess:
+        (tmp_path / "listed.json").write_text(json.dumps(listed), encoding="utf-8")
+        return subprocess.run([sys.executable, "-c", WITH_A_LIST, "--repositories", str(tmp_path / "listed.json")], cwd=ROOT, text=True,
+                              capture_output=True, timeout=120, check=False, env=os.environ | {"IHUB_CHAT_MODEL": "", github.TOKEN: ""})
+
+    ran = started({ONE: {"branch": "review/next"}})
+    assert f"The branch review/next is read from {ONE}" in ran.stdout, ran.stderr
+    assert ran.stdout.splitlines()[-1] == f"{[github.address(ONE).id]} None False"  # nothing stands in for GitHub
+    for listed, said in (({ONE: {}}, "in entry 1, `branch` must be"), ({}, "lists no repository")):
+        refused = started(listed)
+        assert refused.returncode == 2 and said in refused.stderr
