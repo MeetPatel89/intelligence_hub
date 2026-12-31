@@ -53,7 +53,7 @@ test("review both imported queries, restore the session, publish and answer", as
   await page.getByRole("button",{name:"Select all findings"}).click();
   await page.getByRole("button",{name:/Stage selected/}).click();
   await expect(page.getByText(/objects in draft/)).toBeVisible();
-  await page.locator(".user-select").selectOption("a.patel");
+  await page.getByRole("combobox", { name: "Persona", exact: true }).selectOption("a.patel");
   await page.getByRole("navigation",{name:"Modeling stages"}).getByRole("link",{name:/Review/}).click();
   const queue = page.getByRole("navigation",{name:"Decision queue"});
   await expect(queue).toBeVisible();
@@ -72,7 +72,7 @@ test("review both imported queries, restore the session, publish and answer", as
     await card.getByRole("button",{name:"Save decision"}).click();
     await expect(queue.getByRole("link").nth(i)).toContainText("Resolved");
   }
-  await page.locator(".user-select").selectOption("r.kim");
+  await page.getByRole("combobox", { name: "Persona", exact: true }).selectOption("r.kim");
   await page.getByRole("link",{name:"Validate",exact:true}).click();
   await page.getByRole("button",{name:"Run validation"}).click();
   await expect(page.getByRole("table")).toContainText("Fully modeled");
@@ -229,13 +229,13 @@ test("edit a terminated-license finding, visit its field and return to the same 
   await page.getByRole("row").filter({hasText:title}).getByRole("checkbox").check();
   await page.getByRole("button",{name:/Stage selected/}).click();
   await expect(page.getByRole("row").filter({hasText:title}).getByRole("checkbox")).toBeDisabled();
-  await page.locator(".user-select").selectOption("a.patel");
+  await page.getByRole("combobox", { name: "Persona", exact: true }).selectOption("a.patel");
   const nav=page.getByRole("navigation",{name:"Modeling stages"});
   await nav.getByRole("link",{name:/Review/}).click();
   const card=page.locator(".decision-card");
   await card.getByRole("button",{name:"Save decision"}).click();
   await expect(page.getByRole("navigation",{name:"Decision queue"})).toContainText("Resolved");
-  await page.locator(".user-select").selectOption("r.kim");
+  await page.getByRole("combobox", { name: "Persona", exact: true }).selectOption("r.kim");
   await nav.getByRole("link",{name:"Validate"}).click();
   await page.getByRole("button",{name:"Run validation"}).click();
   await expect(page.getByRole("table")).toContainText("Fully modeled");

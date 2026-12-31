@@ -406,6 +406,38 @@ test("the icon sidebar respects roles, reduced motion and unavailable browser st
   await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
 });
 
+test("a dropdown of the header is one control: a click anywhere opens it, and its ring goes round its name and its value", async ({ page }) => {
+  await page.goto("/#/home");
+  const header = page.getByRole("banner");
+  const dropdown = (name: string) => header.getByRole("combobox", { name, exact: true });
+  for (const name of ["Domain", "Change set", "Persona"]) {
+    await expect(dropdown(name)).toHaveCSS("cursor", "pointer");
+    // The select lies over all that is drawn, so its name and its arrow open the list as its value does.
+    expect(await dropdown(name).evaluate(select => {
+      const control = select.parentElement!.getBoundingClientRect();
+      return [control.left + 4, control.left + control.width / 2, control.right - 4]
+        .every(x => document.elementFromPoint(x, control.top + control.height / 2) === select);
+    })).toBe(true);
+  }
+  const ring = (name: string) => dropdown(name).evaluate(select => getComputedStyle(select.parentElement!).outlineStyle);
+  await header.getByRole("link").first().focus();
+  await page.keyboard.press("Tab");
+  await expect(dropdown("Domain")).toBeFocused();
+  expect([await ring("Domain"), await ring("Change set")]).toEqual(["solid", "none"]);
+  await page.keyboard.press("Tab");
+  await expect(dropdown("Change set")).toBeFocused();
+  expect([await ring("Domain"), await ring("Change set")]).toEqual(["none", "solid"]);
+  // The product's name keeps clear of the first of them for as long as the header is one row.
+  for (const width of [1201, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await header.evaluate(node => {
+      const name = document.createRange();
+      name.selectNodeContents(node.querySelector(".brand")!);
+      return node.querySelector(".switcher")!.getBoundingClientRect().left - name.getBoundingClientRect().right;
+    })).toBeGreaterThan(8);
+  }
+});
+
 test("opens mobile navigation and creates a draft with the keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/home");

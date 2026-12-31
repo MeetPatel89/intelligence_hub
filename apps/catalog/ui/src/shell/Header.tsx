@@ -1,12 +1,27 @@
+import { type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { api } from "../api";
 import { ROLE_LABEL } from "../components";
 import { useApp, useLoad, usePaged } from "../state";
 import { Avatar, Badge, Button, IconButton, Link } from "../ui";
 import { useDialogs } from "../ui/Dialog";
-import { Menu, MessageSquare, Moon, Plus, Sun } from "../ui/icons";
+import { ChevronDown, Menu, MessageSquare, Moon, Plus, Sun } from "../ui/icons";
 import { useTheme } from "../theme";
 import { Brand } from "./Brand";
 import { Search } from "./Search";
+
+/** A dropdown of the header, drawn as one control: what it is called, what is chosen and an arrow. The browser's own
+ * select lies unseen over all of it, so a click anywhere opens the list, the list lines up with the control and the
+ * focus ring goes round the whole. */
+function Switcher({ name, lead, shown, className, children, ...select }: ComponentPropsWithoutRef<"select"> & {
+  name: string; lead?: ReactNode; shown: string;
+}) {
+  return <div className={className ? `switcher ${className}` : "switcher"}>
+    {lead ?? <span className="switcher-name" aria-hidden="true">{name}</span>}
+    <span className="switcher-value" aria-hidden="true">{shown}</span>
+    <ChevronDown aria-hidden="true" />
+    <select aria-label={name} title={shown} {...select}>{children}</select>
+  </div>;
+}
 
 export function Header({ navigationOpen, onToggleNavigation }: {
   navigationOpen: boolean; onToggleNavigation: () => void;
@@ -22,6 +37,8 @@ export function Header({ navigationOpen, onToggleNavigation }: {
   const count = (c: any) => (c.counts?.pending || 0) + (c.counts?.conflict || 0);
   const active = open.find((c: any) => c.id === csId) || (older?.id === csId ? older : undefined);
   const domains: any[] = model ? Object.values(model.elements.domain) : [];
+  const domainLabel = (d: any) => d.label + (model.drafted.includes(`domain:${d.name}`) ? " (draft)" : "");
+  const chosen = domains.find(d => d.name === domain);
 
   const newChangeSet = async () => {
     const title = await prompt({ title: "New change set", label: "Change set title", action: "Create" });
@@ -48,24 +65,20 @@ export function Header({ navigationOpen, onToggleNavigation }: {
       <Menu aria-hidden="true" />
     </IconButton>
     <Brand />
-    <label className="header-control domain-control">
-      <span>Domain</span>
-      <select value={domain} onChange={event => pickDomain(event.target.value)}>
-        {domains.length === 0 && <option value="">…</option>}
-        {domains.map(d => <option key={d.name} value={d.name}>{d.label}{model.drafted.includes(`domain:${d.name}`) ? " (draft)" : ""}</option>)}
-        {user.role !== "viewer" && <option value="__new__">+ New domain…</option>}
-      </select>
-    </label>
+    <Switcher name="Domain" className="domain-control" shown={chosen ? domainLabel(chosen) : "…"}
+      value={domain} onChange={event => pickDomain(event.target.value)}>
+      {domains.length === 0 && <option value="">…</option>}
+      {domains.map(d => <option key={d.name} value={d.name}>{domainLabel(d)}</option>)}
+      {model && user.role !== "viewer" && <option value="__new__">+ New domain…</option>}
+    </Switcher>
     <div className={`change-set-control ${csId ? "draft" : ""}`}>
-      <label className="header-control">
-        <span>Change set</span>
-        <select value={csId || ""} onChange={event => setCsId(event.target.value || null)}>
-          <option value="">— published v{status?.version} (edits start a new one) —</option>
-          {csId && !active && <option value={csId}>{csId}</option>}
-          {active && !open.includes(active) && <option value={active.id}>{active.id}: {active.title} ({count(active)} to review)</option>}
-          {open.map((c: any) => <option key={c.id} value={c.id}>{c.id}: {c.title} ({count(c)} to review)</option>)}
-        </select>
-      </label>
+      <Switcher name="Change set" shown={active ? `${active.id}: ${active.title}` : csId || `none (published v${status?.version})`}
+        value={csId || ""} onChange={event => setCsId(event.target.value || null)}>
+        <option value="">— published v{status?.version} (edits start a new one) —</option>
+        {csId && !active && <option value={csId}>{csId}</option>}
+        {active && !open.includes(active) && <option value={active.id}>{active.id}: {active.title} ({count(active)} to review)</option>}
+        {open.map((c: any) => <option key={c.id} value={c.id}>{c.id}: {c.title} ({count(c)} to review)</option>)}
+      </Switcher>
       {csId && <>
         {active && <Badge tone="draft" title={`${count(active)} to review`} aria-label={`${count(active)} to review`}>{count(active)}</Badge>}
         <Link path={`changesets/${csId}`} variant="default" size="small">Review</Link>
@@ -82,14 +95,11 @@ export function Header({ navigationOpen, onToggleNavigation }: {
       <IconButton id="theme-toggle" label={theme === "dark" ? "Use the light theme" : "Use the dark theme"} onClick={toggleTheme}>
         {theme === "dark" ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
       </IconButton>
-      <div className="persona">
-        <Avatar name={user.name} />
-        <select className="user-select" disabled={!!status.identity} aria-label="Persona" value={user.name}
-          onChange={event => setUser(users.find(u => u.name === event.target.value)!)}
-          title="Switch persona to see role-based behavior">
-          {users.map(u => <option key={u.name} value={u.name}>{u.name} — {ROLE_LABEL[u.role]}</option>)}
-        </select>
-      </div>
+      <Switcher name="Persona" className="persona" lead={<Avatar name={user.name} />} shown={`${user.name} — ${ROLE_LABEL[user.role]}`}
+        disabled={!!status.identity} title="Switch persona to see role-based behavior" value={user.name}
+        onChange={event => setUser(users.find(u => u.name === event.target.value)!)}>
+        {users.map(u => <option key={u.name} value={u.name}>{u.name} — {ROLE_LABEL[u.role]}</option>)}
+      </Switcher>
     </div>
   </header>;
 }

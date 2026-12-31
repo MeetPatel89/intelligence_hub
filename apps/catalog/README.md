@@ -545,11 +545,17 @@ hairline without a shadow, a table's header row is unfilled, and an empty
 state is centred text with an optional icon and action (`EmptyState`). The
 header is one row: each control carries its label inside it ("Domain",
 "Change set"), the change set group is tinted while a draft is active, and
-the persona shows an avatar of initials. The sidebar marks the open page with
-a soft fill. Pages build from `StatTile`, `LinkCard`, `Avatar` and
+the persona shows an avatar of initials. A dropdown there is drawn, with the
+browser's own select unseen over all of it (`Switcher` in
+`ui/src/shell/Header.tsx`), so a click anywhere on it opens the list. The
+sidebar marks the open page with a soft fill, and the Technical catalog marks
+its open table with the same fill over the whole row. Whatever answers a click
+shows the pointing hand: links, buttons, dropdowns, boxes to tick and their
+labels. Pages build from `StatTile`, `LinkCard`, `Avatar` and
 `Tabs segmented` in `ui/index.tsx`. Keyboard focus shows a 3px `--focus` ring.
-The conversation message box is the exception: it is focused whenever someone
-types, so it shows a 2px `--brand` edge instead. Conversations add
+The conversation message box and the header's dropdowns are the exceptions:
+they are focused whenever someone types or has made a choice, so they show a
+2px `--brand` edge around the whole control instead. Conversations add
 `--radius-xl` for the message box and the user's bubble, `--shadow-sm` under
 the message box and `--accent-border`, the hairline around the `--accent-soft`
 bubble.

@@ -307,7 +307,7 @@ export function ChangeSetReview({ id }: { id: string }) {
       )}
       <Tabs tabs={["Business view", "YAML diff", "Impact", "Validation"]} active={tab} onChange={setTab} />
       {tab === "Business view" && (
-        <div>
+        <div className="stack">
           {data.proposals.length === 0 && <EmptyState>No proposals yet.</EmptyState>}
           {renames.map((r: any) => (
             <Alert key={r.ref}>

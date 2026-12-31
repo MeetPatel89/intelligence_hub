@@ -62,7 +62,7 @@ test("developers see a trace of retrieval, planning and usage; business owners d
   await expect(page.getByRole("region", { name: "Developer trace" })).toContainText("The rule-based planner answered");
 
   // A business owner gets the answer without planner choices or a trace.
-  await page.locator(".user-select").selectOption("a.patel");
+  await page.getByRole("combobox", { name: "Persona", exact: true }).selectOption("a.patel");
   await ask(page, "producer licenses");
   await expect(page.getByLabel("Planner")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Developer trace" })).toHaveCount(0);

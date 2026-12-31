@@ -71,6 +71,10 @@ test("tables are ticked and published together, and what nobody reviewed says so
   await expect(list.getByRole("checkbox", { name: "Select RegEd_LOA_Codes_Licenses" })).toBeChecked();
   // The table open on the right is still one table, made a draft and edited by itself.
   await expect(page.getByRole("button", { name: "Create draft dataset", exact: true })).toBeVisible();
+  // It is marked by the fill of its whole row, the box included, and by no line between the two.
+  const open = list.locator('[aria-current="true"]');
+  await expect(open).toHaveCSS("border-left-width", "0px");
+  expect(await open.evaluate(node => getComputedStyle(node.closest("li")!).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
   await shot(page, "tables-selected");
   await accessible(page, ".catalog-list");
 

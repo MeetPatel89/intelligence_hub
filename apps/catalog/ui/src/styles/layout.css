@@ -71,6 +71,7 @@
 .brand {
   display: flex;
   align-items: center;
+  flex: none;
   gap: var(--space-3);
   min-width: 0;
   min-height: var(--control-h);
@@ -83,48 +84,39 @@
 .brand:hover { text-decoration: none; }
 .brand-logo { display: block; height: var(--logo-h); width: auto; }
 .brand-divider { align-self: stretch; width: var(--line); background: var(--border-strong); }
-/* A switcher: its name sits inside the control, before the value. */
-.header-control {
+/* A switcher: its name sits inside the control, before the value. What is seen is drawn, and the select lies unseen
+   over all of it. It keeps the focus after a choice, so its ring is a quiet edge and not the 3px ring of a button. */
+.switcher {
+  position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 var(--size-240);
+  gap: var(--space-2);
   min-width: 0;
   height: var(--control-h);
+  padding-inline: var(--space-3) var(--space-2);
   border: var(--line) solid var(--border-control);
   border-radius: var(--radius-md);
   background: var(--surface);
+  transition: background var(--motion-fast) var(--ease-standard);
 }
-.header-control > span { flex: none; padding-inline-start: var(--space-3); color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
-.header-control select {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: calc(var(--control-h) - 2 * var(--line));
-  padding-inline: var(--space-2);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  font-weight: var(--weight-medium);
-  text-overflow: ellipsis;
-}
-.change-set-control { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 var(--size-320); min-width: 0; }
-.change-set-control .header-control { flex: 1 1 auto; }
-.change-set-control.draft .header-control { background: var(--draft-soft); border-color: var(--draft-border); }
-.change-set-control.draft .header-control > span, .change-set-control.draft select { color: var(--draft-fg); }
+.switcher:hover:not(:has(select:disabled)) { background: var(--surface-subtle); }
+.switcher:has(select:focus-visible) { border-color: var(--brand); outline: var(--line-strong) solid var(--brand); outline-offset: calc(-1 * var(--line)); }
+.switcher > select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; }
+.switcher > svg { flex: none; width: var(--icon); height: var(--icon); color: var(--text-muted); }
+/* Who is signed in cannot be switched: the control only says who it is. */
+.switcher:has(select:disabled) > svg { display: none; }
+.switcher > select:disabled { cursor: default; }
+.switcher-name { flex: none; color: var(--text-muted); font-size: var(--text-xs); white-space: nowrap; }
+.switcher-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }
+.domain-control { flex: 0 1 var(--size-240); }
+.change-set-control { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 var(--size-360); min-width: 0; }
+.change-set-control .switcher { flex: 1 1 auto; }
+.change-set-control.draft .switcher { background: var(--draft-soft); border-color: var(--draft-border); }
+.change-set-control.draft .switcher:is(:hover, :has(select:focus-visible)) { border-color: var(--draft-fg); }
+.change-set-control.draft .switcher > :is(span, svg) { color: var(--draft-fg); }
 .persona-control { display: flex; align-items: center; gap: var(--space-2); flex: none; min-width: 0; max-width: 100%; }
 .persona-control > .button { flex: none; }
-.persona {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  height: var(--control-h);
-  padding-inline-start: var(--space-1);
-  border: var(--line) solid var(--border-control);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.persona select { flex: 1; min-width: 0; min-height: calc(var(--control-h) - 2 * var(--line)); padding-inline: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; }
+.persona { padding-inline-start: var(--space-1); }
 .search { position: relative; flex: 1 1 var(--size-240); max-width: var(--size-420); min-width: 0; margin-inline-start: auto; }
 .search > svg {
   position: absolute;
@@ -262,6 +254,7 @@
 @media (max-width: 75em) {
   .workspace > .right { --main-reserve: 0px; position: absolute; inset: 0 0 0 auto; max-width: 100%; z-index: 3; box-shadow: var(--shadow); }
   .shell-header { flex-wrap: wrap; }
+  .brand { flex: 0 1 auto; }
   .search { order: 6; flex: 1 1 var(--size-240); max-width: none; }
   .search-results { right: auto; left: 0; }
 }
@@ -285,7 +278,7 @@
 }
 @media (max-width: 32em) {
   .workspace > .right { --panel-min: var(--panel-width); --panel-max: var(--panel-width); }
-  .header-control.domain-control, .change-set-control, .persona-control, .search { flex-basis: 100%; }
+  .domain-control, .change-set-control, .persona-control, .search { flex-basis: 100%; }
   .persona { flex: 1; }
   .search-results { width: 100%; }
 }

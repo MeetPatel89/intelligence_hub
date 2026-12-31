@@ -27,6 +27,9 @@ legend { padding: 0; font-weight: var(--weight-semibold); }
 input, select, textarea { min-width: 0; max-width: 100%; }
 input:not([type="checkbox"], [type="radio"]), select { min-height: var(--control-h); }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
+/* What answers a click shows the hand, as links and buttons do: a dropdown, a box to tick and the words beside it. */
+select, input:is([type="checkbox"], [type="radio"]), label:has(> input:is([type="checkbox"], [type="radio"])) { cursor: pointer; }
+:is(select, input, textarea):disabled, label:has(> input:disabled) { cursor: not-allowed; }
 
 .sr-only {
   position: absolute;
