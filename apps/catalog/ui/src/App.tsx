@@ -19,6 +19,7 @@ import { DomainPage } from "./pages/DomainPage";
 import { ObjectsPage } from "./pages/Objects";
 import { Runs } from "./pages/Runs";
 import { AssetsPage } from "./pages/Assets";
+import { InvestigationsPage } from "./pages/Investigations";
 import { DictionaryPage } from "./pages/dictionary/Import";
 
 function RoutePage() {
@@ -41,6 +42,8 @@ function RoutePage() {
       return <ObjectsPage key={route.page} page={route.page} />;
     case "ask":
       return <Ask />;
+    case "investigations":
+      return <InvestigationsPage />;
     case "changesets":
       return route.parts[1] ? <ChangeSetReview key={route.parts[1]} id={route.parts[1]} /> : <ChangeSets />;
     case "issues":

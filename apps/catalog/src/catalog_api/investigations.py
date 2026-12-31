@@ -239,13 +239,17 @@ def _told(run: history.Whole, user: dict) -> dict:
         asked = store.get_question(one["question"]) if one.get("question") else None
         return one | {"question": {key: asked[key] for key in ("id", "status", "answer")} if asked else None}
 
+    # What people call each definition a statement cites, for those the catalog publishes now.
+    cited = {ref for one in body.get("statements", []) for ref in one["cites"]}
+    names = {ref: evidence.label(model, ref) for ref in sorted(cited) if evidence.published(model, ref.removeprefix(evidence.LINEAGE))}
+
     return _head(run) | {
         "reason": body.get("reason", ""), "repository": {"id": repository.id, "branch": body["branch"], "commit": body["commit"],
                                                          "link": f"{repository.address.web}/tree/{body['commit']}"},
         "agent": body["agent"], "skills": body["skills"], "directory": body["directory"], "targets": body["targets"],
         "files": [file(one["path"]) | {key: one[key] for key in ("kind", "name", "reason")} for one in body["files"]],
         "evidence": [known(one) for one in had.values()],
-        "statements": body.get("statements", []), "open_points": [point(one) for one in body.get("open_points", [])],
+        "statements": body.get("statements", []), "names": names, "open_points": [point(one) for one in body.get("open_points", [])],
         "reads": body.get("reads", []), "tools": body["tools"], "model": body["model"], "runtime": planning.RUNTIME,
         "limits": body["limits"], "usage": body.get("usage"), "catalog_version": body["catalog_version"]}
 

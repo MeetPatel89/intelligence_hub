@@ -441,3 +441,30 @@ for (const role of ["business_owner", "viewer"]) {
     await expect(page.locator(".toast")).toHaveCount(0);
   });
 }
+
+test("an investigation shows what it was about, the files it was given and what each statement cites", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("user", JSON.stringify({ name: "j.doe", role: "developer" })));
+  const text = (key: string, value: string) => ({ $text: key, chars: value.length });
+  const content: Record<string, string> = { q: "What counts as an active license?", a: "A license counts when its status code is A.",
+    b: "Suspended licenses are excluded by policy 7.", c: "Code S appears in the data, and nothing explains it." };
+  const body = (key: string) => text(key, content[key]);
+  const run = { ...recorded, id: "RUN-investigated", agent: "investigation", title: content.q, change_set_id: null, session_id: null, session: [],
+    content: { ...recorded.content, ...content }, feedback: { corrections: [], proposals: [], questions: [] },
+    meta: { ...recorded.meta, facts: { statements: 2, verified: 1, open_points: 1, reads: 1 },
+      input: { text: body("q"), ref: "metric:active_licenses", label: "Active licenses",
+        files: { name: "github.example.com/data/agent-files", id: "65f03b9225fb85244565ccd6b0aa391eb71675b4", names: [".github/agents/steward.agent.md"] } },
+      output: { statements: [{ text: body("a"), names: ["metric:active_licenses"], verified: true }, { text: body("b"), names: ["policy:7"], verified: false }],
+        open_points: [{ text: body("c"), ref: "dataset:licenses/fields/status", kind: "codes" }] } } };
+  await page.route(`**/api/runs/${run.id}`, route => route.fulfill({ json: run }));
+  await page.goto(`/#/runs/${run.id}`);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText(content.q);
+  await expect(main.getByRole("link", { name: "Active licenses" })).toHaveAttribute("href", "#/metrics/active_licenses");
+  await expect(main).toContainText("github.example.com/data/agent-files at 65f03b9225");
+  await expect(main).toContainText(".github/agents/steward.agent.md");
+  await expect(main.getByRole("listitem").filter({ hasText: content.a })).not.toContainText("Not verified");
+  await expect(main.getByRole("listitem").filter({ hasText: content.b })).toContainText("policy:7 Not verified");
+  await expect(main.getByRole("listitem").filter({ hasText: content.c })).toContainText("dataset:licenses/fields/status");
+  await expect(main).not.toContainText("ended without an output");
+  await readable(page, "run-investigation");
+});

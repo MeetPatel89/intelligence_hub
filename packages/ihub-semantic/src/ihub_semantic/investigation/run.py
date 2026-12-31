@@ -45,15 +45,19 @@ UNFORMED_CHARS = 4_000
 OPEN_TOLD, CALLS_KEPT = 5, 20
 CLOSING = ("This is the last step of this run, so do not call a tool. Answer the question now from the definitions you have, as "
            "the one JSON object described above.")
-UNPUBLISHED = "There is no published definition with this id. Write an id exactly as it is given to you."
-NO_ROOM = "It does not fit in the room that is left. Answer from what you have."
+# Why a read was refused, as its person is shown it, and beside that what the model is told to do about it.
+UNPUBLISHED, NO_ROOM = "There is no published definition with this id.", "It does not fit in the room that is left."
+HAD = "The run has this already."
+THEN = {UNPUBLISHED: "Write an id exactly as it is given to you.", NO_ROOM: "Answer from what you have."}
 
 
 @dataclass(frozen=True)
 class Statement:
-    """One thing the answer says and the ids it says it rests on. `verified` when the run had all of them."""
+    """One thing the answer says and the ids it says it rests on. `missing` are those the run did not have, and it is
+    `verified` when it cites something and the run had all of it."""
     text: str
     cites: tuple[str, ...]
+    missing: tuple[str, ...]
     verified: bool
 
 
@@ -99,8 +103,8 @@ def run(plan: Plan, model: Model, question: str, may: Callable[[str], bool], *, 
     limits = replace(own, max_seconds=min(own.max_seconds or math.inf, plan.budget.seconds))
     kind, _, name = plan.asked.ref.partition(":")
     domain = (model.get(kind, name) or {}).get("domain")
-    given = {"text": question, "ref": plan.asked.ref, "label": plan.label, "names": [one.path for one in plan.files],
-             "target": {"id": plan.snapshot.commit, "name": plan.asked.repository}}
+    given = {"text": question, "ref": plan.asked.ref, "label": plan.label,
+             "files": {"name": plan.asked.repository, "id": plan.snapshot.commit, "names": [one.path for one in plan.files]}}
     with (accounting.run("investigation", author=user["name"], domain=domain, run_id=run_id, limits=limits) as meter,
           runlog.record("investigation", meter, user=user, domain=domain, input=given, reasoning=False) as record):
         exchange = _Exchange(plan, model, question, may, meter)
@@ -209,12 +213,12 @@ class _Exchange:
                           kind="tool", tool=call.name if read else "unknown") as step:
             if refused:
                 step["error"] = refused
-                told = _json({"error": refused, **self._after()})
+                told = _json({"error": refused, **self._after(refused)})
             else:
                 told = self._made(read, ref)
                 if not told:
                     step["error"] = refused = NO_ROOM
-                    told = _json({"error": refused, **self._after()})
+                    told = _json({"error": refused, **self._after(refused)})
             tracing.attach(call_id=call.id, arguments={"id": ref}, result=told)
         if len(self.calls) < CALLS_KEPT:
             self.calls.append(Call(call.name[:ID_CHARS], ref, label, "refused" if refused else "read", refused, round((monotonic() - began) * 1000)))
@@ -232,7 +236,7 @@ class _Exchange:
             return UNPUBLISHED
         id_ = evidence.LINEAGE + ref if read == "lineage" else ref
         if any(item.id == id_ for item in self.read) or any(item.id == id_ and not item.partly for item in self.plan.evidence):
-            return "You have this already."
+            return HAD
         return ""
 
     def _made(self, read: str, ref: str) -> str:
@@ -260,8 +264,9 @@ class _Exchange:
         after = {"open": [said(gap, values) for gap in opened[:OPEN_TOLD]]} if opened else {}
         return f'{{"{read}":{item.text},{_json(after | self._after())[1:]}'
 
-    def _after(self) -> dict:
-        return {"reads_left": self.left} | ({} if self.left else {"then": "That was the last read. Answer now."})
+    def _after(self, refused: str = "") -> dict:
+        then = THEN.get(refused) if self.left else "That was the last read. Answer now."
+        return {"reads_left": self.left} | ({"then": then} if then else {})
 
     # ------------------------------------------------------------ checking
 
@@ -272,7 +277,8 @@ class _Exchange:
         had = {ref for item in items for ref in item.covers}
         given = {item.id for item in items}
         written, open_ = _written(text)
-        statements = tuple(Statement(said_, cites, bool(cites) and had.issuperset(cites)) for said_, cites in written)
+        statements = tuple(Statement(said_, cites, missing := tuple(ref for ref in cites if ref not in had), bool(cites) and not missing)
+                           for said_, cites in written)
         points = [Point(gap.text, gap.about, gap.label, gap.kind, gap.role) for gap in dict.fromkeys(self.gaps)]
         for said_, about in open_:
             # What it is about is shown when it is something of this run. A model's own word for it is not.

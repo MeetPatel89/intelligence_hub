@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { ApiError, api, download, qs } from "../../api";
-import { ResultTable, RichText } from "../../components";
+import { RefLink, ResultTable, RichText } from "../../components";
 import { useApp } from "../../state";
 import { SqlBlock } from "../../studio/shared";
 import { Alert, Badge, Button, Card, CopyButton, DataTable, Disclosure, EmptyState, Link, LoadState, Page, PageHeader, Pager, TabNav } from "../../ui";
@@ -192,6 +192,9 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
           ["Dialect", input.sql && input.dialect],
           ["Mode", input.mode && (facts.mode && facts.mode !== input.mode ? `${words(input.mode)}, run as ${words(facts.mode)}` : words(input.mode))],
           ["Selection", selection && <span className="mono">{selection}</span>],
+          ["About", input.ref && <RefLink targetRef={input.ref}>{input.label || input.ref}</RefLink>],
+          ["Repository", input.files && <>{input.files.name} at <span className="mono">{input.files.id.slice(0, 10)}</span></>],
+          ["Files given", input.files && <span className="mono">{input.files.names.join(", ")}</span>],
           ["Earlier messages", input.history?.length > 1 && number(input.history.length - 1)],
           ["Conversation turn", has(input.turn) && <span className="mono">{input.turn}</span>],
           ["Earlier turns shown", facts.conversation && (facts.conversation.sent
@@ -246,6 +249,12 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
         ["Suggested instead", output.suggestions?.length > 0 && output.suggestions.join(", ")],
         ["Inputs asked for", output.inputs?.length > 0 && output.inputs.join(", ")],
       ]} />
+      {output.statements?.length > 0 && <div><b className="small">Statements</b>
+        <ol className="steps">{output.statements.map((one: any, index: number) => <li key={index}><Text value={one.text} />{" "}
+          <span className="mono tiny muted">{one.names.join(", ")}</span>{!one.verified && <> <Badge tone="warning">Not verified</Badge></>}</li>)}</ol></div>}
+      {output.open_points?.length > 0 && <div><b className="small">Open points</b>
+        <ul className="small run-notes">{output.open_points.map((point: any, index: number) => <li key={index}><Text value={point.text} />{" "}
+          <span className="mono tiny muted">{point.ref}</span></li>)}</ul></div>}
       {output.steps?.length > 0 && <div><b className="small">Interpretation</b>
         <ol className="steps">{output.steps.map((step: any, index: number) => <li key={index}><Text value={step.text} /></li>)}</ol></div>}
       {output.notes?.length > 0 && <ul className="small muted run-notes">{output.notes.map((note: any, index: number) => <li key={index}><Text value={note} /></li>)}</ul>}
@@ -259,7 +268,7 @@ function Overview({ run, meta }: { run: RunDoc; meta: RunMeta }) {
           <td><Badge tone={query.outcome === "passed" ? "success" : "danger"}>{words(query.outcome)}</Badge></td>
           <td><Text value={query.limitation} /></td></tr>)}</tbody>
       </DataTable>}
-      {!output.reply && !output.error && !output.sql && !output.planner && !output.status && output.passed == null
+      {!output.reply && !output.error && !output.sql && !output.planner && !output.status && output.passed == null && !output.statements?.length
         && <p className="muted small">The run ended without an output.</p>}
     </Card>
     <Result output={output} />

@@ -12,7 +12,7 @@ export const nameOption = (hit: SearchHit): PickerOption => ({ value: hit.ref.sl
  * plain select; once the server says there is more, a box above it narrows the list by name.
  */
 export function ModelPicker({ label, value, onChange, kinds, domain, prefer, empty, option, chosenLabel, exclude, multiple = false,
-    required, disabled, limit = 30, describedBy, focus }: {
+    required, disabled, limit = 30, describedBy, focus, cs }: {
   label: string;
   value: string | string[];
   onChange: (next: any) => void;
@@ -29,9 +29,10 @@ export function ModelPicker({ label, value, onChange, kinds, domain, prefer, emp
   limit?: number;
   describedBy?: string;
   focus?: boolean;                                 // the control a dialog focuses when it opens
+  cs?: string | null;                              // the model searched, when it is not the one on screen: null is what is published
 }) {
   const [text, setText] = useState("");
-  const { hits, more, loading } = useModelSearch(text, { kinds, domain, prefer, limit });
+  const { hits, more, loading } = useModelSearch(text, { kinds, domain, prefer, limit, cs });
   const [long, setLong] = useState(false);
   useEffect(() => {
     if (more && !text) setLong(true);

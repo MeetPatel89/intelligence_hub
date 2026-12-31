@@ -90,7 +90,9 @@ def test_a_run_makes_at_most_three_calls_whatever_the_model_asks_for():
 def test_a_call_that_is_refused_counts_and_says_why():
     outcome, fake = go([asks("dataset:nobody"), asks("{not json"), asks("{}", tool="read_definition"), says(("Done.", METRIC))])
     assert [reason for _, reason in reads(outcome)] == [run.UNPUBLISHED] * 3 and outcome.read == ()
-    assert [told["reads_left"] for told in results(fake)] == [2, 1, 0]
+    # The model is told what to do about it. The person who reads the reason is not.
+    assert [(told["reads_left"], told["then"]) for told in results(fake)] == [
+        (2, run.THEN[run.UNPUBLISHED]), (1, run.THEN[run.UNPUBLISHED]), (0, "That was the last read. Answer now.")]
 
 
 @pytest.mark.parametrize("tool", ["run_shell", "execute", "catalog/get_metric", "read_lineage", "Read_definition", ""])
@@ -113,7 +115,7 @@ def test_a_draft_is_refused_like_a_name_that_never_was():
 
 def test_what_a_run_has_is_not_read_again():
     outcome, fake = go([asks(METRIC), asks(PRODUCERS), asks(PRODUCERS), says(("Done.", METRIC))])
-    assert [reason for _, reason in reads(outcome)] == ["You have this already.", "", "You have this already."]
+    assert [reason for _, reason in reads(outcome)] == [run.HAD, "", run.HAD]
     # One it was given only in part can be read whole, and then says what its other fields mean.
     outcome, _ = go([asks(DATASET), says(("The state is the jurisdiction.", f"{DATASET}/fields/state"))])
     assert reads(outcome) == [(DATASET, "")] and outcome.statements[0].verified and not outcome.read[0].partly
@@ -210,6 +212,9 @@ def test_a_statement_is_verified_by_what_the_run_had():
         ("Known.", True), ("Its status.", True), ("By name only.", False), ("Made up.", False), ("Half made up.", False),
         ("Nothing cited.", False), ("Another case.", False), ("Quoted.", True)]
     assert outcome.statements[-1].cites == (METRIC,)
+    # And what the run did not have is named, for the person who wonders why.
+    assert [one.missing for one in outcome.statements] == [
+        (), (), (f"{DATASET}/fields/holder_key",), ("policy:7",), ("policy:7",), (), ("Metric:active_licenses",), ()]
 
 
 @pytest.mark.parametrize("text, statements", [
@@ -326,7 +331,8 @@ def test_the_record_of_a_run_keeps_no_reasoning_and_no_text_among_its_facts():
     for text in (QUESTION, "Cite object IDs.", "A license counts", "One producer profile", "A note."):
         assert text not in facts and text in content
     assert "A private thought." not in facts + content
-    assert kept["meta"]["input"]["names"] == [AGENT, "AGENTS.md"] and kept["meta"]["input"]["target"]["name"] == ID
+    files = kept["meta"]["input"]["files"]
+    assert files["names"] == [AGENT, "AGENTS.md"] and files["name"] == ID and files["id"]
     assert outcome.usage["model_calls"] == 2
 
 

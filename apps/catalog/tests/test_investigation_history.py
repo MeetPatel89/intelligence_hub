@@ -126,7 +126,7 @@ def test_an_investigation_reads_the_same_when_it_is_opened_again(team):
     assert team.get(f"/{out['id']}") == out and out["status"] == "ok" and out["model"] == {"id": "fake:chat", "whose": "deployment"}
     assert [(one["id"], one["how"], one["now"]) for one in out["evidence"]] == [
         (METRIC, "given", "same"), (DATASET, "given", "same"), ("value_mapping:license_status", "given", "same"), (PRODUCERS, "read", "same")]
-    assert [one["verified"] for one in out["statements"]] == [True, False]
+    assert [(one["verified"], one["missing"]) for one in out["statements"]] == [(True, []), (False, ["policy:7"])]
     assert out["files"][0] == {"path": AGENT, "commit": out["repository"]["commit"], "kind": "agent", "name": "Data Steward",
                                "link": f"{ADDRESS}/blob/{out['repository']['commit']}/{AGENT}", "reason": "You picked it"}
     # Neither a file's text nor what a read returned is in it.
@@ -325,13 +325,21 @@ def test_what_a_closed_repository_told_is_withheld(team, entry):
     assert team.get(f"/{out['id']}") == out
 
 
+def test_each_citation_is_named_as_people_call_it(team):
+    team.replies(says(("One.", METRIC, STATUS), ("Two.", "lineage:" + METRIC, "policy:7", "metric:", "licenses")))
+    assert team.run()["names"] == {
+        METRIC: "Active licenses", STATUS: "Licenses › Status", "lineage:" + METRIC: "Active licenses"}
+
+
 def test_a_definition_that_changed_since_is_marked(seeded, team):
     out = team.run()
+    assert METRIC in out["names"]
     publish("dataset", "licenses", store.published_model().dataset("licenses") | {"row_meaning": "One license"})
     publish("metric", "active_licenses", None)
     kept = team.get(f"/{out['id']}")
     assert [(one["id"], one["now"]) for one in kept["evidence"]] == [
         (METRIC, "gone"), (DATASET, "changed"), ("value_mapping:license_status", "same")]
+    assert kept["names"] == {}  # what was cited is no longer published
     assert kept["statements"] == out["statements"] and kept["catalog_version"] == out["catalog_version"]
 
 

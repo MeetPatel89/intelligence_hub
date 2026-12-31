@@ -12,6 +12,7 @@ import { DeleteButton } from "../DeleteObject";
 import { count, useSourceColumns, withSourceTypes, type TabProps } from "./dataset/shared";
 import { datasetReview, MarkReviewed, ReviewBanner } from "../trust";
 import { DescribeButton } from "./dictionary/Fill";
+import { InvestigateLink } from "./investigations/shared";
 
 const TABS = ["Overview", "Fields", "Relationships", "Values", "Checks", "Code"];
 
@@ -81,6 +82,7 @@ export function DatasetEditor({ id, tab, focus, scoped }: { id: string; tab: str
       <PageHeader title={ds.label} heading={scoped ? "h2" : "h1"} meta={<span className="meta-line">{meta}</span>} actions={<>
         {d.distinct && <Badge title="One row per distinct combination of the fields">Distinct rows</Badge>}
         <CertBadges refKey={ref} markReviewed={!published || !review.unreviewed} />
+        {!scoped && <InvestigateLink about={ref} />}
         {published && lacksText && status.llm?.configured && <DescribeButton scope={{ datasets: [id] }} where={ds.label} />}
         {kind === "dataset" && !scoped && user.role !== "viewer" &&
           <Button size="small" onClick={() => setDistinctFields([])}>New dataset of distinct rows</Button>}

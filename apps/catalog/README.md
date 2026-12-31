@@ -1712,12 +1712,54 @@ text is shown as text: HTML, scripts and images in it are not rendered.
 | `GET /api/assets` | What the commits in use hold, a page at a time. Takes `repository`, `kind`, `state`, `q` and `by` (`kind`, `repository` or `state`) |
 | `GET /api/assets/KEY?repository=ID` | One of them with its text. The key names a file for as long as it keeps its place in Git |
 
-### Preview an investigation
+**Preview context** on an agent or a skill opens the form below with it picked.
+
+### Ask with an agent of your team
 
 An investigation answers a question about one published metric or dataset with an
 agent and skills of one of these repositories. Everyone who uses the app may
-investigate, with the repositories that are open to them. Before anything runs,
-a preview says what a run would use:
+investigate, with the repositories that are open to them.
+
+**Investigate** is beside the name of each published metric and dataset. It opens
+a form with the question, the agent, and up to five skills. Where there is one
+agent it is picked already. **What the run would use** says at once which files
+and definitions the agent gets, what it may read, for how long, and whose chat
+model receives all of it:
+
+> **Data Steward** with **explain-metric** gets 3 files of data/agent-files and 3
+> definitions. It may read up to 3 more definitions, has 2 minutes, and changes
+> nothing.
+
+**Review context** opens the rest: the commit, why each file applies or was left
+out, the tools the agent asks for and is not given, and what nobody has explained
+yet. The folder worked in and the files the question is about are chosen there.
+
+| Button | What it does |
+| --- | --- |
+| **Run** | Runs what was shown. When a file, a definition or a setting changed since, nothing runs. The page says what changed and shows the new context |
+| **Stop** | Ends the run at its next step. Going to another page does not end it, and a note says when it has ended |
+| **Retry**, after an error | Sends the same press again. A run that had started is joined, and not run twice |
+
+The answer has an address of its own. Each statement links to the definitions it
+cites. One that cites something the run did not have, or nothing, says **Not
+verified** and why. **Still open** lists what nobody has explained, and **Ask the
+business owner** sends such a point to that person's questions on **Issues**. Their
+answer then shows on the investigation. **What it used** has the definitions, the
+files at their commit, the reads and the tokens. A definition that was changed
+since the answer is named above it.
+
+**Investigations** in the navigation lists a person's own, found by question or by
+definition. Nobody else sees them there. Developers and reviewers see each run
+under [Agent runs](#agent-runs), like every other run.
+
+Where nothing can run, the page says why. Without a chat model **Run** is off.
+Developers and reviewers are told which setting is missing or what to sync, and
+everybody else whom to ask. The pages are in `ui/src/pages/Investigations.tsx` and
+`ui/src/pages/investigations`. The routes below are what they use.
+
+### Preview an investigation
+
+Before anything runs, a preview says what a run would use:
 
 ```bash
 curl -s http://127.0.0.1:8000/api/investigations/preview \
@@ -1764,7 +1806,7 @@ as they happen, as they do for `POST /api/ask`.
 
 | Part of the answer | What it says |
 | --- | --- |
-| `statements` | What the model says, one point each, with the ids it `cites`. A statement is `verified` when every id it cites names something this run was given or has read. That says where the statement comes from, and not that it follows from there |
+| `statements` | What the model says, one point each, with the ids it `cites`. A statement is `verified` when every id it cites names something this run was given or has read, and `missing` has those that do not. That says where the statement comes from, and not that it follows from there. `names` has what people call each cited id that is published now |
 | `open_points` | What is still open: what the app found (`codes`, `unchecked`, `check`, `key`, `row_meaning`, `unreviewed`), then what the model says is open (`model`) |
 | `reads` | Each read the model asked for, and the reason where it was refused |
 | `evidence`, `files` | The definitions given and read, each with `now`: `same`, `changed` or `gone` since the run. The files with links to the commit that was used |

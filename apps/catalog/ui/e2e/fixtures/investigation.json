@@ -1,0 +1,209 @@
+{
+  "id": "RUN-d5796ad350a44f0983a3fb25288d21e2",
+  "ref": "metric:active_licenses",
+  "label": "Active licenses",
+  "question": "What counts as an active license?",
+  "status": "ok",
+  "asked_at": "2026-12-31T09:11:28.532Z",
+  "reason": "",
+  "repository": {
+    "id": "github.example.com/data/agent-files",
+    "branch": "main",
+    "commit": "65f03b9225fb85244565ccd6b0aa391eb71675b4",
+    "link": "https://github.example.com/data/agent-files/tree/65f03b9225fb85244565ccd6b0aa391eb71675b4"
+  },
+  "agent": {
+    "id": "data--steward",
+    "name": "Data Steward",
+    "path": ".github/agents/data/steward.agent.md"
+  },
+  "skills": [
+    {
+      "name": "explain-metric",
+      "path": ".github/skills/explain-metric/SKILL.md"
+    }
+  ],
+  "directory": "",
+  "targets": [],
+  "files": [
+    {
+      "path": ".github/agents/data/steward.agent.md",
+      "commit": "65f03b9225fb85244565ccd6b0aa391eb71675b4",
+      "link": "https://github.example.com/data/agent-files/blob/65f03b9225fb85244565ccd6b0aa391eb71675b4/.github/agents/data/steward.agent.md",
+      "kind": "agent",
+      "name": "Data Steward",
+      "reason": "You picked it"
+    },
+    {
+      "path": ".github/copilot-instructions.md",
+      "commit": "65f03b9225fb85244565ccd6b0aa391eb71675b4",
+      "link": "https://github.example.com/data/agent-files/blob/65f03b9225fb85244565ccd6b0aa391eb71675b4/.github/copilot-instructions.md",
+      "kind": "instruction",
+      "name": "copilot-instructions.md",
+      "reason": "It applies to the whole repository"
+    },
+    {
+      "path": ".github/skills/explain-metric/SKILL.md",
+      "commit": "65f03b9225fb85244565ccd6b0aa391eb71675b4",
+      "link": "https://github.example.com/data/agent-files/blob/65f03b9225fb85244565ccd6b0aa391eb71675b4/.github/skills/explain-metric/SKILL.md",
+      "kind": "skill",
+      "name": "explain-metric",
+      "reason": "You picked it"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "metric:active_licenses",
+      "kind": "metric",
+      "label": "Active licenses",
+      "state": "uncertified",
+      "partly": "",
+      "how": "given",
+      "now": "same"
+    },
+    {
+      "id": "dataset:licenses",
+      "kind": "dataset",
+      "label": "Licenses",
+      "state": "uncertified",
+      "partly": "2 of 7 fields in full",
+      "how": "given",
+      "now": "same"
+    },
+    {
+      "id": "value_mapping:license_status",
+      "kind": "value_mapping",
+      "label": "License status",
+      "state": "certified",
+      "partly": "",
+      "how": "given",
+      "now": "same"
+    },
+    {
+      "id": "dataset:producers",
+      "kind": "dataset",
+      "label": "Producers",
+      "state": "certified",
+      "partly": "",
+      "how": "read",
+      "now": "same"
+    }
+  ],
+  "statements": [
+    {
+      "text": "A license counts when its status code is A.",
+      "cites": [
+        "metric:active_licenses",
+        "dataset:licenses/fields/status"
+      ],
+      "missing": [],
+      "verified": true
+    },
+    {
+      "text": "One row of Licenses is one license, so a license is counted once.",
+      "cites": [
+        "dataset:licenses"
+      ],
+      "missing": [],
+      "verified": true
+    },
+    {
+      "text": "Each license belongs to one producer.",
+      "cites": [
+        "dataset:producers",
+        "lineage:metric:active_licenses"
+      ],
+      "missing": [
+        "lineage:metric:active_licenses"
+      ],
+      "verified": false
+    },
+    {
+      "text": "Suspended licenses are excluded by policy 7.",
+      "cites": [
+        "policy:7"
+      ],
+      "missing": [
+        "policy:7"
+      ],
+      "verified": false
+    },
+    {
+      "text": "Most reports show it by state.",
+      "cites": [],
+      "missing": [],
+      "verified": false
+    }
+  ],
+  "names": {
+    "dataset:licenses": "Licenses",
+    "dataset:licenses/fields/status": "Licenses › Status",
+    "dataset:producers": "Producers",
+    "lineage:metric:active_licenses": "Active licenses",
+    "metric:active_licenses": "Active licenses"
+  },
+  "open_points": [
+    {
+      "text": "Code S appears in the data, and “License status” does not explain it.",
+      "about": "dataset:licenses/fields/status",
+      "label": "Licenses › Status",
+      "kind": "codes",
+      "role": "business_owner",
+      "question": null
+    },
+    {
+      "text": "The data of “Producers” has not been checked, so what it holds that nobody explained would not show here.",
+      "about": "dataset:producers",
+      "label": "Producers",
+      "kind": "unchecked",
+      "role": "developer",
+      "question": null
+    },
+    {
+      "text": "Whether a producer can hold two licenses for one state is not stated.",
+      "about": "dataset:producers",
+      "label": "Producers",
+      "kind": "model",
+      "role": "business_owner",
+      "question": null
+    }
+  ],
+  "reads": [
+    {
+      "tool": "read_definition",
+      "id": "dataset:producers",
+      "label": "Producers",
+      "status": "read",
+      "reason": "",
+      "ms": 2
+    },
+    {
+      "tool": "read_definition",
+      "id": "dataset:nobody",
+      "label": "",
+      "status": "refused",
+      "reason": "There is no published definition with this id.",
+      "ms": 0
+    }
+  ],
+  "tools": [
+    "read_definition",
+    "read_lineage"
+  ],
+  "model": {
+    "id": "fake:chat",
+    "whose": "deployment"
+  },
+  "runtime": "Application runtime · Copilot repository assets",
+  "limits": {
+    "reads": 3,
+    "seconds": 120
+  },
+  "usage": {
+    "model_calls": 2,
+    "tokens": 4161,
+    "cost_micro_usd": null,
+    "ms": 3046
+  },
+  "catalog_version": 1
+}

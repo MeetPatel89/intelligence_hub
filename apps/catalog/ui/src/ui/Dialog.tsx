@@ -31,7 +31,7 @@ export function Dialog({ title, onClose, children, wide, descriptionId }: {
 }
 
 type ConfirmOptions = { title: string; message: string; action?: string; destructive?: boolean };
-type PromptOptions = { title: string; label: string; message?: string; initial?: string; multiline?: boolean; action?: string };
+type PromptOptions = { title: string; label: string; message?: string; initial?: string; multiline?: boolean; maxLength?: number; action?: string };
 type DialogRequest =
   | { type: "confirm"; options: ConfirmOptions; resolve: (result: boolean) => void }
   | { type: "prompt"; options: PromptOptions; resolve: (result: string | null) => void };
@@ -75,8 +75,8 @@ export function DialogProvider({ children }: { children: ReactNode }) {
         finish(request.type === "prompt" ? String(new FormData(event.currentTarget).get("value")) : "");
       }}>
         {request.type === "prompt" && <Field label={request.options.label}>
-          {request.options.multiline ? <textarea data-dialog-focus name="value" defaultValue={request.options.initial} rows={4} />
-            : <input data-dialog-focus name="value" defaultValue={request.options.initial} />}
+          {request.options.multiline ? <textarea data-dialog-focus name="value" defaultValue={request.options.initial} maxLength={request.options.maxLength} rows={4} />
+            : <input data-dialog-focus name="value" defaultValue={request.options.initial} maxLength={request.options.maxLength} />}
         </Field>}
         <Toolbar className="dialog-actions">
           <Button data-dialog-focus={request.type === "confirm" ? "" : undefined} onClick={() => finish(null)}>Cancel</Button>

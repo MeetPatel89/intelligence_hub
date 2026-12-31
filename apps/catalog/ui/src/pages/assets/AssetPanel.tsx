@@ -5,10 +5,11 @@ import { RichText } from "../../chat/RichText";
 import { useLoad } from "../../state";
 import { Alert, Button, DataTable, Link, LoadState, Tabs } from "../../ui";
 import { ArrowLeft } from "../../ui/icons";
+import { startPath } from "../investigations/shared";
 import { Facts } from "../runs/parts";
 import { KINDS, Outside, STATES, Said, StateBadge, assetPath, shortName, when, type AssetRow } from "./shared";
 
-type Granted = {
+export type Granted = {
   mode: string; allowed: { name: string; label: string; names: string[] }[]; denied: { selector: string; reason: string }[];
 };
 type Asset = AssetRow & {
@@ -39,7 +40,7 @@ function declared(asset: Asset): [string, ReactNode][] {
   return unused;
 }
 
-function Tools({ tools }: { tools: Granted }) {
+export function Tools({ tools }: { tools: Granted }) {
   if (tools.mode === "none") return <p>It asks for no tools (<span className="mono">tools: []</span>), so a run gives it none.</p>;
   return <>
     {tools.mode !== "list" && <p className="small">{tools.mode === "omitted" ? "It does not say which tools it needs, which asks for every tool."
@@ -49,7 +50,7 @@ function Tools({ tools }: { tools: Granted }) {
       <tbody>
         {tools.allowed.map(one => <tr key={one.name}><td className="mono small">{one.names.join(", ")}</td><td>{one.label}</td></tr>)}
         {tools.denied.map(one => <tr key={one.selector}><td className="mono small">{one.selector === "*" ? "every other tool" : one.selector}</td>
-          <td><b>Nothing.</b> {one.reason}</td></tr>)}
+          <td><b>Nothing.</b> <Said text={one.reason} /></td></tr>)}
       </tbody>
     </DataTable>
   </>;
@@ -85,7 +86,11 @@ export function AssetPanel({ repository, id, version, query, list }: {
     {back}
     <div className="row between gap wrap">
       <div className="cluster"><h2 ref={heading} tabIndex={-1} className="object-panel-title">{asset.name}</h2><StateBadge state={asset.state} /></div>
-      <Outside href={asset.link} button>Open in GitHub</Outside>
+      <div className="cluster">
+        {asset.state === "ready" && (asset.kind === "agent" || asset.kind === "skill") &&
+          <Link variant="default" size="small" path={startPath({ repository: asset.repository, [asset.kind]: asset.path })}>Preview context</Link>}
+        <Outside href={asset.link} button>Open in GitHub</Outside>
+      </div>
     </div>
     <p className="small muted">{kind} · <span className="mono">{asset.path}</span></p>
     {asset.description && <p>{asset.description}</p>}

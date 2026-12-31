@@ -14,6 +14,7 @@ import { pretty, useAnalyzeQuery } from "./studio/shared";
 import { DefinitionForm } from "./studio/DefinitionForm";
 import { RelationshipForm } from "./RelationshipDialog";
 import { DeleteButton } from "./DeleteObject";
+import { InvestigateLink } from "./pages/investigations/shared";
 
 export const KIND_TITLES: Record<string, string> = {
   domain: "Domain", concept: "Concept", dataset: "Dataset", relationship: "Relationship",
@@ -106,12 +107,14 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
     <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }
 
-/** A readable summary of an object, for people who can read but not change it. */
-function ReadOnlyProperties({ kind, id }: { kind: string; id: string }) {
+/** A readable summary of an object: for people who can read but not change it, and beside work about it. */
+export function ObjectFacts({ kind, id }: { kind: string; id: string }) {
   const { model } = useApp();
-  const whole = useWhole(kind, id);
+  const whole = useWhole(kind, kind === "dataset" ? null : id);  // nothing here shows a dataset's fields
   const b = whole ?? model.elements[kind]?.[id];
   const label = (name: string) => model.elements.dataset?.[name]?.label || name;
+  if (kind === "dataset") return <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{b.source}</span>],
+    ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(fieldCount(model, b))], ["Description", b.description]]} />;
   const common: [string, ReactNode][] = [["Description", b.description], ["Synonyms", synonymsOf(b).join(", ")],
     ["AI context", b.ai_context?.instructions]];
   if (kind === "relationship") return <RelationshipFacts b={b} />;
@@ -150,11 +153,10 @@ export function ObjectProperties({ kind, id, onEditRelationship }: { kind: strin
   if (!b) return <Alert>This object is not in the current catalog view.</Alert>;
   const studio = (ref: string) => <Link className="small" path={`studio/library/${encodeURIComponent(ref)}`}>Evidence and history in Knowledge Studio</Link>;
   if (kind === "dataset") return <div className="stack">
-    <Facts rows={[["One row", b.row_meaning], ["Source", <span className="mono">{b.source}</span>],
-      ["Primary key", (b.primary_key || []).join(", ")], ["Fields", String(fieldCount(model, b))], ["Description", b.description]]} />
+    <ObjectFacts kind={kind} id={id} />
     <div><Link variant="default" size="small" path={`datasets/${id}`}>Open {KIND_TITLES[kind].toLowerCase()}</Link></div>
   </div>;
-  if (user.role === "viewer") return <ReadOnlyProperties kind={kind} id={id} />;
+  if (user.role === "viewer") return <ObjectFacts kind={kind} id={id} />;
   if (kind === "value_mapping") return <VocabEditor key={id} vocabId={id} standalone />;
   if (kind === "relationship") return <div className="stack">
     <RelationshipFacts b={b} />
@@ -167,7 +169,7 @@ export function ObjectProperties({ kind, id, onEditRelationship }: { kind: strin
       analyze={body => analyze(body, csId)} />
     {!proposed && <div>{studio(`${kind}:${id}`)}</div>}
   </div>;
-  return <ReadOnlyProperties kind={kind} id={id} />;
+  return <ObjectFacts kind={kind} id={id} />;
 }
 
 export function ObjectPanel({ kind, id, properties, heading: Heading = "h2", draft }: {
@@ -182,6 +184,7 @@ export function ObjectPanel({ kind, id, properties, heading: Heading = "h2", dra
       <Heading className="object-panel-title">{b?.label || b?.question || id} <span className="muted small">{draft ? `New ${title.toLowerCase()}` : title} · <span className="mono">{id}</span></span></Heading>
       {!draft && <div className="cluster">
         <Tabs label="Object view" tabs={["Properties", "YAML", "JSON"]} active={tab} onChange={setTab} />
+        <InvestigateLink about={`${kind}:${id}`} />
         {b && DELETABLE.includes(kind) && <DeleteButton kind={kind} id={id} label={b.label || b.question || id} />}
       </div>}
     </div>

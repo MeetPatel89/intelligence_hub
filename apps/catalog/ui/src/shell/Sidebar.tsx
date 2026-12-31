@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type 
 import { useApp, useDomainDatasets, usePaged } from "../state";
 import { Badge, IconButton, Link, isPlainClick } from "../ui";
 import { BookOpen, Bot, CircleAlert, Database, FileCode, FileSpreadsheet, GitBranch, HardDrive, Home, Layers, Link2, ListTree,
-  MessageSquare, Network, PanelLeftClose, PanelLeftOpen, Sigma, Tags, X } from "../ui/icons";
+  MessageSquare, Network, PanelLeftClose, PanelLeftOpen, SearchCheck, Sigma, Tags, X } from "../ui/icons";
 import { refOf } from "../model";
 import { ChatModelDialog, takeReturned, type Returned } from "./ChatModel";
 
@@ -13,6 +13,7 @@ const groups: { label: string; entries: Entry[] }[] = [
   { label: "Workspace", entries: [
     { page: "home", label: "Home", Icon: Home },
     { page: "ask", label: "Ask", Icon: MessageSquare },
+    { page: "investigations", label: "Investigations", Icon: SearchCheck, needs: "repositories" },
     { page: "studio", label: "Knowledge Studio", Icon: BookOpen },
     { page: "dictionary", label: "Data dictionary", Icon: FileSpreadsheet, roles: ["business_owner", "developer", "reviewer"] },
   ] },
