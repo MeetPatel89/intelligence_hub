@@ -1667,9 +1667,11 @@ tokenizer is closest.
 | `ANSWERING_SUMMARY` | true | Whether an answer may be summarized by the chat model. A summary takes at most 4 model calls and 6 queries of the rows, within the run limits above. |
 | `POLARS_MAX_THREADS` | 4, or the CPU count when lower | Threads Polars uses to analyse an answer's rows for its summary. Read when the first frame is made. |
 | `DESCRIBING_MAX_MODEL_CALLS`, `DESCRIBING_MAX_RUN_COST_USD` | 1,000 and unset | What one go of a model's fill-in of a data dictionary import may spend: model calls, and money when the chat model has a price. A go that reaches either ends there and keeps what it wrote; continuing it is a new go. |
+| `INVESTIGATION_READS`, `INVESTIGATION_SECONDS` | 3 and 120 | What one investigation may do: definitions its agent may read beside those it is given (0 to 10), and how long it runs (10 to 600 seconds). |
 
 Each dataset a fill-in describes is a run under the `ASSISTANT_*` limits
-above, and the go as a whole has the `DESCRIBING_*` budget.
+above, and the go as a whole has the `DESCRIBING_*` budget. An investigation has
+the smaller of its own limits and those.
 The `ASSISTANT_*` run limits above also apply to the planner's calls. The
 history limits are per agent and only shorten what is shown:
 see [Conversations](../apps/catalog/README.md#conversations).

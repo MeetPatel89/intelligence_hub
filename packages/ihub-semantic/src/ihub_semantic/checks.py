@@ -29,8 +29,9 @@ from .sources import active_source
 from .technical import dataset_match_stats
 
 
-def issue(level: str, element: str, message: str, check: str) -> dict:
-    return {"level": level, "element": element, "message": message, "check": check}
+def issue(level: str, element: str, message: str, check: str, **found) -> dict:
+    """One thing a check found. `found` has the parts of the message another reader needs by themselves."""
+    return {"level": level, "element": element, "message": message, "check": check, **found}
 
 
 def first_rows(ds: dict, rows: int, model: Model | None = None, reads: set[str] | None = None) -> str:
@@ -87,7 +88,7 @@ def dataset_issues(model: Model, ds: dict, rows: int) -> list[dict]:
             desc = ", ".join(f"{v} ({n} rows)" for v, n in unknown[:5])
             out.append(issue("warning", f"{ref}/fields/{f['name']}",
                              f"Values in data with no mapping in “{mapping['label']}”{_within(read, rows)}: {desc}",
-                             "values"))
+                             "values", codes=[str(v) for v, _ in unknown]))
     if read >= rows:
         out.append(issue("info", ref, f"Data checks read the first {rows:,} rows of {ds['label']}; the rows after "
                                       "them were not checked", "data"))
@@ -157,14 +158,16 @@ class Check:
 
 
 def plan(model: Model, about: set[str] | None = None, kinds=("dataset", "relationship", "test"),
-         rows: int | None = None) -> list[Check]:
+         rows: int | None = None, *, as_saved: bool = False) -> list[Check]:
     """The model's checks of the given kinds, or only those about the refs in `about`: an element's own checks, a
     relationship's when it joins a dataset in `about`, and a test's when it reads one. Reads no data: table
     fingerprints come from the saved snapshot, brought up to date first as any request does (`SqlSource.snapshot`),
-    so a key never stands for a table as it was before discovery read it."""
+    so a key never stands for a table as it was before discovery read it. With `as_saved` the snapshot is taken as
+    it stands and nothing at all is asked of the source, for a caller that only reads what is kept (`cached`)."""
     rows = int(rows or config.CHECK_MAX_ROWS)
     source = active_source()
-    source.snapshot()
+    if not as_saved:
+        source.snapshot()
     saved = source.saved()
     fingerprints: dict[str, str | None] = {}
 

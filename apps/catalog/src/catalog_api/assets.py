@@ -5,6 +5,7 @@ Open to developers and reviewers. Everyone else meets these files where they use
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict
 from typing import Literal
 
@@ -28,13 +29,6 @@ def maintainer(user: dict = Depends(current_user)) -> dict:
     if user["role"] not in repositories.DEVELOPERS:
         raise HTTPException(403, "Agent assets are open to developers and reviewers.")
     return user
-
-
-def _repository(name: str, user: dict) -> repositories.Repository:
-    found = repositories.open_to(user).get(name.casefold())
-    if found is None:
-        raise HTTPException(404, "This deployment lists no such repository.")
-    return found
 
 
 # ---------------------------------------------------------------- repositories
@@ -79,7 +73,7 @@ def list_repositories(user=Depends(maintainer)):
 def sync_repository(body: SyncIn, request: Request, user=Depends(maintainer)):
     """Read a listed repository's branch as it is now and put what it holds in use. Answers with what changed. A
     repository that cannot be read keeps the snapshot it has."""
-    repository = _repository(body.repository, user)
+    repository = repositories.named(body.repository, user)
 
     def work() -> dict:
         found, made = repositories.sync(repository, user["name"])
@@ -94,9 +88,8 @@ def sync_repository(body: SyncIn, request: Request, user=Depends(maintainer)):
 
 def _named(repository: repositories.Repository, snapshot: asset_store.Snapshot, asset: Asset) -> dict:
     """An asset in a list. `reason` says why one that is not ready cannot be used."""
-    reason = next((problem.message for problem in asset.problems if problem.weight == asset.state), None)
     return {"key": asset_store.key_of(*asset.key), "repository": repository.id, "kind": asset.kind, "name": asset.name,
-            "path": asset.path, "item": asset.item, "description": asset.description, "state": asset.state, "reason": reason,
+            "path": asset.path, "item": asset.item, "description": asset.description, "state": asset.state, "reason": asset.reason,
             "link": repository.address.file(snapshot.commit, asset.path)}
 
 
@@ -106,7 +99,7 @@ def list_assets(repository: str | None = Query(None, max_length=400), kind: Kind
                 limit: int = Query(asset_store.PAGE_SIZE, ge=1, le=asset_store.PAGE_MAX), cursor: str | None = Query(None, max_length=2000),
                 user=Depends(maintainer)):
     """What the snapshots in use hold, a page at a time and grouped `by` kind, repository or state."""
-    listed = [_repository(repository, user)] if repository else list(repositories.open_to(user).values())
+    listed = [repositories.named(repository, user)] if repository else list(repositories.open_to(user).values())
     found = repositories.read_of(listed)
     of = {snapshot.id: (one, snapshot) for one in listed if (snapshot := found.get(one.id))}
     items, following, total = asset_store.page(list(of), kinds=[kind] if kind else asset_store.LISTED_KINDS, states=[state] if state else (),
@@ -118,7 +111,7 @@ def list_assets(repository: str | None = Query(None, max_length=400), kind: Kind
 def get_asset(key: str, repository: str = Query(max_length=400), user=Depends(maintainer)):
     """One asset: its text, what it declares, its problems, what goes with it, and for an agent the reads of the
     catalog a run would give it. `key` names it in every snapshot of its repository that has it."""
-    where = _repository(repository, user)
+    where = repositories.named(repository, user)
     snapshot = repositories.read_of([where]).get(where.id)
     asset = asset_store.asset(snapshot.id, key) if snapshot else None
     if asset is None:
@@ -133,6 +126,9 @@ def get_asset(key: str, repository: str = Query(max_length=400), user=Depends(ma
 
 def granted(repository: repositories.Repository, agent: Asset) -> dict:
     """What an agent asks for and what a run gives it."""
-    allowed, denied = tools.grants(agent.detail.tools, repository.tools)
-    return {"mode": agent.detail.tools.mode, "denied": [asdict(one) for one in denied],
+    return tools_of(agent, *tools.grants(agent.detail.tools, repository.tools))
+
+
+def tools_of(agent: Asset | None, allowed: Iterable[tools.Allowed], denied: Iterable[tools.Denied]) -> dict:
+    return {"mode": agent.detail.tools.mode if agent else None, "denied": [asdict(one) for one in denied],
             "allowed": [{"name": tools.READS[one.read].tool, "label": tools.READS[one.read].label, "names": one.names} for one in allowed]}

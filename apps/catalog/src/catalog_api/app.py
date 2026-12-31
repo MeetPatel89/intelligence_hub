@@ -39,7 +39,7 @@ from ihub_semantic.runtime import ask, ask_query, example_from_answer
 from ihub_semantic.validation import validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
-from . import assets, checking, conversations, discovery, modelview, personal, repositories, streaming
+from . import assets, checking, conversations, discovery, investigations, modelview, personal, repositories, streaming
 from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .dictionary import router as dictionary_router, tables_router
@@ -75,9 +75,10 @@ async def bind_services(request: Request, call_next):
         identity = request.state.identity
         if identity and identity["role"] == "viewer":
             path = request.url.path
-            # A viewer asks, reports, chooses what their own requests run on and deletes their own conversations.
-            if ((request.method != "GET" and path not in ("/api/ask", "/api/corrections", "/api/me/chat", "/api/me/copilot",
-                                                             "/api/me/copilot/connect")
+            # A viewer asks, investigates, reports, chooses what their own requests run on and deletes their own
+            # conversations.
+            if ((request.method != "GET" and path not in ("/api/ask", "/api/investigations/preview", "/api/corrections",
+                                                             "/api/me/chat", "/api/me/copilot", "/api/me/copilot/connect")
                  and not (request.method == "DELETE" and path.startswith("/api/conversations/"))) or
                     request.query_params.get("cs") or path.startswith((
                         "/api/technical", "/api/changesets/", "/api/proposals/", "/api/export", "/api/extract"))):
@@ -112,6 +113,7 @@ app.include_router(review_router)
 app.include_router(personal.router)
 app.include_router(conversations.router)
 app.include_router(assets.router)
+app.include_router(investigations.router)
 
 
 @app.exception_handler(MissingSession)

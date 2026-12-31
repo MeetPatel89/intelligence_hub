@@ -42,9 +42,11 @@ skill in Git and the app syncs, the next run uses the new text and the old run s
 5. **A file asks for a tool and never grants one.** A run gets the reads that its agent asks for *and* the entry
    binds *and* the app offers *and* the person may use. Nothing else, whatever a file or the model says.
 6. **The app finds the gaps, not the model.** Codes in the data that no value mapping explains, a dataset without
-   a key or a row meaning, a definition nobody reviewed: each is read from the catalog and from kept check results.
-7. **A preview expires only when something it uses changed.** It carries a digest of each file, definition, tool
-   binding and limit it was made from. A sync or a publish that touches none of them leaves it valid.
+   a key or a row meaning, a data check that failed or never ran, a definition nobody reviewed: each is read from the
+   catalog and from kept check results. A run checks no data itself.
+7. **A preview expires only when something it uses changed.** Its fingerprint is made of what would be sent, in five
+   parts: the team's files, the definitions with what is open about them, the reads and limits, the chat model, and
+   the app's own rules. A sync or a publish that touches none of them leaves it valid.
 8. **`@file` includes are followed** in `AGENTS.md`, `CLAUDE.md` and `copilot-instructions.md`, as Copilot CLI does:
    from the same commit, inside the repository, prose only.
 9. **An MCP server that a file declares is listed and never contacted.** Its address, command, arguments, headers

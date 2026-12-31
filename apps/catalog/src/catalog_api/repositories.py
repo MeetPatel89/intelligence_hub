@@ -28,6 +28,8 @@ import os
 from pathlib import Path
 from typing import Literal
 
+from fastapi import HTTPException
+
 from ihub_assets import Limits, SourceError, ToolRequest, copilot, read, safe
 from ihub_semantic import asset_store, progress
 from ihub_semantic.investigation.tools import READS
@@ -140,6 +142,14 @@ def _is_branch(name: str) -> bool:
 def open_to(user: Mapping) -> dict[str, Repository]:
     """The listed repositories this person may use, by id."""
     return {repository.id: repository for repository in listing().repositories if repository.open_to(user)}
+
+
+def named(name: str, user: Mapping) -> Repository:
+    """The listed repository of this id, for a person who may use it. To anybody else it does not exist."""
+    found = open_to(user).get(name.casefold())
+    if found is None:
+        raise HTTPException(404, "This deployment lists no such repository.")
+    return found
 
 
 def in_use(repository: Repository, standing: asset_store.Standing) -> asset_store.Snapshot | None:

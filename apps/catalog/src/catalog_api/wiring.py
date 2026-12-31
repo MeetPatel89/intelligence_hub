@@ -42,7 +42,7 @@ def open_services(settings: Settings | None = None, *, directory: Path | None = 
                                 answering_history=settings.answering_history,
                                 conversation_retention_days=settings.conversation_retention_days,
                                 answer_summary=settings.answer_summary,
-                                describing=settings.describing)) as services:
+                                describing=settings.describing, investigating=settings.investigating)) as services:
             yield services
 
 

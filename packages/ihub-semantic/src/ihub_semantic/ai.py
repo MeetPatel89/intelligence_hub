@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ihub_core import ChatModel, Embedder, ModelProfile, NoOpTelemetry, Telemetry, VectorStore
-from .budgets import DescribingBudget, HistoryBudget, RunBudget
+from .budgets import DescribingBudget, HistoryBudget, InvestigationBudget, RunBudget
 
 
 @dataclass(frozen=True)
@@ -41,6 +41,8 @@ class Services:
     # What one go of a fill-in may spend when a model writes missing descriptions (`gapfill`): None reads
     # the environment.
     describing: DescribingBudget | None = None
+    # What one investigation may do (`investigation`): None reads the environment.
+    investigating: InvestigationBudget | None = None
 
     def __post_init__(self):
         if self.embedder is not None:

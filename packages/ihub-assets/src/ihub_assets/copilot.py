@@ -637,7 +637,7 @@ def applicable(found: Sequence[Asset], directory: str = "", targets: Sequence[st
             found_here = detail.directory in ("", directory) or detail.directory in along
             reason, applies = _matching_reason(detail, found_here, targets)
             may_apply = found_here and bool(targets)
-        broken = next((problem.message for problem in asset.problems if problem.weight == asset.state), "")
+        broken = asset.reason
         if asset.state == "invalid" and may_apply:
             left.append(LeftOut(asset, f"{broken} It may set a rule for this, so nothing runs until it is fixed.", stops=True))
         elif broken:

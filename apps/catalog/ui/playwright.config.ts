@@ -22,7 +22,7 @@ export default defineConfig({
       // The suite answers for GitHub Copilot itself: the server never starts the Copilot runtime of this machine.
       CATALOG_COPILOT: "off",
       // The repositories it lists are folders the suite writes (e2e/agentFiles.ts), and GitHub is never asked.
-      IHUB_REPOSITORIES_FILE: "", CATALOG_GITHUB_TOKEN: "",
+      IHUB_REPOSITORIES_FILE: "", CATALOG_GITHUB_TOKEN: "", INVESTIGATION_READS: "", INVESTIGATION_SECONDS: "",
     },
   },
 });

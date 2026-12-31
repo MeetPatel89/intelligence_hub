@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 from ihub_core import ModelProfile, TokenPrices
-from ihub_semantic.budgets import DescribingBudget, HistoryBudget, RunBudget
+from ihub_semantic.budgets import DescribingBudget, HistoryBudget, InvestigationBudget, RunBudget
 
 
 def load_profiles(path: str | None) -> dict[str, ModelProfile]:
@@ -59,6 +59,7 @@ class Settings:
     answer_summary: bool = True
     # What one go of a fill-in may spend when a model writes the text definitions lack.
     describing: DescribingBudget = field(default_factory=DescribingBudget)
+    investigating: InvestigationBudget = field(default_factory=InvestigationBudget)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None):
@@ -124,4 +125,5 @@ class Settings:
                    assistant_history=HistoryBudget.from_env("ASSISTANT", env),
                    answering_history=HistoryBudget.from_env("ANSWERING", env),
                    conversation_retention_days=conversation_days,
-                   answer_summary=summary not in ("false", "0", "no", "off"), describing=describing)
+                   answer_summary=summary not in ("false", "0", "no", "off"), describing=describing,
+                   investigating=InvestigationBudget.from_env(env))

@@ -992,10 +992,44 @@ stays the same from one snapshot to the next. The module is asked for snapshots
 by their id and knows nothing of people: who may see which repository is the
 application's to decide before it asks.
 
-`ihub_semantic.investigation.tools` decides which reads of the catalog an agent
-is given. `grants(request, bindings)` takes what the agent's file asks for and
-which read of `READS` the deployment binds each name to, and returns what is
-given and what is not, each with its reason. Nothing else grants a read.
+### Plan an investigation
+
+`ihub_semantic.investigation` answers a question about one published metric or
+dataset with an agent and a skill that a team keeps in Git
+([Investigations](../../docs/investigations.md)). `plan.make` works out what a
+run will use, and the preview and the run both call it, so what a person was
+shown is what is sent:
+
+```python
+snapshot = asset_store.standing([repository])[repository].snapshot
+found = plan.make(
+    store.published_model(),
+    plan.Asked("metric:active_licenses", repository, ".github/agents/steward.agent.md"),
+    plan.Files(snapshot, {"catalog/get_metric": "definition"}),
+)
+found.blocking          # why nothing can run, or ()
+found.request("What counts as an active license?")  # an ihub_core.ChatRequest
+```
+
+The caller has checked that the definition is published
+(`evidence.published`) and that the person may use the repository. `make` asks no
+model and nothing of the source.
+
+| Module | What it decides |
+| --- | --- |
+| `tools` | Which reads of the catalog an agent is given. `grants(request, bindings)` takes what the agent's file asks for and which read of `READS` the deployment binds each name to. Nothing else grants a read, and what is refused comes with the reason |
+| `evidence` | Which definitions a run is given and what it may read. An `Item` has the definition's text and `covers`, the references it is evidence for. A long definition is told in whole parts, and a field told by name only is not covered |
+| `gaps` | What nobody has explained about them: a code the data holds and no mapping explains, a dataset without a key or a row meaning, a failed check, a definition nobody reviewed. It reads the results that data checks left behind and runs none |
+| `plan` | The files that apply and why, what is left out, what stops a run, the text that is sent, and the `fingerprint` |
+
+A plan's `fingerprint` is made of the text that would be sent, in five parts, and
+`plan.changed(before, now)` names the parts that differ. The question and the
+commit are in none of them: a sync or a publish that touches nothing a run uses
+leaves its preview valid. The definitions take at most 60,000 characters of a
+request, and are shortened further for a model that takes less. What a team
+wrote is never shortened: when it does not fit, the plan says so in `blocking`.
+With `Services.answer_summary` off, a code found in the data is shown to the
+person and withheld from the model.
 
 ### The word index
 

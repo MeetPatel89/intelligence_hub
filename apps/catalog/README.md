@@ -1709,6 +1709,36 @@ text is shown as text: HTML, scripts and images in it are not rendered.
 | `GET /api/assets` | What the commits in use hold, a page at a time. Takes `repository`, `kind`, `state`, `q` and `by` (`kind`, `repository` or `state`) |
 | `GET /api/assets/KEY?repository=ID` | One of them with its text. The key names a file for as long as it keeps its place in Git |
 
+### Preview an investigation
+
+An investigation answers a question about one published metric or dataset with an
+agent and skills of one of these repositories. Everyone who uses the app may
+investigate, with the repositories that are open to them. Before anything runs,
+a preview says what a run would use:
+
+```bash
+curl -s http://127.0.0.1:8000/api/investigations/preview \
+  -H 'X-User: m.chen' -H 'X-Role: viewer' -H 'Content-Type: application/json' \
+  -d '{"ref": "metric:active_licenses", "repository": "github.example.com/data/agent-files",
+       "agent": ".github/agents/steward.agent.md", "skills": [".github/skills/explain-metric/SKILL.md"]}'
+```
+
+| Part of the answer | What it says |
+| --- | --- |
+| `files`, `excluded` | Each file that applies, with the commit's link and the reason, and what is left out and why. `directory` and `targets` of the request say which folder is worked in and which files the question is about: instructions for `**/*.sql` apply once such a file is named |
+| `evidence`, `links` | The definitions a run is given, and those near them it may read |
+| `gaps` | What nobody has explained, such as "Code S appears in the data, and “License status” does not explain it." It comes from the catalog and from data checks that ran before |
+| `tools` | The reads the agent is given, and what it asks for and is not given |
+| `model` | The chat model that receives all this, and whether it is the deployment's or the person's own |
+| `blocking` | Why nothing can run as it was asked: an agent made for another client, an instruction file that cannot be read, no chat model, or files too long for the model |
+| `fingerprint` | Stands for exactly this. It changes when a file, a definition, a limit or the model does, and not with the question |
+
+`GET /api/investigations/choices?ref=metric:active_licenses` lists the agents and
+skills the person can pick, found with `q`. `INVESTIGATION_READS` (3) and
+`INVESTIGATION_SECONDS` (120) limit a run.
+
+### Try it without a GitHub server
+
 The app has been tried on a stand-in for GitHub's API
 (`catalog_api.testing.GitHub`), not yet on a GitHub server. To look at the page
 without one, give the demonstration server a folder that holds repositories:

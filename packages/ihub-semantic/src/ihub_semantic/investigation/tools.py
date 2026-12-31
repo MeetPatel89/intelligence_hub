@@ -11,17 +11,30 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ihub_assets import ToolRequest, copilot
+from ihub_core import ToolSpec
 
 
 @dataclass(frozen=True)
 class Read:
-    """One thing a run may be given to read: the tool the model calls, and what it does in a person's words."""
+    """One thing a run may be given to read: the tool the model calls, what it does in a person's words, and what
+    the model is told of it."""
     tool: str
     label: str
+    told: str
+
+    def spec(self) -> ToolSpec:
+        return ToolSpec(self.tool, self.told, _BY_ID)
 
 
-READS = {"definition": Read("read_definition", "Read one published definition"),
-         "lineage": Read("read_lineage", "See what a published definition rests on and what uses it")}
+_BY_ID = {"type": "object", "additionalProperties": False, "required": ["id"], "properties": {
+    "id": {"type": "string", "description": "The id of a definition as this conversation writes it, such as dataset:orders, "
+                                            "or dataset:orders/fields/status for one field."}}}
+READS = {"definition": Read("read_definition", "Read one published definition",
+                            "Read one published definition of the catalog by its id. It returns the definition, how far it has been "
+                            "reviewed, and what nobody has explained about it."),
+         "lineage": Read("read_lineage", "See what a published definition rests on and what uses it",
+                         "List what one published definition rests on and which definitions use it, by its id. It returns ids and "
+                         "labels, not the definitions. Cite what it returns by the id in the result, which starts with lineage:.")}
 
 # Why a tool of Copilot itself is not given, by its usual name.
 _OWN = {"execute": "It runs commands. This app runs none.",

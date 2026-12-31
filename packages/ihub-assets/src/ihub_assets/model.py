@@ -140,6 +140,11 @@ class Asset:
             return "incompatible"
         return "listed" if self.kind in ("mcp_server", "prompt") else "ready"
 
+    @property
+    def reason(self) -> str | None:
+        """Why one that is incompatible or invalid cannot be used."""
+        return next((problem.message for problem in self.problems if problem.weight == self.state), None)
+
 
 def detail_to_json(detail: Detail) -> dict:
     return asdict(detail)

@@ -93,6 +93,30 @@ class DescribingBudget:
 
 
 @dataclass(frozen=True)
+class InvestigationBudget:
+    """What one investigation may do beside the limits every run has: how many definitions its agent may read
+    after the ones it is given, and for how long it runs."""
+    reads: int = 3
+    seconds: int = 120
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None):
+        """From `INVESTIGATION_READS` (0 to 10) and `INVESTIGATION_SECONDS` (10 to 600)."""
+        env = os.environ if env is None else env
+
+        def whole(key, default, low, high):
+            raw = (env.get(key) or "").strip()
+            try:
+                n = int(raw) if raw else default
+            except ValueError:
+                raise ValueError(f"{key} must be a whole number") from None
+            if not low <= n <= high:
+                raise ValueError(f"{key} must be at least {low} and at most {high}")
+            return n
+        return cls(whole("INVESTIGATION_READS", cls.reads, 0, 10), whole("INVESTIGATION_SECONDS", cls.seconds, 10, 600))
+
+
+@dataclass(frozen=True)
 class RunBudget:
     input_ceiling: int | None = None
     max_run_tokens: int | None = None
