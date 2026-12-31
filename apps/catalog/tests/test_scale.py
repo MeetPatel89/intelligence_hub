@@ -615,6 +615,9 @@ def main():
                 found = retrieval.search(model, "party", domain=sf.DOMAIN)
             finally:
                 db.active_source = saved
+            # The search has the schema read in the background and does not wait for it. The checks after this one
+            # count what the process holds and sends, so that read ends here.
+            fresh.refresh()
             return bool(found["hits"]), {"warnings": found["warnings"]}
 
         @check("D-2 search key", limit=0)
