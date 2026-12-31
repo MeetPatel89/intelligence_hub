@@ -28,7 +28,7 @@ function Own() {
   const named = list.items.find(item => item.ref === about)?.label;
   const none = !list.items.length && !list.loading;
   return <Page>
-    <PageHeader title="Investigations" meta={<>Your own, seen by you alone.{days ? ` One is kept for ${several(days, "day")}.` : ""}</>}
+    <PageHeader title="Investigations" meta={<>Your own.{days ? ` One is kept for ${several(days, "day")}.` : ""} Developers and reviewers can open the record of each run.</>}
       actions={status?.repositories && <Link variant="primary" path={startPath(about ? { about } : {})}>New investigation</Link>} />
     {about && <p className="small">Only those about {named || about}. <Link path={"investigations" + qs({ q })}>Show all</Link></p>}
     {(!none || q) && <label className="catalog-filter investigation-search"><Search aria-hidden="true" />

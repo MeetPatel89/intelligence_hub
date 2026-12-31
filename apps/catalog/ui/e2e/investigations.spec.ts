@@ -450,7 +450,7 @@ test("a person finds, narrows and deletes their own investigations", async ({ pa
   await expect(list.getByRole("row")).toHaveCount(4);
   await expect(list.getByRole("row", { name: /^Question 2/ })).toContainText("Failed");
   await expect(list.getByRole("row", { name: /^Question 3/ })).toContainText("Its repository is no longer open to you");
-  await expect(main(page)).toContainText("Your own, seen by you alone.");
+  await expect(main(page)).toContainText("Your own. One is kept for 30 days. Developers and reviewers can open the record of each run.");
   await readable(page, "investigations-list");
   await main(page).getByRole("searchbox", { name: "Search your investigations" }).fill("Question 2");
   await expect(list.getByRole("row")).toHaveCount(2);
