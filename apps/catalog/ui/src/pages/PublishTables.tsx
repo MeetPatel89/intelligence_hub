@@ -148,7 +148,8 @@ export function PublishTables({ tables, onClose, onDone }: {
               </Choice>
               <Choice name="publish" checked={chosen.publish === "review"} onChange={() => choose({ publish: "review" })} title="Review first">
                 <span className="choice-note">They wait as draft datasets in {csId ? <>{csId}, the change set you are working in</> : "a new change set"}.
-                  Nothing can be asked of them until a reviewer accepts and publishes them, as with any other change.</span>
+                  Try them there at once: in Ask, choose Draft instead of Published. What is published stays as it is until they are
+                  accepted and a reviewer publishes them.</span>
               </Choice>
             </div>
           </fieldset>

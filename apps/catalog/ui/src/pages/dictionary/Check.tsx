@@ -208,8 +208,8 @@ function PublishChoice({ report, choices, setChoices, busy }: Pick<Props, "repor
         {!may.allowed && <span className="choice-note warn-text"><CircleAlert aria-hidden="true" /> {may.reason}</span>}
       </Choice>
       <Choice name="publish" checked={choices.publish === "review"} onChange={() => setChoices({ publish: "review" })} title="Review first">
-        <span className="choice-note">Everything waits as proposals in one change set. Nothing can be asked until a reviewer accepts and
-          publishes them, as with any other change.</span>
+        <span className="choice-note">Everything waits as proposals in one change set. Try it there first: make that change set active
+          and choose Draft in Ask. What is published stays as it is until the proposals are accepted and a reviewer publishes them.</span>
       </Choice>
     </div>
   </fieldset>;

@@ -144,10 +144,13 @@ about them ([Start from a data dictionary](#start-from-a-data-dictionary)).
   already, and it runs no check against source data.
 - **Review first** adds the datasets as drafts to the change set in use
   (`cs_id`), or to a new one, for a reviewer to accept and publish. Nothing is
-  marked. Any editor may choose it. It is the one choice for a domain that is
-  itself still a draft in that change set: the check answers with
-  `publish_now.allowed` false and the reason, which the dialog shows, and the
-  domain and its datasets are reviewed and published together.
+  marked. Any editor may choose it, and nothing has to be published to try
+  them: with that change set selected, Ask answers from its draft, accepted or
+  not, when **Draft** is chosen there instead of **Published**. It is the one
+  choice for a domain that is itself still a draft in that change set: the
+  check answers with `publish_now.allowed` false and the reason, which the
+  dialog shows, and the domain and its datasets are reviewed and published
+  together.
 - **Fill gaps with AI** (`fill`), with Publish now, has a model write the
   labels, descriptions and row meanings in the background, from names, types
   and keys alone and within the `DESCRIBING_*` budget
