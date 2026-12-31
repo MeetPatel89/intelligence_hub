@@ -527,6 +527,7 @@ uv run tools/check.py
 npm --prefix apps/catalog/ui run build
 uv run python -m ihub_semantic.evaluate
 uv run python -m ihub_semantic.evaluate_answers
+uv run python -m ihub_semantic.evaluate_investigations
 uv run python -m ihub_semantic.evaluate_search --failures
 ```
 
@@ -586,7 +587,7 @@ With `IHUB_CHECK_REPORTS` set to a directory each test run writes a JUnit
 report there. `sh tools/ci.sh <stages>` is the same command for a machine
 that has no uv yet: it fetches the pinned uv with pip, then runs the stages.
 
-The first two evaluations run offline on synthetic fixtures in a disposable
+The first three evaluations run offline on synthetic fixtures in a disposable
 database. `evaluate_search` asks labelled questions of the sample catalogs by
 words alone and prints recall at five and mean reciprocal rank for each way a
 question can be written (a typo, a plural, British spelling, filler, another
@@ -600,10 +601,11 @@ on a catalog it was not chosen on. `uv run tools/scale_words.py --profile
 reference --store postgresql` measures the word index on a database: the
 build, and the statements and time of a search. Add `--memory` to search as a
 server does, from the copy in memory, and to measure filling it.
-Add `--llm` to run either with the configured chat model: after a change to
-what the planner is told or to how values are resolved, run
-`evaluate_answers --llm` before and after, since unit tests show what is sent
-and not whether a model stops guessing.
+Add `--llm` to run one of the three with the configured chat model: after a
+change to what the planner is told or to how values are resolved, run
+`evaluate_answers --llm` before and after, and `evaluate_investigations --llm`
+after a change to what an investigation is told, since unit tests show what is
+sent and not whether a model stops guessing.
 
 The suite runs the notebooks in `docs/notebooks` offline
 (`apps/catalog/tests/test_notebooks.py`) and fails on an error in any cell,

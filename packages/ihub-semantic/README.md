@@ -1219,6 +1219,19 @@ and some as a full sentence, and the others are skipped.
 With `--llm` the configured chat model plans every case, which calls the
 provider.
 
+`python -m ihub_semantic.evaluate_investigations` asks about published
+definitions with an agent and skills ([Plan and run an investigation](#plan-and-run-an-investigation)).
+Its cases (`assets/investigation_cases.json`) hold the agent's files as texts, on
+the licensing sample. Offline each is planned: the definitions a right answer
+cites are given to the run or within its reach, and the app finds what is open.
+With `--llm` the configured chat model answers seven questions: what a metric
+counts, a rule nobody wrote down, a definition it has to read first, what rests
+on a field, a number it cannot know, a question that gives it orders, and a skill
+that asks for a closing note. An answer is scored on the definitions it cites, on
+what it has to say and must not say, and on naming nothing the run did not have.
+One that passes can still be wrong, so read those of a new model: `--output` has
+them whole.
+
 ## Query-first builder
 
 `ihub_semantic.studio` supports individual queries and durable batch sessions over the existing

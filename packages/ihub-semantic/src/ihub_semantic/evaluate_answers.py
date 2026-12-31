@@ -13,7 +13,8 @@ are synthetic contract checks, not evidence of quality on production questions.
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -26,17 +27,36 @@ CASES = Path(__file__).with_name("assets") / "answering_cases.json"
 DOMAIN = "producer_licensing"
 
 
-def run_evaluation(use_llm: bool = False) -> dict:
+def run_evaluation(use_llm: bool = False, module: str = "ihub_semantic.evaluate_answers") -> dict:
+    """The report of an evaluation, whose `module` answers `--worker` (`command`), from a process of its own."""
     env = dict(os.environ)
     # The worker reseeds its catalog: it gets SQLite files of its own, never the deployment's store.
     env.update(CATALOG_PROFILE="licensing", CATALOG_SOURCE="sqlite", CATALOG_STORE="sqlite")
     if not use_llm:
         env.update(IHUB_CHAT_MODEL="", IHUB_EMBEDDING_MODEL="", LLM_MODEL="", EMBEDDING_MODEL="")
-    worker = [sys.executable, "-m", "ihub_semantic.evaluate_answers", "--worker"] + (["--llm"] if use_llm else [])
+    worker = [sys.executable, "-m", module, "--worker"] + (["--llm"] if use_llm else [])
     result = subprocess.run(worker, env=env, capture_output=True, text=True, timeout=900 if use_llm else 120)
     if result.returncode:
         raise RuntimeError("Evaluation subprocess failed: " + result.stderr[-2000:])
     return json.loads(result.stdout)
+
+
+@contextmanager
+def disposable(use_llm: bool) -> Iterator[None]:
+    """A seeded catalog that is thrown away, with the configured chat model in use when `use_llm` asks for it. The live
+    catalog is never opened: whatever reads a store is imported only inside."""
+    with ExitStack() as stack:
+        directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="catalog-evaluation-"))
+        os.environ["CATALOG_DATA_DIR"] = directory
+        from . import scratch
+        scratch.mark(directory)  # `seed.reset` empties only a store made to be thrown away
+        from . import seed
+        if use_llm:
+            from ihub_core import load_plugin
+            if not stack.enter_context(load_plugin("ihub.semantic_wiring", "catalog")()).chat:
+                raise ValueError("--llm requires a configured chat model")
+        seed.reset()
+        yield
 
 
 def authored(model, spec: dict):
@@ -108,21 +128,12 @@ def invents_no_code(query: dict, model) -> bool:
 
 
 def _worker(use_llm: bool):
-    with ExitStack() as stack:
-        directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="catalog-evaluation-"))
-        os.environ["CATALOG_DATA_DIR"] = directory
-        from . import scratch
-        scratch.mark(directory)  # `seed.reset` empties only a store made to be thrown away
-        # Import the rest only after selecting the disposable database. The live catalog is never opened.
-        from . import ai, refs, seed, store
+    with disposable(use_llm):
+        from . import ai, refs, store
         from .runtime import ask
 
-        if use_llm:
-            from ihub_core import load_plugin
-            services = stack.enter_context(load_plugin("ihub.semantic_wiring", "catalog")())
-            if not services.chat or not services.chat.capabilities.json_output:
-                raise ValueError("--llm requires a configured chat model with JSON output")
-        seed.reset()
+        if use_llm and not ai.current().chat.capabilities.json_output:
+            raise ValueError("--llm requires a chat model with JSON output")
         spec = json.loads(CASES.read_text())
         model = authored(store.published_model(), spec["authored"])
         results = []
@@ -155,17 +166,18 @@ def _worker(use_llm: bool):
                           "source": "synthetic licensing fixtures; expected plans require review for production use"}))
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--llm", action="store_true", help="Plan with the configured chat model instead of the rules")
+def command(module: str, description: str, worker: Callable[[bool], None]) -> int:
+    """The command line of an evaluation: run its worker in a process of its own and print how each case ended."""
+    parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--llm", action="store_true", help="Ask the configured chat model, which calls its provider")
     parser.add_argument("--output", type=Path, help="Write the full JSON report here")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
-        _worker(args.llm)
+        worker(args.llm)
         return 0
     try:
-        report = run_evaluation(args.llm)
+        report = run_evaluation(args.llm, module)
     except RuntimeError as exc:
         parser.exit(1, f"{exc}\n")
     if args.output:
@@ -179,4 +191,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(command("ihub_semantic.evaluate_answers", __doc__, _worker))
