@@ -26,7 +26,7 @@ export const OBJECT_PAGES: Record<string, { kind: string; title: string; empty: 
 
 export function ObjectsPage({ page }: { page: string }) {
   const app = useApp();
-  const { domain, model, route, user, status, go } = app;
+  const { domain, setDomain, model, route, user, status, go } = app;
   const { prompt } = useDialogs();
   const { kind, title, empty, create } = OBJECT_PAGES[page];
   const [draft, setDraft] = useState<any>(null);
@@ -35,6 +35,11 @@ export function ObjectsPage({ page }: { page: string }) {
     .filter(b => b.domain === domain)
     .sort((a, b) => String(a.label || a.question).localeCompare(String(b.label || b.question)));
   const selected = route.parts[1] && model.elements[kind]?.[route.parts[1]] ? route.parts[1] : undefined;
+  const owner = selected && model.elements[kind][selected].domain;
+  useEffect(() => {
+    // Opening an object (by link or URL) moves you into the domain that owns it.
+    if (owner && owner !== domain && model.elements.domain[owner]) setDomain(owner);
+  }, [selected, owner]);
   // Those nobody has reviewed, as a filter on the list.
   const waiting = rows.filter(b => model.certifications?.[`${kind}:${b.name}`]?.state === "unreviewed");
   const [only, setOnly] = useState(route.query.get("show") === "unreviewed");

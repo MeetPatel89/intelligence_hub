@@ -48,6 +48,31 @@ test("edits domain example questions on separate lines and saves only nonblank q
   await expect(save).toBeHidden();
 });
 
+test("the address of an object opens it in the domain that owns it", async ({ page, request }) => {
+  const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "Two domains" } }));
+  const edit = async (kind: string, after: { name: string; [key: string]: unknown }) =>
+    json(await request.post("/api/edit", { headers: developer, data: { kind, cs_id: cs, element_id: after.name, after } }));
+  await edit("domain", { name: "a_open", label: "Open domain" });
+  await edit("domain", { name: "z_owner", label: "Owning domain" });
+  await edit("dataset", { name: "ad_licenses", label: "Ad licenses", domain: "z_owner", row_meaning: "One license row", connection: "local",
+    source: "PRODUCER_LICENSES", primary_key: ["license_id"], fields: [{ name: "license_id", label: "License ID", expression: { sql: "AGENT_AGENCY_LIC_ID_C" } }] });
+  await edit("metric", { name: "ad_count", label: "Counted licenses", domain: "z_owner", dataset: "ad_licenses", datatype: "Integer",
+    expression: { sql: "COUNT(ad_licenses.license_id)" } });
+  await page.addInitScript(cs => {
+    localStorage.setItem("local.csId", cs);
+    if (!localStorage.getItem("local.domain")) localStorage.setItem("local.domain", "a_open");
+  }, cs);
+
+  await page.goto("/#/metrics/ad_count");
+  const domain = page.getByRole("banner").getByRole("combobox", { name: "Domain" });
+  await expect(page.getByRole("main").getByRole("heading", { name: /^Counted licenses/ })).toBeVisible();
+  await expect(domain).toHaveValue("z_owner");
+  // The person can still leave it for another one.
+  await domain.selectOption("a_open");
+  await expect(page).toHaveURL(/#\/home$/);
+  await expect(domain).toHaveValue("a_open");
+});
+
 test("keeps one relationship per set of matched fields", async ({ page, request }) => {
   const domain = "one_match";
   const { id: cs } = await json(await request.post("/api/changesets", { headers: developer, data: { title: "One match" } }));
