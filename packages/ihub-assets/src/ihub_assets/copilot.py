@@ -391,15 +391,20 @@ def _head(path: str, files: Files, *, needed: bool = False) -> tuple[dict, str, 
     return fields, body.strip("\n"), []
 
 
+# How the fields that limit a file are written by mistake, in small letters alone, beside their own names.
+_MISTAKES = {"tool": "tools", "allowedtools": "tools", "targets": "target", "userinvokable": "user-invocable",
+             "appliesto": "applyTo", "excludeagents": "excludeAgent"}
+
+
 def _miswritten(fields: Mapping, meant: Sequence[str]) -> list[Problem]:
     """Fields that would limit what the file is used for, had their name been written the way Copilot's guide has it.
     Taken for unknown ones, they would leave it more than its author meant."""
     def letters(name: str) -> str:
         return re.sub(r"[-_\s]", "", name).casefold()
 
-    known = {letters(name): name for name in meant}
+    known = _MISTAKES | {letters(name): name for name in meant}
     return [Problem("field", f"`{name[:40]}` is written `{right}`.", "invalid") for name in fields
-            if name not in meant and (right := known.get(letters(name)))]
+            if name not in meant and (right := known.get(letters(name))) in meant]
 
 
 def _flag(fields: Mapping, name: str, default: bool, problems: list[Problem]) -> bool:

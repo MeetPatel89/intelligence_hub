@@ -116,8 +116,9 @@ def test_what_is_not_applied_is_named_and_never_repeated():
 
 
 @pytest.mark.parametrize("front, right", [
-    ("Tools: [read]", "tools"), ("tools : [read]\nTOOLS: []", "tools"), ("user_invocable: false", "user-invocable"),
-    ("userInvocable: false", "user-invocable"), ("Target: vscode", "target")])
+    ("Tools: [read]", "tools"), ("tools : [read]\nTOOLS: []", "tools"), ("tool: []", "tools"), ("allowed-tools: []", "tools"),
+    ("user_invocable: false", "user-invocable"), ("userInvocable: false", "user-invocable"), ("user-invokable: false", "user-invocable"),
+    ("Target: vscode", "target")])
 def test_a_field_that_would_limit_an_agent_is_not_passed_over_for_its_spelling(front, right):
     asset = agent("description: d\n" + front)
     assert asset.state == "invalid" and f"is written `{right}`" in asset.reason
@@ -256,7 +257,7 @@ def test_a_broken_pattern_stops_a_run_only_when_a_file_is_named(front):
 
 
 @pytest.mark.parametrize("front, why", [
-    ("applyto: '**/*.sql'", "is written `applyTo`"), ("apply-to: '**/*.sql'", "is written `applyTo`"),
+    ("applyto: '**/*.sql'", "is written `applyTo`"), ("appliesTo: '**/*.sql'", "is written `applyTo`"),
     ("applyTo: '**'\nexclude-agent: cloud-agent", "is written `excludeAgent`"),
     ("applyTo: '" + ",".join(f"*.{n}" for n in range(51)) + "'", "more than 50 patterns"),
     ("applyTo: '{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}'", "more than 100 patterns"),

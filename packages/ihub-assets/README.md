@@ -88,8 +88,8 @@ the order instructions are given in, that a pattern in a folder's own
 instruction for every file applies also when none is named. Where a choice would change
 what an agent may do, it refuses instead: an `applyTo` pattern it cannot read stops a
 run that names files, since nobody can tell whether it applies. A field that would
-limit a file and is nearly spelled right (`Tools`, `user_invocable`, `applyto`) makes
-the file `invalid` and names the right spelling: passed over, it would leave an agent
+limit a file and is nearly spelled right (`Tools`, `tool`, `user_invocable`, `applyto`)
+makes the file `invalid` and names the right spelling: passed over, it would leave an agent
 more than its author meant.
 
 YAML and JSON are read strictly: no tag, anchor or alias, no name twice, and limits on
