@@ -160,9 +160,13 @@ def test_a_skill_brings_the_texts_it_names_and_never_its_scripts(team):
 ], ids=["another client", "not for people", "no description", "two of one ID", "gone", "unreadable rule", "a rule that may not apply"])
 def test_what_cannot_be_used_stops_a_run_and_says_why(team, files, code, says):
     team.uses(files)
-    found = team.preview()["blocking"]
+    plan = team.preview()
+    found = plan["blocking"]
     assert [one["code"] for one in found] == ([code] if code else [])
     assert not code or says in found[0]["message"]
+    # An agent that cannot be used takes no part: its file is not among those given, and it may read nothing.
+    assert (plan["agent"] is None) == (code in ("agent", "no_agent")) and (plan["agent"] or plan["tools"]["allowed"] == plan["tools"]["denied"] == [])
+    assert (AGENT in [file["path"] for file in plan["files"]]) == (plan["agent"] is not None)
 
 
 def test_a_skill_that_was_renamed_or_broken_stops_a_run(team):

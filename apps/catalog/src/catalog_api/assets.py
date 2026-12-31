@@ -109,8 +109,8 @@ def list_assets(repository: str | None = Query(None, max_length=400), kind: Kind
 
 @router.get("/assets/{key}")
 def get_asset(key: str, repository: str = Query(max_length=400), user=Depends(maintainer)):
-    """One asset: its text, what it declares, its problems, what goes with it, and for an agent the reads of the
-    catalog a run would give it. `key` names it in every snapshot of its repository that has it."""
+    """One asset: its text, what it declares, its problems, what goes with it, and for an agent that can be used the
+    reads of the catalog a run would give it. `key` names it in every snapshot of its repository that has it."""
     where = repositories.named(repository, user)
     snapshot = repositories.read_of([where]).get(where.id)
     asset = asset_store.asset(snapshot.id, key) if snapshot else None
@@ -120,7 +120,7 @@ def get_asset(key: str, repository: str = Query(max_length=400), user=Depends(ma
     return _named(where, snapshot, asset) | {
         "commit": snapshot.commit, "branch": snapshot.branch, "read_at": snapshot.read_at, "body": asset.body,
         "facts": detail_to_json(asset.detail), "problems": [asdict(problem) for problem in asset.problems],
-        "tools": granted(where, asset) if asset.kind == "agent" else None,
+        "tools": granted(where, asset) if asset.kind == "agent" and asset.state == "ready" else None,
         "related": [_named(where, snapshot, one.asset) | {"how": one.how} for one in related[:RELATED]], "related_total": len(related)}
 
 

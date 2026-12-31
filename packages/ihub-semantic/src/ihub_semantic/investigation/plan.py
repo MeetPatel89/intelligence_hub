@@ -218,12 +218,13 @@ def changed(before: str, now: str) -> list[str]:
 # ---------------------------------------------------------------- the team's files
 
 def _picked(found: Sequence[Asset], kind: str, path: str) -> tuple[Asset | None, list[Stop]]:
+    """The asset, or why there is none to use: one that cannot be used takes no part in the plan."""
     asset = next((asset for asset in found if asset.kind == kind and asset.path == path), None)
     if asset is None:
         return None, [Stop(f"no_{kind}", f"The {kind} you picked is not in the files in use. It may have been renamed or removed in "
                                          f"Git: pick another {'one' if kind == 'agent' else 'one, or none'}.")]
     if asset.state != "ready":
-        return asset, [Stop(kind, f"The {kind} “{asset.name}” cannot be used. {asset.reason}")]
+        return None, [Stop(kind, f"The {kind} “{asset.name}” cannot be used. {asset.reason}")]
     return asset, []
 
 

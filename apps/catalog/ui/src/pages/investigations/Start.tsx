@@ -10,7 +10,7 @@ import { ChatModelDialog } from "../../shell/ChatModel";
 import { useApp, useLoad, usePaged } from "../../state";
 import { Alert, Button, Card, Disclosure, EmptyState, Field, Link, LoadState, Page, PageHeader, Toolbar } from "../../ui";
 import { Bot, Search } from "../../ui/icons";
-import { shortName, when } from "../assets/shared";
+import { Said, shortName, when } from "../assets/shared";
 import { Choice } from "../dictionary/Check";
 import { conversationId } from "../runs/InspectRun";
 import { ReviewContext, type Plan } from "./Context";
@@ -171,7 +171,7 @@ function Form({ begin }: { begin: Begin }) {
             onPick={one => setSkills(now => now.some(other => other.path === one.path) ? now.filter(other => other.path !== one.path) : [...now, one])} />}
           {agent && <Card className="stack investigate-plan" aria-busy={!settled}>
             <div className="row between gap"><h2>What the run would use</h2>
-              <span className="small muted" role="status">{!looked ? "Working it out…" : plan?.context_only ? CONTEXT_ONLY : ""}</span></div>
+              <span className="small muted" role="status">{!looked ? "Working it out…" : plan?.agent && plan.context_only ? CONTEXT_ONLY : ""}</span></div>
             {looked && shown?.error && <LoadState error={shown.error} retry={() => setAgain(n => n + 1)} />}
             {plan && <>
               <Summary plan={plan} />
@@ -181,7 +181,7 @@ function Form({ begin }: { begin: Begin }) {
               </Disclosure>
             </>}
           </Card>}
-          {failure && !busy && <Alert tone={failure.tone} role={failure.tone === "danger" ? "alert" : "status"}>{failure.message}
+          {failure && !busy && <Alert tone={failure.tone} role={failure.tone === "danger" ? "alert" : "status"}><Said text={failure.message} />
             {failure.press && <Toolbar><Button size="small" onClick={() => send(failure.press)}>Retry</Button></Toolbar>}</Alert>}
           <Toolbar>
             <Button type="submit" variant={busy ? "default" : "primary"} disabled={!busy && !ready}>{busy ? "Stop" : "Run"}</Button>
@@ -234,9 +234,10 @@ function Picker({ one, legend, found, total, picked, onPick, text, onText, multi
 /** A preview in two sentences. */
 function Summary({ plan }: { plan: Plan }) {
   const { agent, skills, files, evidence, limits, gaps_total: open } = plan;
+  if (!agent) return null;  // one that is gone or cannot be used: what stops the run says so
   return <p>
-    {agent && <><b>{agent.name}</b>{skills.length > 0 && <> with {skills.map((skill, i) => <span key={skill.path}>{i > 0 && ", "}<b>{skill.name}</b></span>)}</>}{" "}
-      gets {several(files.length, "file")} of {shortName(plan.repository.id)} and {several(evidence.length, "definition")}. </>}
+    <b>{agent.name}</b>{skills.length > 0 && <> with {skills.map((skill, i) => <span key={skill.path}>{i > 0 && ", "}<b>{skill.name}</b></span>)}</>}{" "}
+      gets {several(files.length, "file")} of {shortName(plan.repository.id)} and {several(evidence.length, "definition")}.{" "}
     {plan.context_only ? "It reads no other definition" : `It may read up to ${several(limits.reads, "more definition")}`}, has {time(limits.seconds)}, and changes nothing.
     {plan.model.id && <> All of it goes to {whoseModel(plan.model)}.</>}
     {open > 0 && <> {open === 1 ? "One point is" : `${open.toLocaleString()} points are`} open already, and will be listed with the answer.</>}
@@ -249,7 +250,7 @@ function Blocked({ plan }: { plan: Plan }) {
   const [choosing, setChoosing] = useState(false);
   const own = status.chat?.copilot?.offered;
   return <Alert role="status"><b>This cannot run yet.</b>
-    <ul className="context-list">{plan.blocking.map(stop => <li key={stop.code + stop.message}>{stop.message}
+    <ul className="context-list">{plan.blocking.map(stop => <li key={stop.code + stop.message}><Said text={stop.message} />
       {stop.code === "no_model" && <> {canMaintain(user) ? <>Whoever runs this app names one in <span className="mono">IHUB_CHAT_MODEL</span>, as its guide shows.</>
         : "Ask whoever runs this app to set one up."}{own && " You can also run it on your own GitHub Copilot."}</>}</li>)}</ul>
     {own && plan.blocking.some(stop => stop.code === "no_model") && <Toolbar><Button size="small" onClick={() => setChoosing(true)}>Choose your model</Button></Toolbar>}

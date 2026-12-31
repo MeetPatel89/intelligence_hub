@@ -446,8 +446,9 @@ def tool_request(fields: Mapping, problems: list[Problem]) -> ToolRequest:
 def _agent(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
     fields, body, problems = _head(path, files, needed=True)
     problems += _miswritten(fields, ("tools", "target", "user-invocable"))
+    # Where it cannot be told what it asks for, it asks for nothing.
+    tools = ToolRequest("none") if problems else tool_request(fields, problems)
     description = _required(fields, "description", "An agent", problems)
-    tools = tool_request(fields, problems)
     target, made_for = fields.get("target"), _word(fields.get("target"))
     if made_for not in (None, "github-copilot"):
         problems.append(Problem("target", f"It is made for `{made_for[:40]}` alone (`target`), which is not what runs here.", "incompatible"))
@@ -878,15 +879,17 @@ class Related:
 def related(found: Sequence[Asset], asset: Asset) -> list[Related]:
     """What has to do with this asset in its repository. For an agent, the instructions it is given when no file or
     folder is named, and the servers whose tools it asks for. For a server, the agents that ask. For a text, the
-    ones it brings in and the ones that bring it in."""
+    ones it brings in and the ones that bring it in. An agent that cannot be used is given nothing."""
+    if asset.kind == "agent" and asset.state != "ready":
+        return []
     if asset.kind == "agent":
         servers, asked = servers_in_effect(found, "", asset), _servers_asked(asset)
         return ([Related(one.asset, one.reason) for one in applicable(found)[0]] +
                 [Related(server, "It declares a server whose tools the agent asks for")
                  for name, server in servers.items() if asked is None or name in asked])
     if asset.kind == "mcp_server":
-        return [Related(agent, "It asks for tools of this server") for agent in found if agent.kind == "agent" and asset.item
-                and ((asked := _servers_asked(agent)) is None or asset.item in asked)]
+        return [Related(agent, "It asks for tools of this server") for agent in found if asset.item and agent.kind == "agent" and
+                agent.state == "ready" and ((asked := _servers_asked(agent)) is None or asset.item in asked)]
     here = set(_leads_to(asset))
     return ([Related(one, "It is brought in by this one") for one in found if one.path in here] +
             [Related(one, "It brings this one in") for one in found if asset.path in _leads_to(one)])

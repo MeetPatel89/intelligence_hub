@@ -1699,11 +1699,12 @@ grouped by kind, repository or status.
 
 A file opens beside the list with its text, its place in Git at the commit
 that was read, and what goes with it: the instructions an agent is always
-given, the texts a skill names, the files one brings in. For an agent, **Tools**
-says of each tool it asks for whether a run gives it. An agent that asks for
-`catalog/get_metric` and `Bash`, in a repository that binds the first to
-`definition`, gets "Read one published definition" and nothing for `Bash`. Its
-text is shown as text: HTML, scripts and images in it are not rendered.
+given, the texts a skill names, the files one brings in. For an agent that is
+ready, **Tools** says of each tool it asks for whether a run gives it. An agent
+that asks for `catalog/get_metric` and `Bash`, in a repository that binds the
+first to `definition`, gets "Read one published definition" and nothing for
+`Bash`. A file's text is shown as text: HTML, scripts and images in it are not
+rendered.
 
 | Route | For developers and reviewers |
 | --- | --- |

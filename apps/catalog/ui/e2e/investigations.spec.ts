@@ -193,6 +193,25 @@ test.describe("with an agent of a repository the suite writes", () => {
     expect(errors).toEqual([]);
   });
 
+  test("an agent that can no longer be used says why, and nothing of what it would read", async ({ page, request }) => {
+    await signIn(page);
+    await withModel(page);
+    await page.goto(`${ASKING}&repository=${encodeURIComponent(repository)}&agent=${encodeURIComponent(AGENT)}`);
+    const plan = main(page).locator(".investigate-plan");
+    await expect(plan).toContainText("It may read up to 3 more definitions");
+    commit({ ...FILES, [AGENT]: "<!-- Licence: MIT -->\n" + FILES[AGENT] });
+    await sync(request);
+    await page.reload();
+    await question(page).fill(QUESTION);
+    await expect(plan).toContainText("cannot be used. It has no front matter: the very first line must be ---");
+    await expect(plan).not.toContainText("more definition");
+    await expect(button(page, "Run")).toBeDisabled();
+    await button(page, "Review context").click();
+    await expect(plan.getByText("What it may read")).toHaveCount(0);
+    await expect(plan.getByRole("row", { name: new RegExp(AGENT) })).toHaveCount(0);
+    await readable(page, "investigate-unusable-agent");
+  });
+
   test("a run that was stopped, refused or lost keeps what was chosen and written", async ({ page }) => {
     await signIn(page);
     let look = () => {}, looks = 0, slow = false;

@@ -121,7 +121,7 @@ def test_what_is_not_applied_is_named_and_never_repeated():
     ("Target: vscode", "target")])
 def test_a_field_that_would_limit_an_agent_is_not_passed_over_for_its_spelling(front, right):
     asset = agent("description: d\n" + front)
-    assert asset.state == "invalid" and f"is written `{right}`" in asset.reason
+    assert asset.state == "invalid" and f"is written `{right}`" in asset.reason and asset.detail.tools == ToolRequest("none")
 
 
 def test_an_agent_asks_for_so_many_tools_and_no_more():
@@ -522,6 +522,7 @@ def test_what_goes_with_an_asset():
     servers = json.dumps({"mcpServers": {"catalog": {"url": "x"}, "tickets": {"url": "x"}}})
     assets = found({".github/agents/steward.agent.md": STEWARD, ".github/agents/all.agent.md": "---\ndescription: d\n---\nText",
                     ".github/agents/none.agent.md": "---\ndescription: d\ntools: []\n---\nText", ".mcp.json": servers,
+                    ".github/agents/broken.agent.md": "\n" + STEWARD,
                     "AGENTS.md": f"See @docs/terms.md and @{folder}/other.md", "docs/terms.md": "Terms.", "apps/AGENTS.md": "Only for apps.",
                     ".github/instructions/sql.instructions.md": "---\napplyTo: '**/*.sql'\n---\nJoins.",
                     f"{folder}/SKILL.md": SKILL + "See grain.md.", f"{folder}/grain.md": "Grain.", f"{folder}/run.sh": "echo",
@@ -536,6 +537,8 @@ def test_what_goes_with_an_asset():
     assert related(".github/agents/steward.agent.md") == given_always | {"catalog": asks}
     assert related(".github/agents/all.agent.md") == given_always | {"catalog": asks, "tickets": asks}
     assert related(".github/agents/none.agent.md") == given_always
+    # One that cannot be used is given nothing, and nobody can tell what it asks for.
+    assert related(".github/agents/broken.agent.md") == {} and assets[".github/agents/broken.agent.md"].detail.tools.mode == "none"
     assert list(related(".mcp.json#catalog")) == [".github/agents/all.agent.md", ".github/agents/steward.agent.md"]
     assert list(related(".mcp.json#tickets")) == [".github/agents/all.agent.md"]
     # A text and what it leads to know of each other, and a script leads nowhere.

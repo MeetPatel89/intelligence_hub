@@ -485,6 +485,8 @@ def test_an_asset_shows_its_text_what_goes_with_it_and_what_it_is_given(setup):
     assert {(one["name"], one["how"]) for one in steward["related"]} == {
         ("AGENTS.md", "It applies to the whole repository"), ("terms.md", "AGENTS.md includes it"),
         ("catalog", "It declares a server whose tools the agent asks for")} and steward["related_total"] == 3
+    broken = shown("broken").json()
+    assert (broken["state"], broken["tools"], broken["related"], broken["body"]) == ("invalid", None, [], "")
     # A text that another brings in has a page of its own, though no list names it.
     terms = next(one for one in steward["related"] if one["name"] == "terms.md")
     opened = http.get(f"/api/assets/{terms['key']}", params={"repository": repository}, headers=DEVELOPER).json()
