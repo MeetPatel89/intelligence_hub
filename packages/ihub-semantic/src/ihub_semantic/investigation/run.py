@@ -301,13 +301,18 @@ def _asked_id(call: ToolCall) -> str:
         return ""
 
 
+def _text(value) -> str:
+    """Text the model wrote, without what no page or database takes: half a character, which JSON can write, and NUL."""
+    return value.encode("utf-8", "ignore").decode().replace("\0", "") if isinstance(value, str) else ""
+
+
 def _id(value) -> str:
     """An id as the model wrote it, without the spaces and quotes around it. It is never read as another id."""
-    return value.strip().strip("`\"'").strip()[:ID_CHARS] if isinstance(value, str) else ""
+    return _text(value).strip().strip("`\"'").strip()[:ID_CHARS]
 
 
 def _cut(value, chars: int) -> str:
-    text = " ".join(value.split()) if isinstance(value, str) else ""
+    text = " ".join(_text(value).split())
     return text if len(text) <= chars else text[:chars - 1] + "…"
 
 

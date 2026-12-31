@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/investigations", tags=["Investigations"])
 # Agents, and skills, offered at once. A search finds the others.
 OFFERED = 100
+KEPT = r"^[^\x00]*$"  # text that is kept: NUL is no text, and not every database takes it
 
 
 class AskedIn(BaseModel):
@@ -42,7 +43,7 @@ class AskedIn(BaseModel):
     repository: str = Field(min_length=1, max_length=400)
     agent: str = Field(min_length=1, max_length=400)
     skills: list[str] = Field(default_factory=list, max_length=planning.SKILLS)
-    question: str = Field(default="", max_length=planning.QUESTION_CHARS)
+    question: str = Field(default="", max_length=planning.QUESTION_CHARS, pattern=KEPT)
     directory: str = Field(default="", max_length=400, description="The folder worked in, which decides what instructions apply.")
     targets: list[str] = Field(default_factory=list, max_length=planning.TARGETS, description="Files of the repository the question is about.")
 
@@ -140,7 +141,7 @@ def preview(body: AskedIn, request: Request, user=Depends(current_user)):
 # ---------------------------------------------------------------- a run
 
 class RunIn(AskedIn):
-    question: str = Field(min_length=1, max_length=planning.QUESTION_CHARS)
+    question: str = Field(min_length=1, max_length=planning.QUESTION_CHARS, pattern=KEPT)
     fingerprint: str = Field(min_length=1, max_length=200, description="The preview's: what the person was shown is what runs.")
     key: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$",
                      description="The page's own name for this press of Run. Sent twice, it runs once.")
@@ -289,7 +290,7 @@ def delete_investigation(run_id: str = RunId, user=Depends(current_user)):
 class PointIn(BaseModel):
     model_config = {"extra": "forbid"}
     point: int = Field(ge=0, description="Which open point of the investigation, counted from 0.")
-    note: str = Field(default="", max_length=500, description="What the person adds for whoever answers.")
+    note: str = Field(default="", max_length=500, pattern=KEPT, description="What the person adds for whoever answers.")
 
 
 @router.post("/{run_id}/questions")

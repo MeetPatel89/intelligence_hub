@@ -162,7 +162,7 @@ def test_a_key_stands_for_one_request_of_one_person(team):
     assert team.run(body, who=PATEL)["id"] != out["id"]
 
 
-@pytest.mark.parametrize("wrong", [{"key": ""}, {"key": "a b"}, {"key": "x" * 65}, {"question": ""}, {"question": " \n "}, {"question": "x" * 2_001},
+@pytest.mark.parametrize("wrong", [{"key": ""}, {"key": "a b"}, {"key": "x" * 65}, {"question": ""}, {"question": " \n "}, {"question": "x" * 2_001}, {"question": "a\0b"},
                                    {"fingerprint": None}, {"tools": ["read_lineage"]}, {"skills": ["a", "b", "c", "d", "e", "f"]}])
 def test_a_request_in_another_form_is_refused(team, wrong):
     team.run(team.previewed() | wrong, status=422)

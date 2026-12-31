@@ -230,6 +230,15 @@ def test_an_answer_in_another_form_is_read_as_far_as_it_can_be(text, statements)
     assert [(one.text, one.verified) for one in outcome.statements] == statements and outcome.status == "ok"
 
 
+@pytest.mark.parametrize("odd", ["\\ud83d", "\\u0000"], ids=["half a character", "nul"])
+def test_what_is_no_character_does_not_cost_the_answer(odd):
+    asked = ChatResponse(Message("assistant", tool_calls=(ToolCall("c", "read_definition", '{"id": "' + odd + PRODUCERS + '"}'),)))
+    outcome, _ = go([asked, ChatResponse(Message.from_text("assistant", json.dumps(
+        {"statements": [{"text": "It XX counts.", "cites": ["XX" + METRIC]}], "open_points": [{"text": "Why XX?", "about": "XX" + METRIC}]}).replace("XX", odd)))])
+    assert [(one.text, one.cites, one.verified) for one in outcome.statements] == [("It counts.", (METRIC,), True)]
+    assert (outcome.points[-1].text, outcome.points[-1].about) == ("Why ?", METRIC) and reads(outcome) == [(PRODUCERS, "")]
+
+
 def test_a_model_that_writes_nothing_is_asked_once_more_and_offered_no_tool():
     empty, answer = ChatResponse(Message("assistant")), says(("Done.", METRIC))
     outcome, fake = go([empty, answer])
