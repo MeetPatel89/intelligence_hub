@@ -1,0 +1,14 @@
+[project]
+name = "ihub-assets"
+version = "0.1.0"
+description = "Read the agents, instructions, skills and MCP declarations a repository keeps for a coding assistant"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = ["pyyaml>=6"]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "README.md" }, { file = "src/**/*.py" }]

@@ -38,9 +38,9 @@ def test_with_no_stage_named_everything_a_change_must_pass_runs_in_the_order_it_
     tested = [re.search(r"--package (\S+)", line)[1] + (" numpy" if "--extra numpy" in line else "")
               for line in lines[4:-1]]
     # Each library on its own, then the application, which is the long one.
-    assert tested == ["ihub-copilot", "ihub-core", "ihub-fastembed", "ihub-observability", "ihub-providers",
-                      "ihub-retrieval", "ihub-retrieval numpy", "ihub-semantic", "ihub-vectorstore",
-                      "ihub-vectorstore numpy", "catalog-app"]
+    assert tested == ["ihub-assets", "ihub-copilot", "ihub-core", "ihub-fastembed", "ihub-observability",
+                      "ihub-providers", "ihub-retrieval", "ihub-retrieval numpy", "ihub-semantic",
+                      "ihub-vectorstore", "ihub-vectorstore numpy", "catalog-app"]
     assert all("--isolated --no-editable --no-dev" in line and "--with pytest==" in line for line in lines[4:-1])
     assert ran[-1] == (f"{uv} --all-packages --all-extras python -m pytest -q", {"IHUB_SCALE": "reference"})
 

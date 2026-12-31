@@ -1,6 +1,6 @@
 # Developing Intelligence Hub
 
-The workspace ships eight library distributions and one application. They share
+The workspace ships nine library distributions and one application. They share
 a version, a lockfile and a Python floor of 3.14. Each wheel declares its own
 dependencies. Installing a library from a package index installs its declared
 dependency closure. The root project supplies the local development environment.
@@ -16,6 +16,7 @@ dependency closure. The root project supplies the local development environment.
 | `ihub-vectorstore` | Vector validation, filters, scoring, atomic persistence, in-memory snapshots and backend conformance tests | [Vector stores](../packages/ihub-vectorstore/README.md) |
 | `ihub-observability` | Logging and recording sinks, content capture and completed-call records | [Observability](../packages/ihub-observability/README.md) |
 | `ihub-retrieval` | Word search: the reader of words, BM25F ranking and the SQLite FTS5 word index, with content-addressed indexing, dense scoring, fusion and word-only fallback | [Retrieval](../packages/ihub-retrieval/README.md) |
+| `ihub-assets` | The agents, instructions, skills and MCP declarations a repository keeps for a coding assistant: Copilot's rules for them, strict readers, a source contract and a repository in memory for tests | [Repository assets](../packages/ihub-assets/README.md) |
 | `ihub-semantic` | Catalog model, SQL sources, proposals, publishing, assistant, planner and evaluation cases | [Semantic library](../packages/ihub-semantic/README.md) |
 | `catalog-app` | FastAPI routes, service construction, environment mapping, CLI, React UI and end-to-end regression tests | [Catalog application](../apps/catalog/README.md) |
 
@@ -23,7 +24,8 @@ The distribution name contains hyphens. The Python import uses underscores.
 The application imports as `catalog_api`. Each member has its own
 `pyproject.toml`, `src/` and `tests/`. The app selects implementations.
 The semantic library uses core and retrieval. Retrieval, vector storage,
-telemetry and the provider kit each depend on core. A provider plug-in adds
+telemetry and the provider kit each depend on core. The reader of a
+repository's agent files (`ihub-assets`) depends on none of them. A provider plug-in adds
 its codecs to the kit through distribution entry points, whether it is a
 member of the workspace or [one of a machine's own](#plug-ins-of-your-own).
 The Copilot and fastembed plug-ins

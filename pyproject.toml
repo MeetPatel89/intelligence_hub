@@ -21,6 +21,7 @@ members = ["packages/*", "apps/catalog"]
 
 [tool.uv.sources]
 catalog-app = { workspace = true }
+ihub-assets = { workspace = true }
 ihub-copilot = { workspace = true }
 ihub-core = { workspace = true }
 ihub-fastembed = { workspace = true }
@@ -46,7 +47,7 @@ select = ["E4", "E7", "E9", "F"]
 [tool.importlinter]
 root_packages = [
     "catalog_api", "ihub_semantic", "ihub_core", "ihub_providers", "ihub_copilot",
-    "ihub_fastembed", "ihub_vectorstore", "ihub_observability", "ihub_retrieval",
+    "ihub_fastembed", "ihub_vectorstore", "ihub_observability", "ihub_retrieval", "ihub_assets",
 ]
 
 [[tool.importlinter.contracts]]
@@ -55,7 +56,7 @@ type = "layers"
 layers = [
     "catalog_api",
     "ihub_semantic | ihub_copilot | ihub_fastembed",
-    "ihub_retrieval | ihub_providers | ihub_vectorstore | ihub_observability",
+    "ihub_retrieval | ihub_providers | ihub_vectorstore | ihub_observability | ihub_assets",
     "ihub_core",
 ]
 
@@ -76,6 +77,12 @@ name = "The in-process embedder depends only on the provider kit and core"
 type = "forbidden"
 source_modules = ["ihub_fastembed"]
 forbidden_modules = ["ihub_retrieval", "ihub_vectorstore", "ihub_observability"]
+
+[[tool.importlinter.contracts]]
+name = "The reader of a repository's agent files knows no model and no catalog"
+type = "forbidden"
+source_modules = ["ihub_assets"]
+forbidden_modules = ["ihub_core", "ihub_providers", "ihub_retrieval", "ihub_vectorstore", "ihub_observability"]
 
 [[tool.importlinter.contracts]]
 name = "The application discovers embedders through entry points"
