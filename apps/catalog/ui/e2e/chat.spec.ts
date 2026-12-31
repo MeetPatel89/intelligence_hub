@@ -194,9 +194,15 @@ test("Ask stops a question that is still running and can ask it again", async ({
   const { bar, box, turns } = await openAsk(page);
   await box.fill("slow");
   await box.press("Enter");
+  // What was written while it ran is not sent by stopping it.
+  await expect(bar.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await box.fill("the next question");
   await bar.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(turns.last()).toContainText("Stopped.");
-  await expect(bar.getByRole("button", { name: "Ask" })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "Ask" })).toBeEnabled();
+  await expect(box).toHaveValue("the next question");
+  await expect(turns).toHaveCount(1);
+  expect(calls).toBe(1);
   await turns.last().getByRole("button", { name: "Retry" }).click();
   await expect(turns.last().getByRole("heading", { name: /^Result:/ })).toBeVisible();
   await expect(turns).toHaveCount(1);

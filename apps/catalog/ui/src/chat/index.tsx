@@ -282,7 +282,7 @@ export function Composer({ id, className, value, onChange, onSubmit, onStop, bus
   const submit = () => { if (ready) onSubmit(); };
 
   return <form className={classes("chat-composer", !options && "inline", className)}
-    onSubmit={event => { event.preventDefault(); submit(); }}
+    onSubmit={event => { event.preventDefault(); if (busy) onStop?.(); else submit(); }}
     onClick={event => { if (event.target === event.currentTarget) input.current?.focus(); }}>
     <textarea ref={input} id={id} className="chat-input" rows={1} value={value} aria-label={label} aria-describedby={describedBy} placeholder={placeholder}
       onChange={event => onChange(event.target.value)}
@@ -293,8 +293,8 @@ export function Composer({ id, className, value, onChange, onSubmit, onStop, bus
       }} />
     <div className="chat-composer-bar">
       {options && <div className="chat-options">{options}</div>}
-      <IconButton className="chat-send" variant="primary" label={busy ? "Stop" : sendLabel} type={busy ? "button" : "submit"}
-        disabled={!busy && !ready} onClick={busy ? onStop : undefined}>
+      {/* Stop submits too. A button that became the one that sends under its own click would send what is written. */}
+      <IconButton className="chat-send" variant="primary" label={busy ? "Stop" : sendLabel} type="submit" disabled={!busy && !ready}>
         {busy ? <Square aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
       </IconButton>
     </div>

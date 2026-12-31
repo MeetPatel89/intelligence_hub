@@ -124,9 +124,11 @@ test("stops a turn that is still thinking", async ({ page }) => {
   const log = page.getByRole("log", { name: "Assistant conversation" });
   await expect(log).toHaveAttribute("aria-busy", "true");
   await expect(log.getByRole("status")).toHaveText("Thinking");
+  await page.getByPlaceholder("Ask the modeling assistant…").fill("And then the next one");
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(log.getByText(/^Stopped\. Any proposals/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
   await expect(log).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByPlaceholder("Ask the modeling assistant…")).toHaveValue("And then the next one");
   release();
 });
