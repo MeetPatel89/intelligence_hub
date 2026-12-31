@@ -6,10 +6,12 @@ import threading
 from fastapi.testclient import TestClient
 import pytest
 
-from catalog_api import checking, repositories, runs
+from catalog_api import checking, personal, repositories, runs
 from catalog_api.app import app
 from ihub_assets import read
 from ihub_assets.testing import Repository
+from ihub_copilot import Runtime
+from ihub_copilot.testing import FakeSdk, listed
 from ihub_core import AuthenticationError, ChatResponse, Message, ToolCall
 from ihub_core.testing import FakeChatModel
 from ihub_semantic import ai, asset_store, progress, seed, store
@@ -118,7 +120,38 @@ def publish(kind: str, eid: str, body: dict | None) -> None:
     store.publish_change_set(cs, "r.kim")
 
 
+@pytest.fixture
+def copilot(team, tmp_path):
+    """The GitHub Copilot of m.chen, on a stand-in for its SDK. Its model reads one definition and answers."""
+    def script(session, heard):
+        return ("tools", [("c1", "read_definition", {"id": PRODUCERS})]) if isinstance(heard, str) else (
+            "text", says(("Each belongs to one producer.", PRODUCERS)).message.text)
+
+    sdk = FakeSdk(script=script, models=[listed("small", "Small")])
+    runtime = Runtime(tmp_path / "copilot-home", sdk=sdk, env={})
+    personal.use_runtime(runtime)
+
+    def choose(**choice):
+        assert team.http.put("/api/me/chat", json=choice, headers=CHEN).status_code == 200
+    choose(provider="copilot", model="small")
+    yield sdk
+    choose(provider="deployment")
+    personal.use_runtime(None)
+    runtime.close()
+
+
 # ---------------------------------------------------------------- one press, one run
+
+def test_the_copilot_a_person_chose_answers_their_investigations_and_nobody_else_s(team, copilot):
+    out = team.run()
+    assert out["status"] == "ok" and out["model"] == {"id": "copilot:small", "whose": "own"} and team.model.requests == []
+    assert [(one["id"], one["status"]) for one in out["reads"]] == [(PRODUCERS, "read")] and out["statements"][0]["verified"]
+    # The session that asked for the read goes on with what it returned. It has the run's tools alone, and is gone afterwards.
+    session, = copilot.sessions
+    assert [tool.name for tool in session.options["tools"]["definitions"]] == ["read_definition", "read_lineage"]
+    assert len(session.heard) == 2 and session.disconnected
+    assert team.run(who=PATEL)["model"] == {"id": "fake:chat", "whose": "deployment"} and len(copilot.sessions) == 1
+
 
 def test_an_investigation_reads_the_same_when_it_is_opened_again(team):
     team.replies(asks(PRODUCERS), says(("Each belongs to one producer.", PRODUCERS), ("By policy 7.", "policy:7")))
