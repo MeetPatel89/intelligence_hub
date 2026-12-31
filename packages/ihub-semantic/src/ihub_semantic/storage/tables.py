@@ -323,6 +323,18 @@ conversation_turns = _table(
     _col("row_count", sa.BigInteger), _col("continued", sa.Integer, nullable=False, server_default="0"),
     sa.UniqueConstraint("conversation", "key", name="conversation_turns_key"), key=("conversation", "seq"))
 sa.Index("conversations_updated", conversations.c.updated_at)
+# A person's investigations (`investigation.history`), kept and deleted as their conversations are. `key` is the
+# page's own for one press of Run, `asked` a digest of what it sent, and `ends_by` when a run that has not ended was
+# cut off.
+investigations = _table(
+    CONVERSATIONS, "investigations", _col("id", Key), _col("author", Key, nullable=False), _col("key", Label, nullable=False),
+    _col("asked", Label, nullable=False), _col("ref", Key, nullable=False), _col("label", nullable=False),
+    _col("repository", Key, nullable=False), _col("agent", nullable=False), _col("status", Label, nullable=False),
+    _col("started_at", Time, nullable=False), _col("ends_by", Time, nullable=False), _col("question", nullable=False),
+    _col("body", nullable=False), Rowid(), sa.UniqueConstraint("author", "key", name="investigations_key"), key=("id",))
+sa.Index("investigations_author", investigations.c.author, investigations.c.rowid, info={"sqlite_columns": ("author",)})
+sa.Index("investigations_started", investigations.c.started_at)
+sa.Index("investigations_rowid", investigations.c.rowid, unique=True, mssql_clustered=True, info={"sqlite_columns": ()})
 
 # ---------------------------------------------------------------- schema snapshot and kept check results
 

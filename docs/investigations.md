@@ -84,8 +84,8 @@ rules of another tool can be added beside Copilot's.
 | Which repositories, branches and tool bindings | Whoever runs the deployment | The file `IHUB_REPOSITORIES_FILE` names |
 | What a sync read: one complete snapshot, and the few before it | `ihub_semantic.asset_store` | The catalog's store. It can be deleted and read again |
 | Definitions, reviews, questions to owners | `ihub_semantic.store` | The catalog's store, as before |
-| A person's investigations: question, files by commit, definitions by reference | `ihub_semantic.investigation.history` | Beside their conversations, with the same retention |
-| Prompts, reads and the answer | `ihub_semantic.runlog` | The run record, with its retention |
+| A person's investigations: the question, the files by commit, the definitions by reference, the answer and its open points | `ihub_semantic.investigation.history` | Beside their conversations, with the same retention |
+| What was sent to the model, what each read returned and what the model wrote on the way | `ihub_semantic.runlog` | The run record, with its retention. It has the investigation's id |
 
 ## From a sync to an answer
 
@@ -121,10 +121,23 @@ sequenceDiagram
 Planning is one function. The preview shows what it returns and the run sends what it returns, so the two cannot
 differ. It asks no model and executes nothing a file names.
 
+An answer is kept with the investigation, as a reply is kept with its conversation, and not only in the run record.
+A deployment may keep no text in its run records, or drop it after some days, and a person can still open what they
+were told. The files and definitions are kept by name: the text of a file is in Git at the commit named, and a
+definition says whether it has changed since. A run record leaves out the summaries of a model's reasoning that
+some providers write, which the records of the other agents keep.
+
+What a person may see is worked out each time. When a repository is no longer open to them, their list still says
+what they asked and when, and the rest is withheld.
+
 ## Limits
 
 - At most three reads and two minutes a run (`INVESTIGATION_READS`, `INVESTIGATION_SECONDS`), beside the limits
-  every run has. The same read twice is not made twice.
+  every run has. Every read the model asks for counts, also one that is refused. A definition the run already has
+  is not read again.
+- After 70% of its time a run reads no more, so that there is time left to answer.
+- One press of Run runs once, however often its request arrives. A failure is an outcome of that press, and running
+  again is a new one.
 - A run reads published definitions only: no draft, no row, no source database. It writes nothing to the catalog.
 - A statement is *verified* when each id it cites names something this run was given or read. That shows where the
   statement comes from. It does not prove that the statement follows from it, and the page says so.

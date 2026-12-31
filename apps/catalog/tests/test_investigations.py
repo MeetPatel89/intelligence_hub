@@ -4,7 +4,6 @@ import json
 
 from fastapi.testclient import TestClient
 import httpx
-import pytest
 
 from catalog_api import checking, github
 from catalog_api.app import app
@@ -49,7 +48,6 @@ def said(request) -> str:
     return "\n".join(message.text for message in request.messages)
 
 
-@pytest.mark.xfail(strict=True, reason="Built by the commits that follow (docs/investigations.md)")
 def test_a_skill_changed_in_git_changes_the_next_run_and_not_the_last(monkeypatch, tmp_path):
     listed = tmp_path / "repositories.json"
     listed.write_text(json.dumps({ADDRESS: {"branch": "main", "tools": {"catalog/get_metric": "definition"}}}))
@@ -72,7 +70,8 @@ def test_a_skill_changed_in_git_changes_the_next_run_and_not_the_last(monkeypatc
             {"text": "Suspended licenses are excluded by policy 7.", "cites": ["policy:7"]}], "open_points": []})))
 
     model = FakeChatModel(answer)
-    with ai.use(ai.Services(chat=model)), TestClient(app) as http:
+    http = TestClient(app)
+    with ai.use(ai.Services(chat=model)):
         # A developer syncs what the file names. A person who only reads the catalog cannot.
         assert http.post("/api/repositories/sync", json={"repository": REPOSITORY}, headers=ANALYST).status_code == 403
         synced = http.post("/api/repositories/sync", json={"repository": REPOSITORY}, headers=DEVELOPER).json()

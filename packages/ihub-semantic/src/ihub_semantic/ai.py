@@ -6,7 +6,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from ihub_core import ChatModel, Embedder, ModelProfile, NoOpTelemetry, Telemetry, VectorStore
+from ihub_core import (AuthenticationError, ChatModel, Embedder, InvalidRequestError, ModelProfile, NoOpTelemetry, ProviderError,
+                       ProviderTimeoutError, RateLimitError, ResponseFormatError, Telemetry, UnavailableError, VectorStore)
 from .budgets import DescribingBudget, HistoryBudget, InvestigationBudget, RunBudget
 
 
@@ -55,6 +56,21 @@ class Services:
         return {"configured": self.chat is not None, "model": self.chat.model_id if self.chat else None,
                 "embeddings_configured": self.embedder is not None and self.store is not None,
                 "tools": bool(caps and caps.tools), "json_output": bool(caps and caps.json_output)}
+
+
+def failure(error: ProviderError) -> str:
+    """Why a model call failed, in words for the person who waited on it. What the provider said stays out."""
+    if isinstance(error, AuthenticationError):
+        return "Provider authentication failed. Check the configured credentials."
+    if isinstance(error, RateLimitError):
+        return "The provider rate limit was reached. Retry later."
+    if isinstance(error, InvalidRequestError):
+        return "The provider rejected the request. Check the model and its input limits."
+    if isinstance(error, (ProviderTimeoutError, UnavailableError)):
+        return "The provider was unreachable or timed out. Retry when the connection is available."
+    if isinstance(error, ResponseFormatError):
+        return "The provider returned an unreadable response."
+    return "The model provider could not complete this turn."
 
 
 _current = ContextVar("catalog_ai", default=Services())

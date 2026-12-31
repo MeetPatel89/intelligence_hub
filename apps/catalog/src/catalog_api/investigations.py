@@ -2,25 +2,34 @@
 (`ihub_semantic.investigation`, docs/investigations.md).
 
 Everyone who uses the app may investigate, with the repositories that are open to them (`repositories.open_to`). A
-repository that is not is never said to exist. What a person may do is worked out again at each request, and never
-taken from what the page sends back.
+repository that is not is never said to exist. What a person may do is worked out again at each request and before
+each read of a run, and never taken from what the page sends back.
+
+A person reads and deletes only their own investigations. What one used and what came of it is shown while its
+repository is open to them, and withheld when it no longer is.
 """
 from __future__ import annotations
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
+import logging
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ihub_assets import copilot
-from ihub_semantic import ai, asset_store, store
-from ihub_semantic.investigation import evidence
+from ihub_semantic import ai, asset_store, refs, store
+from ihub_semantic.investigation import evidence, history, tools
 from ihub_semantic.investigation import plan as planning
+from ihub_semantic.investigation import run as running
 from ihub_semantic.model import Model
 
 from . import assets, repositories
 from .auth import current_user
+from .streaming import respond
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/investigations", tags=["Investigations"])
 # Agents, and skills, offered at once. A search finds the others.
 OFFERED = 100
@@ -78,7 +87,7 @@ def list_choices(request: Request, ref: str = Query(max_length=400), q: str = Qu
 
 # ---------------------------------------------------------------- what a run would use
 
-def _planned(body: AskedIn, request: Request, user: dict) -> tuple[repositories.Repository, planning.Plan]:
+def _planned(body: AskedIn, request: Request, user: dict) -> tuple[repositories.Repository, Model, planning.Plan]:
     repository = repositories.named(body.repository, user)
     model = store.published_model()
     _start(model, body.ref)
@@ -86,7 +95,7 @@ def _planned(body: AskedIn, request: Request, user: dict) -> tuple[repositories.
     if snapshot is None:
         raise HTTPException(409, "The files of this repository have not been read yet. A developer can sync it under Agent assets.")
     asked = planning.Asked(body.ref, repository.id, body.agent, tuple(body.skills), body.directory, tuple(body.targets))
-    return repository, planning.make(model, asked, planning.Files(snapshot, repository.tools), whose=_model(request)["whose"])
+    return repository, model, planning.make(model, asked, planning.Files(snapshot, repository.tools), whose=_model(request)["whose"])
 
 
 def _shown(repository: repositories.Repository, plan: planning.Plan) -> dict:
@@ -111,7 +120,7 @@ def _shown(repository: repositories.Repository, plan: planning.Plan) -> dict:
         "evidence": [{"id": one.id, "kind": one.kind, "label": one.label, "state": one.state, "partly": one.partly} for one in plan.evidence],
         "links": [asdict(one) for one in plan.links], "links_total": plan.links_total,
         "gaps": [{"about": gap.about, "label": gap.label, "text": gap.text, "kind": gap.kind, "role": gap.role,
-                  "seen_at": gap.seen_at} for gap in plan.gaps],
+                  "seen_at": gap.seen_at} for gap in plan.gaps], "gaps_total": plan.gaps_total,
         "notes": plan.notes, "blocking": [asdict(one) for one in plan.blocking],
         "model": {"id": plan.model, "whose": plan.whose}, "runtime": planning.RUNTIME,
         "profile": {"id": copilot.PROFILE, "label": copilot.LABEL, "read_on": copilot.READ_ON, "coverage": copilot.COVERAGE},
@@ -124,4 +133,182 @@ def preview(body: AskedIn, request: Request, user=Depends(current_user)):
     """What a run would use, before anything runs: the files with their commit and the reason for each, the definitions
     given, the reads allowed, what is left out and why, what is still open, and whose chat model receives it.
     `blocking` says why nothing can run as it was asked. Send `fingerprint` back to run exactly this."""
-    return _shown(*_planned(body, request, user))
+    repository, _, plan = _planned(body, request, user)
+    return _shown(repository, plan)
+
+
+# ---------------------------------------------------------------- a run
+
+class RunIn(AskedIn):
+    question: str = Field(min_length=1, max_length=planning.QUESTION_CHARS)
+    fingerprint: str = Field(min_length=1, max_length=200, description="The preview's: what the person was shown is what runs.")
+    key: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$",
+                     description="The page's own name for this press of Run. Sent twice, it runs once.")
+
+
+def _conflict(kind: str, detail: str, **more) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": detail, "kind": kind, **more})
+
+
+@router.post("")
+def investigate(body: RunIn, request: Request, user=Depends(current_user)):
+    """Answer the question with exactly what the preview showed, and keep it with the person's investigations. 409
+    says why nothing ran: something the preview showed has `changed`, the plan is `blocked`, or this key is `running`
+    or was `used` for another request. A run that began is answered with its investigation however it ended."""
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Write a question first.")
+    asked = refs.digest(body.model_dump(exclude={"key"}))
+    if before := history.sent(user["name"], body.key):
+        return _repeated(before, asked, user)
+    repository, model, plan = _planned(body, request, user)
+    if plan.blocking:
+        return _conflict("blocked", " ".join(stop.message for stop in plan.blocking), blocking=[asdict(stop) for stop in plan.blocking])
+    if parts := planning.changed(body.fingerprint, plan.fingerprint):
+        return _conflict("changed", f"Since the preview, something it showed has changed: {', '.join(parts)}. Look at it again before you run it.",
+                         changed=parts)
+    run_id = "RUN-" + uuid4().hex
+    kept, new = history.begin(user["name"], body.key, asked, run_id, plan=plan, model=model, question=question)
+    if not new:
+        return _repeated(kept, asked, user)
+
+    def may(read: str) -> bool:
+        now = repositories.open_to(user).get(repository.id)
+        return now is not None and any(one.read == read for one in tools.grants(plan.agent.detail.tools, now.tools)[0])
+
+    def work() -> dict:
+        try:
+            outcome = running.run(plan, model, question, may, user=user, run_id=run_id)
+            status, came = outcome.status, history.results(outcome, model)
+        except Exception:
+            _keep(user["name"], run_id, "error", {"reason": "The app could not finish this run."})
+            raise
+        _keep(user["name"], run_id, status, came)
+        return _told(replace(kept, status=status, body=kept.body | came), user)
+    return respond(request, work)
+
+
+def _keep(*ended) -> None:
+    """Keep how a run ended. The person has their answer whether or not it could be kept."""
+    try:
+        history.finish(*ended)
+    except Exception:
+        logger.exception("How an investigation ended could not be kept")
+
+
+def _repeated(before: history.Whole, asked: str, user: dict):
+    """The answer to a key that was sent before: what came of it, once it ended."""
+    if before.asked != asked:
+        return _conflict("used", "This key was sent with another investigation. Send a new one.")
+    if before.status == history.RUNNING:
+        return _conflict("running", "This investigation is running. Its answer will be in your investigations.", id=before.id)
+    return _told(before, user)
+
+
+# ---------------------------------------------------------------- a person's own
+
+NOT_FOUND = "You have no such investigation."
+WITHHELD = "The repository this investigation used is no longer open to you, so what it used and answered is not shown."
+RunId = Path(max_length=64, pattern=r"^[A-Za-z0-9-]+$", description="The investigation's id, which is also its run's.")
+
+
+def _head(run: history.Kept) -> dict:
+    return {"id": run.id, "ref": run.ref, "label": run.label, "question": run.question, "status": run.status, "asked_at": run.started_at}
+
+
+def _told(run: history.Whole, user: dict) -> dict:
+    """An investigation as its person sees it now: what it used at the commit it used it, what came of it, and for each
+    definition whether it is still as it was."""
+    repository = repositories.open_to(user).get(run.repository)
+    if repository is None:
+        return _head(run) | {"withheld": WITHHELD}
+    body, model = run.body, store.published_model()
+
+    def file(path: str) -> dict:
+        return {"path": path, "commit": body["commit"], "link": repository.address.file(body["commit"], path)}
+
+    def known(one: dict) -> dict:
+        ref = one["id"].removeprefix(evidence.LINEAGE)
+        now = "gone" if not evidence.published(model, ref) else "same" if one["digest"] in (None, history.digest(model, ref)) else "changed"
+        return {key: value for key, value in one.items() if key != "digest"} | {"now": now}
+
+    # One that was given in part and then read whole is one definition, as it was read.
+    had = {one["id"]: one for one in body["evidence"] + body.get("read", [])}
+
+    def point(one: dict) -> dict:
+        asked = store.get_question(one["question"]) if one.get("question") else None
+        return one | {"question": {key: asked[key] for key in ("id", "status", "answer")} if asked else None}
+
+    return _head(run) | {
+        "reason": body.get("reason", ""), "repository": {"id": repository.id, "branch": body["branch"], "commit": body["commit"],
+                                                         "link": f"{repository.address.web}/tree/{body['commit']}"},
+        "agent": body["agent"], "skills": body["skills"], "directory": body["directory"], "targets": body["targets"],
+        "files": [file(one["path"]) | {key: one[key] for key in ("kind", "name", "reason")} for one in body["files"]],
+        "evidence": [known(one) for one in had.values()],
+        "statements": body.get("statements", []), "open_points": [point(one) for one in body.get("open_points", [])],
+        "reads": body.get("reads", []), "tools": body["tools"], "model": body["model"], "runtime": planning.RUNTIME,
+        "limits": body["limits"], "usage": body.get("usage"), "catalog_version": body["catalog_version"]}
+
+
+@router.get("")
+def list_investigations(ref: str | None = Query(None, max_length=400, description="Only those about this definition."),
+                        q: str = Query("", max_length=200, description="Text in the question or the name of the definition."),
+                        limit: int = Query(history.PAGE_SIZE, ge=1, le=history.PAGE_MAX), cursor: str | None = Query(None, max_length=200),
+                        user=Depends(current_user)):
+    """A page of the caller's own investigations, the latest first: {items, next, total}."""
+    found, following, total = history.page(user["name"], ref=ref, q=q, limit=limit, cursor=cursor)
+    may = repositories.open_to(user)
+    return {"items": [_head(one) | ({"agent": one.agent, "repository": one.repository} if one.repository in may else {"withheld": WITHHELD})
+                      for one in found], "next": following, "total": total}
+
+
+@router.get("/{run_id}")
+def read_investigation(run_id: str = RunId, user=Depends(current_user)):
+    """One of the caller's own investigations. Somebody else's, like one that never was, is 404."""
+    found = history.get(user["name"], run_id)
+    if found is None:
+        raise HTTPException(404, NOT_FOUND)
+    return _told(found, user)
+
+
+@router.delete("/{run_id}")
+def delete_investigation(run_id: str = RunId, user=Depends(current_user)):
+    """Delete one of the caller's own investigations. Its run is the deployment's record and stays as long as its
+    retention says."""
+    if not history.delete(user["name"], run_id):
+        raise HTTPException(404, NOT_FOUND)
+    return {"deleted": run_id}
+
+
+class PointIn(BaseModel):
+    model_config = {"extra": "forbid"}
+    point: int = Field(ge=0, description="Which open point of the investigation, counted from 0.")
+    note: str = Field(default="", max_length=500, description="What the person adds for whoever answers.")
+
+
+@router.post("/{run_id}/questions")
+def ask_owner(body: PointIn, run_id: str = RunId, user=Depends(current_user)):
+    """Send an open point of one of the caller's own investigations to the inbox of whoever can settle it. One that is
+    already being asked, by anybody, is not asked again."""
+    run = history.get(user["name"], run_id)
+    if run is None or repositories.open_to(user).get(run.repository) is None:
+        raise HTTPException(404, NOT_FOUND)
+    points = run.body.get("open_points", [])
+    if body.point >= len(points):
+        raise HTTPException(404, "This investigation has no such open point.")
+    point = points[body.point]
+    about = point["about"] or run.ref
+    if not evidence.published(store.published_model(), about):
+        raise HTTPException(409, "The definition this is about is no longer published.")
+    question = store.get_question(point["question"]) if point.get("question") else None
+    waiting = store.page_questions("open", None, about)["items"] if question is None else []
+    question = question or next((one for one in waiting if (one["about"], one["text"]) == (about, point["text"])), None)
+    created = question is None
+    if created:
+        note = " ".join(body.note.split())
+        question = store.create_question(
+            about, user["name"], point["role"], point["text"],
+            background=f"{user['name']} asked “{run.question}” about “{run.label}”, and this was left open." + (f" They add: {note}" if note else ""))
+    if not point.get("question"):
+        history.asked_owner(user["name"], run_id, body.point, question["id"])
+    return {"id": question["id"], "status": question["status"], "answer": question["answer"], "created": created}

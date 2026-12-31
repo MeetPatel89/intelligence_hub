@@ -11,6 +11,7 @@ import random
 import sqlite3
 
 from . import config, conversation_store, refs, run_store, storage, store
+from .investigation import history
 from .storage import fulltext
 from .sources import active_source
 from .db import DATA_DIR, SOURCE_DB, changed
@@ -331,7 +332,8 @@ def seed_elements() -> list[tuple[str, dict]]:
 def seed_catalog() -> None:
     store.clear()
     run_store.clear()  # Recorded runs refer to the catalog that was just replaced.
-    conversation_store.current().clear()  # So do the plans that conversations would be continued from.
+    conversation_store.current().clear()  # So do the plans that conversations would be continued from,
+    history.clear()  # and what people asked of its definitions.
     fulltext.clear()  # The word index is made from the catalog: searches and the indexer write it again.
     changed(reset=True)
     if config.PROFILE in ("blank", "local"):

@@ -13,10 +13,7 @@ import logging
 import re
 
 from sqlalchemy.exc import DBAPIError
-from ihub_core import (
-    AuthenticationError, InvalidRequestError, ProviderError,
-    ProviderTimeoutError, RateLimitError, ResponseFormatError, ToolSpec, UnavailableError,
-)
+from ihub_core import ProviderError, ToolSpec
 
 from . import (accounting, ai, assistant_context, conversation, progress, refs, rename, retrieval, runlog, store,
                technical, tracing)
@@ -728,20 +725,6 @@ def run_tool(name: str, args: dict, ctx: Ctx) -> dict:
 
 # ---------------------------------------------------------------- entry point
 
-def _provider_failure(error: ProviderError) -> str:
-    if isinstance(error, AuthenticationError):
-        return "Provider authentication failed. Check the configured credentials."
-    if isinstance(error, RateLimitError):
-        return "The provider rate limit was reached. Retry later."
-    if isinstance(error, InvalidRequestError):
-        return "The provider rejected the request. Check the model and its input limits."
-    if isinstance(error, (ProviderTimeoutError, UnavailableError)):
-        return "The provider was unreachable or timed out. Retry when the connection is available."
-    if isinstance(error, ResponseFormatError):
-        return "The provider returned an unreadable response."
-    return "The model provider could not complete this turn."
-
-
 SAVED_SHOWN = 5  # proposals a reply that stopped early names by their summary
 
 
@@ -841,7 +824,7 @@ def chat(messages: list[dict], selection: dict | None, cs_id: str | None, user: 
             account.stop_reason = "provider_error"
             run.fail(exc)
             logger.exception("Assistant provider call failed")
-            reply = _provider_failure(exc)
+            reply = ai.failure(exc)
             if ctx.proposals or ctx.questions:
                 reply += _saved(ctx)
         kept.update(status=runlog.status_of(account.stop_reason), reply=reply)

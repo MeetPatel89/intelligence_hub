@@ -1,5 +1,5 @@
-"""Read the recorded runs of the modeling assistant, the answering agent, Knowledge Studio and the fill-in
-that describes datasets.
+"""Read the recorded runs of the modeling assistant, the answering agent, Knowledge Studio, the fill-in that
+describes datasets, and investigations.
 
 Runs are written by `ihub_semantic.runlog` and read here by developers and reviewers, who see everyone's runs.
 Nothing here changes a run. Content leaves a run only through retention (`IHUB_RUN_RETENTION_DAYS`).
@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ihub_semantic import conversation_store, run_store, store
 from ihub_semantic.assistant_context import proposal_title
+from ihub_semantic.investigation import history
 
 from .auth import observer
 
@@ -28,7 +29,7 @@ Status = Literal["running", "ok", "unanswered", "error", "stopped", "limit", "in
 
 
 @router.get("")
-def list_runs(agent: Literal["assistant", "answering", "studio", "describing"] | None = None,
+def list_runs(agent: Literal["assistant", "answering", "studio", "describing", "investigation"] | None = None,
               status: Status | None = Query(default=None, description="`failed` is error, limit or interrupted."),
               author: str | None = Query(default=None, max_length=180),
               q: str | None = Query(default=None, max_length=200, description="Text in the question or message."),
@@ -115,13 +116,16 @@ async def _prune_hourly(days: int | None, conversation_days: int | None) -> None
             dropped = await asyncio.to_thread(_quietly, conversation_store.current().prune, conversation_days)
             if dropped:
                 logger.info("Deleted %s conversations idle for %s days", dropped, conversation_days)
+            dropped = await asyncio.to_thread(_quietly, history.prune, conversation_days)
+            if dropped:
+                logger.info("Deleted %s investigations older than %s days", dropped, conversation_days)
         await asyncio.sleep(3600)
 
 
 @asynccontextmanager
 async def housekeeping(retention_days: int | None, conversation_days: int | None = None):
     """While the server runs: mark the runs it was stopped under, and every hour drop run content past its
-    retention and conversations nobody has added to for `conversation_days`."""
+    retention, and conversations nobody has added to and investigations older than `conversation_days`."""
     await asyncio.to_thread(_quietly, run_store.interrupt)
     task = (asyncio.create_task(_prune_hourly(retention_days, conversation_days))
             if retention_days or conversation_days else None)

@@ -31,8 +31,8 @@ RUNTIME = "Application runtime · Copilot repository assets"
 QUESTION_CHARS, SKILLS, TARGETS = 2_000, 5, 20
 # The most the definitions take of the request, and the least they are given before a run is refused as too large.
 EVIDENCE_CHARS, EVIDENCE_LEAST = 60_000, 3_000
-# Files left out that a plan lists by name, and links it tells of. All of them are counted.
-EXCLUDED = 50
+# Files left out that are listed by name, and open points a run is told of. All of them are counted.
+EXCLUDED, GAPS = 50, 30
 # Counts of tokens made here are estimates: what a plan lets through has this much room beside them.
 MARGIN = 1.15
 
@@ -115,6 +115,7 @@ class Plan:
     links: tuple[Link, ...]
     links_total: int
     gaps: tuple[Gap, ...]
+    gaps_total: int
     notes: tuple[str, ...]
     blocking: tuple[Stop, ...]
     model: str | None
@@ -132,10 +133,13 @@ class Plan:
         """Whether the run has nothing to read with, and answers from what it is given."""
         return not self.specs
 
-    def request(self, question: str) -> ChatRequest:
-        """What the chat model is sent first."""
-        chat = ai.current().chat
-        return _request(self.system, self.material, question, self.specs, chat is None or chat.capabilities.system_prompt)
+    def request(self, question: str, *, read: Sequence[str] = (), tools: bool = True) -> ChatRequest:
+        """What the chat model is sent first. Without `tools` it is asked for its answer at once, with what the run
+        has `read` since beside the definitions it was given."""
+        specs = self.specs if tools else ()
+        system = self.system if specs or not self.specs else _system(self.files, (), self.budget)
+        since = "\n\nWhat you have read since, one a line:\n" + "\n".join(read) if read else ""
+        return _request(system, self.material + since, question, specs)
 
 
 def make(model: Model, asked: Asked, files: Files, *, whose: str = "deployment") -> Plan:
@@ -171,21 +175,23 @@ def make(model: Model, asked: Asked, files: Files, *, whose: str = "deployment")
     system = _system(used, specs, budget)
     meter = accounting.TokenAccountant("investigation")
     capacity = meter.limits.capacity(meter.profile, tools=bool(specs))
-    # Room for the question, and for what is read later with the calls that ask for it.
-    later = QUESTION_CHARS // 3 + (budget.reads * (meter.limits.tool_result_bytes // 3 + 200) if specs else 0)
+    # Room for the question, and where the definitions can be shortened to leave it, for what is read later. A run
+    # that has less room than that reads less (`run`).
+    asking = QUESTION_CHARS // 3
+    later = asking + (budget.reads * (meter.limits.tool_result_bytes // 3 + 200) if specs else 0)
     room = EVIDENCE_CHARS
     while True:
         items, waiting = evidence.supplied(model, asked.ref, room)
         links, total = evidence.linked(model, items, waiting)
         opened = gaps.found(model, items)
         material = _material(evidence.label(model, asked.ref), asked.ref, items, links if readable else [], opened, services.answer_summary)
-        tokens = meter.estimate(_request(system, material, "", specs, chat is None or chat.capabilities.system_prompt)).raw.tokens
+        tokens = meter.estimate(_request(system, material, "", specs)).raw.tokens
         if tokens * MARGIN + later <= capacity or room <= EVIDENCE_LEAST:
             break
         room = max(EVIDENCE_LEAST, room // 2)
-    if tokens * MARGIN + later > capacity:
-        stops.append(Stop("too_large", f"The team's files and the definition need about {round(tokens * MARGIN + later, -2):,} tokens, and this "
-                                       f"chat model takes {capacity:,}. Pick fewer skills, or an agent with shorter instructions."))
+    if (needs := round(tokens * MARGIN) + asking) > capacity:
+        stops.append(Stop("too_large", f"The team's files and the definition need about {round(needs, -2):,} tokens, and this chat model takes "
+                                       f"{capacity:,}. Pick fewer skills, or an agent with shorter instructions."))
     if waiting:
         notes.append(f"{len(waiting)} more definition{'s' if len(waiting) > 1 else ''} did not fit"
                      + (", and can be read during the run." if readable else " and are left out."))
@@ -195,8 +201,8 @@ def make(model: Model, asked: Asked, files: Files, *, whose: str = "deployment")
         [RULES, WITH_READS, WITHOUT_READS, [tools.READS[one].told for one in tools.READS]]))
     return Plan(asked, evidence.label(model, asked.ref), files.snapshot, model.version, agent, tuple(skills), tuple(used), tuple(left),
                 tuple(copilot.servers_in_effect(found, directory, agent).values()), tuple(allowed), tuple(denied), tuple(items),
-                tuple(links), total, tuple(opened), tuple(notes), tuple(stops), name, whose, budget, specs, system, material,
-                round(tokens * MARGIN), capacity, fingerprint)
+                tuple(links), total, tuple(opened[:GAPS]), len(opened), tuple(notes), tuple(stops), name, whose, budget, specs,
+                system, material, round(tokens * MARGIN), capacity, fingerprint)
 
 
 PARTS = ("the team's files", "the definitions or what is open about them", "the reads or limits of a run", "the chat model",
@@ -290,14 +296,24 @@ def _material(label: str, ref: str, items: Sequence[Item], links: Sequence[Link]
     lines = [f"The question is about “{label}” ({ref}).", "", "The published definitions you are given, one a line:", *(item.text for item in items)]
     if opened:
         lines += ["", "Open points the application found. The person sees them already:"]
-        lines += [f"- {gap.about}: {gap.text if values or not gap.plain else gap.plain}" for gap in opened]
+        lines += [f"- {gap.about}: {said(gap, values)}" for gap in opened[:GAPS]]
+        if len(opened) > GAPS:
+            lines.append(f"- and {len(opened) - GAPS} more")
     if links:
-        lines += ["", "Definitions near them that you can read by id:", *(f"- {link.id} ({link.label}): {link.how}" for link in links)]
+        lines += ["", "Definitions near them that you can read by id. Cite one only once you have read it:",
+                  *(f"- {link.id} ({link.label}): {link.how}" for link in links)]
     return "\n".join(lines)
 
 
-def _request(system: str, material: str, question: str, specs: tuple[ToolSpec, ...], system_prompt: bool) -> ChatRequest:
+def said(gap: Gap, values: bool) -> str:
+    """An open point as the chat model is told it. Without `values`, none of the data's is in it."""
+    return gap.text if values or not gap.plain else gap.plain
+
+
+def _request(system: str, material: str, question: str, specs: tuple[ToolSpec, ...]) -> ChatRequest:
+    chat = ai.current().chat
     asked = f"{material}\n\nThe person asks:\n{question}"
-    messages = ((Message.from_text("system", system), Message.from_text("user", asked)) if system_prompt else
-                (Message.from_text("user", f"{system}\n\n{asked}"),))
-    return ChatRequest(messages, specs)
+    messages = ((Message.from_text("system", system), Message.from_text("user", asked)) if chat is None or chat.capabilities.system_prompt
+                else (Message.from_text("user", f"{system}\n\n{asked}"),))
+    # A provider may refuse to be held to JSON while tools are offered.
+    return ChatRequest(messages, specs, json_output=bool(chat and chat.capabilities.json_output and not specs))

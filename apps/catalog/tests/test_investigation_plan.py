@@ -273,9 +273,11 @@ def test_a_large_definition_is_shortened_to_what_the_model_takes(team):
 
 
 def test_a_run_that_cannot_be_fitted_is_refused(team):
-    tiny = ai.Services(chat=FakeChatModel([], profile=ModelProfile(context_window=6_000, max_output_tokens=1_000)))
+    tiny = ai.Services(chat=FakeChatModel([], profile=ModelProfile(context_window=5_000, max_output_tokens=1_000)))
     refused, = team.preview(services=tiny)["blocking"]
-    assert refused["code"] == "too_large" and "Pick fewer skills" in refused["message"]
+    assert refused["code"] == "too_large"
+    assert refused["message"] == ("The team's files and the definition need about 2,400 tokens, and this chat model takes 1,952. Pick fewer "
+                                  "skills, or an agent with shorter instructions.")
     # What a team wrote is never cut to fit.
     team.uses(FILES | {GENERAL: "A rule. " * 20_000})
     refused, = team.preview()["blocking"]

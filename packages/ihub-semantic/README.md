@@ -505,14 +505,16 @@ without bodies.
 ### Recorded runs
 
 `runlog.record(agent, account, user=..., session=..., input=...)` wraps one
-run of the modeling assistant (`assistant`), the answering agent (`answering`)
-or Knowledge Studio (`studio`) and stores its record through `run_store.py`,
+run of the modeling assistant (`assistant`), the answering agent (`answering`),
+Knowledge Studio (`studio`), a fill-in (`describing`) or an investigation
+(`investigation`) and stores its record through `run_store.py`,
 in `runs.db` on SQLite or the configured database
 ([Where state is kept](#where-state-is-kept)). `transport="background"` marks work that no request waits on. The run is added as `running` when it begins
 and completed when it ends, with the status the wrapped code gives it through
 `run.finish(status, output)`. An exception that leaves the block is recorded
 as `error`, `stopped` or `limit` and raised again. Code that handles a failure
-itself and carries on calls `runlog.fail(error)` so the run still shows it. A
+itself and carries on calls `runlog.fail(error)` so the run still shows it. With
+`reasoning=False` the record leaves out the reasoning summaries a provider writes. A
 recorder inside another does nothing, and storing never fails a run.
 `studio.workflow` records one run for each query it interprets, each in its
 own thread and context, and one for a validation.
@@ -992,7 +994,7 @@ stays the same from one snapshot to the next. The module is asked for snapshots
 by their id and knows nothing of people: who may see which repository is the
 application's to decide before it asks.
 
-### Plan an investigation
+### Plan and run an investigation
 
 `ihub_semantic.investigation` answers a question about one published metric or
 dataset with an agent and a skill that a team keeps in Git
@@ -1021,6 +1023,8 @@ model and nothing of the source.
 | `evidence` | Which definitions a run is given and what it may read. An `Item` has the definition's text and `covers`, the references it is evidence for. A long definition is told in whole parts, and a field told by name only is not covered |
 | `gaps` | What nobody has explained about them: a code the data holds and no mapping explains, a dataset without a key or a row meaning, a failed check, a definition nobody reviewed. It reads the results that data checks left behind and runs none |
 | `plan` | The files that apply and why, what is left out, what stops a run, the text that is sent, and the `fingerprint` |
+| `run` | Whether each read the model asks for is made, when the answer has to be written, and which statements are verified |
+| `history` | What is kept of a person's investigations, and that one press of Run runs once |
 
 A plan's `fingerprint` is made of the text that would be sent, in five parts, and
 `plan.changed(before, now)` names the parts that differ. The question and the
@@ -1030,6 +1034,28 @@ request, and are shortened further for a model that takes less. What a team
 wrote is never shortened: when it does not fit, the plan says so in `blocking`.
 With `Services.answer_summary` off, a code found in the data is shown to the
 person and withheld from the model.
+
+`run.run(plan, model, question, may, user=…)` sends the plan and returns an
+`Outcome`, whatever happened: `status`, `reason`, the `statements`, the open
+`points`, the `calls` and what was `read`. The caller gives `may(read)`, which is
+asked at each call whether the person may still make that read. The run also
+refuses a tool the plan does not allow, an id that names nothing published (in
+the same words for a draft), a definition it already has, and any call once
+`InvestigationBudget.reads` are used. A refused call counts as one of them.
+
+A read returns at most `RunBudget.tool_result_bytes`, and never more than leaves
+room for the answer: a small model is told less of each definition. When the
+reads or 70% of the time are used, or what was said no longer fits the model,
+the next request asks for the answer. A `Statement` is `verified` when it cites
+something and every id it cites is in the `covers` of an `Item` the run was given
+or has read. A reply that is not the JSON object asked for is kept as one
+statement that is not verified.
+
+`history.begin(author, key, …)` keeps that a run started and says whether it is
+the first with that key. The unique key in the store decides between two servers
+that get one request together. `finish` adds what came of it, and a run whose
+server stopped shows as `interrupted` once its time has passed. Reads are by
+person; what of a row they may still see is the application's to decide.
 
 ### The word index
 

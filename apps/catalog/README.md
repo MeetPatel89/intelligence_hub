@@ -1310,7 +1310,8 @@ responses enter the existing assistant error handling or planner fallback.
 
 ## Agent runs
 
-Every turn of the modeling assistant, every answer from `POST /api/ask` and
+Every turn of the modeling assistant, every answer from `POST /api/ask`, every
+[investigation](#run-an-investigation) and
 every query Knowledge Studio interprets with the model is recorded as a run,
 and so is each Studio validation, without an external observability service. The catalog
 writes runs to its own SQLite file and serves them to developers and
@@ -1321,7 +1322,8 @@ describes what a record holds.
 A run keeps:
 
 - who asked, in which domain and change set, the conversation or Studio
-  session it belongs to, the agent (`assistant`, `answering` or `studio`), and
+  session it belongs to, the agent (`assistant`, `answering`, `studio`,
+  `describing` for a fill-in or `investigation`), and
   how it ended: `ok`, `unanswered` (an answer that was an error, a declined
   question, a list of suggestions or a request for inputs), `error`, `stopped` (by the
   person), `limit` (a run limit was reached), `running`, or `interrupted` (the
@@ -1334,7 +1336,8 @@ A run keeps:
   search with its scored results; each rejected plan and why the planner fell
   back; a declined question and the reason; each reduction of the context;
 - each model call as sent: system prompt, messages, tools offered with their
-  schemas, output limit, the reply, tool calls requested, reasoning summaries,
+  schemas, output limit, the reply, tool calls requested, reasoning summaries
+  (not for an investigation),
   finish reason, response ID, the model that served it, tokens, cost, attempts
   and bytes;
 - the output: the reply with the proposals and owner questions it created, or
@@ -1534,7 +1537,7 @@ Developers and reviewers read everyone's runs. Business owners and viewers
 get 403.
 
 - `GET /api/runs` lists runs newest first. Filter with `agent`
-  (`assistant`, `answering`, `studio`), `status` (any status, or `failed` for error,
+  (`assistant`, `answering`, `studio`, `describing`, `investigation`), `status` (any status, or `failed` for error,
   limit and interrupted), `author`, `q` (text in the question or message),
   `session` and `period` (`1h`, `24h`, `7d`, `30d`); page with `offset` and
   `limit`. `stats` totals everything the filters match: runs, failed, median
@@ -1736,6 +1739,57 @@ curl -s http://127.0.0.1:8000/api/investigations/preview \
 `GET /api/investigations/choices?ref=metric:active_licenses` lists the agents and
 skills the person can pick, found with `q`. `INVESTIGATION_READS` (3) and
 `INVESTIGATION_SECONDS` (120) limit a run.
+
+### Run an investigation
+
+`POST /api/investigations` takes the preview's request with two things more:
+the `fingerprint` the preview gave, and a `key` that the caller makes up for
+this press of Run.
+
+```bash
+curl -s http://127.0.0.1:8000/api/investigations \
+  -H 'X-User: m.chen' -H 'X-Role: viewer' -H 'Content-Type: application/json' \
+  -d '{"ref": "metric:active_licenses", "repository": "github.example.com/data/agent-files",
+       "agent": ".github/agents/steward.agent.md", "skills": [".github/skills/explain-metric/SKILL.md"],
+       "question": "What counts as an active license?",
+       "fingerprint": "THE FINGERPRINT OF THE PREVIEW", "key": "first-press"}'
+```
+
+The chat model is sent what the preview showed. It answers, or asks to read one
+more definition. The app makes that read while reads are left, the agent has
+the tool, the repository is still open to the person and the definition is
+published. Otherwise it tells the model why not. Every read the model asks for
+counts, also a refused one. With `Accept: text/event-stream` the steps arrive
+as they happen, as they do for `POST /api/ask`.
+
+| Part of the answer | What it says |
+| --- | --- |
+| `statements` | What the model says, one point each, with the ids it `cites`. A statement is `verified` when every id it cites names something this run was given or has read. That says where the statement comes from, and not that it follows from there |
+| `open_points` | What is still open: what the app found (`codes`, `unchecked`, `check`, `key`, `row_meaning`, `unreviewed`), then what the model says is open (`model`) |
+| `reads` | Each read the model asked for, and the reason where it was refused |
+| `evidence`, `files` | The definitions given and read, each with `now`: `same`, `changed` or `gone` since the run. The files with links to the commit that was used |
+| `status`, `reason` | `ok`, or `unanswered` when the model stated nothing, `limit`, `stopped` and `error` with the reason. What the app found open is there however a run ended |
+
+409 says why nothing ran. `kind` is `changed` when something the preview showed
+is no longer so, `blocked` for what the preview lists under `blocking`, `running`
+while a request with the same `key` is under way, and `used` when that key came
+with another request. A key that is sent again after its run ended returns that
+run and starts none.
+
+### A person's own investigations
+
+| Route | For the person who asked |
+| --- | --- |
+| `GET /api/investigations` | Theirs, the latest first, a page at a time. Takes `ref`, `q` (text in the question or the definition's name), `limit` (30, at most 100) and `cursor` |
+| `GET /api/investigations/ID` | One of them, with the same parts as the answer above |
+| `POST /api/investigations/ID/questions` with `{"point": 0, "note": "…"}` | Sends that open point to who can settle it, as a question on **Issues**. One that is already being asked is not asked twice. The investigation then shows the question and its answer |
+| `DELETE /api/investigations/ID` | Deletes it. Its run stays with the deployment's [agent runs](#agent-runs), under the same id, until its own retention ends |
+
+Somebody else's investigation answers 404. When its repository is no longer open
+to the person, an investigation says what was asked and when, and withholds the
+rest. Investigations are kept with [conversations](#conversations): in
+`conversations.db` or the configured store, for `IHUB_CONVERSATION_RETENTION_DAYS`
+after they were started.
 
 ### Try it without a GitHub server
 

@@ -375,7 +375,8 @@ On SQLite, the authoring database is `catalog.db` under the selected profile's d
 directory. Recorded agent runs are in `runs.db` beside it, apart from the
 catalog so that prompts and tool results stay out of the authoring database.
 Conversations are in `conversations.db`, kept for
-`IHUB_CONVERSATION_RETENTION_DAYS` after their last turn.
+`IHUB_CONVERSATION_RETENTION_DAYS` after their last turn, and so are each
+person's investigations, for as long after they were started.
 `IHUB_CAPTURE_CONTENT` and `IHUB_RUN_RETENTION_DAYS` decide what a run keeps
 and for how long, and `IHUB_RUN_RESULT_ROWS` how many rows of an answer. [Agent runs](../apps/catalog/README.md#agent-runs)
 The source schema as discovery last read it is in `source_schema.db` beside
@@ -1663,7 +1664,7 @@ tokenizer is closest.
 | `ASSISTANT_HISTORY_TURNS`, `ANSWERING_HISTORY_TURNS` | 3 and 5 | Latest turns of a conversation shown whole with a follow-up. 0 keeps and shows no history for that agent. |
 | `ASSISTANT_HISTORY_TURN_TOKENS`, `ANSWERING_HISTORY_TURN_TOKENS` | 1,500 and 400 | Most one earlier turn counts for when shown again. |
 | `ASSISTANT_HISTORY_TOKENS`, `ANSWERING_HISTORY_TOKENS` | 6,000 and 2,000 | Most the whole shown conversation counts for. |
-| `IHUB_CONVERSATION_RETENTION_DAYS` | 30 | Days a conversation is kept after its last turn, or `NEVER`. |
+| `IHUB_CONVERSATION_RETENTION_DAYS` | 30 | Days a conversation is kept after its last turn and an investigation after it was started, or `NEVER`. |
 | `ANSWERING_SUMMARY` | true | Whether an answer may be summarized by the chat model. A summary takes at most 4 model calls and 6 queries of the rows, within the run limits above. |
 | `POLARS_MAX_THREADS` | 4, or the CPU count when lower | Threads Polars uses to analyse an answer's rows for its summary. Read when the first frame is made. |
 | `DESCRIBING_MAX_MODEL_CALLS`, `DESCRIBING_MAX_RUN_COST_USD` | 1,000 and unset | What one go of a model's fill-in of a data dictionary import may spend: model calls, and money when the chat model has a price. A go that reaches either ends there and keeps what it wrote; continuing it is a new go. |

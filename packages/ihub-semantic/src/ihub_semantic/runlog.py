@@ -125,6 +125,7 @@ class Run:
         self.output: dict = {}
         self.facts: dict = {}
         self.transport: str | None = None
+        self.reasoning = True
 
     def fail(self, error: BaseException) -> None:
         """Keep an error the run handled itself."""
@@ -229,9 +230,10 @@ def recorded_answer(run: Mapping) -> dict | None:
 
 @contextmanager
 def record(agent: str, account, *, user: dict, domain: str | None = None, cs_id: str | None = None,
-           session: str | None = None, input: dict | None = None, transport: str | None = None):
+           session: str | None = None, input: dict | None = None, transport: str | None = None, reasoning: bool = True):
     """Record the run inside the block under the accountant's run ID. `transport` says how the run was
-    started when no request waited on it, such as `background`.
+    started when no request waited on it, such as `background`. With `reasoning` off, the summaries of a model's
+    reasoning that its provider writes are left out of the record.
 
     The yielded `Run` takes the outcome (`finish`) and errors the run handled itself (`fail`). An exception
     that leaves the block is recorded and raised again. Inside another recorded run this does nothing: the
@@ -240,7 +242,7 @@ def record(agent: str, account, *, user: dict, domain: str | None = None, cs_id:
         yield Run(None)
         return
     run = Run(account.run_id)
-    run.transport = transport
+    run.transport, run.reasoning = transport, reasoning
     capture = ai.current().run_content
     given = dict(input or {})
     text = given.get("text")
@@ -273,7 +275,7 @@ def _safely(work, *args) -> None:
         logger.exception("Could not store the run record")
 
 
-def _message(message, content: Content) -> dict:
+def _message(message, content: Content, reasoning: bool = True) -> dict:
     out: dict = {"role": message.role}
     if message.text:
         out["text"] = content.text(message.text)
@@ -281,7 +283,7 @@ def _message(message, content: Content) -> dict:
         out["tool_calls"] = [{"id": c.id, "name": c.name, "arguments": content.text(c.arguments)} for c in message.tool_calls]
     if message.tool_call_id:
         out["tool_call_id"] = message.tool_call_id
-    if message.reasoning:
+    if message.reasoning and reasoning:
         out["reasoning"] = [content.text(summary) for summary in message.reasoning]
     if message.provider_data:
         # Opaque continuation state is replayed to the provider and never kept here.
@@ -296,18 +298,18 @@ def _error(error: BaseException, content: Content) -> dict:
     return out
 
 
-def _call(call: dict, content: Content) -> dict:
+def _call(call: dict, content: Content, reasoning: bool) -> dict:
     row = {k: v for k, v in call["row"].items() if k != "run_id"}
     out = {"span": call["span"], "start_ms": call["start_ms"], "operation": row.get("operation"), "usage": row}
     request, response, error = call["request"], call["response"], call["error"]
     if request is not None:
         out.update(max_output_tokens=request.max_output_tokens, json_output=request.json_output,
-                   messages=[_message(m, content) for m in request.messages])
+                   messages=[_message(m, content, reasoning) for m in request.messages])
         if request.tools:
             out["tools"] = {"names": [t.name for t in request.tools],
                             "specs": content.body([asdict(t) for t in request.tools])}
     if response is not None and request is not None:
-        out["reply"] = _message(response.message, content)
+        out["reply"] = _message(response.message, content, reasoning)
         out.update({k: getattr(response, k, None) for k in ("finish_reason", "response_id", "served_model")})
     if error is not None:
         out["error"] = _error(error, content)
@@ -339,7 +341,7 @@ def _save(run: Run, account, given: dict, capture: bool, domain: str | None, cs_
     trace = run.trace
     content = Content(capture)
     summary = account.summary()
-    calls = [_call(c, content) for c in trace.calls]
+    calls = [_call(c, content, run.reasoning) for c in trace.calls]
     steps = [_step(s, content) for s in trace.spans]
     tools = [s for s in trace.spans if s["kind"] == "tool"]
     facts = dict(run.facts)

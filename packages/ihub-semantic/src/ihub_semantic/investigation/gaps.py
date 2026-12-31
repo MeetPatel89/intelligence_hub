@@ -37,23 +37,24 @@ class Gap:
 
 
 def found(model: Model, items: Iterable[Item]) -> list[Gap]:
-    """What is open about these definitions, in the order they are given."""
+    """What is open about these definitions, each once and in the order they are given."""
     items = [item for item in items if item.kind != "lineage"]
-    told = {ref for item in items for ref in item.covers}
-    datasets = {ref for ref in told if ref.startswith("dataset:") and "/" not in ref}
-    checked, asked = _checked(model, datasets | {ref for ref in told if ref.startswith("relationship:")})
+    # A field's data is checked with its dataset's.
+    owners = {item.id: item.id.partition("/")[0] for item in items if item.kind in ("dataset", "field", "relationship")}
+    checked, asked = _checked(model, set(owners.values()))
     out = []
     for item in items:
-        if item.id in datasets:
+        if item.kind == "dataset":
             out += _undescribed(model, item)
-        for issue in checks.issues_of({ref: checked[ref] for ref in (item.id,) if ref in checked}):
-            if issue["element"] in told:
-                out.append(replace(_issue(model, issue), seen_at=checked[item.id]["checked_at"]))
-        if item.id in datasets and item.id in asked and item.id not in checked:
-            out.append(Gap(item.id, _unchecked(item.label, "has not been"), "developer", "unchecked"))
+        owner = owners.get(item.id)
+        for issue in checks.issues_of({owner: checked[owner]} if owner in checked else {}):
+            if issue["element"] in item.covers:
+                out.append(replace(_issue(model, issue), seen_at=checked[owner]["checked_at"]))
+        if owner in asked and owner not in checked and item.kind != "relationship":
+            out.append(Gap(owner, _unchecked(label(model, owner), "has not been"), "developer", "unchecked"))
         if gap := _unreviewed(model, item):
             out.append(gap)
-    return [replace(gap, label=label(model, gap.about)) for gap in out]
+    return list(dict.fromkeys(replace(gap, label=label(model, gap.about)) for gap in out))
 
 
 def _checked(model: Model, about: set[str]) -> tuple[dict[str, dict], set[str]]:

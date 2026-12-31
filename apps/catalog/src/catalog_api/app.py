@@ -75,10 +75,11 @@ async def bind_services(request: Request, call_next):
         identity = request.state.identity
         if identity and identity["role"] == "viewer":
             path = request.url.path
-            # A viewer asks, investigates, reports, chooses what their own requests run on and deletes their own
-            # conversations.
-            if ((request.method != "GET" and path not in ("/api/ask", "/api/investigations/preview", "/api/corrections",
-                                                             "/api/me/chat", "/api/me/copilot", "/api/me/copilot/connect")
+            # A viewer asks, investigates, reports, chooses what their own requests run on, and deletes their own
+            # conversations and investigations.
+            if ((request.method != "GET" and path not in ("/api/ask", "/api/corrections", "/api/me/chat", "/api/me/copilot",
+                                                             "/api/me/copilot/connect")
+                 and not (request.method in ("POST", "DELETE") and (path + "/").startswith("/api/investigations/"))
                  and not (request.method == "DELETE" and path.startswith("/api/conversations/"))) or
                     request.query_params.get("cs") or path.startswith((
                         "/api/technical", "/api/changesets/", "/api/proposals/", "/api/export", "/api/extract"))):

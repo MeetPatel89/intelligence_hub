@@ -318,7 +318,7 @@ def _position(cursor: str | None) -> int | None:
         raise ValueError("Unknown page cursor") from None
 
 
-def _page(c, table: sa.Table, where: list, limit: int | None, cursor: str | None, *, key: str = "rowid",
+def page_rows(c, table: sa.Table, where: list, limit: int | None, cursor: str | None, *, key: str = "rowid",
           columns: list | None = None) -> tuple[list, str | None, int]:
     """One page of a table's rows that match every clause of `where`, newest first: (rows, cursor of the next
     page or None, how many match in all). Rows are read by position after the cursor, not by offset, so a page
@@ -345,7 +345,7 @@ def page_history(kind: str, eid: str, limit: int | None = None, cursor: str | No
     """A page of an element's published revisions, newest first, without their bodies: {items, next, total}."""
     h = T.element_history
     with catalog_conn() as c:
-        rows, following, total = _page(
+        rows, following, total = page_rows(
             c, h, [h.c.kind == kind, h.c.id == eid], limit, cursor, key="revision",
             columns=[h.c.kind, h.c.id, h.c.revision, h.c.version, h.c.change_set_id, h.c.changed_at, h.c.changed_by])
     items = [{k: r[k] for k in r.keys() if k != "_position"} | {"body": None} for r in rows]
@@ -360,7 +360,7 @@ def element_history(kind: str, eid: str, limit: int = PAGE_SIZE) -> list[dict]:
 def page_versions(limit: int | None = None, cursor: str | None = None) -> dict:
     """A page of published versions, newest first: {items, next, total}."""
     with catalog_conn() as c:
-        rows, following, total = _page(c, T.versions, [], limit, cursor, key="version")
+        rows, following, total = page_rows(c, T.versions, [], limit, cursor, key="version")
     return {"items": [{k: r[k] for k in r.keys() if k != "_position"} for r in rows], "next": following,
             "total": total}
 
@@ -423,7 +423,7 @@ def page_change_sets(status: str | tuple[str, ...] | None = None, exclude: tuple
     if exclude:
         where.append(T.change_sets.c.status.not_in(tuple(exclude)))
     with catalog_conn() as c:
-        rows, following, total = _page(c, T.change_sets, where, limit, cursor)
+        rows, following, total = page_rows(c, T.change_sets, where, limit, cursor)
         counts: dict[str, dict] = {r["id"]: {} for r in rows}
         if rows:  # at most a page of ids
             for cs_id, state, n in c.execute(sa.select(p.c.change_set_id, p.c.status, sa.func.count())
@@ -1621,7 +1621,7 @@ def page_questions(status: str | None = None, role: str | None = None, about: st
     if about:
         where.append(_under(asked.c.about, about))
     with catalog_conn() as c:
-        rows, following, total = _page(c, asked, where, limit, cursor)
+        rows, following, total = page_rows(c, asked, where, limit, cursor)
     return {"items": [_question(r) for r in rows], "next": following, "total": total}
 
 
@@ -1769,7 +1769,7 @@ def page_corrections(status: str | None = None, open: bool | None = None, report
     if acknowledged is not None:
         where.append(sa.func.coalesce(filed.c.acknowledged, 0) == int(acknowledged))
     with catalog_conn() as c:
-        rows, following, total = _page(c, filed, where, limit, cursor)
+        rows, following, total = page_rows(c, filed, where, limit, cursor)
     return {"items": [_listed_correction(r) for r in rows], "next": following, "total": total}
 
 
@@ -1844,7 +1844,7 @@ def page_decisions(element: str | None = None, limit: int | None = None, cursor:
     element and about what is nested under it. Each says whether its element has changed since."""
     where = [_under(T.decisions.c.element, element)] if element else []
     with catalog_conn() as c:
-        rows, following, total = _page(c, T.decisions, where, limit, cursor)
+        rows, following, total = page_rows(c, T.decisions, where, limit, cursor)
     model = _published_view()
     items = []
     for r in rows:
