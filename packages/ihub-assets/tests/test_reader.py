@@ -1,4 +1,5 @@
 """Reading one commit: whole or not at all, within its limits."""
+import json
 import threading
 import time
 
@@ -16,9 +17,9 @@ def test_only_what_is_needed_is_read_and_from_the_commit_given():
     repository.commit(FILES | {"docs/a.md": "B."})
     seen = []
     inventory = read(repository, first, progress=lambda done, total: seen.append((done, total)))
-    assert repository.read_paths == ["AGENTS.md", "docs/a.md"] and seen == [(1, 1), (2, 2)]
+    assert repository.read_paths == ["AGENTS.md", "docs/a.md"] and sorted(set(seen)) == [(1, 1), (2, 2)] and seen == sorted(seen)
     assert [asset.body for asset in inventory.assets] == ["See @docs/a.md", "A."]
-    assert (inventory.commit, inventory.profile) == (first, "copilot-repository/1")
+    assert (inventory.commit, inventory.profile) == (first, "copilot-repository/2")
 
 
 @pytest.mark.parametrize("limits, kind", [
@@ -56,6 +57,33 @@ def test_whoever_waits_can_stop_it():
     assert repository.read_paths == ["AGENTS.md"]
 
 
+def test_making_sense_of_the_files_takes_no_longer_than_the_whole_may():
+    fields = "\n".join(f"k{n}: [a, b, {{c: d}}]" for n in range(620))
+    slow = Repository({f".github/agents/a{n}.agent.md": f"---\ndescription: d\n{fields}\n---\n{n}" for n in range(200)})
+    began = time.monotonic()
+    with pytest.raises(SourceError) as stopped:
+        read(slow, slow.resolve("main"), Limits(seconds=0.5))
+    assert stopped.value.kind == "timeout" and time.monotonic() - began < 5
+    seen = []
+
+    def leave(done, total):
+        seen.append(done)
+        if seen.count(200) > 20:  # every file is there, and some have been made sense of
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):
+        read(slow, slow.resolve("main"), progress=leave)
+
+
+def test_what_a_repository_may_declare_has_a_limit():
+    servers = {f"{n}/.mcp.json": json.dumps({"mcpServers": {f"s{k}": {"url": "x"} for k in range(10)}}) for n in range(3)}
+    repository = Repository(servers)
+    assert len(read(repository, repository.resolve("main"), Limits(assets=30)).assets) == 30
+    with pytest.raises(SourceError, match="more than 29") as stopped:
+        read(repository, repository.resolve("main"), Limits(assets=29))
+    assert stopped.value.kind == "too_many_files"
+
+
 def test_files_are_read_a_few_at_a_time():
     class Counting(Repository):
         now = most = 0
@@ -75,7 +103,7 @@ def test_files_are_read_a_few_at_a_time():
 
 
 @pytest.mark.parametrize("path", ["../AGENTS.md", "/AGENTS.md", "a//AGENTS.md", "a\\b/AGENTS.md", "a/./AGENTS.md", "a\n/AGENTS.md",
-                                  "x" * 400 + "/AGENTS.md"])
+                                  "x" * 400 + "/AGENTS.md", "\U0001f680" * 200 + "/AGENTS.md"])
 def test_a_path_no_repository_has_is_left_out(path):
     repository = Repository({path: "x", "GEMINI.md": "y"})
     inventory = read(repository, repository.resolve("main"))

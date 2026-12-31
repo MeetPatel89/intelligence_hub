@@ -78,7 +78,7 @@ class _Loader(yaml.SafeLoader):
 class _Refused(Exception):
     def __init__(self, what: str, at):
         super().__init__(what)
-        self.what, self.line = what, at.start_mark.line
+        self.what, self.at = what, at.start_mark.index
 
 
 for _tag, _pattern, _first in (
@@ -92,21 +92,36 @@ def load_yaml(text: str, first_line: int = 1):
     """One YAML document of plain data. `first_line` is the line of the file the text starts on."""
     if len(text) > FRONT_MATTER_CHARS:
         raise Malformed(f"has front matter of more than {FRONT_MATTER_CHARS:,} characters")
-    loader = _Loader(text)
+
+    def line(at: int) -> str:
+        # Counted here: YAML's own count takes for line ends what no editor does.
+        return f", on line {text.count(chr(10), 0, at) + first_line}"
+
+    loader = None
     try:
+        loader = _Loader(text)
         node = loader.get_single_node()
         return None if node is None else _value(node)
     except _Refused as refused:
-        raise Malformed(f"has front matter that {refused.what}, on line {refused.line + first_line}") from None
+        raise Malformed(f"has front matter that {refused.what}{line(refused.at)}") from None
+    except yaml.reader.ReaderError as error:
+        raise Malformed(f"has front matter with a character that is not text{line(error.position)}") from None
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
-        where = f", on line {mark.line + first_line}" if mark is not None else ""
         # `applyTo: **/*.sql` is the usual mistake: YAML gives a leading * a meaning of its own.
-        starred = mark is not None and re.match(r"[^:]*:?\s*[-\s]*[*&]", text.split("\n")[mark.line])
-        hint = ". A value that starts with * needs quotes" if starred else ""
-        raise Malformed(f"has front matter that is not valid YAML{where}{hint}") from None
+        hint = ". A value that starts with * needs quotes" if mark is not None and _starred(text, mark.index) else ""
+        raise Malformed(f"has front matter that is not valid YAML{line(mark.index) if mark is not None else ''}{hint}") from None
+    except (ValueError, OverflowError):  # an escape for a character that does not exist, which YAML's reader lets through
+        raise Malformed("has front matter that is not valid YAML") from None
     finally:
-        loader.dispose()
+        if loader is not None:
+            loader.dispose()
+
+
+def _starred(text: str, at: int) -> bool:
+    """Whether the value on the line of this place starts with * or &."""
+    name, colon, value = text[text.rfind("\n", 0, at) + 1:].partition("\n")[0].partition(":")
+    return (value if colon else name).lstrip(" \t-[").startswith(("*", "&"))
 
 
 def _value(node):
@@ -117,9 +132,9 @@ def _value(node):
         for key, value in node.value:
             if not isinstance(key, yaml.ScalarNode):
                 raise _Refused("has a name that is not text", key)
-            if key.value in out:
+            if (name := _text(key)) in out:
                 raise _Refused("gives a name twice", key)
-            out[key.value] = _value(value)
+            out[name] = _value(value)
         return out
     kind = node.tag.rpartition(":")[2]
     if kind == "bool":
@@ -130,7 +145,16 @@ def _value(node):
         return int(node.value) if len(node.value) <= 20 else node.value
     if kind == "float":
         return float(node.value)
-    return node.value
+    return _text(node)
+
+
+def _text(node) -> str:
+    """What a scalar says. An escape can write what a file may not hold itself. The two halves that JSON writes some
+    characters in are joined. Half a character and a control character are no text, and could not be stored."""
+    text = node.value.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+    if yaml.reader.Reader.NON_PRINTABLE.search(text):
+        raise _Refused("holds a character that is not text", node)
+    return text
 
 
 def _once(pairs: list) -> dict:
@@ -152,9 +176,11 @@ def load_json(text: str, *, comments: bool = False):
         text = _without_comments(text)
     try:
         return json.loads(text, object_pairs_hook=_once, parse_constant=_no_constant)
+    except Malformed:
+        raise
     except json.JSONDecodeError as error:
         raise Malformed(f"is not valid JSON, on line {error.lineno}") from None
-    except RecursionError:
+    except (RecursionError, ValueError):  # nested too deep, or a number of more digits than Python reads
         raise Malformed("holds too much") from None
 
 

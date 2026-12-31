@@ -142,7 +142,7 @@ test("people who only read the catalog are told where they meet these files", as
 
 test("a developer is told what to set up, and what is wrong with the file", async ({ page }) => {
   const listing = { on: false, problem: null, setting: "IHUB_REPOSITORIES_FILE", reads: {}, items: [],
-    profile: { id: "copilot-repository/1", label: "Copilot repository files", read_on: "2026-12-31", coverage: [] } };
+    profile: { id: "copilot-repository/2", label: "Copilot repository files", read_on: "2026-12-31", coverage: [] } };
   let answer: object = listing;
   await page.route("**/api/repositories", route => route.fulfill({ json: answer }));
   await signIn(page, "j.doe", "developer");

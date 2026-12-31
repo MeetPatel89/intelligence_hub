@@ -29,6 +29,14 @@ def test_front_matter_is_plain_data():
     ("---\nname: s3cret\n", "never closed"),
     ("---\nname: 's3cret\n---\n", "not valid YAML"),
     ("---\napplyTo: **/*.sql\n---\n", "not valid YAML, on line 2. A value that starts with * needs quotes"),
+    ("---\napplyTo:\n  - **/*.sql\n---\n", "on line 3. A value that starts with * needs quotes"),
+    # A character that YAML takes for the end of a line and an editor does not.
+    ("---\na: 's3cret\u2028\u2028\u2028'\nb: 'x\n---\n", "not valid YAML, on line 3"),
+    ("---\na: 1\nb: s3cret\x1b\n---\n", "a character that is not text, on line 3"),
+    ('---\na: "s3cret\\0"\n---\n', "a character that is not text, on line 2"),
+    ('---\na: "s3cret\\ud800"\n---\n', "a character that is not text, on line 2"),
+    ('---\n"\\ud800": s3cret\n---\n', "a character that is not text, on line 2"),
+    ('---\na: "s3cret\\U00110000"\n---\n', "not valid YAML"),
     ("---\na: " + "[" * 50 + "]" * 50 + "\n---\n", "holds too much"),
     ("---\na: [" + "1," * 6000 + "]\n---\n", "holds too much"),
     ("---\na: " + "x" * 70_000 + "\n---\n", "more than 64,000 characters"),
@@ -40,10 +48,23 @@ def test_front_matter_refuses_everything_else_without_repeating_it(text, why):
     assert why in str(refused.value) and "s3cret" not in "".join(traceback.format_exception(refused.value))
 
 
+def test_a_character_that_json_writes_in_two_halves_is_one():
+    assert safe.front_matter('---\ndescription: "\\ud83d\\ude80 Go"\n---\n')[0] == {"description": "\U0001f680 Go"}
+
+
+@pytest.mark.parametrize("fill", [" ", "\t", "- ", "a", "*"])
+def test_no_line_makes_a_message_slow(fill):
+    began = time.monotonic()
+    with pytest.raises(safe.Malformed, match="on line 3"):
+        safe.front_matter('---\na: "b"\n' + (fill * 60_000)[:60_000] + "@\n---\n")
+    assert time.monotonic() - began < 2
+
+
 def test_json_is_strict_and_an_editor_file_may_be_annotated():
     assert safe.load_json('{"a": [1, "b"]}') == {"a": [1, "b"]}
     for text, why in (('{"a": 1, "a": "s3cret"}', "gives a name twice"), ('{"a": s3cret}', "not valid JSON, on line 1"),
-                      ('{"a": NaN}', "not valid JSON"), ("[" * 100_000, "holds too much"), ("//x\n{}", "not valid JSON")):
+                      ('{"a": NaN}', "not valid JSON"), ("[" * 100_000, "holds too much"), ("//x\n{}", "not valid JSON"),
+                      ('{"a": ' + "9" * 5_000 + "}", "holds too much")):
         with pytest.raises(safe.Malformed) as refused:
             safe.load_json(text)
         assert why in str(refused.value) and "s3cret" not in str(refused.value)

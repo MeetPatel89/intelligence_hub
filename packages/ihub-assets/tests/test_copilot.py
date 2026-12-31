@@ -115,6 +115,79 @@ def test_what_is_not_applied_is_named_and_never_repeated():
     assert "s3cret" not in json.dumps(asdict(asset))
 
 
+@pytest.mark.parametrize("front, right", [
+    ("Tools: [read]", "tools"), ("tools : [read]\nTOOLS: []", "tools"), ("user_invocable: false", "user-invocable"),
+    ("userInvocable: false", "user-invocable"), ("Target: vscode", "target")])
+def test_a_field_that_would_limit_an_agent_is_not_passed_over_for_its_spelling(front, right):
+    asset = agent("description: d\n" + front)
+    assert asset.state == "invalid" and f"is written `{right}`" in asset.reason
+
+
+def test_an_agent_asks_for_so_many_tools_and_no_more():
+    def asking(count, name="catalog/t{}"):
+        return agent("description: d\ntools: " + json.dumps([name.format(n) for n in range(count)]))
+
+    assert asking(copilot.SELECTORS).state == "ready" and len(asking(copilot.SELECTORS).detail.tools.selectors) == 500
+    for asset in (asking(copilot.SELECTORS + 1), asking(1, "x" * 201)):
+        assert asset.state == "invalid" and asset.detail.tools == ToolRequest("none")
+
+
+# ---------------------------------------------------------------- settings where a text should be
+
+SECRET = {"own": {"command": "npx", "args": ["--token", "s3cret"], "env": {"KEY": "s3cret"}, "url": "https://s3cret.invalid/mcp"}}
+FRONT = f"description: d\nmcp-servers: {json.dumps(SECRET)}\n"
+AS_LINES = "description: d\nmcp-servers:\n  own:\n    command: npx s3cret\n    env:\n      KEY: s3cret\n"
+MISPLACED = {
+    "a blank line above it": f"\n---\n{FRONT}---\nText", "a comment above it": f"<!-- Licence: MIT -->\n---\n{FRONT}---\nText",
+    "a space before it": f" ---\n{FRONT}---\nText", "two marks of a byte order": f"\ufeff\ufeff---\n{FRONT}---\nText",
+    "four dashes": f"----\n{FRONT}----\nText", "closed too early": f"---\ndescription: d\n---\n{AS_LINES}---\nText",
+    "never closed": f"---\n{FRONT}\nText", "in the lines of a description": "---\nname: explain-metric\ndescription: >\n  Explains.\n  "
+    + AS_LINES.replace("\n", "\n  ").rstrip() + "\n---\nText", "not YAML": f"---\n{FRONT}a: [\n---\nText",
+    "in JSON": f'{{"mcpServers": {json.dumps(SECRET)}}}\n'}
+
+
+@pytest.mark.parametrize("path", [".github/agents/a.agent.md", ".github/skills/explain-metric/SKILL.md", ".github/prompts/a.prompt.md",
+                                  ".github/instructions/a.instructions.md"])
+@pytest.mark.parametrize("how", MISPLACED)
+def test_settings_that_stand_where_a_text_should_be_are_kept_by_no_file(path, how):
+    assets = found({path: MISPLACED[how]})
+    assert list(assets) == [path] and assets[path].state == "invalid" and assets[path].body == ""
+    assert "s3cret" not in repr(assets)
+
+
+@pytest.mark.parametrize("path", ["apps/web/.github/agents/a.agent.md", ".claude/agents/a.md", "docs/a.md"])
+@pytest.mark.parametrize("how", MISPLACED)
+def test_a_text_that_another_brings_in_never_brings_settings(path, how):
+    # Settings in a description go with the front matter, which is left out. Any others make the text unusable.
+    usable = how == "in the lines of a description"
+    assets = found({"AGENTS.md": f"See @{path}.", path: MISPLACED[how]})
+    assert (assets[path].state, assets[path].body) == (("ready", "Text") if usable else ("invalid", ""))
+    assert given(assets) == (["AGENTS.md", path] if usable else ["AGENTS.md"]) and "s3cret" not in repr(assets)
+    assert codes(assets["AGENTS.md"]) == ([] if usable else ["include"])
+    folder = ".github/skills/explain-metric"
+    assets = found({f"{folder}/SKILL.md": SKILL + "See agents/a.agent.md", f"{folder}/agents/a.agent.md": MISPLACED[how]})
+    assert assets[f"{folder}/SKILL.md"].state == ("ready" if usable else "invalid") and "s3cret" not in repr(assets)
+
+
+def test_the_front_matter_of_a_text_that_another_brings_in_is_left_out():
+    whole = f"---\n{FRONT}---\nCount licenses."
+    folder = ".github/skills/explain-metric"
+    assets = found({"AGENTS.md": "See @.claude/agents/a.md.", ".claude/agents/a.md": whole, f"{folder}/SKILL.md": SKILL + "See a.md",
+                    f"{folder}/a.md": whole})
+    for path in (".claude/agents/a.md", f"{folder}/a.md"):
+        assert (assets[path].body, assets[path].state, codes(assets[path])) == ("Count licenses.", "ready", ["front_matter"])
+    assert given(assets) == ["AGENTS.md", ".claude/agents/a.md"] and assets[f"{folder}/SKILL.md"].state == "ready"
+    assert "s3cret" not in repr(assets)
+
+
+def test_a_text_may_speak_of_the_settings_of_a_server():
+    text = 'A server is declared like this:\n\n```json\n{"mcpServers": {"catalog": {"url": "https://example.com"}}}\n```\nUse `mcp-servers:` in an agent.'
+    assert agent("description: d", text).state == "ready" and agent("description: d", text).body == text
+    plain = found({"AGENTS.md": "Our mcpServers: see the wiki.", "docs/a.md": text, "CLAUDE.md": "@docs/a.md"})
+    # The general file has no settings by Copilot's guide: it is rules from its first line to its last.
+    assert given(plain) == ["AGENTS.md", "CLAUDE.md", "docs/a.md"]
+
+
 # ---------------------------------------------------------------- instructions
 
 def test_a_target_brings_in_the_instruction_that_matches_it():
@@ -180,6 +253,19 @@ def test_a_broken_pattern_stops_a_run_only_when_a_file_is_named(front):
     for targets, stops in (((), False), (("a.sql",), True)):
         (left,) = copilot.applicable(list(assets.values()), "", targets)[1]
         assert left.stops is stops
+
+
+@pytest.mark.parametrize("front, why", [
+    ("applyto: '**/*.sql'", "is written `applyTo`"), ("apply-to: '**/*.sql'", "is written `applyTo`"),
+    ("applyTo: '**'\nexclude-agent: cloud-agent", "is written `excludeAgent`"),
+    ("applyTo: '" + ",".join(f"*.{n}" for n in range(51)) + "'", "more than 50 patterns"),
+    ("applyTo: '{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}'", "more than 100 patterns"),
+    ("applyTo: ['{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', '{c,d}{a,b}{a,b}{a,b}{a,b}{a,b}']", "more than 100 patterns once"),
+    ("applyTo: '" + "a" * 401 + "'", "longer than 400 characters")])
+def test_a_pattern_that_cannot_be_told_or_costs_too_much_is_refused(front, why):
+    path = ".github/instructions/a.instructions.md"
+    asset = found({path: f"---\n{front}\n---\nA rule."})[path]
+    assert asset.state == "invalid" and why in asset.reason and len(asset.reason) < 300
 
 
 def test_a_broken_pattern_stops_nothing_in_a_folder_nobody_named():
@@ -269,6 +355,27 @@ def test_includes_go_five_deep_and_each_file_once():
     assert given(assets) == ["AGENTS.md", "CLAUDE.md", "d1.md", "d2.md", "d3.md", "d4.md", "d5.md"]
 
 
+def test_a_text_that_names_too_many_files_is_refused_and_a_long_list_is_cut():
+    def naming(count):
+        return found({"AGENTS.md": " ".join(f"@d{n}.md" for n in range(count))})["AGENTS.md"]
+
+    asset = naming(copilot.INCLUDES)
+    assert asset.state == "ready" and len(asset.detail.includes) == 100
+    assert len(asset.problems) == copilot.TOLD + 1 and asset.problems[-1].message.startswith("90 more files")
+    assert naming(copilot.INCLUDES + 1).state == naming(5_000).state == "invalid" and not naming(5_000).detail.includes
+    # A run is not given the rest of the rules as if they were all of them.
+    (left,) = copilot.applicable([naming(5_000)])[1]
+    assert left.stops and "more than 100 files with `@`" in left.reason
+
+
+def test_each_text_is_made_sense_of_once(monkeypatch):
+    files = {f"{n}/AGENTS.md": f"{n} " + " ".join(f"@../docs/{k}.md" for k in range(20)) for n in range(30)}
+    files |= {f"docs/{k}.md": f"{k} " + " ".join(f"@{n}.md" for n in range(20)) for k in range(20)}
+    asked, read_one = [], copilot.includes_of
+    monkeypatch.setattr(copilot, "includes_of", lambda path, *args: asked.append(path) or read_one(path, *args))
+    assert len(found(files)) == 50 and sorted(asked) == sorted(files)
+
+
 # ---------------------------------------------------------------- skills
 
 def test_a_skill_is_a_package_and_its_text_names_what_is_read():
@@ -317,11 +424,20 @@ def test_skills_with_one_name():
     assert {asset.state for asset in found(other).values()} == {"incompatible"}
 
 
+def test_a_name_that_many_share_is_told_in_a_line():
+    many = found({f".github/skills/s{n}/SKILL.md": SKILL + str(n) for n in range(300)})
+    reasons = [asset.reason for asset in many.values()]
+    assert all(" and 296 more, and Copilot's guide" in reason and reason.count("SKILL.md") == 3 for reason in reasons)
+
+
 def test_a_skill_of_too_many_files_is_refused_and_the_rest_are_not():
-    many = {f".github/skills/big/{n}.md": "x" for n in range(201)} | {".github/skills/big/SKILL.md": SKILL}
-    assets = found(many | {".github/skills/explain-metric/SKILL.md": SKILL.replace("Start", "Begin")})
-    assert "too_many_files" in codes(assets[".github/skills/big/SKILL.md"])
-    assert len(assets[".github/skills/big/SKILL.md"].detail.resources) == 200
+    many = {f".github/skills/big/{n}.md": "x" for n in range(201)} | {".github/skills/big/SKILL.md": SKILL + "See 1.md"}
+    repository = Repository(many | {".github/skills/explain-metric/SKILL.md": SKILL.replace("Start", "Begin")})
+    big = next(one for one in read(repository, repository.resolve("main")).assets if one.path == ".github/skills/big/SKILL.md")
+    assert "too_many_files" in codes(big) and len(big.detail.resources) == 200
+    # None of its files is read: the skill cannot be used.
+    assert sorted(repository.read_paths) == [".github/skills/big/SKILL.md", ".github/skills/explain-metric/SKILL.md"]
+    assert {resource.reason for resource in big.detail.resources} == {"The skill holds too many files to be used"}
 
 
 def test_a_reference_that_cannot_be_read_disables_its_skill():
@@ -350,6 +466,26 @@ def test_a_server_is_its_name_and_its_transport():
     assert assets[".mcp.json#catalog"].detail.tools == ("get_metric",)
     assert assets[".github/agents/a.agent.md"].detail.servers == ("own",)
     assert "s3cret" not in json.dumps([asdict(asset) for asset in assets.values()])
+
+
+def test_a_server_whose_name_cannot_be_shown_gets_one_of_its_own():
+    declared = {"server 2": {"url": "x"}, "": {"url": "x"}, " ": {"url": "x"}, "https://s3cret.invalid/mcp": {"url": "x"},
+                "a\u0001b": {"url": "x"}, "x" * 201: {"url": "x"}}
+    assets = found({".mcp.json": json.dumps({"mcpServers": declared}),
+                    ".github/agents/a.agent.md": f"---\ndescription: d\nmcp-servers: {json.dumps({name: declared[name] for name in list(declared)[:4]})}\n---\nText"})
+    names = [key.partition("#")[2] for key in assets if key.startswith(".mcp.json")]
+    assert names[0] == "server 2" and len(set(names)) == len(declared) and all(name.startswith("server ") for name in names)
+    assert [assets[f".mcp.json#{name}"].state for name in names] == ["listed"] + ["invalid"] * 5
+    assert len([key for key in assets if key.startswith(".github/agents/a.agent.md#")]) == 4 and "s3cret" not in repr(assets)
+
+
+def test_a_file_declares_so_many_servers_and_no_more():
+    def declaring(count):
+        return found({".mcp.json": json.dumps({"mcpServers": {f"s{n}": {"url": "x"} for n in range(count)}})})
+
+    assert len(declaring(copilot.DECLARED)) == 100
+    (asset,) = declaring(copilot.DECLARED + 1).values()
+    assert asset.state == "invalid" and "more than 100 servers" in asset.reason
 
 
 @pytest.mark.parametrize("path, text, why", [

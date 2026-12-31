@@ -18,6 +18,11 @@ from .source import Entry, Files, Limits, Source, SourceError
 PATH_CHARS = 400
 
 
+def length(text: str) -> int:
+    """How long a text is as databases, browsers and Windows count it: an emoji is two characters."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
 @dataclass(frozen=True)
 class Inventory:
     """What one commit keeps for a coding assistant. `problems` are about the repository as a whole."""
@@ -30,11 +35,18 @@ class Inventory:
 def read(source: Source, commit: str, limits: Limits = Limits(), *, profile=copilot,
          progress: Callable[[int, int], None] | None = None) -> Inventory:
     """The inventory of `commit`, which came from `source.resolve`. `progress` is told how many of the files known
-    to be needed are read, and stops the reading by raising."""
+    to be needed are read, now and then again while they are made sense of, and stops the reading by raising."""
     ends = time.monotonic() + limits.seconds
     entries, problems = _entries(source.tree(commit), limits, profile, ends)
-    files = Files(entries, {}, {})
-    wanted, asked, held = profile.recognized(entries), 0, 0
+    asked = held = 0
+
+    def check() -> None:
+        _in_time(ends)
+        if progress is not None:
+            progress(asked, asked)
+
+    files = Files(entries, {}, {}, limits.package_files, check)
+    wanted = profile.recognized(entries)
     with ThreadPoolExecutor(limits.workers, thread_name_prefix="asset-read") as pool:
         while wanted:
             asked += len(wanted)
@@ -59,14 +71,17 @@ def read(source: Source, commit: str, limits: Limits = Limits(), *, profile=copi
                 for job in waiting:
                     job.cancel()
             wanted = profile.wants(files)
-    return Inventory(commit, profile.PROFILE, tuple(profile.assets(files, package_files=limits.package_files)),
-                     (*problems, *profile.unfollowed(entries)))
+    found = tuple(profile.assets(files))
+    if len(found) > limits.assets:
+        raise SourceError("too_many_files", f"The repository declares more than {limits.assets:,} agents, skills, instructions "
+                          "and servers, which is the most that are kept.")
+    return Inventory(commit, profile.PROFILE, found, (*problems, *profile.unfollowed(entries)))
 
 
 def _entries(tree: Iterable[Entry], limits: Limits, profile, ends: float) -> tuple[dict[str, Entry], list[Problem]]:
     """The files of the tree that matter, by path. A path no file of a repository should have is left out."""
     found: dict[str, Entry] = {}
-    problems = []
+    problems: list[Problem] = []
     for seen, entry in enumerate(tree, 1):
         if seen > limits.entries:
             raise SourceError("too_large", f"The repository holds more than {limits.entries:,} files.")
@@ -75,13 +90,13 @@ def _entries(tree: Iterable[Entry], limits: Limits, profile, ends: float) -> tup
         if not profile.keeps(entry):
             continue
         path = entry.path
-        if not path.isprintable() or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
-            problems.append(Problem("path", "A file whose path is not a plain one was left out.", "invalid"))
-        elif len(path) > PATH_CHARS:
-            problems.append(Problem("path", f"A file whose path is longer than {PATH_CHARS} characters was left out.", "invalid"))
-        else:
+        plain = path.isprintable() and "\\" not in path and not any(part in ("", ".", "..") for part in path.split("/"))
+        if plain and length(path) <= PATH_CHARS:
             found[path] = entry
-    return found, problems[:20]
+        elif len(problems) < 20:
+            problems.append(Problem("path", f"A file whose path is longer than {PATH_CHARS} characters was left out." if plain else
+                                    "A file whose path is not a plain one was left out.", "invalid"))
+    return found, problems
 
 
 def _readable(entry: Entry, files: Files, limits: Limits) -> bool:

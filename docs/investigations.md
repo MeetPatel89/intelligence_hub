@@ -48,9 +48,11 @@ skill in Git and the app syncs, the next run uses the new text and the old run s
    parts: the team's files, the definitions with what is open about them, the reads and limits, the chat model, and
    the app's own rules. A sync or a publish that touches none of them leaves it valid.
 8. **`@file` includes are followed** in `AGENTS.md`, `CLAUDE.md` and `copilot-instructions.md`, as Copilot CLI does:
-   from the same commit, inside the repository, prose only.
+   from the same commit, inside the repository, prose only and without its front matter.
 9. **An MCP server that a file declares is listed and never contacted.** Its address, command, arguments, headers
-   and environment are not kept, shown or logged. `.vscode/mcp.json` is listed and takes no part in a run.
+   and environment are not kept, shown or logged. A file that has them where its text should be, such as an agent
+   whose front matter starts below a comment, is refused, and its text is not kept. `.vscode/mcp.json` is listed and
+   takes no part in a run.
 10. **The runtime is this app.** It is labelled "Application runtime · Copilot repository assets" wherever it shows,
     because reusing Copilot's files is not running Copilot.
 

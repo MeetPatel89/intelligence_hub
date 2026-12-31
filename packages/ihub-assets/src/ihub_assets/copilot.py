@@ -13,12 +13,19 @@ would change what an agent may do. Three choices are its own, because Copilot de
 - a pattern in a folder's own `.github/instructions` is read from that folder and from the root, and either match
   counts;
 - an instruction for every file (`**`) applies also when no file is named.
+
+A text is kept when it is what its place says, because a text goes to a model. An agent, a skill, a prompt file, an
+instruction for some files or a text that another file brings in is refused whole when the settings of an MCP server
+stand where its text should be: they may hold a secret. An instruction for every kind of work, such as `AGENTS.md`,
+has no settings by Copilot's guide, so it is given as it was written, from its first line to its last.
 """
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 import hashlib
+from itertools import count
 import posixpath
 import re
 
@@ -27,7 +34,7 @@ from .model import (Agent, Asset, File, Include, Instruction, Kind, Problem, Pro
                     ToolRequest)
 from .source import LINK, Entry, Files
 
-PROFILE = "copilot-repository/1"
+PROFILE = "copilot-repository/2"
 LABEL = "Copilot repository files, as Copilot CLI reads them"
 READ_ON = "2026-12-31"
 # What a page says of the profile: how each part of Copilot's setup is treated here.
@@ -48,8 +55,10 @@ PROSE = frozenset({"", ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"})
 # Types that tell a file named with `@` from a person's name or a package. A name of another type is ignored.
 _OTHER_FILES = frozenset((".json .jsonc .yaml .yml .toml .xml .html .csv .sql .py .ts .tsx .js .jsx .java .cs .go .rs "
                           ".sh .ps1 .ini .cfg .env .lock").split())
-INCLUDE_DEPTH = 5
 PROMPT_CHARS, NAME_CHARS, DESCRIPTION_CHARS = 30_000, 64, 1_024
+INCLUDE_DEPTH, INCLUDES = 5, 100  # how deep `@` is followed, and how many files one text may name with it
+DECLARED, SELECTORS = 100, 500  # servers one file may declare, and tools one agent may ask for
+NAMED, TOLD = 3, 10  # files a message names, and messages of one sort a file gets
 # Copilot's own tools and the other names it accepts for them, whatever the case of their letters.
 TOOLS = {"execute": ("shell", "bash", "powershell"), "read": ("notebookread",),
          "edit": ("multiedit", "write", "notebookedit"), "search": ("grep", "glob"), "agent": ("custom-agent", "task"),
@@ -142,7 +151,8 @@ def wants(files: Files) -> set[str]:
         place = place_of(path)
         if place is None:
             continue
-        if place.form == "general" and _includes_from(path):
+        files.check()
+        if place.form == "general":
             found |= {one.path for one in _brought_in(path, files) if one.path and not files.seen(one.path)}
         elif place.form == "skill":
             found |= {resource.path for resource in _resources(path, place.folder, files)
@@ -173,14 +183,24 @@ def _prose_lines(text: str) -> Iterable[str]:
             yield _CODE.sub(" ", line)
 
 
+# The settings of MCP servers, as the front matter of an agent or a JSON file has them.
+_SETTINGS = re.compile(r"\bmcp[-_]?servers[\"']?\s*:", re.IGNORECASE)
+
+
+def _holds_settings(text: str) -> bool:
+    return any(_SETTINGS.search(line) for line in _prose_lines(text))
+
+
 def includes_of(path: str, text: str, entries: Mapping[str, Entry]) -> tuple[Include, ...]:
     """The files a text names with `@`, from its own folder. A mention that names no file, such as a person's
-    name, is not an include."""
+    name, is not an include. Stops after one more than `INCLUDES`."""
     folder, out = posixpath.dirname(path), {}
     for line in _prose_lines(text):
         for written in _INCLUDE.findall(line):
+            if len(out) > INCLUDES:
+                return tuple(out.values())
             written = written.rstrip(".:!?*_")
-            if not written or written in out:
+            if not written or written in out or len(written) > 400:  # longer than a path can be
                 continue
             if written.startswith(("/", "~")):
                 out[written] = Include(written, problem="It names a file outside the repository, which Copilot does not read either")
@@ -202,22 +222,50 @@ def includes_of(path: str, text: str, entries: Mapping[str, Entry]) -> tuple[Inc
     return tuple(out.values())
 
 
-def _includes(path: str, files: Files) -> tuple[Include, ...]:
-    """What a text that has been read includes."""
-    key = "includes", path
+@dataclass(frozen=True)
+class _Prose:
+    """A text that a run may be given, the files it names, and why it cannot be used when it cannot. `headed` when it
+    had front matter, which is left out."""
+    body: str = ""
+    includes: tuple[Include, ...] = ()
+    refused: str | None = None
+    headed: bool = False
+
+
+def _prose(path: str, files: Files) -> _Prose:
+    """What a file that has been read says as an instruction for every kind of work, or as a text others bring in."""
+    key = "prose", path
     if key not in files.memo:
-        files.memo[key] = includes_of(path, files.texts[path], files.entries)
+        files.memo[key] = _read_prose(path, files)
     return files.memo[key]
+
+
+def _read_prose(path: str, files: Files) -> _Prose:
+    place, body, fields = place_of(path), files.texts[path], None
+    if place is None:
+        # It was written for another use, an agent of another tool say: what its front matter sets is no rule.
+        try:
+            fields, body = safe.front_matter(body)
+        except safe.Malformed as error:
+            return _Prose(refused=str(error))
+        if _holds_settings(body):
+            return _Prose(refused="holds the settings of MCP servers outside a code block")
+    follows = _includes_from(path) if place is not None else package_of(path) is None
+    includes = includes_of(path, body, files.entries) if follows else ()
+    if len(includes) > INCLUDES:
+        return _Prose(refused=f"names more than {INCLUDES} files with `@`, which is the most that are followed")
+    return _Prose(body.strip("\n"), includes, headed=fields is not None)
 
 
 def _brought_in(path: str, files: Files) -> list[Include]:
     """What a file includes, and what that includes in turn, as far as it has been read. Each file once."""
-    out, seen, waiting = [], {path}, [(path, 0)]
+    out, seen, waiting = [], {path}, deque([(path, 0)])
     while waiting:
-        current, depth = waiting.pop(0)
+        current, depth = waiting.popleft()
         if depth >= INCLUDE_DEPTH or current not in files.texts:
             continue
-        for one in _includes(current, files):
+        files.check()
+        for one in _prose(current, files).includes:
             if one.path is None or one.problem or one.path in seen:
                 continue
             seen.add(one.path)
@@ -229,20 +277,27 @@ def _brought_in(path: str, files: Files) -> list[Include]:
 _PATHLIKE = re.compile(r"[\w./-]+")
 
 
-def _resources(path: str, folder: str, files: Files) -> tuple[Resource, ...]:
-    """The other files of a skill's package. One the skill's text names, and that is prose, is used with it."""
+def _package(folder: str, files: Files) -> list[str]:
+    """The files of a skill's folder, its `SKILL.md` among them."""
     if "packages" not in files.memo:
         files.memo["packages"] = held = {}
         for other in sorted(files.entries):
             if (package := package_of(other)) is not None:
                 held.setdefault(package, []).append(other)
+    return files.memo["packages"].get(folder, [])
+
+
+def _resources(path: str, folder: str, files: Files) -> tuple[Resource, ...]:
+    """The other files of a skill's package. One the skill's text names, and that is prose, is used with it. Of a
+    package that is too large to use the first ones are listed, and none is read."""
+    others = [other for other in _package(folder, files) if other != path]
+    too_many = len(others) > files.package_files
     named = {found.removeprefix("./").rstrip(".") for found in _PATHLIKE.findall(files.texts.get(path, ""))}
     out = []
-    for other in files.memo["packages"].get(folder, ()):
-        if other == path:
-            continue
+    for other in others[:files.package_files]:
         inside, entry = other[len(folder) + 1:], files.entries[other]
-        reason = ("It is a link or a submodule, which is not followed" if not entry.regular else
+        reason = ("The skill holds too many files to be used" if too_many else
+                  "It is a link or a submodule, which is not followed" if not entry.regular else
                   "It is not Markdown or plain text: it is never read or run" if not _is_prose(other) else
                   "The skill's text does not name it" if inside not in named else "")
         out.append(Resource(other, entry.size, entry.digest, used=not reason, reason=reason))
@@ -251,29 +306,20 @@ def _resources(path: str, folder: str, files: Files) -> tuple[Resource, ...]:
 
 # ---------------------------------------------------------------- what a file says
 
-def assets(files: Files, *, package_files: int = 200) -> list[Asset]:
+def assets(files: Files) -> list[Asset]:
     """Every asset of the commit, those that cannot be used among them, in the order lists show them."""
     out: list[Asset] = []
     brought: dict[str, Asset] = {}  # texts that others bring in, each once
     for path in sorted(recognized(files.entries)):
+        files.check()
         place, entry = place_of(path), files.entries[path]
         found = _unread(path, place, entry, files) or _READ[place.form](path, place, entry, files)
         out += found
-        if place.form == "general" and path in files.texts and _includes_from(path):
-            for one in _brought_in(path, files):
-                if place_of(one.path) is None:
-                    brought.setdefault(one.path, _file(one.path, files))
-    for at, asset in enumerate(out):
-        if asset.kind != "skill":
-            continue
-        if len(asset.detail.resources) > package_files:
-            out[at] = replace(asset, detail=replace(asset.detail, resources=asset.detail.resources[:package_files]),
-                              problems=(*asset.problems, Problem("too_many_files", f"The skill holds more than {package_files} "
-                                                                 "files. Move what it does not need elsewhere.", "invalid")))
-            continue
-        for resource in asset.detail.resources:
-            if resource.used:
-                brought.setdefault(resource.path, _file(resource.path, files))
+        texts = ([one.path for one in _brought_in(path, files) if place_of(one.path) is None] if place.form == "general" else
+                 [resource.path for resource in found[0].detail.resources if resource.used] if place.form == "skill" else [])
+        for text in texts:
+            if text not in brought:
+                brought[text] = _file(text, files)
     return _told_apart(out) + [brought[path] for path in sorted(brought)]
 
 
@@ -285,6 +331,8 @@ def unfollowed(entries: Mapping[str, Entry]) -> list[Problem]:
             continue
         what = "a symbolic link" if entry.mode == LINK else "a submodule"
         out.append(Problem("not_followed", f"{path} is {what}, which is not followed: what it holds is not read."))
+        if len(out) == 2 * TOLD:
+            break
     return out
 
 
@@ -311,13 +359,14 @@ def _word(value) -> str | None:
 
 
 def _words(value) -> tuple[str, ...] | None:
-    """A list of words, or text that separates them by commas. None for anything else."""
+    """A list of words, or text that separates them by commas. None for anything else, and for one that is longer
+    than a name can be."""
     if isinstance(value, str):
         value = value.split(",")
     if not isinstance(value, list):
         return None
     words = [_word(item) for item in value if not (isinstance(item, str) and not item.strip())]
-    return None if None in words else tuple(dict.fromkeys(words))
+    return None if any(word is None or len(word) > 200 for word in words) else tuple(dict.fromkeys(words))
 
 
 def _named(fields: Mapping, among: set[str]) -> tuple[str, ...]:
@@ -325,13 +374,32 @@ def _named(fields: Mapping, among: set[str]) -> tuple[str, ...]:
     return tuple(sorted(name[:60] for name in fields if name in among and name.isprintable()))[:20]
 
 
-def _head(path: str, files: Files) -> tuple[dict, str, list[Problem]]:
-    """A file's front matter and body. A file whose front matter cannot be read keeps neither."""
+def _head(path: str, files: Files, *, needed: bool = False) -> tuple[dict, str, list[Problem]]:
+    """A file's front matter and its text. Neither is kept when one may stand where the other should: a blank line or a
+    comment above front matter, or a `---` inside it, turns what it sets into text."""
     try:
         fields, body = safe.front_matter(files.texts[path])
     except safe.Malformed as error:
         return {}, "", [Problem("malformed", f"The file {error}.", "invalid")]
-    return fields or {}, body.strip("\n"), []
+    if fields is None and needed:
+        return {}, "", [Problem("malformed", "It has no front matter: the very first line must be `---`, and another `---` must "
+                                "follow what it sets.", "invalid")]
+    fields = fields or {}
+    if any(_holds_settings(text) for text in (body, *fields.values()) if isinstance(text, str)):
+        return {}, "", [Problem("malformed", "The settings of its MCP servers stand in its text. They belong in the front matter, "
+                                "under `mcp-servers`. A text that only speaks of them has them in a code block.", "invalid")]
+    return fields, body.strip("\n"), []
+
+
+def _miswritten(fields: Mapping, meant: Sequence[str]) -> list[Problem]:
+    """Fields that would limit what the file is used for, had their name been written the way Copilot's guide has it.
+    Taken for unknown ones, they would leave it more than its author meant."""
+    def letters(name: str) -> str:
+        return re.sub(r"[-_\s]", "", name).casefold()
+
+    known = {letters(name): name for name in meant}
+    return [Problem("field", f"`{name[:40]}` is written `{right}`.", "invalid") for name in fields
+            if name not in meant and (right := known.get(letters(name)))]
 
 
 def _flag(fields: Mapping, name: str, default: bool, problems: list[Problem]) -> bool:
@@ -361,8 +429,9 @@ def tool_request(fields: Mapping, problems: list[Problem]) -> ToolRequest:
     if "tools" not in fields:
         return ToolRequest("omitted")
     names = _words(fields["tools"])
-    if names is None:
-        problems.append(Problem("malformed", "`tools` must be a list of tool names, or [] for none.", "invalid"))
+    if names is None or len(names) > SELECTORS:
+        problems.append(Problem("malformed", "`tools` must be a list of tool names, or [] for none." if names is None else
+                                f"`tools` names more than {SELECTORS} tools.", "invalid"))
         return ToolRequest("none")
     if "*" in names:
         return ToolRequest("all", names)
@@ -370,7 +439,8 @@ def tool_request(fields: Mapping, problems: list[Problem]) -> ToolRequest:
 
 
 def _agent(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
-    fields, body, problems = _head(path, files)
+    fields, body, problems = _head(path, files, needed=True)
+    problems += _miswritten(fields, ("tools", "target", "user-invocable"))
     description = _required(fields, "description", "An agent", problems)
     tools = tool_request(fields, problems)
     target, made_for = fields.get("target"), _word(fields.get("target"))
@@ -399,35 +469,52 @@ def _agent(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
 
 
 def _general(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
-    text = files.texts[path].strip("\n")
-    included = tuple(_checked(one, files) for one in _includes(path, files)) if _includes_from(path) else ()
-    return [Asset("instruction", path, posixpath.basename(path), entry.digest,
-                  Instruction("general", place.folder, includes=included), body=text, problems=_missing(included))]
+    included, problems = _included(path, files)
+    return [Asset("instruction", path, posixpath.basename(path), entry.digest, Instruction("general", place.folder, includes=included),
+                  body=_prose(path, files).body, problems=problems)]
 
 
-def _checked(one: Include, files: Files) -> Include:
-    if one.path is not None and one.problem is None and one.path not in files.texts:
-        why = files.refused.get(one.path)
-        return replace(one, problem=f"The file {why}" if why else "It is included too deep, so it was not read")
-    return one
+def _included(path: str, files: Files) -> tuple[tuple[Include, ...], tuple[Problem, ...]]:
+    """The files a text names with what became of each, and the problems of a text that a run would be given."""
+    prose = _prose(path, files)
+    if prose.refused:
+        return (), (Problem("malformed", f"The file {prose.refused}.", "invalid"),)
+    found = tuple(one if one.path is None or one.problem or not (why := _unusable(one.path, files)) else replace(one, problem=why)
+                  for one in prose.includes)
+    lost = [one for one in found if one.problem]
+    problems = [Problem("include", f"`@{one.written}` was not included. {one.problem}.") for one in lost[:TOLD]]
+    if len(lost) > TOLD:
+        problems.append(Problem("include", f"{len(lost) - TOLD} more files that it names with `@` were not included."))
+    if prose.headed:
+        problems.append(Problem("front_matter", "Its front matter is left out: a run is given the text after it."))
+    return found, tuple(problems)
 
 
-def _missing(included: Iterable[Include]) -> tuple[Problem, ...]:
-    return tuple(Problem("include", f"`@{one.written[:200]}` was not included. {one.problem}.") for one in included if one.problem)
+def _unusable(path: str, files: Files) -> str | None:
+    """Why a file that another names cannot be brought in, as a sentence without its full stop."""
+    if path not in files.texts:
+        why = files.refused.get(path)
+        return f"The file {why}" if why else "It is included too deep, so it was not read"
+    place = place_of(path)
+    if place is not None and place.form == "matching":
+        key = "matching", path
+        if key not in files.memo:
+            files.memo[key] = _matching(path, place, files.entries[path], files)[0].reason
+        return files.memo[key] and files.memo[key].removesuffix(".")
+    why = _prose(path, files).refused
+    return why and f"The file {why}"
 
 
 def _file(path: str, files: Files) -> Asset:
-    entry, problems = files.entries[path], ()
-    text = files.texts.get(path)
-    if text is None:
-        problems = (Problem("unreadable", f"The file {files.refused.get(path, 'was not read')}.", "invalid"),)
-    included = tuple(_checked(one, files) for one in _includes(path, files)) if text and package_of(path) is None else ()
-    return Asset("file", path, posixpath.basename(path), entry.digest, File(included), body=(text or "").strip("\n"),
-                 problems=problems + _missing(included))
+    included, problems = _included(path, files) if path in files.texts else (
+        (), (Problem("unreadable", f"The file {files.refused.get(path, 'was not read')}.", "invalid"),))
+    return Asset("file", path, posixpath.basename(path), files.entries[path].digest, File(included),
+                 body=_prose(path, files).body if path in files.texts else "", problems=problems)
 
 
 def _matching(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
     fields, body, problems = _head(path, files)
+    problems += _miswritten(fields, ("applyTo", "excludeAgent"))
     patterns: tuple[str, ...] = ()
     if problems:
         pass
@@ -443,24 +530,29 @@ def _matching(path: str, place: Place, entry: Entry, files: Files) -> list[Asset
         elif len(found) > globs.PATTERNS:
             problems.append(Problem("malformed", f"`applyTo` holds more than {globs.PATTERNS} patterns.", "invalid"))
         else:
-            patterns = tuple(found)
+            patterns, choices = tuple(found), 0
             for pattern in patterns:
                 try:
-                    globs.parse(pattern)
+                    choices += globs.Pattern(pattern).choices
                 except globs.Unsupported as error:
                     problems.append(Problem("pattern", f"The pattern `{pattern[:120]}` of `applyTo` cannot be read: {error}.", "invalid"))
+            if choices > globs.CHOICES:
+                problems.append(Problem("pattern", f"`applyTo` stands for more than {globs.CHOICES} patterns once each "
+                                        "{a,b} in it is written out.", "invalid"))
     excluded = _words(fields["excludeAgent"]) if "excludeAgent" in fields else ()
-    if excluded is None:
+    if excluded is None or len(excluded) > TOLD:
         problems.append(Problem("malformed", "`excludeAgent` must name an agent.", "invalid"))
-    for name in set(excluded or ()) - {"cloud-agent", "code-review"}:
+        excluded = ()
+    for name in sorted(set(excluded) - {"cloud-agent", "code-review"}):
         problems.append(Problem("exclude_agent", f"`excludeAgent` names `{name[:40]}`, which Copilot's guide does not."))
     return [Asset("instruction", path, posixpath.basename(path), entry.digest,
-                  Instruction("matching", place.folder, patterns, excluded or ()),
+                  Instruction("matching", place.folder, patterns, excluded),
                   description=(_word(fields.get("description")) or "")[:DESCRIPTION_CHARS], body=body, problems=tuple(problems))]
 
 
 def _skill(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
-    fields, body, problems = _head(path, files)
+    fields, body, problems = _head(path, files, needed=True)
+    problems += _miswritten(fields, ("user-invocable",))
     folder = posixpath.basename(place.folder)
     name = _required(fields, "name", "A skill", problems)
     if name and (len(name) > NAME_CHARS or not _SKILL_NAME.fullmatch(name)):
@@ -474,19 +566,23 @@ def _skill(path: str, place: Place, entry: Entry, files: Files) -> list[Asset]:
         problems.append(Problem("long_description", f"Its description is longer than {DESCRIPTION_CHARS:,} characters."))
     allowed = fields.get("allowed-tools")
     hints = tuple(allowed.replace(",", " ").split()) if isinstance(allowed, str) else _words(allowed) if allowed is not None else ()
-    if hints is None:
-        problems.append(Problem("malformed", "`allowed-tools` must be a list of tool names."))
+    if hints is None or len(hints) > SELECTORS:
+        problems.append(Problem("allowed_tools", f"`allowed-tools` must be a list of at most {SELECTORS} tool names."))
+        hints = ()
     if not _flag(fields, "user-invocable", True, problems) and isinstance(fields.get("user-invocable"), bool):
         problems.append(Problem("not_selectable", "A person cannot pick it (`user-invocable: false`).", "incompatible"))
     resources = _resources(path, place.folder, files)
-    for resource in resources:
-        if resource.used and resource.path in files.refused:
-            problems.append(Problem("resource", f"{resource.path} is named by the skill, and the file {files.refused[resource.path]}.",
-                                    "invalid"))
+    lost = [(resource.path, why) for resource in resources if resource.used and
+            (why := files.refused.get(resource.path) or resource.path in files.texts and _prose(resource.path, files).refused)]
+    problems += [Problem("resource", f"{named} is named by the skill, and the file {why}.", "invalid") for named, why in lost[:TOLD]]
     # The whole package: another file of it changes the skill, whether or not this app reads that file.
-    held = sorted((other.path[len(place.folder):], other.digest) for other in resources)
-    package = hashlib.sha256(repr([("/SKILL.md", entry.digest), *held]).encode()).hexdigest()
-    detail = Skill(place.folder, hints or (), resources, _named(fields, _SKILL_UNSUPPORTED),
+    held = [other for other in _package(place.folder, files) if other != path]
+    if len(held) > files.package_files:
+        problems.append(Problem("too_many_files", f"The skill holds more than {files.package_files} files. Move what it does "
+                                "not need elsewhere.", "invalid"))
+    digests = sorted((other[len(place.folder):], files.entries[other].digest) for other in held)
+    package = hashlib.sha256(repr([("/SKILL.md", entry.digest), *digests]).encode()).hexdigest()
+    detail = Skill(place.folder, hints, resources, _named(fields, _SKILL_UNSUPPORTED),
                    _named(fields, set(fields) - _SKILL_FIELDS - _SKILL_UNSUPPORTED))
     return [Asset("skill", path, (name or folder)[:200], package, detail, description=description[:DESCRIPTION_CHARS],
                   body=body, problems=tuple(problems))]
@@ -528,15 +624,17 @@ _TOOL_NAME = re.compile(r"[\w.*/:-]{1,120}")
 def _server_assets(declared, path: str, digest: str, form: str, folder: str, where: str) -> list[Asset]:
     """One asset for each declared server. Only its name, its transport and the names of the tools it is narrowed
     to are taken from the declaration. The rest configures a connection this app never makes, and is dropped."""
-    if not isinstance(declared, dict):
+    if not isinstance(declared, dict) or len(declared) > DECLARED:
+        why = f"declares more than {DECLARED} servers" if isinstance(declared, dict) else "must be a list of named servers"
         return [Asset("mcp_server", path, posixpath.basename(path), digest, Server(format=form, directory=folder),
-                      problems=(Problem("malformed", f"{where} must be a list of named servers.", "invalid"),))]
-    out = []
+                      problems=(Problem("malformed", f"{where} {why}.", "invalid"),))]
+    out, names = [], set(declared)
     for name, given in declared.items():
         problems, transport, tools = [], "unknown", ()
-        if not name.strip() or len(name) > 200 or not name.isprintable():
-            problems.append(Problem("name", "A server's name must be short, plain text.", "invalid"))
-            name = f"server {len(out) + 1}"
+        if not name.strip() or len(name) > 200 or not name.isprintable() or "://" in name:
+            problems.append(Problem("name", "A server's name must be short, plain text, and not its address.", "invalid"))
+            name = next(free for number in count(len(out) + 1) if (free := f"server {number}") not in names)
+            names.add(name)
         if not isinstance(given, dict):
             problems.append(Problem("malformed", "A server must be a list of named settings.", "invalid"))
         else:
@@ -572,9 +670,10 @@ def _told_apart(found: list[Asset]) -> list[Asset]:
             continue
         first, copies = group[0], kind == "skill" and len({asset.digest for asset in group}) == 1
         for asset in group:
-            others = ", ".join(other.path for other in group if other is not asset)
             if copies and asset is first:
                 continue
+            others = ", ".join([other.path for other in group[:NAMED + 1] if other is not asset][:NAMED])
+            others += f" and {len(group) - 1 - NAMED} more" if len(group) - 1 > NAMED else ""
             problem = (Problem("copy", f"It is the same skill as {first.path}, which is the one to pick.", "incompatible") if copies else
                        Problem("same_name", f"{'The ID' if kind == 'agent' else 'The name'} is also that of {others}, and "
                                "Copilot's guide does not say which one is used. Rename one of them.", "incompatible"))
@@ -630,19 +729,15 @@ def applicable(found: Sequence[Asset], directory: str = "", targets: Sequence[st
     left: list[LeftOut] = []
     for asset in sorted((asset for asset in by_path.values() if asset.kind == "instruction"), key=_given_order):
         detail = asset.detail
-        if detail.form == "general":
-            reason, applies = _general_reason(detail, working, along)
-            may_apply = applies
-        else:
-            found_here = detail.directory in ("", directory) or detail.directory in along
-            reason, applies = _matching_reason(detail, found_here, targets)
-            may_apply = found_here and bool(targets)
-        broken = asset.reason
-        if asset.state == "invalid" and may_apply:
-            left.append(LeftOut(asset, f"{broken} It may set a rule for this, so nothing runs until it is fixed.", stops=True))
-        elif broken:
-            left.append(LeftOut(asset, broken))
-        elif applies:
+        found_here = detail.directory in ("", directory) or detail.directory in along
+        if broken := asset.reason:
+            may_apply = _general_reason(detail, working, along)[1] if detail.form == "general" else found_here and bool(targets)
+            stops = asset.state == "invalid" and may_apply
+            left.append(LeftOut(asset, f"{broken} It may set a rule for this, so nothing runs until it is fixed." if stops else broken, stops))
+            continue
+        reason, applies = (_general_reason(detail, working, along) if detail.form == "general" else
+                           _matching_reason(detail, found_here, targets))
+        if applies:
             chosen.append(Applies(asset, reason))
         else:
             left.append(LeftOut(asset, reason))
@@ -679,16 +774,13 @@ def _matching_reason(detail: Instruction, found_here: bool, targets: Sequence[st
         return f"It belongs to {detail.directory}, and nothing named is there", False
     shown = ", ".join(detail.patterns[:5])
     inner = detail.directory + "/" if detail.directory else ""
-    for pattern in detail.patterns:
-        try:
-            if globs.every_file(pattern):
-                return f"It applies to every file ({pattern})", True
-            hit = next((target for target in targets if globs.matches(pattern, target) or
-                        inner and target.startswith(inner) and globs.matches(pattern, target[len(inner):])), None)
-        except globs.Unsupported:
-            continue  # said by a problem of the asset
-        if hit:
-            return f"It applies to {hit} ({pattern})", True
+    for written in detail.patterns:
+        pattern = globs.Pattern(written)
+        if pattern.every_file:
+            return f"It applies to every file ({written})", True
+        if hit := next((target for target in targets if pattern.matches(target) or
+                        inner and target.startswith(inner) and pattern.matches(target[len(inner):])), None):
+            return f"It applies to {hit} ({written})", True
     return f"It applies to {shown}, and no file is named" if not targets else f"It applies to {shown}, which matches no file named", False
 
 
@@ -709,9 +801,9 @@ def _once_each(chosen: list[Applies], by_path: Mapping[str, Asset]) -> list[Appl
 
     for one in chosen:
         add(one)
-        waiting = [(include, one.asset.path) for include in one.asset.detail.includes]
+        waiting = deque((include, one.asset.path) for include in one.asset.detail.includes)
         while waiting:
-            include, by = waiting.pop(0)
+            include, by = waiting.popleft()
             brought = by_path.get(include.path) if include.path and not include.problem else None
             if brought is None or brought.path in paths or brought.state != "ready":
                 continue
@@ -783,21 +875,23 @@ def related(found: Sequence[Asset], asset: Asset) -> list[Related]:
     folder is named, and the servers whose tools it asks for. For a server, the agents that ask. For a text, the
     ones it brings in and the ones that bring it in."""
     if asset.kind == "agent":
-        servers = servers_in_effect(found, "", asset)
+        servers, asked = servers_in_effect(found, "", asset), _servers_asked(asset)
         return ([Related(one.asset, one.reason) for one in applicable(found)[0]] +
                 [Related(server, "It declares a server whose tools the agent asks for")
-                 for name, server in servers.items() if _asks(asset, name)])
+                 for name, server in servers.items() if asked is None or name in asked])
     if asset.kind == "mcp_server":
-        return [Related(agent, "It asks for tools of this server") for agent in found
-                if agent.kind == "agent" and asset.item and _asks(agent, asset.item)]
+        return [Related(agent, "It asks for tools of this server") for agent in found if agent.kind == "agent" and asset.item
+                and ((asked := _servers_asked(agent)) is None or asset.item in asked)]
     here = set(_leads_to(asset))
     return ([Related(one, "It is brought in by this one") for one in found if one.path in here] +
             [Related(one, "It brings this one in") for one in found if asset.path in _leads_to(one)])
 
 
-def _asks(agent: Asset, server: str) -> bool:
-    return any(asked.kind == "every" or asked.kind == "server" and asked.selector.partition("/")[0] == server
-               for asked in asked_for(agent.detail.tools))
+def _servers_asked(agent: Asset) -> set[str] | None:
+    """The servers whose tools an agent asks for, or None for all there are."""
+    asked = asked_for(agent.detail.tools)
+    return None if any(one.kind == "every" for one in asked) else {
+        one.selector.partition("/")[0] for one in asked if one.kind == "server"}
 
 
 def _leads_to(asset: Asset) -> list[str]:
