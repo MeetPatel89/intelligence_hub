@@ -1,15 +1,15 @@
 """An investigation from a file in Git to a cited answer, on a stand-in for GitHub and a scripted chat model
 (docs/investigations.md). No test here reaches GitHub, an MCP server or a real model."""
-import base64
-import hashlib
 import json
 
 from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from catalog_api import checking
+from catalog_api import checking, github
 from catalog_api.app import app
+from catalog_api.testing import TOKEN, GitHub
+from ihub_assets.testing import Repository
 from ihub_core import ChatResponse, Message, ToolCall
 from ihub_core.testing import FakeChatModel
 from ihub_semantic import ai, store
@@ -45,55 +45,19 @@ QUESTION = ("What counts as an active license, how is double counting prevented,
 DEVELOPER, ANALYST = {"X-User": "j.doe", "X-Role": "developer"}, {"X-User": "m.chen", "X-Role": "viewer"}
 
 
-class GitHub:
-    """One repository as GitHub's REST API serves it: the commit a branch is at, a commit's tree, a blob."""
-
-    def __init__(self, files: dict[str, str]):
-        self.commits, self.blobs, self.asked = {}, {}, []
-        self.push(files)
-
-    def push(self, files: dict[str, str]) -> str:
-        tree = []
-        for path, text in sorted(files.items()):
-            data = text.encode()
-            sha = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-            self.blobs[sha] = data
-            tree.append({"path": path, "mode": "100644", "type": "blob", "sha": sha, "size": len(data)})
-        self.head = hashlib.sha1(json.dumps(tree).encode()).hexdigest()
-        self.commits[self.head] = tree
-        return self.head
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert request.method == "GET" and request.url.host == "github.example.com"
-        assert request.headers["Authorization"] == "Bearer github-token-fixture"
-        path = request.url.path.removeprefix("/api/v3/repos/data/agent-files/")
-        self.asked.append(path)
-        kind, _, name = path.rpartition("/")
-        if path == "commits/heads/main":
-            return httpx.Response(200, text=self.head)
-        if kind == "git/trees" and name in self.commits:
-            return httpx.Response(200, json={"sha": name, "tree": self.commits[name], "truncated": False})
-        if kind == "git/blobs" and name in self.blobs:
-            return httpx.Response(200, json={"encoding": "base64", "size": len(self.blobs[name]),
-                                             "content": base64.b64encode(self.blobs[name]).decode()})
-        return httpx.Response(404, json={"message": "Not Found"})
-
-
 def said(request) -> str:
     return "\n".join(message.text for message in request.messages)
 
 
 @pytest.mark.xfail(strict=True, reason="Built by the commits that follow (docs/investigations.md)")
 def test_a_skill_changed_in_git_changes_the_next_run_and_not_the_last(monkeypatch, tmp_path):
-    from catalog_api import github
-
     listed = tmp_path / "repositories.json"
     listed.write_text(json.dumps({ADDRESS: {"branch": "main", "tools": {"catalog/get_metric": "definition"}}}))
     monkeypatch.setenv("IHUB_REPOSITORIES_FILE", str(listed))
-    monkeypatch.setenv("CATALOG_GITHUB_TOKEN", "github-token-fixture")
-    hub = GitHub(FILES)
-    first = hub.head
-    github.use_transport(httpx.MockTransport(hub))
+    monkeypatch.setenv("CATALOG_GITHUB_TOKEN", TOKEN)
+    team = Repository(FILES)
+    first = team.branches["main"]
+    github.use_transport(httpx.MockTransport(GitHub({REPOSITORY: team})))
     # What the data holds is known from the checks someone ran, not from the run itself.
     checking.run(store.published_model(), ref=DATASET)
 
@@ -154,7 +118,7 @@ def test_a_skill_changed_in_git_changes_the_next_run_and_not_the_last(monkeypatc
         assert any(point["about"] == f"{DATASET}/fields/status" for point in earlier["open_points"])
 
         # Someone changes the skill in Git, and only the skill. After a sync the old preview no longer holds.
-        second = hub.push(FILES | {SKILL: FILES[SKILL] + "End with a reconciliation note.\n"})
+        second = team.commit(FILES | {SKILL: FILES[SKILL] + "End with a reconciliation note.\n"})
         synced = http.post("/api/repositories/sync", json={"repository": REPOSITORY}, headers=DEVELOPER).json()
         assert synced["commit"] == second and synced["changes"] == {"added": 0, "changed": 1, "removed": 0}
         sent = len(model.requests)

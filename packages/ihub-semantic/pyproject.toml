@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14"
 # polars analyses the rows of an answer for its summary (`frames`); it is imported only there.
 dependencies = ["sqlglot>=26", "sqlalchemy>=2.0,<3", "pyyaml>=6", "pydantic>=2.9", "python-dotenv>=1,<2", "polars>=1,<2",
-                "ihub-core==0.1.0", "ihub-retrieval==0.1.0"]
+                "ihub-assets==0.1.0", "ihub-core==0.1.0", "ihub-retrieval==0.1.0"]
 
 [build-system]
 requires = ["hatchling>=1.27"]

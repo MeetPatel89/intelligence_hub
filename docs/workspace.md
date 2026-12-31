@@ -406,6 +406,13 @@ The packaged ClinVar CSVs and modeling evaluation cases live under
 tools live under `samples/producer_licensing`. The Azure SQL walkthrough has a
 separate insert script for agency license and LOA examples. [Load the agency examples](../samples/producer_licensing/README.md#add-agency-licenses-to-the-walkthrough)
 
+`IHUB_REPOSITORIES_FILE` names the file that lists the repositories whose
+agents, skills and instructions people may use, and `CATALOG_GITHUB_TOKEN` the
+sign-in to read them where GitHub's command-line tool keeps none. What a sync
+reads is kept in the catalog's store and can be read again. Who owns a file is
+Git's to say: the app never writes to a repository. [Agents and skills from
+Git](../apps/catalog/README.md#agents-and-skills-from-git)
+
 Model configuration is read at application startup. FastAPI creates clients
 and a transport once, then binds the service holder for each request. A new
 embedding index lives in the profile's `vectors/` directory. It is derived

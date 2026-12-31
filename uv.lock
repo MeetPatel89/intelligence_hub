@@ -214,6 +214,7 @@ dependencies = [
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
+    { name = "ihub-assets" },
     { name = "ihub-copilot" },
     { name = "ihub-core" },
     { name = "ihub-fastembed" },
@@ -239,6 +240,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=44" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "ihub-assets", editable = "packages/ihub-assets" },
     { name = "ihub-copilot", editable = "packages/ihub-copilot" },
     { name = "ihub-core", editable = "packages/ihub-core" },
     { name = "ihub-fastembed", editable = "packages/ihub-fastembed" },
@@ -936,6 +938,7 @@ name = "ihub-semantic"
 version = "0.1.0"
 source = { editable = "packages/ihub-semantic" }
 dependencies = [
+    { name = "ihub-assets" },
     { name = "ihub-core" },
     { name = "ihub-retrieval" },
     { name = "polars" },
@@ -958,6 +961,7 @@ postgres = [
 [package.metadata]
 requires-dist = [
     { name = "azure-identity", marker = "extra == 'azure-sql'", specifier = ">=1.23,<2" },
+    { name = "ihub-assets", editable = "packages/ihub-assets" },
     { name = "ihub-core", editable = "packages/ihub-core" },
     { name = "ihub-retrieval", editable = "packages/ihub-retrieval" },
     { name = "polars", specifier = ">=1,<2" },

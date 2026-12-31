@@ -1597,6 +1597,97 @@ lists the session's runs and a query's **Semantic observations** link to the
 run that produced them. The pages are in `ui/src/pages/Runs.tsx` and
 `ui/src/pages/runs`.
 
+## Agents and skills from Git
+
+Teams keep agents, skills and instructions for GitHub Copilot in their
+repositories. The app reads those same files, so a team writes them once, in
+Git, and reviews them there. [Investigations](../../docs/investigations.md)
+says what they are for and what was decided about them. This part covers which
+repositories are read, and how.
+
+### Which repositories
+
+`IHUB_REPOSITORIES_FILE` names a JSON file with one entry for each repository,
+under its address. Without the setting the feature is off and nothing of it
+shows. Keep the file out of Git: a checkout ignores `repositories.json` at its
+root.
+
+```json
+{
+  "https://github.example.com/data/agent-files": {
+    "branch": "main",
+    "tools": {
+      "catalog/get_metric": "definition",
+      "catalog/get_lineage": "lineage"
+    }
+  },
+  "https://github.example.com/data/drafts": {"branch": "main", "access": "developers"}
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `branch` | The one branch whose files are used. Required. A shared deployment names the branch that changes reach through review. On your own machine it can be the branch you are working on, to try a skill before it is merged |
+| `tools` | Which read of the catalog a tool name in this repository stands for: `definition` reads one published definition, `lineage` what a definition rests on and what uses it. An agent that asks for a tool that is not here is not given it. A name is one tool of a server, like `catalog/get_metric`: a pattern, or a tool of Copilot itself such as `read`, is refused |
+| `access` | `everyone` who uses the app, which is the default, or `developers` for developers and reviewers alone |
+
+Listing a repository is the decision to let people use what it holds, so
+whoever can change this file or the branch it names is trusted with that. The
+file is read again whenever it changes. A repository, branch or tool taken out
+of it is out of use with the next request. A file with a mistake lists nothing,
+and the page and `GET /api/repositories` say which entry is wrong.
+
+### Signing in to GitHub
+
+The app only reads, and only what its sign-in may read.
+
+- **On your own machine**, install GitHub's command-line tool and run
+  `gh auth login --hostname github.example.com` once. It opens the browser, and
+  you sign in as you always do, single sign-on included. At each sync the app
+  asks `gh` for that sign-in and keeps no copy.
+- **In a container on your own machine** there is no `gh`. Run
+  `gh auth token --hostname github.example.com` on the machine and put what it
+  prints in `.env.container` as `CATALOG_GITHUB_TOKEN`. Put the file that lists
+  the repositories in `certs/`, which the container sees as `/certs`.
+- **On a server that people share** (`CATALOG_IDENTITY_MODE=trusted_proxy`) the
+  app uses `CATALOG_GITHUB_TOKEN` alone and never the sign-in of the account it
+  runs as. Give it a token that can read the contents of the listed
+  repositories and nothing else.
+
+`CATALOG_GITHUB_TOKEN` comes before `gh` wherever it is set. It is a sign-in to
+one server, so with it the file can list repositories of one server only. The
+address says where GitHub's API is: `https://HOST/api/v3` for GitHub Enterprise
+Server, `https://api.github.com` for github.com and `https://api.NAME.ghe.com`
+for GitHub Enterprise Cloud on an address of its own. `IHUB_HTTP_PROXY` and
+`IHUB_CA_BUNDLE` apply.
+
+### A sync
+
+A sync is started by a developer or a reviewer. It asks which commit the branch
+is at and reads the files of that commit that Copilot would use: agents, skills,
+instructions and declared MCP servers. The
+[package's guide](../../packages/ihub-assets/README.md) lists the rules. Then it
+puts the whole reading in use at once and says what changed.
+
+- A sync that fails changes nothing. The files read before stay in use, and the
+  repository shows when the last sync was tried and why it failed.
+- A file that cannot be used is shown with the reason, and is not used. The
+  text it had before is not used either.
+- Syncing an unchanged branch asks GitHub one question and changes nothing.
+- One sync of a repository runs at a time, and one that was overtaken by a
+  later one cannot put its older commit in use.
+- A sync reads at most 1,000 files of up to 200 KB each and 10 MB in all, within two
+  minutes. It runs nothing it reads, follows no link and contacts no server that
+  a file names.
+
+| Route | For developers and reviewers |
+| --- | --- |
+| `GET /api/repositories` | The repositories listed and how each stands: the commit in use, what the last sync changed, why one failed |
+| `POST /api/repositories/sync` with `{"repository": "github.example.com/data/agent-files"}` | Syncs one. 409 while another sync of it runs, and 502 with the reason when GitHub cannot be read |
+
+The app has been tried on a stand-in for GitHub's API
+(`catalog_api.testing.GitHub`), not yet on a GitHub server.
+
 ## Additional providers and retrieval
 
 A provider that is not in this repository is installed as

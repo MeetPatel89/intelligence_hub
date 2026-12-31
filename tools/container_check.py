@@ -65,6 +65,7 @@ PRIVATE = re.compile(
     r"|(^|/)(\.git|\.venv|node_modules|dist|tests|__pycache__)/"
     r"|\.(db|db-wal|db-shm|sqlite|sqlite3|pem|key|pfx|p12)$"
     r"|(^|/)model-profiles[^/]*$"
+    r"|(^|/)repositories[^/]*\.json$"                          # addresses of a deployment's own repositories
     r"|(^|/)\.private-words$")                                  # the words this repository must never hold
 NEEDED = ("uv.lock", "pyproject.toml", "apps/catalog/src/catalog_api/app.py", "apps/catalog/ui/package-lock.json",
           "tools/container/system_packages.sh", "tools/container/odbc_driver.py", "tools/container/uv.txt")

@@ -259,6 +259,28 @@ connections = _table(
     _col("stamp", Key, nullable=False), _col("lease", Key), _col("lease_until", Time),
     _col("updated_at", Time, nullable=False), key=("person", "provider"))
 
+# What a sync read of a repository's agents, skills and instructions (`ihub_semantic.asset_store`). It is made from
+# Git and can be read again. `asset_repositories` has one row a repository: the snapshot in use, how the last sync
+# ended, and which sync holds the row (`lease`) until `lease_until`. `asset_snapshots` has the last few complete
+# readings, and `assets` what each one found. Kind, path and item name an asset, and `key` is a digest of the
+# three, which together are longer than SQL Server indexes. `place` is where it comes in a list.
+asset_repositories = _table(
+    CATALOG, "asset_repositories", _col("id", Key), _col("snapshot", Key), _col("lease", Key), _col("lease_until", Time),
+    _col("tried_at", Time), _col("tried_by", Key), _col("error_kind", Label), _col("error"), key=("id",))
+asset_snapshots = _table(
+    CATALOG, "asset_snapshots", _col("id", Key), _col("repository", Key, nullable=False), _col("branch", Key, nullable=False),
+    _col("commit_sha", Key, nullable=False), _col("profile", Label, nullable=False), _col("read_at", Time, nullable=False),
+    _col("read_by", Key), _col("changes", nullable=False), _col("problems", nullable=False), Rowid(), key=("id",))
+assets = _table(
+    CATALOG, "assets", _col("snapshot", Key), _col("key", Key), _col("place", Key, nullable=False),
+    _col("kind", Label, nullable=False), _col("state", Label, nullable=False), _col("path", Key, nullable=False),
+    _col("item", Key, nullable=False), _col("name", Key, nullable=False), _col("digest", Key, nullable=False),
+    _col("description", nullable=False), _col("detail", nullable=False), _col("problems", nullable=False),
+    _col("body", nullable=False), key=("snapshot", "key"))
+sa.Index("asset_snapshots_repository", asset_snapshots.c.repository, asset_snapshots.c.rowid,
+         info={"sqlite_columns": ("repository",)})
+sa.Index("asset_snapshots_rowid", asset_snapshots.c.rowid, unique=True, mssql_clustered=True, info={"sqlite_columns": ()})
+
 # Revision counters in `meta`, raised on every write to the tables a model is built from, by any connection or
 # process. A model read is cached under the counters it was read at (`store.published_model`).
 COUNTERS = {"elements_revision": ("elements", "versions"), "proposals_revision": ("proposals",)}

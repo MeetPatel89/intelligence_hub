@@ -18,8 +18,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, PositiveInt, model_validator
 from sqlalchemy.exc import DBAPIError
 
+from ihub_assets import SourceError
 from ihub_semantic import (
-    accounting, ai, assistant, conversation, files, insight, progress, refs, removal, rename, runlog, seed, store,
+    accounting, ai, asset_store, assistant, conversation, files, insight, progress, refs, removal, rename, runlog, seed, store,
     technical, tracing, trust, usage_ledger,
 )
 from ihub_semantic.budgets import BudgetStop
@@ -38,7 +39,7 @@ from ihub_semantic.runtime import ask, ask_query, example_from_answer
 from ihub_semantic.validation import validate_structure
 from ihub_semantic.yaml_io import ParseIssue, export_zip, parse_documents, read_upload, to_json, to_yaml
 
-from . import checking, conversations, discovery, modelview, personal, streaming
+from . import assets, checking, conversations, discovery, modelview, personal, repositories, streaming
 from .wiring import background_index, open_services
 from .auth import current_user, editor, gateway_identity, remover
 from .dictionary import router as dictionary_router, tables_router
@@ -110,6 +111,7 @@ app.include_router(tables_router)
 app.include_router(review_router)
 app.include_router(personal.router)
 app.include_router(conversations.router)
+app.include_router(assets.router)
 
 
 @app.exception_handler(MissingSession)
@@ -120,6 +122,17 @@ def _studio_missing(_: Request, exc: MissingSession):
 @app.exception_handler(Stale)
 @app.exception_handler(DraftChanged)
 def _studio_conflict(_: Request, exc: Exception):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(SourceError)
+def _repository_unread(_: Request, exc: SourceError):
+    return JSONResponse(status_code=502, content={"detail": str(exc), "kind": exc.kind})
+
+
+@app.exception_handler(asset_store.Busy)
+@app.exception_handler(asset_store.Overtaken)
+def _repository_busy(_: Request, exc: Exception):
     return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
@@ -247,6 +260,8 @@ def status(request: Request):
               # Whose model `llm` is: the caller's own choice, the deployment's model and its embedding model.
               "chat": personal.summary(request, getattr(request.state, "deployment", services)),
               "index": index,
+              # Whether the deployment lists repositories with agents and skills (`repositories`).
+              "repositories": repositories.listing().on,
               # Where the app keeps its own state: the kind, and on a server the schema, host and database.
               "store": storage.settings().describe(),
               "observability": {"capture_content": services.run_content, "retention_days": services.run_retention_days,

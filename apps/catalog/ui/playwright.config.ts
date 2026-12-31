@@ -20,6 +20,7 @@ export default defineConfig({
       IHUB_CAPTURE_CONTENT: "", IHUB_RUN_RETENTION_DAYS: "", IHUB_RUN_RESULT_ROWS: "",
       // The suite answers for GitHub Copilot itself: the server never starts the Copilot runtime of this machine.
       CATALOG_COPILOT: "off",
+      IHUB_REPOSITORIES_FILE: "", CATALOG_GITHUB_TOKEN: "",
     },
   },
 });

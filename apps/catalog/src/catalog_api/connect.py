@@ -23,7 +23,6 @@ import hashlib
 import json
 import os
 import secrets
-import ssl
 import time
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
@@ -34,6 +33,8 @@ import httpx
 from ihub_core import AuthenticationError, UnavailableError
 from ihub_copilot import Token
 from ihub_semantic import connections
+
+from . import outbound
 
 PROVIDER = "copilot"
 CALLBACK = "/api/me/copilot/callback"
@@ -123,11 +124,7 @@ def new_key() -> str:
 
 
 def _client() -> httpx.Client:
-    if _transport is not None:
-        return httpx.Client(transport=_transport, timeout=HTTP_TIMEOUT_S)
-    bundle = (os.environ.get("IHUB_CA_BUNDLE") or "").strip() or None
-    return httpx.Client(timeout=HTTP_TIMEOUT_S, proxy=(os.environ.get("IHUB_HTTP_PROXY") or "").strip() or None,
-                        verify=ssl.create_default_context(cafile=bundle))
+    return outbound.client(HTTP_TIMEOUT_S, _transport)
 
 
 def _seal(app: App, secret: str | None) -> str | None:

@@ -979,7 +979,7 @@ def test_on_windows_a_build_with_secrets_runs_inside_the_podman_machine(tmp_path
 
 def test_the_check_knows_what_must_never_be_sent_to_a_build():
     private = [".env", ".env.container", ".env.build", "apps/catalog/.env.local", "data/blank/catalog.db", "scratch/runs.db",
-               "data_reference_artefacts/producer_licensing_ddl.sql", "model-profiles.json", ".git/config",
+               "data_reference_artefacts/producer_licensing_ddl.sql", "model-profiles.json", "repositories.json", ".git/config",
                "apps/catalog/ui/node_modules/react/index.js", "apps/catalog/ui/dist/index.html", ".venv/bin/python",
                "packages/ihub-core/tests/test_tokens.py", "certs/root.pem", "packages/ihub-core/src/signing.key"]
     built_from = ["uv.lock", "tools/container/system_packages.sh", "apps/catalog/src/catalog_api/app.py",
@@ -1082,7 +1082,7 @@ def test_git_ignores_the_settings_a_container_is_given_and_keeps_their_example()
 
     if subprocess.run(["git", "rev-parse", "--git-dir"], cwd=ROOT, capture_output=True).returncode != 0:
         pytest.skip("not a git checkout")
-    assert ignored(".env.container") and ignored(".env") and ignored("model-profiles.json")
+    assert ignored(".env.container") and ignored(".env") and ignored("model-profiles.json") and ignored("repositories.json")
     assert not ignored(".env.container.example") and not ignored(".env.example")
     # Nor where a machine's builds fetch from, which names the addresses of a private network.
     assert ignored(".env.build") and not ignored(".env.build.example")

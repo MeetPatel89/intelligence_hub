@@ -974,6 +974,23 @@ an error.
 | A key too long to index | `storage.TooLong`, a `ValueError` | kept | kept | refused past 400 characters |
 | A layout version | `database.layout`, `set_layout` | `PRAGMA user_version` | `store_versions` table | `store_versions` table |
 
+### What is read of repositories
+
+`ihub_semantic.asset_store` keeps the agents, skills and instructions that a
+sync read from a repository, in three tables of the catalog's store. A reading
+(`ihub_assets.Inventory`) is published whole, in one transaction, or not at
+all. `begin` gives one sync the repository for five minutes, and only the sync
+that still holds it can `publish`, so one that was overtaken cannot put an
+older commit in use. `failed` records why a sync did not end and leaves the
+snapshot before it in use. The last five snapshots of a repository stay, and
+`keep_only` deletes what was read of repositories that are no longer listed.
+
+`standing` says how repositories stand, `page` and `counts` list what
+snapshots hold, `assets` reads a snapshot without its texts, `asset` and
+`bodies` read texts. The module is asked for snapshots by their id and knows
+nothing of people: who may see which repository is the application's to decide
+before it asks.
+
 ### The word index
 
 Search finds cards by their words in an index the store keeps
