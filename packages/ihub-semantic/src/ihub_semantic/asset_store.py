@@ -161,7 +161,9 @@ def _problems(problems: Iterable[Problem]) -> str:
 
 def _row(snapshot: str, asset: Asset) -> dict:
     place = f"{KINDS.index(asset.kind)} {asset.name.casefold()[:150]} {asset.path}"
-    return {"snapshot": snapshot, "key": key_of(*asset.key), "place": place[:T.KEY_CHARS], "kind": asset.kind, "state": asset.state,
+    # Cut the way SQL Server counts, for which an emoji is two characters.
+    place = place.encode("utf-16-le")[:2 * T.KEY_CHARS].decode("utf-16-le", "ignore")
+    return {"snapshot": snapshot, "key": key_of(*asset.key), "place": place, "kind": asset.kind, "state": asset.state,
             "path": asset.path, "item": asset.item, "name": asset.name, "digest": asset.digest, "description": asset.description,
             "detail": json.dumps(detail_to_json(asset.detail)), "problems": _problems(asset.problems), "body": asset.body}
 

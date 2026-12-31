@@ -189,14 +189,15 @@ def test_a_sync_that_fails_leaves_what_was_in_use(setup, path, answer, kind):
     assert setup.standing().error is None and after.changes["removed"] == 2
 
 
-def test_a_failure_while_it_is_saved_leaves_what_was_in_use(setup, monkeypatch):
+def test_a_failure_while_it_is_saved_leaves_what_was_in_use(setup, monkeypatch, caplog):
     before, _ = setup.sync()
     setup.first.commit(FILES | {"AGENTS.md": "New."})
     monkeypatch.setattr(asset_store, "_problems", lambda problems: (_ for _ in ()).throw(RuntimeError("cut off")))
     with pytest.raises(RuntimeError):
         setup.sync()
     monkeypatch.undo()
-    assert setup.standing().snapshot == before and setup.standing().error_kind == "stopped"
+    assert setup.standing().snapshot == before and setup.standing().error_kind == "failed"
+    assert "A sync of github.example.com/data/agent-files ended with an error" in caplog.text and "RuntimeError: cut off" in caplog.text
     with catalog_conn() as c:
         assert c.scalar(sa.select(sa.func.count()).select_from(T.asset_snapshots)) == 1
         assert c.scalar(sa.select(sa.func.count()).select_from(T.assets)) == 3
@@ -208,6 +209,7 @@ def test_whoever_waits_can_stop_a_sync(setup):
     with progress.listen(lambda event: None, left), pytest.raises(Exception, match="Stopped at your request"):
         setup.sync()
     assert setup.standing().snapshot is None and not setup.standing().syncing
+    assert (setup.standing().error_kind, setup.standing().error) == ("stopped", "The last sync was stopped before it ended.")
     assert setup.sync()[1]
 
 
@@ -332,6 +334,19 @@ def test_a_list_is_read_a_page_at_a_time_and_by_what_it_holds(setup):
     for at in ([10 ** 40, "a", "b", "c"], [-1, "a", "b", "c"], [True, "a", "b", "c"], [0, "\ud800", "b", "c"], [0, "a\0", "b", "c"]):
         cursor = base64.urlsafe_b64encode(json.dumps(at).encode()).decode()
         assert TestClient(app).get("/api/assets", params={"by": "state", "cursor": cursor}, headers=DEVELOPER).status_code == 400
+
+
+def test_a_name_and_a_path_of_any_letters_fit_the_list(setup):
+    folder = "\U0001f680" * 180
+    setup.first.commit({".github/agents/a.agent.md": f"---\nname: {folder}\ndescription: d\n---\nText", f"{folder}/AGENTS.md": "Rules.",
+                        ".github/agents/b.agent.md": '---\nname: "\\ud83d\\ude80 Go"\ndescription: d\n---\nText'})
+    snapshot, _ = setup.sync()
+    items, _, total = asset_store.page([snapshot.id])
+    assert total == 3 and [asset.name for _, asset in items][:2] == ["\U0001f680 Go", folder]
+    with catalog_conn() as c:
+        places = c.column(sa.select(T.assets.c.place))
+    # SQL Server counts an emoji as two characters.
+    assert max(len(place.encode("utf-16-le")) // 2 for place in places) <= T.KEY_CHARS and len(set(places)) == 3
 
 
 def test_an_asset_comes_back_as_it_was_read(setup):

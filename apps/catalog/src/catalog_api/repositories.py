@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
+import logging
 import os
 from pathlib import Path
 from typing import Literal
@@ -32,6 +33,7 @@ from fastapi import HTTPException
 
 from ihub_assets import Limits, SourceError, ToolRequest, copilot, read, safe
 from ihub_semantic import asset_store, progress
+from ihub_semantic.budgets import BudgetStop
 from ihub_semantic.investigation.tools import READS
 
 from . import github
@@ -41,6 +43,7 @@ DEVELOPERS = ("developer", "reviewer")
 MOST = 50  # repositories one file may list
 FILE_BYTES = 1_000_000
 LIMITS = Limits()
+logger = logging.getLogger(__name__)
 _FIELDS = {"branch", "tools", "access"}
 
 
@@ -134,7 +137,7 @@ def _entry(address: str, entry) -> Repository:
 
 def _is_branch(name: str) -> bool:
     """Whether Git allows it as the name of a branch, and it is not the full name of another kind of reference."""
-    return (0 < len(name) <= 250 and name.isprintable() and not any(ch in name for ch in " ~^:?*[\\") and ".." not in name and "@{" not in name
+    return (0 < len(name) <= 200 and name.isprintable() and not any(ch in name for ch in " ~^:?*[\\") and ".." not in name and "@{" not in name
             and not name.startswith(("-", "refs/")) and not name.endswith(".")
             and all(part and not part.startswith(".") and not part.endswith(".lock") for part in name.split("/")))
 
@@ -196,6 +199,10 @@ def sync(repository: Repository, by: str) -> tuple[asset_store.Snapshot, bool]:
     except SourceError as error:
         asset_store.failed(repository.id, token, error.kind, str(error))
         raise
-    except BaseException:
-        asset_store.failed(repository.id, token, "stopped", "The last sync was stopped before it ended.")
+    except BaseException as error:
+        if isinstance(error, BudgetStop) or not isinstance(error, Exception):
+            asset_store.failed(repository.id, token, "stopped", "The last sync was stopped before it ended.")
+        else:
+            logger.exception("A sync of %s ended with an error", repository.id)
+            asset_store.failed(repository.id, token, "failed", "The last sync ended with an error of the app itself. The app's log has it.")
         raise
