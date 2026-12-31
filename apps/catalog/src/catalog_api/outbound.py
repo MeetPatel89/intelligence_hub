@@ -23,3 +23,13 @@ def client(timeout: float, transport: httpx.BaseTransport | None = None) -> http
         return httpx.Client(timeout=timeout, proxy=(os.environ.get("IHUB_HTTP_PROXY") or "").strip() or None, verify=trusted)
     except (ValueError, ImportError, httpx.InvalidURL):
         raise ValueError("IHUB_HTTP_PROXY is not the address of a proxy this app can use.") from None
+
+
+def untrusted(error: BaseException | None) -> str:
+    """Why the certificate a server showed is not trusted, in OpenSSL's words, or "" for a request that failed for
+    another reason."""
+    while error is not None:
+        if isinstance(error, ssl.SSLCertVerificationError):
+            return (getattr(error, "verify_message", "") or "it cannot be verified").rstrip(".")
+        error = error.__cause__ or error.__context__  # the client's own layers keep either
+    return ""

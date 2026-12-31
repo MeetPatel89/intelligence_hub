@@ -1,12 +1,21 @@
 """Reading a repository from GitHub (`catalog_api.github`), on a stand-in for its REST API. None reaches GitHub."""
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 import json
+import socket
+import ssl
 import subprocess
+import threading
 import time
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 import httpx
 import pytest
 
-from catalog_api import github
+from catalog_api import github, outbound
 from catalog_api.testing import TOKEN, GitHub
 from ihub_assets import Limits, SourceError, read
 from ihub_assets.testing import Repository, link, submodule
@@ -299,6 +308,45 @@ def test_a_network_setting_that_cannot_work_is_named(monkeypatch, name, value, s
     with pytest.raises(SourceError, match=said) as refused:
         github.Client(ADDRESS)
     assert "s3cret" not in str(refused.value)
+
+
+@pytest.fixture
+def stranger(tmp_path):
+    """The address of a server on this machine whose certificate no authority vouches for."""
+    key, name = ec.generate_private_key(ec.SECP256R1()), x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "stranger")])
+    now, held = datetime.now(UTC), tmp_path / "stranger.pem"
+    certificate = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                   .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(days=1))
+                   .not_valid_after(now + timedelta(days=1)).sign(key, hashes.SHA256()))
+    held.write_bytes(certificate.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(held)
+    with socket.create_server(("127.0.0.1", 0)) as listening:
+        def greet():
+            with suppress(OSError):  # the caller hangs up once it has seen the certificate
+                context.wrap_socket(listening.accept()[0], server_side=True).close()
+        threading.Thread(target=greet, daemon=True).start()
+        yield f"https://127.0.0.1:{listening.getsockname()[1]}/"
+
+
+def test_a_certificate_that_is_not_trusted_is_told_apart_from_a_server_that_is_away(hub, stranger):
+    with outbound.client(5) as client, pytest.raises(httpx.ConnectError) as shown:
+        client.get(stranger)
+    assert outbound.untrusted(shown.value) == "self-signed certificate"
+    away = httpx.ConnectError("[Errno 111] Connection refused")
+    said = {}
+    for error in (shown.value, away):
+        def answer(path, error=error):
+            raise error
+        hub.instead, hub.asked = answer, []
+        with github.Client(ADDRESS) as client, pytest.raises(SourceError) as refused:
+            client.resolve("main")
+        said[refused.value.kind] = str(refused.value), len(hub.asked)
+    assert said == {
+        "untrusted": ("The certificate shown for github.example.com is not trusted here: self-signed certificate. Where a network has a "
+                      "certificate authority of its own, IHUB_CA_BUNDLE names the file of its certificates.", 1),  # no use trying again
+        "unreachable": ("github.example.com did not answer. Check the network of the machine that runs this app, and its proxy.", 3)}
 
 
 def test_the_stand_in_answers_as_json():

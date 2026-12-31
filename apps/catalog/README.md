@@ -1091,7 +1091,7 @@ The offline path builds neither HTTP pools nor vector files.
 | `IHUB_RUN_RETENTION_DAYS` | Days a run keeps its content. Blank or `NEVER` keeps it for good. Any other value that is not a positive whole number stops startup. |
 | `IHUB_RUN_RESULT_ROWS` | Rows of an answer its run keeps. Blank keeps every row the answer returned, a whole number keeps at most that many, `0` keeps none. Any other value stops startup. |
 | `IHUB_MAX_CONCURRENCY`, `IHUB_HTTP_TIMEOUT` | Shared in-process call limit (8) and HTTP timeout in seconds (90). The request retry budget also bounds attempts. |
-| `IHUB_HTTP_PROXY`, `IHUB_CA_BUNDLE` | Optional proxy URL and path to a trusted CA bundle. |
+| `IHUB_HTTP_PROXY`, `IHUB_CA_BUNDLE` | Optional proxy URL, and path to a PEM file of the certificate authorities to trust. The file takes the place of the public ones, so it holds those as well where the app also talks to a public server. |
 
 A named selector takes priority independently for chat and embeddings. For
 a named OpenAI model, explicit
@@ -1661,8 +1661,10 @@ The app only reads, and only what its sign-in may read.
 one server, so with it the file can list repositories of one server only. The
 address says where GitHub's API is: `https://HOST/api/v3` for GitHub Enterprise
 Server, `https://api.github.com` for github.com and `https://api.NAME.ghe.com`
-for GitHub Enterprise Cloud on an address of its own. `IHUB_HTTP_PROXY` and
-`IHUB_CA_BUNDLE` apply.
+for GitHub Enterprise Cloud on an address of its own. `IHUB_HTTP_PROXY`
+applies. Where the server's certificate comes from an authority of your own
+network, `IHUB_CA_BUNDLE` names the file with that authority's certificate. In a
+container that file goes in `certs/` too.
 
 ### A sync
 

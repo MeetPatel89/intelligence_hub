@@ -284,7 +284,11 @@ class Client:
                 return bytes(held)
         except httpx.TimeoutException:
             raise _Passing("timeout", "GitHub took too long to answer.") from None
-        except httpx.HTTPError:  # the request it carries holds the sign-in
+        except httpx.HTTPError as error:  # the request it carries holds the sign-in
+            if why := outbound.untrusted(error):
+                raise SourceError("untrusted", f"The certificate shown for {self.address.host} is not trusted here: {why}. Where a "
+                                  "network has a certificate authority of its own, IHUB_CA_BUNDLE names the file of its "
+                                  "certificates.") from None
             raise _Passing("unreachable", f"{self.address.host} did not answer. Check the network of the machine that runs "
                                           "this app, and its proxy.") from None
 
