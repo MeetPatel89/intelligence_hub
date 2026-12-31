@@ -136,6 +136,24 @@ def test_every_store_is_created_once_and_keeps_its_layout_version(db):
     assert db.layout("runs") == 4
 
 
+def test_a_store_of_an_earlier_version_gets_the_tables_it_lacks_and_keeps_what_it_holds(db):
+    def start():
+        """What a server does with the stores it finds."""
+        db._ready.clear()
+        db.create(T.CATALOG)
+        db.ready(T.CONVERSATIONS, "conversations", 1)
+
+    start()
+    with db.connect() as c:
+        c.upsert(T.elements, element("licenses"))
+    added = (T.asset_repositories, T.asset_snapshots, T.assets, T.investigations)
+    db.drop(added)
+    assert not any(db.has(table) for table in added)
+    start()
+    with db.connect() as c:
+        assert [c.scalar(sa.select(sa.func.count()).select_from(table)) for table in (T.elements, *added)] == [1, 0, 0, 0, 0]
+
+
 def test_keys_compare_by_code_point_so_case_matters_and_a_prefix_is_one_range(db):
     catalog(db)
     ids = ["ds", "ds/a", "ds/b", "ds0", "dsa", "ds-x", "DS/a", "Ds", "ds/é", "ds.z"]
