@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
 import { api, canObserve, qs } from "../api";
+import { useSearchBox } from "../lists";
 import { useApp, useLoad } from "../state";
 import { Button, DataTable, EmptyState, Link, LoadState, Metric, Page, PageHeader, Pager, Toolbar } from "../ui";
 import { RefreshCw, Search } from "../ui/icons";
@@ -44,23 +44,8 @@ function RunList() {
     () => api.get("/api/runs" + qs({ ...filters, offset, limit: SIZE })), [route.query.toString()]);
   const filtered = FILTERS.some(key => filters[key]);
 
-  // The address follows the search box once typing pauses. The box follows the address only when the address
-  // changed by other means (back, a link), so a change the box asked for never overwrites what is being typed.
-  const [search, setSearch] = useState(filters.q);
-  const asked = useRef(filters.q);
-  useEffect(() => {
-    if (filters.q === asked.current) return;
-    asked.current = filters.q;
-    setSearch(filters.q);
-  }, [filters.q]);
-  useEffect(() => {
-    const text = search.trim();
-    if (text === filters.q) return;
-    const timer = setTimeout(() => { asked.current = text; set({ q: text }); }, 300);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, filters.q]);
-  const clear = () => { asked.current = ""; setSearch(""); go("runs"); };
+  const [search, setSearch, emptySearch] = useSearchBox(filters.q, q => set({ q }));
+  const clear = () => { emptySearch(); go("runs"); };
 
   const stats = data?.stats;
   return <Page width="wide" className="runs-page">

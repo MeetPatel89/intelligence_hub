@@ -1,5 +1,5 @@
 // Lists of model elements draw a window of their rows, however many the model has (docs/scale.md, D-10).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "./ui";
 
 export const LIST_WINDOW = 50;
@@ -48,4 +48,27 @@ export function ListMore({ list, noun }: { list: Windowed<any>; noun: string }) 
     <span className="muted" role="status">Showing {list.visible.length.toLocaleString()} of {list.matching.toLocaleString()} {noun}</span>
     <Button size="small" onClick={list.showMore}>Show more</Button>
   </div>;
+}
+
+/** The text of a search box whose address follows once typing pauses. The box follows the address only when it changed
+ * by other means (back, a link), so a change the box asked for never overwrites what is being typed. Returns the text,
+ * what sets it, and what empties it without waiting. */
+export function useSearchBox(shown: string, set: (text: string) => void): [string, (text: string) => void, () => void] {
+  const [text, setText] = useState(shown);
+  const asked = useRef(shown);
+  // A filter chosen while the search waits belongs to the address the search is then added to.
+  const latest = useRef(set);
+  latest.current = set;
+  useEffect(() => {
+    if (shown === asked.current) return;
+    asked.current = shown;
+    setText(shown);
+  }, [shown]);
+  useEffect(() => {
+    const wanted = text.trim();
+    if (wanted === shown) return;
+    const timer = setTimeout(() => { asked.current = wanted; latest.current(wanted); }, 300);
+    return () => clearTimeout(timer);
+  }, [text, shown]);
+  return [text, setText, () => { asked.current = ""; setText(""); }];
 }

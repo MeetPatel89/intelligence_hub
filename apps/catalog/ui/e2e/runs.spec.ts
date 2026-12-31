@@ -144,8 +144,11 @@ test("developers open the run behind an answer and an assistant reply, and find 
   await main.getByLabel("Search questions and messages").fill("producer");
   await expect(main).toContainText("No runs match these filters.");
   await main.getByRole("button", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL(/#\/runs$/);
+  // A filter chosen before the search has caught up with the typing stays.
   await main.getByLabel("Search questions and messages").fill("producer");
-  await expect(page).toHaveURL(/q=producer/);
+  await main.getByLabel("Status", { exact: true }).selectOption("ok");
+  await expect(page).toHaveURL(/q=producer&status=ok/);
   await expect(table.getByRole("row")).toHaveCount(2);
   await page.reload();
   await expect(main.getByLabel("Search questions and messages")).toHaveValue("producer");
