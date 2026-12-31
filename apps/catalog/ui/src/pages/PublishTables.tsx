@@ -1,7 +1,8 @@
-// Publish the tables ticked in the Technical catalog as datasets together. The dialog first asks the server what
+// Create datasets from the tables ticked in the Technical catalog, together. The dialog first asks the server what
 // that would do, which writes nothing, and offers the two choices a data dictionary import offers: publish now
-// or review first, and whether a model writes the text that is missing. Nothing is written until its button is
-// pressed, and then exactly what was shown is.
+// or review first, and whether a model writes the text that is missing. A domain that is itself a draft takes
+// drafts alone, and the choice says so. Nothing is written until its button is pressed, and then exactly what was
+// shown is.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useApp } from "../state";
@@ -47,7 +48,7 @@ export function PublishTables({ tables, onClose, onDone }: {
       const found = await api.stream("/api/technical/datasets/check", body(choice), follow(controller.signal));
       if (mine !== request.current) return;
       setReport(found);
-      // Someone who may not publish at once is shown drafts left for review, which is what the check worked out.
+      // Where nothing may be published at once, drafts left for review are shown, which is what the check worked out.
       if (!found.publish_now.allowed && choice.publish === "now") setChosen({ ...choice, publish: "review" });
     } catch (e: any) {
       if (mine === request.current && e.name !== "AbortError") setError(e.message);
@@ -100,10 +101,10 @@ export function PublishTables({ tables, onClose, onDone }: {
   const joins = plan?.relationships;
   const missing = report?.matched?.missing_tables;
   const skipped = report?.skipped;
-  const title = `Publish ${count(tables.length, "table")} as ${tables.length === 1 ? "a dataset" : "datasets"}`;
+  const title = `Create ${tables.length === 1 ? "a dataset" : "datasets"} from ${count(tables.length, "table")}`;
   return <Dialog wide title={title} onClose={() => { if (!publishing) onClose(); }}>
     <div className="stack pick-tables">
-      {busy && <p className="muted import-stage" role="status">{stage || (publishing ? "Publishing" : "Checking the tables")}…</p>}
+      {busy && <p className="muted import-stage" role="status">{stage || (!publishing ? "Checking the tables" : now ? "Publishing" : "Adding the drafts")}…</p>}
       {error && <Alert tone="danger">{error}</Alert>}
       {reading && <Alert tone="draft" role="status">The source's schema is being read for the first time: {report.source.done.toLocaleString()} of{" "}
         {report.source.total ? report.source.total.toLocaleString() : "its"} tables so far. The check goes on by itself when that is done.</Alert>}
@@ -136,13 +137,14 @@ export function PublishTables({ tables, onClose, onDone }: {
             <legend>When they are created</legend>
             <div className="choice-cards">
               <Choice name="publish" checked={chosen.publish === "now"} disabled={!may.allowed} onChange={() => choose({ publish: "now" })} title="Publish now">
-                <span className="choice-note">People can ask questions right away. {now && plan.unreviewed
-                  ? <><b>{count(plan.unreviewed, "definition")}</b> {plan.unreviewed === 1 ? "is" : "are"} marked</> : "Every definition is marked"}{" "}
-                  <UnreviewedBadge mark={{ origin: "source" }} compact /> until a person confirms {plan.unreviewed === 1 ? "it" : "them"}, and every page and
-                  answer that uses one says so.</span>
-                <span className="choice-note">The checks against source data that a reviewed publish runs (are keys unique, does each relationship match
-                  as it says) are not run. Run them afterwards with Run checks.</span>
-                {!may.allowed && <span className="choice-note warn-text"><CircleAlert aria-hidden="true" /> {may.reason}</span>}
+                {!may.allowed ? <span className="choice-note warn-text"><CircleAlert aria-hidden="true" /> {may.reason}</span> : <>
+                  <span className="choice-note">People can ask questions right away. {now && plan.unreviewed
+                    ? <><b>{count(plan.unreviewed, "definition")}</b> {plan.unreviewed === 1 ? "is" : "are"} marked</> : "Every definition is marked"}{" "}
+                    <UnreviewedBadge mark={{ origin: "source" }} compact /> until a person confirms {plan.unreviewed === 1 ? "it" : "them"}, and every page and
+                    answer that uses one says so.</span>
+                  <span className="choice-note">The checks against source data that a reviewed publish runs (are keys unique, does each relationship match
+                    as it says) are not run. Run them afterwards with Run checks.</span>
+                </>}
               </Choice>
               <Choice name="publish" checked={chosen.publish === "review"} onChange={() => choose({ publish: "review" })} title="Review first">
                 <span className="choice-note">They wait as draft datasets in {csId ? <>{csId}, the change set you are working in</> : "a new change set"}.
@@ -171,7 +173,7 @@ export function PublishTables({ tables, onClose, onDone }: {
       <Toolbar className="dialog-actions">
         <Button data-dialog-focus disabled={publishing} onClick={onClose}>Cancel</Button>
         <Button variant="primary" disabled={busy || !plan || plan.nothing || !!report.blocked || !!error} onClick={run}>
-          {publishing ? "Publishing…" : !plan || plan.nothing ? "Publish" : now ? `Publish ${count(made, "dataset")}` : `Add ${count(made, "draft")} for review`}</Button>
+          {publishing ? (now ? "Publishing…" : "Adding…") : !plan || plan.nothing ? "Create" : now ? `Publish ${count(made, "dataset")}` : `Add ${count(made, "draft")} for review`}</Button>
       </Toolbar>
     </div>
   </Dialog>;

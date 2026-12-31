@@ -336,7 +336,9 @@ local catalog. [Semantic tool contracts](../packages/ihub-semantic/README.md#wor
    those of steps 3 to 5. What differs is in `dictionary._Work`: a table the
    domain already has a dataset of is skipped and listed, no domain is made,
    the rest of the schema is not walked, and "Review first" may add to the
-   change set a person works in (`change_set=`). "Select all" asks
+   change set a person works in (`change_set=`). A domain that is itself a
+   draft there takes drafts alone, which the check says as `publish_now`
+   (`catalog_api.dictionary._tables_now`). "Select all" asks
    `GET /api/technical/table-names` (`technical.table_names`) for names alone.
 
 [Start from a data dictionary](../apps/catalog/README.md#start-from-a-data-dictionary),
@@ -706,7 +708,8 @@ server answers the test supplies, since the fixture has no chat model.
 The Technical catalog checks (`technical.spec.ts`) tick tables one at a time,
 as a range and with **Select all that match**, read what the dialog says
 before publishing, publish them at once and find them marked unreviewed, and
-add them as drafts to a change set as someone who may not publish at once.
+add them as drafts to a change set, both as someone who may not publish at once
+and into a domain that is itself a draft.
 The Model view checks seed a synthetic 120-dataset domain and cover the default
 layout, card detail, focus, find, quiet edges and a viewport that survives an
 edit. The catalog README describes how to seed the same domain into a running

@@ -362,7 +362,7 @@ export function ProposalCards({ proposals, compact }: { proposals: any[]; compac
 
 export type ProposalOrigin = { run: string; step?: number; call?: number };
 /** Where a proposal came from, for the channels whose name is not already what a person would say. */
-const CHANNELS: Record<string, string> = { dictionary: "Data dictionary import", technical: "Published from the Technical catalog", describe: "Written by AI" };
+const CHANNELS: Record<string, string> = { dictionary: "Data dictionary import", technical: "Added from the Technical catalog", describe: "Written by AI" };
 
 export function proposalPath(cs: string, id: string, source?: ProposalOrigin) {
   return `changesets/${encodeURIComponent(cs)}${qs({ proposal: id, ...source })}`;

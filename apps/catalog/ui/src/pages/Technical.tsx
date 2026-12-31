@@ -35,7 +35,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
   const [tab, setTab] = useState(TABS[0]);
   const [samples, setSamples] = useState<Record<string, any>>({});
   const [profile, setProfile] = useState<{ column: string; data?: any; error?: string } | null>(null);
-  // The tables ticked to publish together, by name. They stay ticked while other names are searched and paged.
+  // The tables ticked to become datasets together, by name. They stay ticked while other names are searched and paged.
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [pickNote, setPickNote] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
@@ -84,7 +84,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
   useEffect(() => { if (!sel && items.length) setSel(items[0].name); }, [list]);
   // Which tables have a dataset depends on the domain and the change set, so what was ticked for another is let go.
   useEffect(() => { setPicked(new Set()); setPickNote(null); lastTicked.current = null; }, [domain, csId]);
-  // A table that got a dataset meanwhile is no longer one to publish.
+  // A table that got a dataset meanwhile is no longer one to tick.
   useEffect(() => {
     const taken = items.filter(x => x.dataset && picked.has(x.name)).map(x => x.name);
     if (taken.length) setPicked(now => new Set([...now].filter(name => !taken.includes(name))));
@@ -98,7 +98,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
     const next = new Set(picked);
     for (const name of names) { if (on) next.add(name); else next.delete(name); }
     lastTicked.current = index;
-    if (next.size > PICK_MAX) { toast(`At most ${PICK_MAX.toLocaleString()} tables can be published together.`, "err"); return; }
+    if (next.size > PICK_MAX) { toast(`At most ${PICK_MAX.toLocaleString()} tables can be selected together.`, "err"); return; }
     setPicked(next);
     setPickNote(null);
   };
@@ -194,7 +194,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
   return (
     <Page width="wide">
       <PageHeader title="Technical catalog" meta={<span className="muted small">{source}</span>} />
-      <DomainNotice action="publish source tables as datasets" />
+      <DomainNotice action="make datasets of source tables" />
       {error && (
         <Alert tone="danger">
           <h3>Could not load source tables</h3>
@@ -245,7 +245,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
                 {pickNote && <p className="small muted" role="status">{pickNote}</p>}
                 {picked.size > list.room && <p className="small warn-text">This catalog has room for {count(list.room)} more {list.room === 1 ? "dataset" : "datasets"}.</p>}
                 {picked.size > 0 && <Button variant="primary" disabled={!domain} onClick={() => setPublishing(true)}>
-                  Publish {picked.size.toLocaleString()} as {picked.size === 1 ? "a dataset" : "datasets"}…</Button>}
+                  Create {picked.size.toLocaleString()} {picked.size === 1 ? "dataset" : "datasets"}…</Button>}
               </div>}
             </div>
             <ul ref={listRef} aria-busy={loading || undefined}>
@@ -253,7 +253,7 @@ export function Technical({onCreated}: {onCreated?: (id: string, cs: string) => 
                 <li key={x.name} className="catalog-row">
                   <input type="checkbox" className="catalog-pick" checked={picked.has(x.name)} disabled={!!x.dataset || !domain}
                     aria-label={x.dataset ? `${x.name} already has a dataset` : `Select ${x.name}`}
-                    title={x.dataset ? "Already has a dataset" : !domain ? "Choose a domain first" : "Select to publish with others"}
+                    title={x.dataset ? "Already has a dataset" : !domain ? "Choose a domain first" : "Select to create several datasets at once"}
                     onChange={e => tick(index, e.target.checked, !!(e.nativeEvent as MouseEvent).shiftKey)} />
                   <button type="button" className="catalog-item" aria-current={x.name === sel || undefined}
                     onClick={() => setSel(x.name)}>

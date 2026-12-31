@@ -406,6 +406,41 @@ def test_who_may_not_publish_at_once_leaves_drafts_for_review(http, monkeypatch)
     assert post(http, headers=VIEWER, tables=tables).status_code == 403
 
 
+def test_tables_picked_into_a_domain_that_is_a_draft_join_it_as_drafts(http):
+    working = store.create_change_set("Appointments", "j.doe")["id"]
+    store.add_proposal(working, "domain", "appointments", after={"name": "appointments", "label": "Appointments"},
+                       channel="ui", author="j.doe")
+    tables = ["PRODUCERS", "PRODUCER_LOA"]
+    # Asked to publish at once, the check says why that cannot be and works out the drafts instead.
+    report = post(http, "/check", tables=tables, domain="appointments", cs_id=working).json()
+    assert report["publish_now"] == {"allowed": False, "reason": (
+        f"Appointments is still a draft in {working}, so its tables are added there as drafts. Once {working} is "
+        "published, tables can be published into Appointments at once.")}
+    assert (report["blocked"], report["options"]["publish"], report["plan"]["unreviewed"]) == (None, False, 0)
+    assert report["plan"]["create"] == {"dataset": 2, "field": 6}
+    assert store.published_version() == 1 and len(store.list_proposals(working)) == 1
+    done = post(http, tables=tables, domain="appointments", publish="review", cs_id=working, token=report["token"]).json()
+    assert (done["change_set"], done["version"], done["datasets"]) == (working, None, ["producers", "producer_loa"])
+    assert [(p["kind"], p["status"], p["author"]) for p in store.list_proposals(working)] == [
+        ("domain", "pending", "j.doe"), ("dataset", "pending", "j.doe"), ("dataset", "pending", "j.doe")]
+    assert store.published_version() == 1 and store.unreviewed() == {}
+    # Publishing at once stays refused, and so does a change set that does not make the domain.
+    more = {"tables": ["PRODUCER_KEY"], "domain": "appointments"}
+    refused = post(http, **more, cs_id=working)
+    assert refused.status_code == 400 and "no published domain appointments" in refused.json()["detail"]
+    other = store.create_change_set("Something else", "j.doe")["id"]
+    assert "no published domain appointments" in post(http, "/check", **more, cs_id=other).json()["blocked"]
+    # Published, the domain takes tables at once, also while someone changes it in a change set.
+    publish(working)
+    changing = store.create_change_set("Say what it is", "j.doe")["id"]
+    domain = store.published_model().get("domain", "appointments")
+    store.add_proposal(changing, "domain", "appointments", after={**domain, "description": "Who may sell what"},
+                       channel="ui", author="j.doe")
+    report = post(http, "/check", **more, cs_id=changing).json()
+    assert report["publish_now"] == {"allowed": True, "reason": None} and report["options"]["publish"] is True
+    assert post(http, **more, cs_id=changing, token=report["token"]).json()["version"] == 3
+
+
 def test_what_cannot_be_published_is_refused_with_what_to_do(http, monkeypatch):
     assert post(http, "/check", tables=[]).status_code == 422
     assert post(http, "/check", tables=["T"] * 2001).status_code == 422

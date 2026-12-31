@@ -169,7 +169,7 @@ The notice is above the result because a reader who sees the rows first has alre
 | **Verify playground** | Ask questions against the draft or published model; see plan, SQL, result, evidence; save as verified example | Both |
 | **Change set review** | Business diff, YAML diff, validation results, impacted verified examples, approvals | Reviewers, both |
 | **Issues / corrections** | Reported wrong answers and their triage (Section 7) | Reviewers, owners |
-| **Technical catalog** | Discovered sources, schemas, profiling, drift; "Create draft dataset" for the table that is open, and "Publish N as datasets" for the tables ticked | Developers |
+| **Technical catalog** | Discovered sources, schemas, profiling, drift; "Create draft dataset" for the table that is open, and "Create N datasets" for the tables ticked | Developers |
 | **Data dictionary** | Start a catalog from a file that describes tables and columns: see what importing it would do, publish at once or leave for review, follow a model filling its gaps (Section 2.4) | Developers, reviewers; any editor imports for review |
 
 ### 3.3 Model view

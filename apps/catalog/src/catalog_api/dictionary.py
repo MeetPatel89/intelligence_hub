@@ -303,17 +303,31 @@ def describe(scope: Scope, user=Depends(editor)):
 
 # ---------------------------------------------------------------- tables picked in the Technical catalog
 
+def _tables_now(user: dict, body: Picked) -> dict:
+    """`publish_now` for these tables. A domain that is itself a draft in the change set the person works in
+    has nothing published until that change set is, so its tables join it as drafts."""
+    may = publish_now(user, tables=True)
+    if not may["allowed"] or not body.cs_id or store.published_model().get("domain", body.domain):
+        return may
+    draft = store.get_model(body.cs_id).get("domain", body.domain)
+    if draft is None:
+        return may
+    return {"allowed": False, "reason": f"{draft['label']} is still a draft in {body.cs_id}, so its tables are added "
+                                        f"there as drafts. Once {body.cs_id} is published, tables can be published "
+                                        f"into {draft['label']} at once."}
+
+
 @tables_router.post("/check")
 def check_tables(body: Picked, request: Request, user=Depends(editor)):
     """What publishing these tables as datasets would do, with nothing written (`dictionary.picked`,
     `dictionary.check`): the datasets, fields and relationships it would make under `plan`, the tables that
     have a dataset in the domain already (`skipped`) or that the source lacks (`matched.missing_tables`), and
     under `fill` what having a model write the missing text would take. `blocked` says why it cannot go ahead,
-    and `publish_now` whether this person may publish at once; when not, the check is worked out for drafts
-    left for review, as `options.publish` shows."""
-    may = publish_now(user, tables=True)
-
+    and `publish_now` whether these tables may be published at once, which takes a person who may and a domain
+    that is published; when not, the check is worked out for drafts left for review, as `options.publish`
+    shows."""
     def work():
+        may = _tables_now(user, body)
         found = dictionary.picked(body.tables, body.domain)
         chosen = dictionary.Options(publish=body.publish == "now" and may["allowed"], fill=body.fill)
         made = dictionary.plan(found, chosen, change_set=body.cs_id)

@@ -84,7 +84,7 @@ at the check, the unreviewed mark, and having a model fill the
 gaps](apps/catalog/README.md#start-from-a-data-dictionary)
 
 With no file at all, tick the tables in **Technical catalog** and choose
-**Publish N as datasets**: the same check, the same two choices and the same
+**Create N datasets**: the same check, the same two choices and the same
 unreviewed mark, with every name taken from the source and, when a chat model
 is configured, a model writing the labels and descriptions afterwards.
 

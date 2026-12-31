@@ -122,13 +122,13 @@ not published here and can be published again as this domain's own dataset
 dataset that exists only in that change set; the page shows it as a draft until
 the change set merges.
 
-Tick tables to publish several as datasets at once. Every table without a
+Tick tables to create several datasets at once. Every table without a
 dataset in the domain has a checkbox. Ticks survive searching and paging, Shift
 ticks a range, and **Select all** (**Select all that match** under a search)
 ticks every such table on every page, as many as the catalog has room for:
 `GET /api/technical/table-names?q=&domain=&cs=` returns their `names`, the
 `total` that match and the `room` left under `CATALOG_DICTIONARY_MAX_DATASETS`,
-read from the saved schema's names alone. **Publish N as datasets** opens a
+read from the saved schema's names alone. **Create N datasets** opens a
 dialog that first asks the server what that would do and writes nothing
 (`POST /api/technical/datasets/check`): the datasets, fields and relationships
 it would create, the tables it skips because the domain already has a dataset
@@ -144,7 +144,10 @@ about them ([Start from a data dictionary](#start-from-a-data-dictionary)).
   already, and it runs no check against source data.
 - **Review first** adds the datasets as drafts to the change set in use
   (`cs_id`), or to a new one, for a reviewer to accept and publish. Nothing is
-  marked. Any editor may choose it.
+  marked. Any editor may choose it. It is the one choice for a domain that is
+  itself still a draft in that change set: the check answers with
+  `publish_now.allowed` false and the reason, which the dialog shows, and the
+  domain and its datasets are reviewed and published together.
 - **Fill gaps with AI** (`fill`), with Publish now, has a model write the
   labels, descriptions and row meanings in the background, from names, types
   and keys alone and within the `DESCRIBING_*` budget

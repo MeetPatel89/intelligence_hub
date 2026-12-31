@@ -51,7 +51,7 @@ test("tables are ticked and published together, and what nobody reviewed says so
   // Tick one, then another with Shift held: the tables between them follow.
   await list.getByRole("checkbox", { name: "Select PRODUCER_KEY" }).check();
   await expect(selection(page)).toContainText("1 selected");
-  await expect(selection(page).getByRole("button", { name: "Publish 1 as a dataset…" })).toBeVisible();
+  await expect(selection(page).getByRole("button", { name: "Create 1 dataset…" })).toBeVisible();
   await list.getByRole("checkbox", { name: "Select PRODUCER_LOA" }).click({ modifiers: ["Shift"] });
   await expect(selection(page)).toContainText("3 selected");
   await expect(list.getByRole("checkbox", { name: "Select PRODUCER_LICENSES" })).toBeChecked();
@@ -79,8 +79,8 @@ test("tables are ticked and published together, and what nobody reviewed says so
   await accessible(page, ".catalog-list");
 
   // The dialog says what publishing them would do before anything is written.
-  await selection(page).getByRole("button", { name: "Publish 2 as datasets…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Publish 2 tables as datasets" });
+  await selection(page).getByRole("button", { name: "Create 2 datasets…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create datasets from 2 tables" });
   const does = dialog.getByRole("region", { name: "What this does" });
   await expect(does).toContainText(/Creates 2 datasets and \d+ fields in Onboarded together\./);
   await expect(does).toContainText("no row of data is read");
@@ -110,7 +110,7 @@ test("tables are ticked and published together, and what nobody reviewed says so
   await expect(selection(page)).toContainText("2 selected");
 
   // Publish: one step, and the page that opens says what was made and that nobody has reviewed it.
-  await selection(page).getByRole("button", { name: "Publish 2 as datasets…" }).click();
+  await selection(page).getByRole("button", { name: "Create 2 datasets…" }).click();
   await dialog.getByRole("button", { name: "Publish 2 datasets" }).click();
   await expect(page).toHaveURL(/#\/technical\/published\/IMP-.+/);
   await expect(toast("2 datasets published as v")).toBeVisible();
@@ -158,8 +158,8 @@ test("someone who may not publish at once adds the tables as drafts to the chang
   const list = tables(page);
   await list.getByRole("checkbox", { name: "Select PRODUCER_KEY" }).check();
   await list.getByRole("checkbox", { name: "Select PRODUCER_LICENSES" }).check();
-  await selection(page).getByRole("button", { name: "Publish 2 as datasets…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Publish 2 tables as datasets" });
+  await selection(page).getByRole("button", { name: "Create 2 datasets…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create datasets from 2 tables" });
   const when = dialog.getByRole("group", { name: "When they are created" });
   // Publishing at once is for developers and reviewers: the choice says so, and the other one is made.
   await expect(when.getByRole("radio", { name: "Publish now" })).toBeDisabled();
@@ -178,6 +178,50 @@ test("someone who may not publish at once adds the tables as drafts to the chang
   await page.goto("/#/technical");
   await expect(tables(page).getByRole("checkbox", { name: "PRODUCER_KEY already has a dataset" })).toBeDisabled();
   await expect(tables(page).getByRole("img", { name: /^Draft dataset / })).toHaveCount(2);
+});
+
+test("tables are added together as drafts to a domain that is itself a draft", async ({ page, request }) => {
+  const label = "Appointments in draft";
+  const domains = page.getByRole("combobox", { name: "Domain", exact: true });
+  await page.goto("/#/home");
+  await domains.selectOption("__new__");
+  const naming = page.getByRole("dialog", { name: "New domain" });
+  await naming.getByRole("textbox", { name: "Name of the new domain" }).fill(label);
+  await naming.getByRole("button", { name: "Create" }).click();
+  await expect(domains.locator("option:checked")).toHaveText(`${label} (draft)`);
+  const cs = await page.getByRole("combobox", { name: "Change set", exact: true }).inputValue();
+  expect(cs).toMatch(/^CS-/);
+
+  const technical = page.getByRole("navigation").getByRole("link", { name: "Technical catalog" }).first();
+  await technical.click();
+  await tables(page).getByRole("checkbox", { name: "Select PRODUCER_KEY" }).check();
+  await tables(page).getByRole("checkbox", { name: "Select PRODUCER_LOA" }).check();
+  await selection(page).getByRole("button", { name: "Create 2 datasets…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create datasets from 2 tables" });
+  const now = dialog.getByRole("radio", { name: "Publish now" });
+  // Nothing can be published into a draft: the choice says so, and the drafts are what the dialog offers.
+  await expect(now).toBeDisabled();
+  await expect(now).toHaveAccessibleDescription(new RegExp(`${label} is still a draft in ${cs}, so its tables are added there as drafts`));
+  await expect(dialog.getByRole("radio", { name: "Review first" })).toBeChecked();
+  await expect(dialog).toContainText(`Adds 2 draft datasets to ${cs}. Nothing is published.`);
+  await shot(page, "tables-draft-domain");
+  await accessible(page, "dialog");
+  await dialog.getByRole("button", { name: "Add 2 drafts for review" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/changesets/${cs}`));
+  const { proposals } = await json(await request.get(`/api/changesets/${cs}`, { headers: developer }));
+  expect(proposals.map((p: any) => [p.kind, p.status, p.author])).toEqual([
+    ["domain", "pending", "j.doe"], ["dataset", "pending", "j.doe"], ["dataset", "pending", "j.doe"]]);
+
+  // Once a reviewer published them, the domain takes tables at once.
+  for (const { id } of proposals)
+    await json(await request.post(`/api/proposals/${id}/decide`, { headers: reviewer, data: { decision: "accept" } }));
+  await json(await request.post(`/api/changesets/${cs}/publish`, { headers: reviewer, data: { waiver: "Checked by the browser suite" } }));
+  await page.reload();
+  await expect(domains.locator("option:checked")).toHaveText(label);
+  await technical.click();
+  await tables(page).getByRole("checkbox", { name: "Select PRODUCER_LICENSES" }).check();
+  await selection(page).getByRole("button", { name: "Create 1 dataset…" }).click();
+  await expect(page.getByRole("dialog", { name: "Create a dataset from 1 table" }).getByRole("radio", { name: "Publish now" })).toBeChecked();
 });
 
 // What having a model write the missing text would take, as the server says it when a chat model is configured.
@@ -219,8 +263,8 @@ test("with a model, publishing tables offers to fill their gaps and its work is 
   await page.goto("/#/technical");
   await tables(page).getByRole("checkbox", { name: "Select PRODUCER_KEY" }).check();
   await tables(page).getByRole("checkbox", { name: "Select PRODUCER_LOA" }).check();
-  await selection(page).getByRole("button", { name: "Publish 2 as datasets…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Publish 2 tables as datasets" });
+  await selection(page).getByRole("button", { name: "Create 2 datasets…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create datasets from 2 tables" });
   const fill = dialog.getByRole("group", { name: "Fill gaps with AI" }).getByRole("checkbox", { name: "Have a model write labels and descriptions" });
   // Tables picked this way have no text at all, so the model's help is on unless it is turned off.
   await expect(fill).toBeChecked();
