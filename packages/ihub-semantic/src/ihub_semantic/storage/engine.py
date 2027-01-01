@@ -682,14 +682,13 @@ def server_engine(settings: StoreSettings) -> sa.Engine:
     if settings.kind != "azure-sql":
         raise ValueError(f"{settings.kind} is not a server store")
     from .. import azure_auth
-    pyodbc = azure_auth.odbc()
+    azure_auth.odbc()  # says what is missing, and leaves keeping connections to SQLAlchemy
     credential = None
     if settings.azure_auth == "dsn":
         dsn = settings.dsn
     else:
         dsn = azure_auth.connection_string(settings.azure_server, settings.azure_database)
         credential = azure_auth.credential(settings.azure_auth)
-        pyodbc.pooling = False  # SQLAlchemy pools: driver pooling can reuse a connection across identities.
     url = sa.URL.create("mssql+pyodbc", query={"odbc_connect": dsn})
     engine = sa.create_engine(url, hide_parameters=True, connect_args={"timeout": 10}, pool_pre_ping=True,
                               pool_recycle=3000, fast_executemany=True)

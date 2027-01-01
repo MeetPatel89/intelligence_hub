@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 import pytest
+import sqlalchemy as sa
 
 from ihub_semantic import azure_auth
 from ihub_semantic.sources import AzureSqlSource
@@ -570,12 +571,47 @@ def test_the_source_and_the_store_open_every_connection_with_entras_token(monkey
                                f"Database={{{database}}};Encrypt=yes;TrustServerCertificate=no;")
             assert connections(engine) == ["token-1", "token-1"]
         # One sign-in served both: Entra's library keeps the token until it is about to expire.
-        assert len(entra.asked) == 1 and pyodbc.pooling is False
+        assert len(entra.asked) == 1
         assert kept.describe() == {"kind": "azure-sql", "schema": "ihub_t_signin",
                                    "host": "tcp:store.database.windows.net,1433", "database": "store-db"}
     finally:
         source.dispose()
         store.dispose()
+
+
+@pytest.mark.parametrize("auth", ["service-principal", "dsn"])
+@pytest.mark.parametrize("opened", ["source", "store"])
+def test_sqlalchemy_alone_keeps_connections(monkeypatch, opened, auth):
+    """pyodbc reads `pooling` once, at its first call into ODBC, and asking for the installed drivers is one. Turned
+    off after that, the driver manager still keeps connections, and gives back one the server has closed as new."""
+    import pyodbc
+
+    pooling = []
+
+    def call(*connection, **options):
+        pooling.append(pyodbc.pooling)
+        if connection:
+            raise pyodbc.OperationalError("08001", "A test reaches no server")
+        return ["ODBC Driver 18 for SQL Server"]
+
+    monkeypatch.setattr(pyodbc, "pooling", True)  # as pyodbc starts
+    monkeypatch.setattr(pyodbc, "drivers", call)
+    monkeypatch.setattr(pyodbc, "connect", call)
+    principal(monkeypatch, Entra(secret=SECRET), SECRET=SECRET)
+    monkeypatch.setenv("CATALOG_AZURE_AUTH", auth)
+    monkeypatch.setenv("CATALOG_AZURE_SERVER", "tcp:source.database.windows.net,1433")
+    monkeypatch.setenv("CATALOG_AZURE_DATABASE", "source-db")
+    monkeypatch.setenv("CATALOG_SOURCE_DSN", "Server=source.test")
+    if opened == "source":
+        engine = AzureSqlSource("blank", "dbo").make_engine(write=False)
+    else:
+        engine = store_engine.server_engine(StoreSettings.from_env({
+            "CATALOG_STORE": "azure-sql", "CATALOG_STORE_SCHEMA": "ihub_t_pool", "CATALOG_STORE_AZURE_AUTH": auth,
+            "CATALOG_STORE_DSN": "Server=store.test", "CATALOG_STORE_AZURE_DATABASE": "store-db",
+            "CATALOG_STORE_AZURE_SERVER": "tcp:store.database.windows.net,1433"}))
+    with pytest.raises(sa.exc.OperationalError, match="reaches no server"):
+        engine.connect()
+    assert pooling == [False] * (1 if auth == "dsn" else 2)  # the connection, after the drivers where a token signs in
 
 
 def test_the_store_takes_the_same_modes_and_needs_its_own_server_and_database():

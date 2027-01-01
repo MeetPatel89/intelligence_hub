@@ -876,11 +876,7 @@ class AzureSqlSource(SqlSource):
         if not dsn:
             raise ValueError(f"Set {key} to an ODBC connection string for the target database")
         url = sa.URL.create("mssql+pyodbc", query={"odbc_connect": dsn})
-        pyodbc = azure_auth.odbc()
-        if auth != "dsn":
-            # Let SQLAlchemy own pooling. Driver-level pooling can reuse an
-            # authenticated connection across identities on Linux/macOS.
-            pyodbc.pooling = False
+        azure_auth.odbc()  # says what is missing, and leaves keeping connections to SQLAlchemy
         engine = sa.create_engine(url, hide_parameters=True, connect_args={"timeout": 10},
                                   pool_pre_ping=True, pool_recycle=3000)
         if auth != "dsn":

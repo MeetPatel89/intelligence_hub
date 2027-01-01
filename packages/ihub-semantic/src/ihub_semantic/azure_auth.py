@@ -480,7 +480,11 @@ def cli_connection_string():
 
 def odbc():
     """The pyodbc module, or the part that is missing where it cannot be had: the package, or the driver
-    manager it is linked with, as in an image that was built without the ODBC driver."""
+    manager it is linked with, as in an image that was built without the ODBC driver.
+
+    Take pyodbc from here, before anything of it is used: SQLAlchemy keeps the connections, so the driver
+    manager is told to keep none, and pyodbc reads that once, at its first call into ODBC. Asking which drivers
+    are installed is such a call."""
     try:
         import pyodbc
     except ModuleNotFoundError as exc:
@@ -490,6 +494,10 @@ def odbc():
                          "Install unixODBC and Microsoft ODBC Driver 18 for SQL Server on this host. An image "
                          "built without the ODBC driver (ODBC_DRIVER=none) reaches no Azure SQL or SQL "
                          "Server: run one that was built with it.") from exc
+    # A pool in the driver manager gives back a connection as a new one, which SQLAlchemy does not ping before it
+    # is used. The server may have closed it since (Azure SQL does after 30 unused minutes), or it may be signed
+    # in as another identity.
+    pyodbc.pooling = False
     return pyodbc
 
 

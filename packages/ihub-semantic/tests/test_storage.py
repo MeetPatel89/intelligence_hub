@@ -344,6 +344,27 @@ def test_a_connection_is_told_its_wait_once_and_a_read_sends_only_its_own_statem
     assert read() == 2 and wait() == told[0] and read() == 1
 
 
+def test_connections_the_server_closed_while_nobody_used_them_fail_no_request(db):
+    """A server, or the network before it, closes a connection that sits unused: Azure SQL after 30 minutes. Every
+    request after that gets one that works, however many of the closed ones were waiting to be used again."""
+    if db.dialect == "sqlite":
+        return  # a file has no server to close anything
+    catalog(db)
+    session, end = {"postgresql": ("SELECT pg_backend_pid()", "SELECT pg_terminate_backend({})"),
+                    "mssql": ("SELECT @@SPID", "KILL {}")}[db.dialect]
+    unused = [db.engine.connect() for _ in range(3)]
+    with db.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as c:
+        sessions = [other.exec_driver_sql(session).scalar() for other in unused]
+        for other in unused:
+            other.close()
+        for number in sessions:
+            c.exec_driver_sql(end.format(number))
+        time.sleep(1)  # a session ends a moment after it is told to
+    for _ in range(5):
+        with db.connect() as c:
+            assert c.column(sa.select(T.elements.c.id)) == []
+
+
 def test_one_writer_at_a_time_and_a_wait_is_bounded(db):
     catalog(db)
     holding, release, outcome = threading.Event(), threading.Event(), {}
